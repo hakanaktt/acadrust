@@ -36,7 +36,8 @@ fn ordinary_dashed_line_keeps_its_dashes() {
     let mut doc = dashed_doc(1.0);
     add_line(&mut doc, 2_000.0);
     let scene = compile(&doc, &CompileOptions::default());
-    assert_eq!(scene.strokes.len(), 1_000);
+    // 1000 repeats cover the line: half a dash at each end, 999 between.
+    assert_eq!(scene.strokes.len(), 1_001);
 }
 
 #[test]
@@ -46,7 +47,7 @@ fn long_outline_with_a_fine_pattern_keeps_its_dashes() {
     let mut doc = dashed_doc(1.0);
     add_line(&mut doc, 40_000.0);
     let scene = compile(&doc, &CompileOptions::default());
-    assert_eq!(scene.strokes.len(), 20_000);
+    assert_eq!(scene.strokes.len(), 20_001);
 }
 
 #[test]

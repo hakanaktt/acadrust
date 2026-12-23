@@ -160,11 +160,31 @@ pub(super) fn explode_formatted_mtext(
     let (x_axis, y_axis) = mtext_axes(mtext);
     let column_width = (mtext.rectangle_width + mtext.column_data.gutter).max(0.0);
     let lines = wrap_formatted_paragraphs(document, mtext.rectangle_width, base_height);
+    // The attachment point places the block as it does for plain text: the
+    // lines above, around or below the insertion point, each one starting
+    // at it, centred on it or ending at it.
+    let attachment = mtext.attachment_point as i32;
+    let rows = (0..lines.len())
+        .map(|index| mtext_column_layout(mtext, lines.len(), index).1 + 1)
+        .max()
+        .unwrap_or(1);
+    let total = base_height + spacing * (rows - 1) as f64;
+    let lift = match (attachment - 1).div_euclid(3).clamp(0, 2) {
+        0 => 0.0,
+        1 => total / 2.0,
+        _ => total,
+    };
     let mut result = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
         let (column_index, row_index) = mtext_column_layout(mtext, lines.len(), line_index);
-        let y = -(row_index as f64) * spacing - base_height;
-        let column_offset = x_axis * (column_width * column_index as f64);
+        let y = lift - (row_index as f64) * spacing - base_height;
+        let line_width = line.iter().map(|piece| piece.x + piece.width).fold(0.0, f64::max);
+        let shift = match (attachment - 1).rem_euclid(3) {
+            0 => 0.0,
+            1 => -line_width / 2.0,
+            _ => -line_width,
+        };
+        let column_offset = x_axis * (column_width * column_index as f64 + shift);
         for piece in line {
             let span = piece.span;
             let height = span_height(span, base_height);
@@ -221,13 +241,12 @@ fn span_height(span: &mtext_format::MTextSpan, base_height: f64) -> f64 {
 }
 
 /// A run of one span's text on one wrapped line, `x` from the MTEXT's left
-/// edge. `tab`: the run starts at a tab stop.
+/// edge and `width` long at the average character width.
 struct LinePiece<'a> {
     span: &'a mtext_format::MTextSpan,
     text: String,
     x: f64,
-    #[cfg_attr(not(feature = "render"), expect(dead_code, reason = "read by `mtext_tab_starts`, which only the renderer calls"))]
-    tab: bool,
+    width: f64,
 }
 
 /// The next tab stop after `x`: a set stop, else the left margin when `x` is
@@ -254,23 +273,6 @@ fn has_paragraph_layout(document: &mtext_format::MTextDocument) -> bool {
             || props.tab_stops.iter().any(|stop| stop.position() != 0.0)
             || paragraph.spans.iter().any(|span| span.text.contains('\t'))
     })
-}
-
-/// Which of the TEXT parts `explode` makes of this MTEXT start at a tab
-/// stop, in their order: a renderer that measures the runs again moves those
-/// to the stop instead of packing them after the run before.
-#[cfg(feature = "render")]
-pub(crate) fn mtext_tab_starts(mtext: &MText) -> Vec<bool> {
-    let formatted = mtext_format::parse_mtext(&mtext.value, false);
-    if !uses_formatted_layout(&formatted) {
-        return Vec::new();
-    }
-    let base_height = if mtext.height > 0.0 { mtext.height } else { 1.0 };
-    wrap_formatted_paragraphs(&formatted, mtext.rectangle_width, base_height)
-        .iter()
-        .flatten()
-        .map(|piece| piece.tab)
-        .collect()
 }
 
 fn uses_formatted_layout(document: &mtext_format::MTextDocument) -> bool {
@@ -319,8 +321,6 @@ fn wrap_formatted_paragraphs(
         let mut advance = origin;
         // A line breaks only at a space, also where one span ends with it.
         let mut after_space = false;
-        // The next run starts at a tab stop.
-        let mut tab = false;
         for span in &paragraph.spans {
             let value = span
                 .stacking
@@ -336,26 +336,25 @@ fn wrap_formatted_paragraphs(
             for (segment_index, segment) in value.split('\t').enumerate() {
                 if segment_index > 0 {
                     advance = next_tab(advance, &stops, left, base_height);
-                    tab = true;
                     after_space = true;
                 }
                 if segment.is_empty() {
                     continue;
                 }
                 if limit <= 0.0 || span.stacking.is_some() {
+                    let width = segment.chars().count() as f64 * char_width;
                     line.push(LinePiece {
                         span,
                         x: advance,
                         text: segment.to_string(),
-                        tab: std::mem::take(&mut tab),
+                        width,
                     });
-                    advance += segment.chars().count() as f64 * char_width;
+                    advance += width;
                     after_space = segment.ends_with(' ');
                     continue;
                 }
                 let mut run = String::new();
                 let mut run_x = advance;
-                let mut run_tab = false;
                 for (index, word) in segment.split(' ').enumerate() {
                     let token = if index == 0 { word.to_string() } else { format!(" {word}") };
                     let token_width = token.chars().count() as f64 * char_width;
@@ -369,21 +368,18 @@ fn wrap_formatted_paragraphs(
                             line.push(LinePiece {
                                 span,
                                 x: run_x,
+                                width: run.trim_end().chars().count() as f64 * char_width,
                                 text: std::mem::take(&mut run),
-                                tab: std::mem::take(&mut run_tab),
                             });
                         }
                         lines.push(std::mem::take(&mut line));
                         origin = left;
                         run = word.to_string();
                         run_x = left;
-                        run_tab = false;
-                        tab = false;
                         advance = left + word.chars().count() as f64 * char_width;
                     } else {
                         if run.is_empty() {
                             run_x = advance;
-                            run_tab = std::mem::take(&mut tab);
                         }
                         run.push_str(&token);
                         advance += token_width;
@@ -391,7 +387,8 @@ fn wrap_formatted_paragraphs(
                 }
                 after_space = segment.ends_with(' ');
                 if !run.is_empty() {
-                    line.push(LinePiece { span, x: run_x, text: run, tab: run_tab });
+                    let width = run.trim_end().chars().count() as f64 * char_width;
+                    line.push(LinePiece { span, x: run_x, text: run, width });
                 }
             }
         }

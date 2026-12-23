@@ -1,7 +1,11 @@
 //! AutoCAD alignment-A linetype fitting.
 //!
-//! The pattern is stretched so a whole number of repeats covers the polyline
-//! and a dash lands on each end.
+//! An open curve starts and ends with a dash: as many whole repeats as fit
+//! are centred on it, at least half of the pattern's first dash stands at
+//! each end, and the two end dashes are lengthened to reach the ends. The
+//! pattern keeps its lengths. A curve shorter than one repeat is continuous.
+//! A closed curve has no ends: the pattern is stretched so that a whole
+//! number of repeats goes round it.
 
 use crate::types::Vector3;
 
@@ -13,60 +17,135 @@ use crate::types::Vector3;
 /// is also what such a pattern looks like on screen.
 pub(crate) const MAX_PATTERN_REPEATS: f64 = 50_000.0;
 
-/// Whole pattern repeats that fit `length`, or `None` when the pattern is too
-/// dense to draw (see [`MAX_PATTERN_REPEATS`]).
-pub(crate) fn pattern_repeats(length: f64, period: f64) -> Option<f64> {
-    let repeats = (length / period).round().max(1.0);
-    (repeats <= MAX_PATTERN_REPEATS).then_some(repeats)
+/// How a pattern lies on a curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Fit {
+    /// One continuous run: no pattern, an open curve shorter than one repeat,
+    /// or a pattern too dense to draw (see [`MAX_PATTERN_REPEATS`]).
+    Continuous,
+    /// An open curve. The first of `repeats` repeats starts at arc length
+    /// `origin` and the pattern's first element follows the last repeat, so
+    /// that both ends show it. A negative `origin` cuts the first dash at the
+    /// curve start (never below its half); a positive one leaves a stretch
+    /// before the pattern that the lengthened first dash covers, as the last
+    /// dash covers the same stretch at the far end.
+    Open { origin: f64, repeats: usize },
+    /// A closed curve: `repeats` repeats, their lengths multiplied by
+    /// `stretch` to go round it exactly.
+    Closed { stretch: f64, repeats: usize },
 }
 
-/// Signed pattern element. Positive is a dash, negative a gap, zero a dot.
-pub(crate) fn fit_runs(length: f64, elements: &[f64]) -> Vec<Run> {
+/// Fit `elements` (signed: positive a dash, negative a gap, zero a dot) on a
+/// curve of `length`.
+pub(crate) fn fit(length: f64, elements: &[f64], closed: bool) -> Fit {
+    let period: f64 = elements.iter().map(|element| element.abs()).sum();
+    if length <= 1e-9 || elements.is_empty() || period <= 1e-12 {
+        return Fit::Continuous;
+    }
+    if closed {
+        let repeats = (length / period).round().max(1.0);
+        if repeats > MAX_PATTERN_REPEATS {
+            return Fit::Continuous;
+        }
+        return Fit::Closed {
+            stretch: length / (repeats * period),
+            repeats: repeats as usize,
+        };
+    }
+    // A repeat that fits to within rounding fits.
+    let repeats = (length / period * (1.0 + 1e-12)).floor();
+    if repeats < 1.0 || repeats > MAX_PATTERN_REPEATS {
+        return Fit::Continuous;
+    }
+    let lead = ((length - repeats * period) * 0.5).max(0.0);
+    Fit::Open {
+        origin: lead - end_element(elements) * 0.5,
+        repeats: repeats as usize,
+    }
+}
+
+/// Length of the dash that an open curve shows at each end: the pattern's
+/// first element when it is a dash, nothing for a dot or a gap.
+fn end_element(elements: &[f64]) -> f64 {
+    elements.first().copied().unwrap_or(0.0).max(0.0)
+}
+
+/// The dashes and dots of `elements` on a curve of `length`, in arc length
+/// from its start.
+pub(crate) fn fit_runs(length: f64, elements: &[f64], closed: bool) -> Vec<Run> {
     if length <= 1e-9 {
         return Vec::new();
     }
-    let period: f64 = elements.iter().map(|element| element.abs()).sum();
-    let repeats = match pattern_repeats(length, period) {
-        Some(repeats) if !elements.is_empty() && period > 1e-12 => repeats,
-        _ => {
-            return vec![Run::Dash {
-                start: 0.0,
-                end: length,
-            }]
-        }
-    };
-    let stretch = length / (repeats * period);
     let mut runs = Vec::new();
-    let mut cursor = 0.0;
-    for _ in 0..repeats as usize {
-        for element in elements {
-            let span = element.abs() * stretch;
-            if *element > 0.0 {
-                runs.push(Run::Dash {
-                    start: cursor,
-                    end: cursor + span,
-                });
-            } else if *element == 0.0 {
-                runs.push(Run::Dot { at: cursor });
+    match fit(length, elements, closed) {
+        Fit::Continuous => runs.push(Run::Dash {
+            start: 0.0,
+            end: length,
+        }),
+        Fit::Closed { stretch, repeats } => {
+            let mut cursor = 0.0;
+            for _ in 0..repeats {
+                for element in elements {
+                    let span = element.abs() * stretch;
+                    if *element > 0.0 {
+                        runs.push(Run::Dash {
+                            start: cursor,
+                            end: cursor + span,
+                        });
+                    } else if *element == 0.0 {
+                        runs.push(Run::Dot { at: cursor });
+                    }
+                    cursor += span;
+                }
             }
-            cursor += span;
+        }
+        Fit::Open { origin, repeats } => {
+            let push = |runs: &mut Vec<Run>, element: f64, at: f64| {
+                if element > 0.0 {
+                    let (start, end) = (at.max(0.0), (at + element).min(length));
+                    if end - start > 1e-9 {
+                        push_dash(runs, start, end);
+                    }
+                } else if element == 0.0 && at >= -1e-9 && at <= length + 1e-9 {
+                    runs.push(Run::Dot {
+                        at: at.clamp(0.0, length),
+                    });
+                }
+            };
+            // The lengthened first dash.
+            if origin > 1e-9 {
+                push_dash(&mut runs, 0.0, origin);
+            }
+            let mut cursor = origin;
+            for _ in 0..repeats {
+                for element in elements {
+                    push(&mut runs, *element, cursor);
+                    cursor += element.abs();
+                }
+            }
+            // The first element once more, then the lengthened last dash.
+            let first = elements.first().copied().unwrap_or(-1.0);
+            if first >= 0.0 {
+                push(&mut runs, first, cursor);
+                cursor += first;
+            }
+            if length - cursor > 1e-9 {
+                push_dash(&mut runs, cursor, length);
+            }
         }
     }
     runs
 }
 
-/// Stretch [`fit_runs`] gives `elements` over `length`, or `None` when it
-/// draws the curve as one continuous run (or nothing, for a curve too short).
-pub(crate) fn fit_stretch(length: f64, elements: &[f64]) -> Option<f64> {
-    if length <= 1e-9 || elements.is_empty() {
-        return None;
+/// Add the dash `start..end`, joined to the last run when it continues it.
+fn push_dash(runs: &mut Vec<Run>, start: f64, end: f64) {
+    if let Some(Run::Dash { end: last, .. }) = runs.last_mut() {
+        if (*last - start).abs() <= 1e-9 {
+            *last = end;
+            return;
+        }
     }
-    let period: f64 = elements.iter().map(|element| element.abs()).sum();
-    if period <= 1e-12 {
-        return None;
-    }
-    let repeats = pattern_repeats(length, period)?;
-    Some(length / (repeats * period))
+    runs.push(Run::Dash { start, end });
 }
 
 /// Runs of a linetype pattern along a stroke of `length`, for a stroke that
@@ -79,15 +158,20 @@ pub(crate) fn fit_stretch(length: f64, elements: &[f64]) -> Option<f64> {
 /// arc length `s` lies in the element that holds
 /// `((phase + s) / stretch) mod period`, where `period` is the sum of the
 /// absolute element lengths. Repeats start with the first element, so a dot
-/// exactly at the far end of the stroke is drawn only when it closes a repeat,
-/// as in the dashes the compiler cuts itself.
+/// exactly at the far end of the stroke is drawn only when it closes a repeat:
+/// a dot that would open the next repeat there is left out. Where an open
+/// curve ends with such a dot, the compiler emits it as a stroke of its own.
 ///
-/// With the `stretch` and `phase` of a stroke the compiler emitted whole, the
-/// result is the list of runs that [`LinetypeMode::Cut`](super::LinetypeMode::Cut)
-/// turns into strokes. A GPU consumer can use it as the reference for its
-/// fragment shader. Runs are clamped to `[0, length]`. A pattern that cannot
-/// be drawn (no element, a period or stretch that is not positive, or more
-/// repeats than the compiler would fit) gives one dash over the whole stroke.
+/// With the `stretch` and `phase` of a stroke the compiler emitted with its
+/// pattern, the result is the list of runs that
+/// [`LinetypeMode::Cut`](super::LinetypeMode::Cut) turns into strokes along
+/// that stroke. The lengthened part of the end dashes of an open curve is not
+/// among them: it lies outside the patterned stroke, in the solid strokes the
+/// compiler emits before and after it. A GPU consumer can use the result as
+/// the reference for its fragment shader. Runs are clamped to `[0, length]`.
+/// A pattern that cannot be drawn (no element, a period or stretch that is
+/// not positive, or more repeats than the compiler would fit) gives one dash
+/// over the whole stroke.
 pub fn pattern_runs(length: f64, elements: &[f64], stretch: f64, phase: f64) -> Vec<Run> {
     if !(length > 1e-9) {
         return Vec::new();
@@ -218,6 +302,29 @@ pub(crate) enum SegmentPiece {
 
 fn point_at(start: Vector3, delta: Vector3, t: f64) -> Vector3 {
     start + delta * t
+}
+
+/// The part of polyline `points` from arc length `from` to `to`.
+pub(crate) fn polyline_range(points: &[Vector3], from: f64, to: f64) -> Vec<Vector3> {
+    let mut out: Vec<Vector3> = Vec::new();
+    let mut origin = 0.0;
+    for pair in points.windows(2) {
+        let delta = pair[1] - pair[0];
+        let length = delta.length();
+        let end = origin + length;
+        if length > 1e-12 && end >= from && origin <= to {
+            let low = ((from - origin) / length).clamp(0.0, 1.0);
+            let high = ((to - origin) / length).clamp(0.0, 1.0);
+            if out.is_empty() {
+                out.push(point_at(pair[0], delta, low));
+            }
+            if high > low {
+                out.push(point_at(pair[0], delta, high));
+            }
+        }
+        origin = end;
+    }
+    out
 }
 
 pub(crate) fn polyline_length(points: &[Vector3]) -> f64 {

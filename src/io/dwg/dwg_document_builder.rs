@@ -940,10 +940,15 @@ impl DwgDocumentBuilder {
     /// telling the overall viewport from the authored ones needs them (#67).
     ///
     /// The overall viewport heads the layout's viewport list; the layout's
-    /// own link only stands in without that list (pre-R2004), as it names the
-    /// LAST ACTIVE viewport — a model viewport when the drawing was saved with
-    /// one entered. It need not come first in entity order.
+    /// own link only stands in where the format has no list (pre-R2004), as it
+    /// names the LAST ACTIVE viewport — a model viewport when the drawing was
+    /// saved with one entered. It need not come first in entity order.
+    ///
+    /// From R2004 on a layout that is not the current one is saved with an
+    /// empty list and still links its last active viewport: its overall
+    /// viewport is then the first one of its block.
     fn number_paper_space_viewports(document: &mut CadDocument) {
+        let has_viewport_lists = document.version >= crate::types::DxfVersion::AC1018;
         let blocks: Vec<(Handle, Vec<Handle>)> = document
             .block_records
             .iter()
@@ -979,7 +984,7 @@ impl DwgDocumentBuilder {
                         .first()
                         .copied()
                         .into_iter()
-                        .chain(std::iter::once(layout.viewport))
+                        .chain((!has_viewport_lists).then_some(layout.viewport))
                         .find(|handle| viewports.contains(handle))
                 })
                 .or_else(|| viewports.first().copied().filter(|_| !never_activated));

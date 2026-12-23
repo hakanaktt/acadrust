@@ -45,7 +45,7 @@ fn runs_shown(text: Text, second: bool) -> usize {
         .unwrap();
     let options = CompileOptions {
         space: DisplaySpace::Layout("Layout1".to_string()),
-        font_files: vec![("arial.ttf".to_string(), FONT.to_vec())],
+        font_files: vec![("arial.ttf".to_string(), FONT.into())],
         ..CompileOptions::default()
     };
     compile(&doc, &options).glyphs.len()
