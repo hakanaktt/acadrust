@@ -2475,6 +2475,12 @@ fn write_ac21_impl<W: Write + Seek>(
 ) -> Result<()> {
     // AC21 writer reserves 0x480 bytes at file start (0x80 metadata + 0x400 file header)
     let mut fhw = DwgFileHeaderWriterAC21::new(version, output)?;
+    // Readers use the AC1021 maintenance release to infer defaults such as
+    // MSLTSCALE when no explicit dictionary variable exists. Zero is valid.
+    if document.dwg_source_version == Some(version) {
+        fhw.maintenance_version = document.maintenance_version;
+    }
+    let maint = fhw.maintenance_version;
     fhw.skip_lz77 = skip_lz77;
 
     // ── Phase 1: Compute objects FIRST to get handle map ──
@@ -2558,7 +2564,6 @@ fn write_ac21_impl<W: Write + Seek>(
 
     // Classes
     let classes = reconciled_classes(document, &class_instance_counts, class_counts_complete);
-    let maint = document.maintenance_version;
     let header_encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(
         crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page),
     );
@@ -2567,7 +2572,11 @@ fn write_ac21_impl<W: Write + Seek>(
     fhw.add_section(output, section_names::CLASSES, &classes_data)?;
 
     // AuxHeader (uses corrected HANDSEED)
-    let aux_data = aux_header_writer::write_aux_header(version, &corrected_header);
+    let aux_data = aux_header_writer::write_aux_header_with_release(
+        version,
+        &corrected_header,
+        i16::from(maint),
+    );
     fhw.add_section(output, section_names::AUX_HEADER, &aux_data)?;
 
     // Header (uses corrected HANDSEED)
