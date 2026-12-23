@@ -219,10 +219,13 @@ fn record_fields(o: &crate::classes::arch::ToolsetObject) -> Result<String, DxfE
         .map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' })
         .collect::<String>();
     let word = VERSION_WORD.len();
-    if body.len() < word || &body[..word] != VERSION_WORD {
+    let Some((head, tail)) = body.split_at_checked(word) else {
+        return Err(invalid("the record does not read as this writer's form"));
+    };
+    if head != VERSION_WORD {
         return Err(invalid("the record does not read as this writer's form"));
     }
-    Ok(body[word..].to_string())
+    Ok(tail.to_string())
 }
 
 /// The captured erase form of the group's class-fields bits: the
