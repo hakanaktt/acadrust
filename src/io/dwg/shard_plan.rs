@@ -7,6 +7,7 @@
 //! `BLOCK`/`ENDBLK` markers, plus its own group of entity records.
 
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::document::CadDocument;
@@ -66,7 +67,7 @@ impl ShardState {
             max_entities: self.max_entities,
             objects: self.objects.clone(),
             shared: self.shared.clone(),
-            copy_layers: self.copy_layers.clone(),
+            copy_layers: Arc::clone(&self.copy_layers),
             plan: vec![own.unwrap_or_default()],
             index: 0,
         }
@@ -226,7 +227,7 @@ fn plan_shards(
 
     // The copies in the block of a model-space decomposition INSERT go with
     // that INSERT, so its shard can rebuild the object.
-    let mut copy_of: HashMap<u64, u64> = HashMap::new();
+    let mut copy_of = BTreeMap::new();
     for (insert, apps, block) in model_inserts {
         if !apps.iter().any(|app| decomposition_apps.contains(app)) {
             continue;
