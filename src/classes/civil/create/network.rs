@@ -1707,7 +1707,9 @@ struct RemovedRecord {
 /// dropped (`RefDrop` — a naming slot leaves the stream) or nulled in
 /// place (`PairNull` — the slot and its kind stay, the handle goes to
 /// zero, the connector's paired-end form). `NetworkRefresh` carries the
-/// network's data-stream field refresh (see `NetworkRefreshFields`).
+/// network's data-stream field refresh (see `NetworkRefreshFields`);
+/// `ViewSlotNull` carries the profile view's graph-list form (the gone
+/// graph part's slot nulled in place, the packed tail entry dropped).
 enum SurvivorRepair {
     RefDrop {
         handle: Handle,
@@ -1724,6 +1726,11 @@ enum SurvivorRepair {
         common: EntityCommon,
         data: ArchEntityData,
         fields: NetworkRefreshFields,
+    },
+    ViewSlotNull {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
     },
 }
 
@@ -1881,6 +1888,18 @@ fn network_repair(
     })
 }
 
+/// One profile-view survivor repair, its record qualified first: the
+/// view's graph-list form (the gone graph part's slot nulled in place,
+/// its packed tail entry dropped) instead of a plain reference drop.
+fn view_slot_repair(doc: &CadDocument, handle: Handle) -> Result<SurvivorRepair, DxfError> {
+    let r = qualify_removed(doc, handle, "AECC_PROFILE_VIEW", "profile view of the removed graph part")?;
+    Ok(SurvivorRepair::ViewSlotNull {
+        handle: r.handle,
+        common: r.common,
+        data: r.data,
+    })
+}
+
 /// One survivor repair, its record qualified first: `null` chooses the
 /// pair-slot form (the handle goes to zero, the slot and its kind stay)
 /// over the reference-dropping form.
@@ -1932,13 +1951,7 @@ fn collect_namers(
                 "AECC_NETWORK_PART_CONNECTOR" => {
                     repairs.push(survivor_repair(doc, handle, "AECC_NETWORK_PART_CONNECTOR", "paired connector", true)?)
                 }
-                "AECC_PROFILE_VIEW" => repairs.push(survivor_repair(
-                    doc,
-                    handle,
-                    "AECC_PROFILE_VIEW",
-                    "profile view of the removed graph part",
-                    false,
-                )?),
+                "AECC_PROFILE_VIEW" => repairs.push(view_slot_repair(doc, handle)?),
                 other => {
                     return Err(invalid(&format!(
                         "a record of class {other} names the removed record {named:X} back"
@@ -1955,8 +1968,52 @@ fn collect_namers(
 fn repair_handle(r: &SurvivorRepair) -> u64 {
     match r {
         SurvivorRepair::RefDrop { handle, .. } | SurvivorRepair::PairNull { handle, .. } => handle.value(),
-        SurvivorRepair::NetworkRefresh { handle, .. } => handle.value(),
+        SurvivorRepair::NetworkRefresh { handle, .. } | SurvivorRepair::ViewSlotNull { handle, .. } => handle.value(),
     }
+}
+
+/// The length of the profile view's packed tail list — the final run of
+/// the record's own references naming graph-part records — the value its
+/// graph-list count field carries before the delete. `None` when the
+/// view names no graph part or more than the byte-form count carries.
+fn graph_list_tail_run(doc: &CadDocument, data: &ArchEntityData) -> Option<u8> {
+    let is_graph_part = |h: u64| {
+        matches!(
+            doc.get_entity(Handle::new(h)),
+            Some(EntityType::Extended(x)) if matches!(
+                &x.data,
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRAPH_PROFILE_NETWORK_PART"
+            )
+        )
+    };
+    let mut run = 0usize;
+    for (h, _) in data.typed_handles().iter().rev() {
+        if !is_graph_part(*h) {
+            break;
+        }
+        run += 1;
+    }
+    u8::try_from(run).ok().filter(|run| *run > 0)
+}
+
+/// The profile view's graph-list count slot and its after value: the
+/// slot located by the record's own typed class-body walk
+/// ([`ArchEntityData::profile_view_body`], the decode model merged on
+/// main), the after value the packed tail list's before length minus
+/// the nulled slots. The walked count must read the packed tail
+/// list's before length — the value the record's own references
+/// carry — or the walk and the reference stream disagree and the byte
+/// stays. `None` when the body does not fit the walk, the view names
+/// no graph part, or the nulled count outgrows the list.
+fn graph_list_count_slot(
+    doc: &CadDocument,
+    data: &ArchEntityData,
+    nulled: usize,
+) -> Option<(usize, u8)> {
+    let expected = graph_list_tail_run(doc, data)?;
+    let after = expected.checked_sub(u8::try_from(nulled).ok()?)?;
+    let body = data.profile_view_body()?;
+    (body.graph_list_count == i32::from(expected)).then_some((body.count_at, after))
 }
 
 /// The network's data-stream field refresh, from the surviving structures
@@ -1988,7 +2045,14 @@ fn network_refresh_fields(
 /// anything is removed): a `RefDrop` drops the references naming a
 /// removed handle, a `PairNull` nulls their handles in place, a
 /// `NetworkRefresh` drops them and refreshes the network's mapped
-/// data-stream fields on the encoded record.
+/// data-stream fields on the encoded record, and a `ViewSlotNull`
+/// writes the profile view's graph-list form (the first naming
+/// reference of each removed handle — the slot table's entry — nulled
+/// in place with its payload byte count zeroed, every later naming
+/// reference — the packed tail list's entry — dropped; the graph-list
+/// count byte follows the part down, located by the record's own
+/// typed class-body walk — see [`graph_list_count_slot`]; a body the
+/// walk does not fit keeps the before-file's bytes there).
 fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]) -> Result<Vec<(Handle, Vec<u8>, i64)>, DxfError> {
     let named = |h: u64| removed.contains(&h);
     repairs
@@ -2030,6 +2094,52 @@ fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]
                         {
                             write_network_fields(&mut raw, fields, fields_walk.counter_at, fields_walk.count_at)?;
                         }
+                    }
+                    Ok((*handle, raw, written))
+                }
+                SurvivorRepair::ViewSlotNull { handle, common, data } => {
+                    let mut writer = DwgObjectWriter::new(doc)?;
+                    let mut nulled: Vec<u64> = Vec::new();
+                    let (mut raw, written) = writer.encode_architecture_entity_with_reference_edits(common, data, |refs, forms, _| {
+                        let mut index = 0;
+                        while index < refs.len() {
+                            let target = refs[index].handle.value();
+                            if named(target) {
+                                if nulled.contains(&target) {
+                                    // The packed tail list's entry leaves the stream.
+                                    refs.remove(index);
+                                    forms.remove(index);
+                                    continue;
+                                }
+                                // The slot table's entry nulls in place,
+                                // the payload byte count zeroed with the
+                                // handle.
+                                nulled.push(target);
+                                refs[index].handle = Handle::new(0);
+                                if let Some(form) = forms[index].as_mut() {
+                                    form.byte_count = 0;
+                                }
+                            }
+                            index += 1;
+                        }
+                    })?;
+                    // The graph-list count follows the gone part down:
+                    // the record's own typed class-body walk (the decode
+                    // model merged on main) locates the byte-form `BL`
+                    // of the packed tail list's before length (the value
+                    // the record still carries — see
+                    // [`graph_list_count_slot`]), and the write is that
+                    // value minus the nulled slots. A body the walk does
+                    // not fit, or whose walked count disagrees with the
+                    // packed tail list the record's own references
+                    // carry, keeps its bytes: the count stays the
+                    // before-file's then, never an offset or a value
+                    // search.
+                    if let Some((count_at, after)) = graph_list_count_slot(doc, data, nulled.len()) {
+                        if raw.len() * 8 < count_at + 10 {
+                            return Err(invalid("the view's graph-list count sits past the record's end"));
+                        }
+                        write_bits_at(&mut raw, count_at + 2, 8, u64::from(after));
                     }
                     Ok((*handle, raw, written))
                 }

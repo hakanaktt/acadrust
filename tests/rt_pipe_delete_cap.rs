@@ -14,17 +14,14 @@
 //! slots in place — the slot and its kind stay, the handle goes to
 //! zero — and the profile view `476F` loses the gone graph part.
 //!
-//! FOUR differences of the application's save are named and skipped,
+//! THREE differences of the application's save are named and skipped,
 //! each pinned by an assertion that turns red when someone completes
 //! it: the network's rebuilt record keeps the before-file's payload
 //! byte at offset 740 where the application's moves one down (a field
-//! the reader does not map); the profile view's rebuilt record drops
-//! both of the gone graph part's references while the application nulls
-//! its graph-list slot in place and drops only the tail entry (one
-//! reference longer); and the application's save regenerates a part
-//! definition object at a fresh handle (`4F35` out, `523A` in, new
-//! children, the surviving structure `4773` re-pointed) — the rebuilt
-//! file keeps the before-file's definition chain.
+//! the reader does not map); and the application's save regenerates a
+//! part definition object at a fresh handle (`4F35` out, `523A` in,
+//! new children, the surviving structure `4773` re-pointed) — the
+//! rebuilt file keeps the before-file's definition chain.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
@@ -353,8 +350,8 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     assert_eq!(before_network[740], 0x76, "the before-file's payload byte at 740");
     let rebuilt_view = record_of(&doc, VIEW).expect("the profile view's rebuilt record");
     let app_view = record_of(&after, VIEW).expect("the application's profile view record");
-    assert_eq!(rebuilt_view.len(), 1557, "the rebuilt profile view drops both of the gone graph part's references");
-    assert_ne!(rebuilt_view, app_view, "named skip: the rebuilt profile view differs from the application's");
+    assert_eq!(rebuilt_view.len(), 1558, "the rebuilt profile view is the application's length");
+    assert_eq!(rebuilt_view, app_view, "the rebuilt profile view is the application's record bit for bit");
     assert_eq!(
         strings_of(&doc, VIEW),
         strings_of(&after, VIEW),
