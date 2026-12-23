@@ -14,7 +14,7 @@ use super::network_sizes::{PIPE_SIZES, SIZE_TEMPLATES};
 use super::network_structure_sizes::STRUCTURE_SIZES;
 use super::profile::new_identifier;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::arch::{ArchEntityData, write_bytes_at_bit};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -1706,7 +1706,8 @@ struct RemovedRecord {
 /// written again with every reference naming a removed handle either
 /// dropped (`RefDrop` — a naming slot leaves the stream) or nulled in
 /// place (`PairNull` — the slot and its kind stay, the handle goes to
-/// zero, the connector's paired-end form).
+/// zero, the connector's paired-end form). `NetworkRefresh` carries the
+/// network's data-stream field refresh (see `NetworkRefreshFields`).
 enum SurvivorRepair {
     RefDrop {
         handle: Handle,
@@ -1718,6 +1719,97 @@ enum SurvivorRepair {
         common: EntityCommon,
         data: ArchEntityData,
     },
+    NetworkRefresh {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+        fields: NetworkRefreshFields,
+    },
+}
+
+/// The network record's data-stream fields the application's own save
+/// refreshes when a part is deleted, decoded from the entdel d9 captures
+/// (the pipe pair `ENTDEL_d9pipe_1.dwg` → `ENTDEL_d9pipe_2.dwg` and the
+/// structure pair `ENTDEL_d9structure_1.dwg` → `ENTDEL_d9structure_2.dwg`).
+/// All edits are in place — the data-stream length never moves.
+///
+/// The fields are located by the record's own typed field walk
+/// ([`ArchEntityData::network_fields`], the decode model merged on
+/// main): the walk arrives at the deleted-pipe counter and the
+/// surviving-structure count by position, past the summary blob it
+/// names as a sized-but-uninterpreted span — never by an offset taken
+/// from one file and never by a value search, so a network with other
+/// parts or a longer name still lands on its own fields.
+///
+/// The two cached summary spans the application also rewrites on every
+/// part delete (a pipe's delete: bytes 740-742 and 767-774; a
+/// structure's: 740-743 and 766-774) stay a named gap: the walk places
+/// the summary blob as a named span and no model decodes its inside, so
+/// the rebuilt record keeps the before-file's bytes there and the proof
+/// tests pin the residual.
+#[derive(Clone, Copy)]
+struct NetworkRefreshFields {
+    /// `true` for a structure's delete, `false` for a pipe's.
+    structure_delete: bool,
+    /// The network's surviving `AECC_STRUCTURE` records (the count the
+    /// record's reference stream names after this delete).
+    structure_count: u8,
+}
+
+/// Writes `width` bits, MSB first, at an absolute bit position.
+fn write_bits_at(data: &mut [u8], bit: usize, width: usize, value: u64) {
+    for index in 0..width {
+        let at = bit + index;
+        let set = (value >> (width - 1 - index)) & 1 == 1;
+        let mask = 0x80 >> (at % 8);
+        if set {
+            data[at / 8] |= mask;
+        } else {
+            data[at / 8] &= !mask;
+        }
+    }
+}
+
+/// Writes one BD value at a bit position: `10` for 0.0, `01` for 1.0,
+/// `00` plus the raw little-endian f64 otherwise.
+fn write_bd_at(data: &mut [u8], bit: usize, value: f64, what: &str) -> Result<(), DxfError> {
+    if data.len() * 8 < bit + 2 {
+        return Err(invalid(&format!("the {what} field sits past the record's end")));
+    }
+    if value == 0.0 {
+        write_bits_at(data, bit, 2, 0b10);
+        return Ok(());
+    }
+    if value == 1.0 {
+        write_bits_at(data, bit, 2, 0b01);
+        return Ok(());
+    }
+    write_bits_at(data, bit, 2, 0b00);
+    if !write_bytes_at_bit(data, (bit + 2) as i64, &value.to_le_bytes()) {
+        return Err(invalid(&format!("the {what} field sits past the record's end")));
+    }
+    Ok(())
+}
+
+/// Applies the network's mapped field refresh to its encoded record:
+/// the deleted-pipe counter and the structure count, at the spans the
+/// record's own typed field walk located
+/// ([`ArchEntityData::network_fields`]).
+fn write_network_fields(
+    raw: &mut [u8],
+    fields: &NetworkRefreshFields,
+    counter_at: usize,
+    count_at: usize,
+) -> Result<(), DxfError> {
+    if raw.len() * 8 < counter_at + 2 || raw.len() * 8 < count_at + 10 {
+        return Err(invalid("the network record is shorter than its field walk"));
+    }
+    // The deleted-pipe counter and the structure count.
+    let deleted_pipes = if fields.structure_delete { 0.0 } else { 1.0 };
+    write_bd_at(raw, counter_at, deleted_pipes, "deleted-pipe counter")?;
+    write_bits_at(raw, count_at, 2, 0b01);
+    write_bits_at(raw, count_at + 2, 8, u64::from(fields.structure_count));
+    Ok(())
 }
 
 fn qualify_removed(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<RemovedRecord, DxfError> {
@@ -1765,8 +1857,28 @@ fn collect_part_cascade(
     let dxf = if structure { "AECC_STRUCTURE" } else { "AECC_PIPE" };
     let mut removed = vec![qualify_removed(doc, part, dxf, what)?];
     removed.extend(qualified_connectors(doc, part, structure, what)?);
-    let repairs = collect_namers(doc, erased_extra, &mut removed)?;
+    let repairs = collect_namers(doc, erased_extra, &mut removed, structure)?;
     Ok((removed, repairs))
+}
+
+/// One network survivor repair, its record qualified first and its
+/// data-stream field refresh computed from the surviving structures it
+/// still names (the delete kind picks the deleted-pipe counter).
+fn network_repair(
+    doc: &CadDocument,
+    handle: Handle,
+    erased_extra: &[u64],
+    removed: &[RemovedRecord],
+    structure: bool,
+) -> Result<SurvivorRepair, DxfError> {
+    let r = qualify_removed(doc, handle, "AECC_NETWORK", "network of the removed part")?;
+    let fields = network_refresh_fields(doc, &r.data, erased_extra, removed, structure)?;
+    Ok(SurvivorRepair::NetworkRefresh {
+        handle: r.handle,
+        common: r.common,
+        data: r.data,
+        fields,
+    })
 }
 
 /// One survivor repair, its record qualified first: `null` chooses the
@@ -1791,6 +1903,7 @@ fn collect_namers(
     doc: &CadDocument,
     erased_extra: &[u64],
     removed: &mut Vec<RemovedRecord>,
+    structure: bool,
 ) -> Result<Vec<SurvivorRepair>, DxfError> {
     let mut repairs: Vec<SurvivorRepair> = Vec::new();
     let is_removed = |removed: &Vec<RemovedRecord>, h: u64| erased_extra.contains(&h) || removed.iter().any(|r| r.handle.value() == h);
@@ -1815,7 +1928,7 @@ fn collect_namers(
                     "AECC_GRAPH_PROFILE_NETWORK_PART",
                     "graph part of the removed part",
                 )?),
-                "AECC_NETWORK" => repairs.push(survivor_repair(doc, handle, "AECC_NETWORK", "network of the removed part", false)?),
+                "AECC_NETWORK" => repairs.push(network_repair(doc, handle, erased_extra, removed, structure)?),
                 "AECC_NETWORK_PART_CONNECTOR" => {
                     repairs.push(survivor_repair(doc, handle, "AECC_NETWORK_PART_CONNECTOR", "paired connector", true)?)
                 }
@@ -1842,34 +1955,85 @@ fn collect_namers(
 fn repair_handle(r: &SurvivorRepair) -> u64 {
     match r {
         SurvivorRepair::RefDrop { handle, .. } | SurvivorRepair::PairNull { handle, .. } => handle.value(),
+        SurvivorRepair::NetworkRefresh { handle, .. } => handle.value(),
     }
+}
+
+/// The network's data-stream field refresh, from the surviving structures
+/// the network itself names (its own typed reference stream): the
+/// structure count the count field follows.
+fn network_refresh_fields(
+    doc: &CadDocument,
+    network: &ArchEntityData,
+    erased_extra: &[u64],
+    removed: &[RemovedRecord],
+    structure: bool,
+) -> Result<NetworkRefreshFields, DxfError> {
+    let is_removed =
+        |h: u64| erased_extra.contains(&h) || removed.iter().any(|r| r.handle.value() == h);
+    let survivors: Vec<u64> = network
+        .typed_handles()
+        .iter()
+        .map(|(h, _)| *h)
+        .filter(|h| *h != 0 && !is_removed(*h))
+        .filter(|h| matches!(doc.get_entity(Handle::new(*h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE")))
+        .collect();
+    let count = survivors.len();
+    u8::try_from(count)
+        .map(|structure_count| NetworkRefreshFields { structure_delete: structure, structure_count })
+        .map_err(|_out_of_range| invalid("the network names more surviving structures than its count field carries"))
 }
 
 /// Encodes every repair against the drawing as it stands (before
 /// anything is removed): a `RefDrop` drops the references naming a
-/// removed handle, a `PairNull` nulls their handles in place.
+/// removed handle, a `PairNull` nulls their handles in place, a
+/// `NetworkRefresh` drops them and refreshes the network's mapped
+/// data-stream fields on the encoded record.
 fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]) -> Result<Vec<(Handle, Vec<u8>, i64)>, DxfError> {
     let named = |h: u64| removed.contains(&h);
     repairs
         .iter()
         .map(|r| {
-            let (handle, common, data, null) = match r {
-                SurvivorRepair::RefDrop { handle, common, data } => (handle, common, data, false),
-                SurvivorRepair::PairNull { handle, common, data } => (handle, common, data, true),
-            };
-            let mut writer = DwgObjectWriter::new(doc)?;
-            let (raw, written) = writer.encode_architecture_entity_with_references(common, data, |refs| {
-                if null {
-                    for r in refs.iter_mut() {
-                        if named(r.handle.value()) {
-                            r.handle = Handle::new(0);
+            match r {
+                SurvivorRepair::RefDrop { handle, common, data } | SurvivorRepair::PairNull { handle, common, data } => {
+                    let null = matches!(r, SurvivorRepair::PairNull { .. });
+                    let mut writer = DwgObjectWriter::new(doc)?;
+                    let (raw, written) = writer.encode_architecture_entity_with_references(common, data, |refs| {
+                        if null {
+                            for r in refs.iter_mut() {
+                                if named(r.handle.value()) {
+                                    r.handle = Handle::new(0);
+                                }
+                            }
+                        } else {
+                            refs.retain(|r| !named(r.handle.value()));
+                        }
+                    })?;
+                    Ok((*handle, raw, written))
+                }
+                SurvivorRepair::NetworkRefresh { handle, common, data, fields } => {
+                    let mut writer = DwgObjectWriter::new(doc)?;
+                    let (mut raw, written) = writer.encode_architecture_entity_with_references(common, data, |refs| {
+                        refs.retain(|r| !named(r.handle.value()));
+                    })?;
+                    // The deleted-pipe counter and the structure count,
+                    // located by the record's own typed field walk (the
+                    // decode models merged on main): the walk arrives at
+                    // both by position, past the summary blob it names as
+                    // a sized span. A body the walk does not fit, or whose
+                    // walked count disagrees with the surviving structures
+                    // the record's reference stream names, keeps its
+                    // bytes: the fields stay a named gap then.
+                    if let Some(fields_walk) = data.network_fields() {
+                        if i32::from(fields.structure_count) + i32::from(fields.structure_delete)
+                            == fields_walk.structure_count
+                        {
+                            write_network_fields(&mut raw, fields, fields_walk.counter_at, fields_walk.count_at)?;
                         }
                     }
-                } else {
-                    refs.retain(|r| !named(r.handle.value()));
+                    Ok((*handle, raw, written))
                 }
-            })?;
-            Ok((*handle, raw, written))
+            }
         })
         .collect()
 }
