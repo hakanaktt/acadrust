@@ -38,6 +38,16 @@ struct ArchitectureObjectBody {
     final_pad: Option<(u8, u32)>,
 }
 
+/// A class body to write in place of a stored one: its data bits, its text
+/// stream (empty before AC1021, where texts are among the data) and its
+/// references.
+#[cfg(feature = "arch")]
+pub(crate) struct NewClassBody {
+    pub(crate) payload: ProxyPayload,
+    pub(crate) text: ProxyPayload,
+    pub(crate) references: Vec<ProxyObjectReference>,
+}
+
 /// The pad bits the record's own final partial byte carries after its
 /// handle stream. The carried handle-bits count spans the handle stream
 /// plus that pad (the framing counts from the handle section's start to
@@ -172,6 +182,68 @@ impl DwgObjectWriter<'_> {
         }
         self.writer.set_final_pad(body.final_pad);
         self.register_object(object.handle);
+    }
+
+    /// An Arch entity record with its class body replaced; the header, the
+    /// extension data and the cached graphics stay as the record stores them.
+    #[cfg(feature = "arch")]
+    pub(crate) fn replace_entity_body(
+        &mut self,
+        common: &EntityCommon,
+        data: &crate::classes::ToolsetEntity,
+        new: NewClassBody,
+    ) -> crate::error::Result<(Vec<u8>, i64)> {
+        let body = Self::architecture_record_body(data, self.dxf_version)?;
+        let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
+        self.pending_has_ds_data = body.has_ds_data;
+        self.pending_stored_header = Some(body.stored_header);
+        self.entity_preamble(type_code, common);
+        self.write_new_class_body(new, body.reference_forms, common.handle, body.final_pad);
+        Ok(self.finish_architecture_record())
+    }
+
+    /// An Arch object record with its class body replaced.
+    #[cfg(feature = "arch")]
+    pub(crate) fn replace_object_body(
+        &mut self,
+        object: &ToolsetObject,
+        new: NewClassBody,
+    ) -> crate::error::Result<(Vec<u8>, i64)> {
+        let body = Self::architecture_object_body(object, self.dxf_version)?;
+        let type_code = self.source_class_type_code(&object.dxf_name, body.type_code);
+        self.write_complete_non_entity_data(
+            type_code,
+            object.handle,
+            object.owner,
+            &object.reactors,
+            &object.xdictionary_handle,
+            body.eed,
+            body.has_ds_data,
+            body.owner_form,
+        );
+        self.write_new_class_body(new, body.reference_forms, object.handle, body.final_pad);
+        Ok(self.finish_architecture_record())
+    }
+
+    /// The class body in the open record. The references keep the forms the
+    /// stored record used as long as their number is the same.
+    #[cfg(feature = "arch")]
+    fn write_new_class_body(
+        &mut self,
+        new: NewClassBody,
+        mut forms: Vec<Option<HandleRefForm>>,
+        handle: Handle,
+        final_pad: Option<(u8, u32)>,
+    ) {
+        if forms.len() != new.references.len() {
+            forms.clear();
+        }
+        self.write_registered_payload_with_forms(&new.payload, &new.references, &forms, handle.value());
+        let text = new.text.data();
+        for bit in 0..new.text.bit_count as usize {
+            self.writer.write_text_bit(text[bit / 8] & (0x80 >> (bit % 8)) != 0);
+        }
+        self.writer.set_final_pad(final_pad);
     }
 
     pub(crate) fn encode_architecture_entity(
