@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF: a lookup parameter opens in AutoCAD** - the subclass markers of a `BLOCKLOOKUPPARAMETER` and a `BLOCKLOOKUPGRIP` are `AcDbBlockLookUpParameter` and `AcDbBlockLookUpGrip`; AutoCAD refused the file with the spelling written before, which is still read (#1827).
 - **Tables: a table's own flow direction is kept from an R2010+ DWG** - such a DWG has it in the table's base cell style, where `Table::rows_flow_up()` and the drawing did not look, so a table turned "Up" flowed down, and lost the direction in a DXF (group 70) and in a DWG before R2010. `Table::own_flow_direction()` gives it from either place (#1798).
 - **DWG: the action of an associative fillet surface is read** - `ACDBASSOCFILLETSURFACEACTIONBODY` derives from the surface action body itself, as the offset's action does, but a path status was read before its class version, so the read ran off the end of the record and the object was kept as raw bytes, or left out of a DXF. A DXF no longer gets an `AcDbAssocPathBasedSurfaceActionBody` section for it. `AssocSurfaceActionKind::is_path_based()` tells which actions have the status (#1796).
 - **Associative surfaces: the persistent subentity manager keeps the reals of a trim** - the steps of an `AssocPersSubentManager` are read as they are stored (`steps`: kind, status, counted ids, integers and reals; `last_id` before them). Their reals were read as integers, and written as such to a DXF; read from a DXF they were dropped. `values` now holds only the integers after the steps (#1803).
