@@ -21355,6 +21355,13 @@ impl<'a> SectionReader<'a> {
             _ => UnderlayType::Pdf,
         };
         let mut underlay = Underlay::new(utype);
+        // AutoCAD leaves out the values that are its defaults, which are these.
+        underlay.flags = UnderlayDisplayFlags::CLIPPING
+            | UnderlayDisplayFlags::ON
+            | UnderlayDisplayFlags::ADJUST_FOR_BACKGROUND;
+        if utype != UnderlayType::Pdf {
+            (underlay.contrast, underlay.fade) = (75, 25);
+        }
         let mut insertion_point = PointReader::new();
         let mut normal = PointReader::new();
 
