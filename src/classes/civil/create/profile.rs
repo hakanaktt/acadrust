@@ -275,6 +275,18 @@ impl ProfileEntity {
     }
 }
 
+/// The slots of `parts` as its links visit them: each tangent, then the
+/// curve that leaves it if one does.
+fn in_link_order(parts: &[(i32, i32, i32, Part)]) -> Vec<usize> {
+    let is_curve = |i: usize| matches!(parts[i].3, Part::Curve { .. });
+    let mut out = Vec::with_capacity(parts.len());
+    for tangent in (0..parts.len()).filter(|i| !is_curve(*i)) {
+        out.push(tangent);
+        out.extend((0..parts.len()).find(|i| is_curve(*i) && parts[*i].1 == parts[tangent].0));
+    }
+    out
+}
+
 /// The entities through `pvis`: the tangents (ids 1..n in station order)
 /// then a curve per inner PVI that has one (ids after the tangents), as
 /// `(id, previous, next, part)`, linked along the profile.
@@ -356,7 +368,8 @@ struct Carry {
     feature: u64,
     check_set: u64,
     criteria: [bool; 10],
-    curves: Vec<CurveCarry>,
+    /// One per inner PVI, `None` where it had no curve.
+    curves: Vec<Option<CurveCarry>>,
 }
 
 impl Default for Carry {
@@ -515,8 +528,10 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
     let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     // A profile of an alignment on a site is a member of the site's
     // container: it names the container in place of a companion and
-    // holds its edge id as an alignment does (WC64, WC65).
+    // holds its edge id as an alignment does (WC64, WC65). One that is a
+    // member keeps both as stored.
     let site = match super::site::site_container_of(doc, alignment) {
+        Some(c) if carry.slot.is_some() && carry.feature == c.value() => None,
         Some(c) => Some((c, super::site::join_profile(doc, c, common.handle)?)),
         None => None,
     };
@@ -689,21 +704,8 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
                         ok && count == l.len()
                     }
             });
-            // The links visit tangent i, the curve at inner PVI i + 1,
-            // tangent i + 1: a chain position's slot in `parts`.
-            let n_t = parts.iter().filter(|p| !matches!(p.3, Part::Curve { .. })).count();
-            let chain_part: Vec<usize> = {
-                let mut out = Vec::with_capacity(parts.len());
-                let mut c = n_t;
-                for t in 0..n_t {
-                    out.push(t);
-                    if c < parts.len() {
-                        out.push(c);
-                        c += 1;
-                    }
-                }
-                out
-            };
+            // A chain position's slot in `parts`.
+            let chain_part: Vec<usize> = in_link_order(parts);
             // Each stored slot's chain position (the geometry it keeps).
             let slot_geometry: Vec<usize> = match stored {
                 Some(l) => {
@@ -822,7 +824,8 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
                             // update carries the record's opener, crest
                             // word and minimum-K values of the curve this
                             // PVI had.
-                            let carry = (previous > 0).then(|| carry.curves.get(previous as usize - 1)).flatten();
+                            let pvi = parts[slot_geometry[j]].1 - 1;
+                            let carry = usize::try_from(pvi).ok().and_then(|pvi| carry.curves.get(pvi)).and_then(Option::as_ref);
                             let opener = carry.and_then(|c| c.opener).unwrap_or(matches!(curve, VerticalCurve::Parabola(_)) as i32);
                             w.write_bit_long(opener);
                             match curve {
@@ -1013,6 +1016,8 @@ fn write_helpers(doc: &mut CadDocument, profile: Handle) -> Result<[Handle; 7], 
 /// profile writers: every curve reaches (its values pass) and its
 /// stations before and after its PVI fit on its tangents.
 pub(super) fn check_curves_fit(pvis: &[Vector2], curves: &[VerticalCurve]) -> Result<(), DxfError> {
+    // A curve may fill its tangent, whose stored stations are rounded.
+    const ROUNDING: f64 = 1e-6;
     let grade = |i: usize| (pvis[i + 1].y - pvis[i].y) / (pvis[i + 1].x - pvis[i].x);
     let mut reach = Vec::with_capacity(curves.len());
     for (j, c) in curves.iter().enumerate() {
@@ -1025,7 +1030,7 @@ pub(super) fn check_curves_fit(pvis: &[Vector2], curves: &[VerticalCurve]) -> Re
     for j in 0..curves.len() {
         let before = if j == 0 { 0.0 } else { reach[j - 1].1 };
         let after = reach.get(j + 1).map_or(0.0, |r| r.0);
-        if reach[j].0 + before > pvis[j + 1].x - pvis[j].x || reach[j].1 + after > pvis[j + 2].x - pvis[j + 1].x {
+        if reach[j].0 + before > pvis[j + 1].x - pvis[j].x + ROUNDING || reach[j].1 + after > pvis[j + 2].x - pvis[j + 1].x + ROUNDING {
             return Err(invalid("a curve does not fit on its tangents"));
         }
     }
@@ -1476,7 +1481,7 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     // chain of the new entity count whose kinds line up with the new
     // records' (tangent stays tangent, curve stays curve).
     let records = super::super::profile::records(data, start, end).unwrap_or_default();
-    let mut curves_carry: Vec<CurveCarry> = Vec::new();
+    let mut curves_carry: Vec<Option<CurveCarry>> = Vec::new();
     let mut layout: Option<Vec<(i32, i32, i32)>> = None;
     let by_id: std::collections::HashMap<i32, &super::super::profile::Record> = records.iter().map(|r| (r.id, r)).collect();
     if let Some(head) = records.iter().find(|r| r.previous == 0) {
@@ -1489,22 +1494,15 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
         }
         if chain.len() == records.len() {
             let canonical = parts(pvis, curves);
-            let n_t = canonical.iter().filter(|p| !matches!(p.3, Part::Curve { .. })).count();
-            let mut chain_part: Vec<bool> = Vec::new(); // true: a curve
-            let mut c = n_t;
-            for _t in 0..n_t {
-                chain_part.push(false);
-                if c < canonical.len() {
-                    chain_part.push(true);
-                    c += 1;
-                }
-            }
+            let chain_part: Vec<bool> = in_link_order(&canonical).iter().map(|i| matches!(canonical[*i].3, Part::Curve { .. })).collect(); // true: a curve
             let kinds_line_up = chain.iter().zip(&chain_part).all(|(r, curve)| matches!(r.entity, super::super::profile::Entity::Curve(_)) == *curve);
             if kinds_line_up && chain_part.len() == canonical.len() {
-                for r in &chain {
-                    if matches!(r.entity, super::super::profile::Entity::Curve(_)) {
-                        curves_carry.push(CurveCarry { opener: Some(r.opener), crest: r.crest.map(|c| if c { 0x1001 } else { 0x1000 }), form_bits: r.form_bits.clone(), minimum_k: r.minimum_k });
-                    }
+                let curve = |r: &super::super::profile::Record| matches!(r.entity, super::super::profile::Entity::Curve(_));
+                for joined in chain.windows(2).filter(|joined| !curve(joined[0])) {
+                    curves_carry.push(curve(joined[1]).then(|| {
+                        let r = joined[1];
+                        CurveCarry { opener: Some(r.opener), crest: r.crest.map(|c| if c { 0x1001 } else { 0x1000 }), form_bits: r.form_bits.clone(), minimum_k: r.minimum_k }
+                    }));
                 }
                 layout = Some(records.iter().map(|r| (r.id, r.previous, r.next)).collect());
             }
