@@ -207,6 +207,7 @@ fn read_definition(r: &mut Reader<'_>) -> Option<Hatch> {
     hatch.is_solid = r.short()? != 0;
     hatch.is_associative = r.short()? != 0;
     let mut derived = false;
+    let mut saw_null_source = false;
     for _ in 0..r.count()? {
         let flags = r.count()? as u32;
         derived |= flags & 4 != 0;
@@ -253,9 +254,17 @@ fn read_definition(r: &mut Reader<'_>) -> Option<Hatch> {
             let XDataValue::Handle(source) = r.next()? else {
                 return None;
             };
-            path.add_boundary_handle(*source);
+            if source.is_null() {
+                saw_null_source = true;
+            } else {
+                path.add_boundary_handle(*source);
+            }
         }
         hatch.paths.push(path);
+    }
+    // Explicit null placeholders do not constitute an associative boundary.
+    if saw_null_source && hatch.paths.iter().all(|p| p.boundary_handles.is_empty()) {
+        hatch.is_associative = false;
     }
     hatch.style = match r.short()? {
         1 => HatchStyleType::Outer,
