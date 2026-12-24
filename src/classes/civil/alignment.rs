@@ -3315,11 +3315,38 @@ fn interval_block_end(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 /// The anchors of the record whose interval block is followed by its
 /// equations, speeds and type (see [`post_cache_starts`]).
 pub(super) fn anchors(data: &[u8], start: usize, end: usize) -> Option<Vec<AlignmentAnchor>> {
-    post_cache_starts_at(data, start, end)?
-        .into_iter()
-        .find(|(_, pos)| typed_at(data, *pos, end, f64::MIN, f64::MAX, true).is_some())
-        .and_then(|(block, _)| anchors_at(data, block, end))
-        .map(|(anchors, _, _)| anchors)
+    anchors_at(data, anchor_block(data, start, end)?, end).map(|(anchors, _, _)| anchors)
+}
+
+/// Where the interval block [`anchors`] reads starts: the one the type is
+/// read after, else (a type block this crate does not read) the one whose
+/// anchors all lie on an element and that the equations and speeds follow.
+fn anchor_block(data: &[u8], start: usize, end: usize) -> Option<usize> {
+    let starts = post_cache_starts_at(data, start, end)?;
+    let lies = |a: &AlignmentAnchor| a.flag && a.element > 0 && [a.along, a.remaining].iter().all(|v| v.is_finite() && *v >= -1e-6);
+    let typed = starts.iter().find(|(_, pos)| typed_at(data, *pos, end, f64::MIN, f64::MAX, true).is_some());
+    typed
+        .or_else(|| {
+            starts.iter().find(|(block, pos)| {
+                post_cache_at(data, *pos, end, f64::MIN, f64::MAX, true).is_some()
+                    && anchors_at(data, *block, end).is_some_and(|(anchors, _, _)| !anchors.is_empty() && anchors.iter().all(lies))
+            })
+        })
+        .map(|(block, _)| *block)
+}
+
+/// Where the anchors' count is, how many there are, where the first one is
+/// and the bit after the last.
+pub(super) fn anchor_span(data: &[u8], start: usize, end: usize) -> Option<(usize, i32, usize, usize)> {
+    let block = anchor_block(data, start, end)?;
+    let after = interval_block_end(data, block, end)?;
+    let mut bits = Bits::new(data, block, end);
+    for _ in 0..3 {
+        bits.bit_long()?;
+    }
+    let at = bits.pos;
+    let n = bits.bit_long()?;
+    Some((at, n, bits.pos, after))
 }
 
 /// Where the station equations start, read field by field: the element

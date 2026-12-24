@@ -1030,6 +1030,10 @@ pub struct TableCell {
     pub contents: Vec<CellContent>,
     /// Cell style override.
     pub style: Option<CellStyle>,
+    /// Original TABLEFORMAT type (90) when the data flag (170) is zero.
+    /// Ignored while an explicit style override is present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub empty_style_type: Option<i32>,
     /// Cell tooltip.
     pub tooltip: String,
     /// Rotation angle.
@@ -1090,6 +1094,7 @@ impl TableCell {
             state: CellStateFlags::NONE,
             contents: Vec::new(),
             style: None,
+            empty_style_type: None,
             tooltip: String::new(),
             rotation: 0.0,
             geometry_scale: 1.0,
@@ -1452,6 +1457,10 @@ pub struct TableRow {
     pub cells: Vec<TableCell>,
     /// Row style override.
     pub style: Option<CellStyle>,
+    /// Original TABLEFORMAT type (90) when the data flag (170) is zero.
+    /// Ignored while an explicit style override is present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub empty_style_type: Option<i32>,
     /// Custom data value.
     pub custom_data: i32,
     pub custom_data_items: Vec<TableCustomData>,
@@ -1466,6 +1475,7 @@ impl TableRow {
             height: 0.25,
             cells,
             style: None,
+            empty_style_type: None,
             custom_data: 0,
             custom_data_items: Vec::new(),
             style_id: 0,
@@ -1479,6 +1489,7 @@ impl TableRow {
             height: 0.25,
             cells,
             style: None,
+            empty_style_type: None,
             custom_data: 0,
             custom_data_items: Vec::new(),
             style_id: 0,
@@ -1521,6 +1532,10 @@ pub struct TableColumn {
     pub width: f64,
     /// Column style override.
     pub style: Option<CellStyle>,
+    /// Original TABLEFORMAT type (90) when the data flag (170) is zero.
+    /// Ignored while an explicit style override is present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub empty_style_type: Option<i32>,
     /// Custom data value.
     pub custom_data: i32,
     pub custom_data_items: Vec<TableCustomData>,
@@ -1534,6 +1549,7 @@ impl TableColumn {
             name: String::new(),
             width: 2.5,
             style: None,
+            empty_style_type: None,
             custom_data: 0,
             custom_data_items: Vec::new(),
             style_id: 0,
@@ -1546,6 +1562,7 @@ impl TableColumn {
             name: String::new(),
             width,
             style: None,
+            empty_style_type: None,
             custom_data: 0,
             custom_data_items: Vec::new(),
             style_id: 0,
@@ -1558,6 +1575,7 @@ impl TableColumn {
             name: name.to_string(),
             width,
             style: None,
+            empty_style_type: None,
             custom_data: 0,
             custom_data_items: Vec::new(),
             style_id: 0,
@@ -1897,6 +1915,9 @@ pub struct Table {
     pub field_handles: Vec<Handle>,
     /// Base style applied to the table.
     pub base_style: Option<CellStyle>,
+    /// Original TABLEFORMAT type for a base style without override data.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub empty_base_style_type: Option<i32>,
     /// Merged cell ranges.
     pub merged_ranges: Vec<CellRange>,
     /// Manual break positions and cached break ranges.
@@ -2197,6 +2218,7 @@ impl Table {
             description: String::new(),
             field_handles: Vec::new(),
             base_style: None,
+            empty_base_style_type: None,
             merged_ranges: Vec::new(),
             break_data: Vec::new(),
             break_ranges: Vec::new(),
