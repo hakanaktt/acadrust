@@ -90,6 +90,9 @@ pub struct EntityCommonData {
     pub linetype_handle: u64,
     /// AcDbColor object handle for a color-book color — R2004+
     pub color_book_handle: Option<u64>,
+    /// The R2004+ colour word as stored (0 before R2004): a true colour's
+    /// word can keep a colour index in its low bits.
+    pub color_word: u16,
     /// Previous entity handle (pre-R2004)
     pub prev_entity_handle: Option<u64>,
     /// Next entity handle (pre-R2004)
@@ -589,10 +592,10 @@ impl DwgObjectReader {
         }
 
         // Color
-        let (color, transparency, has_color_handle) = if self.version.r2000_plus() {
-            reader.read_en_color()
+        let (color_word, color, transparency, has_color_handle) = if self.version.r2000_plus() {
+            reader.read_en_color_word()
         } else {
-            (reader.read_cm_color(), Transparency::default(), false)
+            (0, reader.read_cm_color(), Transparency::default(), false)
         };
 
         // R2004+: Color book color handle (hard pointer) — only if flagged
@@ -624,6 +627,7 @@ impl DwgObjectReader {
                 linetype_flags,
                 linetype_handle,
                 color_book_handle,
+                color_word,
                 prev_entity_handle,
                 next_entity_handle,
                 material_flags: 0,
@@ -720,6 +724,7 @@ impl DwgObjectReader {
             linetype_flags,
             linetype_handle,
             color_book_handle,
+            color_word,
             prev_entity_handle,
             next_entity_handle,
             material_flags,

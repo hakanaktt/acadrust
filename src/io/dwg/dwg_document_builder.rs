@@ -9612,6 +9612,7 @@ mod layer_handle_tests {
             linetype_flags: 0,
             linetype_handle: 0,
             color_book_handle: None,
+            color_word: 0,
             prev_entity_handle: None,
             next_entity_handle: None,
             material_flags: 0,

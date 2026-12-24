@@ -34,6 +34,40 @@ pub(super) struct ArchitectureRecordBody {
     /// a byte boundary. Kept on re-encode so an unchanged record's last
     /// byte is reproduced exactly.
     pub(super) final_pad: Option<(u8, u32)>,
+    /// What the record's own header stored beyond the entity model.
+    pub(super) stored_header: super::StoredHeader,
+}
+
+/// What an entity record's header stores beyond the entity model: the form
+/// of each header reference and the index its true colour keeps (see
+/// [`super::StoredHeader`]). The header's references open the handle
+/// stream, so a second reader over the same record reads them first, up to
+/// where the header reading left the handle stream.
+fn entity_stored_header(
+    objects: &crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader,
+    raw: &[u8],
+    handle_bits: i64,
+    common: &crate::io::dwg::dwg_stream_readers::object_reader::EntityCommonData,
+    header_end: i64,
+) -> super::StoredHeader {
+    // A true colour's word (0x8000, no book colour) can keep an index.
+    let true_color_index = (common.color_word & 0xC000 == 0x8000
+        && common.color_word & 0x1FFF != 0)
+        .then(|| (common.color, common.color_word & 0x1FFF));
+    let mut handles = Vec::new();
+    if let Ok((_, mut reader)) = objects.read_raw_record(raw, handle_bits) {
+        reader.set_ref_handle(common.common.handle);
+        while reader.handle_remaining_bits() > header_end && !reader.has_error() {
+            let (named, _, form) = reader.read_typed_handle_formed();
+            if let Some(form) = form {
+                handles.push((named, form));
+            }
+        }
+        if reader.has_error() || reader.handle_remaining_bits() != header_end {
+            handles.clear();
+        }
+    }
+    super::StoredHeader { handles, true_color_index }
 }
 
 impl<'a> DwgObjectWriter<'a> {
@@ -55,9 +89,12 @@ impl<'a> DwgObjectWriter<'a> {
         let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits)?;
         let common = objects.read_common_entity_data(&mut reader, type_code);
         reader.check_error()?;
+        let stored_header =
+            entity_stored_header(&objects, raw, data.dwg_handle_bits, &common, reader.handle_remaining_bits());
         let (payload, text, references, reference_forms) =
             read_proxy_payload_formed(&mut reader, common.common.handle);
         reader.check_error()?;
+        let left_after_references = reader.handle_remaining_bits();
         let reference_forms = if reference_forms.len() == references.len() {
             reference_forms
         } else {
@@ -70,7 +107,13 @@ impl<'a> DwgObjectWriter<'a> {
             text,
             references,
             reference_forms,
-            final_pad: super::native_architecture::final_pad_bits(raw, data.dwg_handle_bits),
+            final_pad: super::native_architecture::record_final_pad(
+                raw,
+                data.dwg_handle_bits,
+                version,
+                left_after_references,
+            ),
+            stored_header,
         })
     }
 
@@ -90,6 +133,7 @@ impl<'a> DwgObjectWriter<'a> {
             .expect("Arch class record was validated before writing");
         let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
         self.pending_has_ds_data = body.has_ds_data;
+        self.pending_stored_header = Some(body.stored_header);
         self.entity_preamble(type_code, &entity.common);
         // The opaque class body is independent of the common entity header.
         // Decode its handle stream so relative references survive a new
