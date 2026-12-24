@@ -145,7 +145,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(value.surface_body.marker);
         self.writer.write_bit(value.surface_body.is_semi_override);
         self.writer.write_bit_short(value.surface_body.grip_status);
-        if value.kind != AssocSurfaceActionKind::Offset {
+        if value.kind.is_path_based() {
             self.writer.write_bit_long(value.path_status);
         }
         match value.kind {
