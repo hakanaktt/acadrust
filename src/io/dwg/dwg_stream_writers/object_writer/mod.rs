@@ -926,19 +926,19 @@ impl<'a> DwgObjectWriter<'a> {
             .app_ids
             .get(crate::tables::layer::LAYER_DESCRIPTION_APP)
             .and_then(|app| {
-                let had_description = self
+                let source_description = self
                     .existing_xdata_values(
                         layer.handle,
                         crate::tables::layer::LAYER_DESCRIPTION_APP,
                     )
-                    .is_some_and(|values| {
-                        values
-                            .iter()
-                            .filter(|value| matches!(value, crate::xdata::XDataValue::String(_)))
-                            .count()
-                            >= 2
+                    .and_then(|values| {
+                        values.into_iter().filter_map(|value| match value {
+                            crate::xdata::XDataValue::String(text) => Some(text),
+                            _ => None,
+                        }).nth(1)
                     });
-                (!layer.description.is_empty() || had_description).then(|| {
+                // Replacing an unchanged block moves it behind the verbatim ones.
+                (source_description.as_deref().unwrap_or_default() != layer.description).then(|| {
                     let code_page = crate::io::dxf::code_page::dwg_code_page_index(
                         &self.document.header.code_page,
                     );
