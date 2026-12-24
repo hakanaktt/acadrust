@@ -766,6 +766,25 @@ fn read_dimension_association(reader: &mut DwgMergedReader) -> AssocDimensionAss
     }
 }
 
+fn read_pers_subent_step(reader: &mut DwgMergedReader) -> AssocPersSubentStep {
+    let integers = |reader: &mut DwgMergedReader| -> Vec<i32> {
+        let count = safe_count(reader.read_bit_long(), reader);
+        (0..count).map(|_| reader.read_bit_long()).collect()
+    };
+    let kind = reader.read_bit_long();
+    let status = reader.read_bit_long();
+    let ids = integers(reader);
+    let values = integers(reader);
+    let real_count = safe_count(reader.read_bit_long(), reader);
+    AssocPersSubentStep {
+        kind,
+        status,
+        ids,
+        integers: values,
+        reals: (0..real_count).map(|_| reader.read_bit_double()).collect(),
+    }
+}
+
 fn read_static_pers_subent_manager(reader: &mut DwgMergedReader) -> PersSubentManager {
     let class_version = reader.read_bit_long();
     let marker_zero = reader.read_bit_long();
@@ -1207,6 +1226,11 @@ pub fn read_associative_data(
                 reader.read_bit_long(),
                 reader.read_bit_long(),
             ];
+            let last_id = reader.read_bit_long();
+            let step_count = safe_count(reader.read_bit_long(), reader);
+            let steps = (0..step_count)
+                .map(|_| read_pers_subent_step(reader))
+                .collect();
             // The integers run up to the closing flag; their count is not
             // stored, so the record end bounds them.
             let mut values = Vec::new();
@@ -1216,6 +1240,8 @@ pub fn read_associative_data(
             AssociativeData::PersSubentManager(AssocPersSubentManager {
                 class_version,
                 markers,
+                last_id,
+                steps,
                 values,
                 final_flag: reader.read_bit(),
             })
@@ -1677,6 +1703,61 @@ mod tests {
         assert_eq!(action.second_point.y, 15.99999999996685);
         // Only the byte padding is left.
         assert!(reader.main_remaining_bits() < 8);
+    }
+
+    /// A trimmed surface's step in the persistent subentity manager ends with
+    /// a count and that many doubles (the AC1032 save of a plane trimmed by a
+    /// circle). They are neither integers nor lost in a DXF.
+    #[test]
+    fn pers_subent_manager_reads_the_reals_of_a_trim() {
+        let dwg = DwgVersion::AC24;
+        let dxf = DxfVersion::AC1032;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        let step = [
+            2, 3, 0, 2, 2, 1, 8, 0, 4, 2, 0, 2, 1, 21, 0, 0, 0, 1, 3, 0, 2, 8, 0, 0, 1, 1, 1, 0,
+            0, 0, 0, 1, 1, 1000000000, 1001, 2,
+        ];
+        for value in step {
+            writer.write_bit_long(value);
+        }
+        writer.write_bit_double(-6.0);
+        writer.write_bit_double(0.0);
+        for value in [2, 1, 2, 0, 0] {
+            writer.write_bit_long(value);
+        }
+        writer.write_bit(false);
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
+        let data = read_associative_data(&mut reader, "ACDBASSOCPERSSUBENTMANAGER", dwg, dxf);
+        reader.check_error().expect("manager");
+
+        let mut object = crate::objects::AssociativeObject::new(
+            "ACDBASSOCPERSSUBENTMANAGER",
+            "AcDbAssocPersSubentManager",
+        );
+        object.data = data.expect("manager");
+        let mut doc = crate::CadDocument::with_version(dxf);
+        object.handle = doc.allocate_handle();
+        object.owner = doc.header.named_objects_dict_handle;
+        doc.objects.insert(
+            object.handle,
+            crate::objects::ObjectType::Associative(object),
+        );
+        let text = String::from_utf8(crate::DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let at = lines
+            .windows(2)
+            .position(|pair| pair == ["100", "AcDbAssocPersSubentManager"])
+            .expect("no manager");
+        let codes: Vec<&str> = lines[at + 2..]
+            .chunks(2)
+            .map(|pair| pair[0])
+            .take_while(|code| *code != "0")
+            .collect();
+        let mut expected = vec!["90"; step.len()];
+        expected.extend(["40", "40", "90", "90", "90", "90", "90", "290"]);
+        assert_eq!(codes, expected);
     }
 
     fn asm_body_param(has_body: bool) -> Option<AssociativeData> {

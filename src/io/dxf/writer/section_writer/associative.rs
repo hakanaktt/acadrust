@@ -867,6 +867,22 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 for marker in value.markers {
                     self.writer.write_i32(90, marker)?;
                 }
+                self.writer.write_i32(90, value.last_id)?;
+                self.writer.write_i32(90, value.steps.len() as i32)?;
+                for step in &value.steps {
+                    self.writer.write_i32(90, step.kind)?;
+                    self.writer.write_i32(90, step.status)?;
+                    for list in [&step.ids, &step.integers] {
+                        self.writer.write_i32(90, list.len() as i32)?;
+                        for item in list {
+                            self.writer.write_i32(90, *item)?;
+                        }
+                    }
+                    self.writer.write_i32(90, step.reals.len() as i32)?;
+                    for item in &step.reals {
+                        self.writer.write_double(40, *item)?;
+                    }
+                }
                 for item in &value.values {
                     self.writer.write_i32(90, *item)?;
                 }
