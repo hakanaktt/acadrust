@@ -414,8 +414,13 @@ impl<'a> DwgObjectWriter<'a> {
             .copied()
             .filter(|h| self.live_handles.contains(&h.value()))
             .collect();
+        // The stored entries stay as they are (a repeat included); an insert
+        // found in the drawing is added once. A set beside the list keeps the
+        // check linear: a search of the list made the inserts of one block
+        // quadratic to write (#1781).
+        let mut listed: HashSet<Handle> = out.iter().copied().collect();
         for h in self.block_users.get(&record.handle).into_iter().flatten() {
-            if !out.contains(h) {
+            if listed.insert(*h) {
                 out.push(*h);
             }
         }
