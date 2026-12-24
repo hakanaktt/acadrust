@@ -478,7 +478,6 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
             && value.minor == 0
             && value.dependencies.is_empty()
             && value.values.is_empty()
-            && value.dependency.is_null()
         {
             return Ok(());
         }
@@ -497,10 +496,6 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         }
         self.writer.write_i32(90, value.marker)?;
         self.writer.write_i32(90, value.values.len() as i32)?;
-        if value.values.is_empty() {
-            self.writer.write_i32(90, value.empty_value_marker)?;
-            self.writer.write_handle(330, value.dependency)?;
-        }
         for item in &value.values {
             self.write_assoc_value_param(item)?;
         }
@@ -581,7 +576,14 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
     fn write_assoc_annotation_base(&mut self, value: &AssocAnnotationBase) -> Result<()> {
         self.write_assoc_action_body(&value.action_body)?;
         if self.dxf_version < crate::types::DxfVersion::AC1027 {
-            return self.write_assoc_parameter_subclass(&value.older_body());
+            let body = value.older_body();
+            self.write_assoc_parameter_subclass(&body)?;
+            // The annotation's own version and dependency.
+            if body.values.is_empty() {
+                self.writer.write_i32(90, body.empty_value_marker)?;
+                self.writer.write_handle(330, body.dependency)?;
+            }
+            return Ok(());
         }
         let (version, dependency) = value.later_fields();
         self.writer.write_i16(90, version)?;

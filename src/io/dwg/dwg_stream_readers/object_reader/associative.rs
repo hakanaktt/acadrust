@@ -322,19 +322,13 @@ fn read_parameter_body(
     let dependencies = read_handles(reader, count);
     let marker = reader.read_bit_long();
     let value_count = safe_count(reader.read_bit_long(), reader);
-    let (empty_value_marker, dependency) = if value_count == 0 {
-        (reader.read_bit_long(), handle(reader))
-    } else {
-        (0, Handle::NULL)
-    };
     AssocParamBasedActionBody {
         version: body_version,
         minor,
         dependencies,
         marker,
         values: read_value_params(reader, value_count),
-        empty_value_marker,
-        dependency,
+        ..AssocParamBasedActionBody::default()
     }
 }
 
@@ -377,18 +371,8 @@ fn read_surface_action(
 ) -> AssocSurfaceActionBody {
     let action_body = read_action_body(reader);
     let parameter_body = read_parameter_body(reader, version, dxf_version);
-    // An R2004 plane-surface action stores the action and parameter bodies
-    // only. The surface-body dependency handle and the path/class fields are
-    // absent, and reading them walks off the end of the record.
-    let has_surface_tail = reader.main_remaining_bits() >= 8
-        && reader.handle_remaining_bits() >= 8
-        && !reader.has_error();
-    let surface_body = if has_surface_tail {
-        read_surface_body(reader)
-    } else {
-        AssocSurfaceBody::default()
-    };
-    let path_status = if has_surface_tail && kind.is_path_based() {
+    let surface_body = read_surface_body(reader);
+    let path_status = if kind.is_path_based() {
         reader.read_bit_long()
     } else {
         0
@@ -406,8 +390,7 @@ fn read_surface_action(
         | AssocSurfaceActionKind::Patch
         | AssocSurfaceActionKind::EdgeChamfer
         | AssocSurfaceActionKind::EdgeFillet => {}
-        _ if has_surface_tail => value.class_version = reader.read_bit_long(),
-        _ => {}
+        _ => value.class_version = reader.read_bit_long(),
     }
     match kind {
         AssocSurfaceActionKind::Extend => value.option = reader.read_byte(),
@@ -453,9 +436,15 @@ fn read_annotation_base(
             ..AssocAnnotationBase::default()
         }
     } else {
+        let mut parameter_body = read_parameter_body(reader, version, dxf_version);
+        // The annotation's own version and dependency.
+        if parameter_body.values.is_empty() {
+            parameter_body.empty_value_marker = reader.read_bit_long();
+            parameter_body.dependency = handle(reader);
+        }
         AssocAnnotationBase {
             action_body,
-            parameter_body: read_parameter_body(reader, version, dxf_version),
+            parameter_body,
             ..AssocAnnotationBase::default()
         }
     }
@@ -1680,8 +1669,6 @@ mod tests {
         writer.write_bit_long(0); // no dependencies
         writer.write_bit_long(0); // marker
         writer.write_bit_long(0); // no values
-        writer.write_bit_long(0); // empty-value marker
-        writer.write_handle(HardPointer, 0);
         write_surface_body(&mut writer, 7);
         writer.write_bit_long(0); // offset class version
         writer.write_bit(true); // offset flag
@@ -1902,8 +1889,11 @@ mod tests {
         assert!(asm_body_param(true).is_none());
     }
 
+    /// A parameter body without values ends at its count. The surface body
+    /// follows, also in an R2004 plane action (the AC1018 save of a plane
+    /// surface made from a circle).
     #[test]
-    fn r2004_plane_surface_action_ends_after_the_parameter_body() {
+    fn r2004_plane_surface_action_has_its_surface_body() {
         let dwg = DwgVersion::AC18;
         let dxf = DxfVersion::AC1018;
         let mut writer = DwgMergedWriter::new(dwg, dxf);
@@ -1911,19 +1901,52 @@ mod tests {
         writer.write_bit_long(0); // parameter version
         writer.write_bit_long(0); // minor
         writer.write_bit_long(1); // one dependency
-        writer.write_handle(HardPointer, 0x50E);
+        writer.write_handle(HardPointer, 0x2C1);
         writer.write_bit_long(0); // marker
         writer.write_bit_long(0); // no values
-        writer.write_bit_long(0); // empty-value marker
-        writer.write_handle(HardPointer, 0x50D);
+        write_surface_body(&mut writer, 2);
+        writer.write_bit_long(0); // path status
+        writer.write_bit_long(0); // plane class version
         let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
         let action = read_surface_action(&mut reader, dwg, dxf, AssocSurfaceActionKind::Plane);
         reader.check_error().expect("plane action");
         assert_eq!(action.action_body.version, 1);
         assert_eq!(action.parameter_body.dependencies.len(), 1);
-        assert_eq!(action.parameter_body.dependencies[0].value(), 0x50E);
-        assert_eq!(action.parameter_body.dependency.value(), 0x50D);
-        assert_eq!(action.surface_body.dependency.value(), 0);
-        assert_eq!(action.class_version, 0);
+        assert_eq!(action.parameter_body.dependencies[0].value(), 0x2C1);
+        assert_eq!(action.surface_body.dependency.value(), 0x2D6);
+        assert_eq!(action.surface_body.marker, 2);
+        // Only the byte padding is left.
+        assert!(reader.main_remaining_bits() < 8);
+    }
+
+    /// The distance of a trim is the last field, so it shows whether what is
+    /// before it was read in place (the AC1018 save of a plane trimmed by a
+    /// circle).
+    #[test]
+    fn r2004_trim_surface_action_keeps_its_distance() {
+        let dwg = DwgVersion::AC18;
+        let dxf = DxfVersion::AC1018;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_bit_long(1); // action body version
+        writer.write_bit_long(0); // parameter version
+        writer.write_bit_long(0); // minor
+        writer.write_bit_long(1); // one dependency
+        writer.write_handle(HardPointer, 0x2C6);
+        writer.write_bit_long(0); // marker
+        writer.write_bit_long(0); // no values
+        write_surface_body(&mut writer, 83);
+        writer.write_bit_long(0); // path status
+        writer.write_bit_long(0); // trim class version
+        writer.write_bit(true);
+        writer.write_bit(false);
+        writer.write_bit_double(113.0973355292326);
+        let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
+        let action = read_surface_action(&mut reader, dwg, dxf, AssocSurfaceActionKind::Trim);
+        reader.check_error().expect("trim action");
+        assert_eq!(action.surface_body.dependency.value(), 0x2D6);
+        assert_eq!(action.surface_body.marker, 83);
+        assert_eq!(action.distance, 113.0973355292326);
+        // Only the byte padding is left.
+        assert!(reader.main_remaining_bits() < 8);
     }
 }

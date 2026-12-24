@@ -128,10 +128,6 @@ impl<'a> DwgObjectWriter<'a> {
         self.write_assoc_handles(DwgReferenceType::HardOwnership, &value.dependencies);
         self.writer.write_bit_long(value.marker);
         self.writer.write_bit_long(value.values.len() as i32);
-        if value.values.is_empty() {
-            self.writer.write_bit_long(value.empty_value_marker);
-            self.write_assoc_handle(DwgReferenceType::HardPointer, value.dependency);
-        }
         self.write_assoc_values(&value.values);
     }
 
@@ -190,7 +186,13 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit_short(version);
             self.write_assoc_handle(DwgReferenceType::HardPointer, dependency);
         } else {
-            self.write_assoc_parameter_body(&value.older_body());
+            let body = value.older_body();
+            self.write_assoc_parameter_body(&body);
+            // The annotation's own version and dependency.
+            if body.values.is_empty() {
+                self.writer.write_bit_long(body.empty_value_marker);
+                self.write_assoc_handle(DwgReferenceType::HardPointer, body.dependency);
+            }
         }
     }
 

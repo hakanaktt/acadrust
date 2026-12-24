@@ -824,7 +824,9 @@ fn read_action_param(record: &AssocDxfRecord) -> AssocActionParam {
     }
 }
 
-fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
+/// With `annotation`, a body without values ends with the version and the
+/// dependency of the annotation action it belongs to.
+fn read_parameter_body(record: &AssocDxfRecord, annotation: bool) -> AssocParamBasedActionBody {
     let mut cursor = AssocCursor::new(record, PARAM_BASED_BODY);
     let version = cursor.i32(90);
     let minor = cursor.i32(90);
@@ -835,7 +837,7 @@ fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
     }
     let marker = cursor.i32(90);
     let count = cursor.i32(90).max(0).min(100_000);
-    let (empty_value_marker, dependency) = if count == 0 {
+    let (empty_value_marker, dependency) = if annotation && count == 0 {
         (cursor.i32(90), cursor.handle(330))
     } else {
         (0, Handle::NULL)
@@ -865,7 +867,7 @@ fn read_annotation_base(record: &AssocDxfRecord) -> AssocAnnotationBase {
     if record.sections.contains_key(PARAM_BASED_BODY) {
         return AssocAnnotationBase {
             action_body,
-            parameter_body: read_parameter_body(record),
+            parameter_body: read_parameter_body(record, true),
             ..AssocAnnotationBase::default()
         };
     }
@@ -956,7 +958,7 @@ fn read_surface(record: &AssocDxfRecord, kind: AssocSurfaceActionKind) -> AssocS
     let action_body = AssocActionBody {
         version: record.i32("AcDbAssocActionBody", 90, 0),
     };
-    let parameter_body = read_parameter_body(record);
+    let parameter_body = read_parameter_body(record, false);
     let surface_body = AssocSurfaceBody {
         version: record.i32("AcDbAssocSurfaceActionBody", 90, 0),
         dependency: record.handle("AcDbAssocSurfaceActionBody", 330, 0),
@@ -1717,7 +1719,7 @@ impl SectionReader<'_> {
                     action_body: AssocActionBody {
                         version: record.i32("AcDbAssocActionBody", 90, 0),
                     },
-                    parameter_body: read_parameter_body(&record),
+                    parameter_body: read_parameter_body(&record, false),
                     version,
                     parameter_block,
                     item_list_version,
@@ -1747,7 +1749,7 @@ impl SectionReader<'_> {
                     action_body: AssocActionBody {
                         version: record.i32("AcDbAssocActionBody", 90, 0),
                     },
-                    parameter_body: read_parameter_body(&record),
+                    parameter_body: read_parameter_body(&record, false),
                     version: record.i32("AcDbSmartCenterActionBody", 90, 0),
                 })
             }
