@@ -753,7 +753,8 @@ pub fn read_view(reader: &mut DwgMergedReader, version: DwgVersion) -> ViewData 
     let perspective = reader.read_bit();
     let front_clipping = reader.read_bit();
     let back_clipping = reader.read_bit();
-    let front_clip_z = reader.read_bit();
+    // Set when the front clip is at the eye: the opposite of DXF bit 16.
+    let front_clip_z = !reader.read_bit();
 
     let render_mode = version.r2000_plus().then(|| reader.read_byte());
 
@@ -1602,6 +1603,45 @@ mod tests {
         assert_eq!(ctrl.entry_handles.len(), 1);
         assert_eq!(ctrl.model_space_handle, 0xA0);
         assert_eq!(ctrl.paper_space_handle, 0xA1);
+    }
+
+    /// The fourth view mode bit is set when the front clip is at the eye,
+    /// the opposite of DXF group 71 bit 16.
+    #[test]
+    fn view_front_clip_bit_is_the_opposite_of_dxf_bit_16() {
+        for at_eye in [true, false] {
+            let mut reader = make_reader(DwgVersion::AC15, DxfVersion::AC1015, |w| {
+                w.write_variable_text("V1");
+                w.write_bit(false); // xref referenced
+                w.write_bit_short(0); // xref index
+                w.write_bit(false); // xref dependent
+                w.write_bit_double(10.0); // height
+                w.write_bit_double(20.0); // width
+                w.write_2raw_double(Vector2 { x: 1.0, y: 2.0 }); // center
+                w.write_3bit_double(Vector3::ZERO); // target
+                w.write_3bit_double(Vector3::UNIT_Z); // direction
+                w.write_bit_double(0.0); // twist
+                w.write_bit_double(50.0); // lens length
+                w.write_bit_double(0.0); // front clip
+                w.write_bit_double(0.0); // back clip
+                w.write_bit(true); // perspective
+                w.write_bit(false); // front clipping
+                w.write_bit(true); // back clipping
+                w.write_bit(at_eye);
+                w.write_byte(0); // render mode
+                w.write_bit(false); // paper space
+                w.write_bit(false); // associated UCS
+                w.write_handle(DwgReferenceType::HardPointer, 0); // xref
+            });
+            let view = read_view(&mut reader, DwgVersion::AC15);
+            assert_eq!(view.name, "V1");
+            assert_eq!(
+                (view.perspective, view.front_clipping, view.back_clipping),
+                (true, false, true)
+            );
+            // This field goes to `View::front_clip_at_eye`, DXF bit 16.
+            assert_eq!(view.front_clip_z, !at_eye, "front clip at eye: {at_eye}");
+        }
     }
 
     #[test]
