@@ -428,6 +428,21 @@ impl DwgObjectWriter<'_> {
         face_visual_style_handle: &Option<Handle>,
         edge_visual_style_handle: &Option<Handle>,
     ) {
+        // A folded record has no editable graphics of its own in the model.
+        // New children, reused handles and conversions keep the caller's defaults.
+        let (color, invisible, linetype_scale) = if matches!(type_code, OBJ_VERTEX_2D | OBJ_SEQEND)
+            && self.document.dwg_source_version == Some(self.dxf_version)
+        {
+            match self.document.source_child_graphics.get(&handle) {
+                Some(g) if g.kind == type_code && g.owner == owner_handle => {
+                    (&g.color, g.invisible, g.linetype_scale)
+                }
+                _ => (color, invisible, linetype_scale),
+            }
+        } else {
+            (color, invisible, linetype_scale)
+        };
+
         // ── MAIN + HANDLE: shared preamble (type + handle + xdata) ──
         self.write_common_data(type_code, handle, xdata);
 

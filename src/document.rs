@@ -1363,6 +1363,17 @@ pub(crate) struct SourceHatchLinks {
     pub missing: HashSet<Handle>,
 }
 
+/// Graphic attributes of a record folded into a compound DWG entity.
+/// The child handle alone is insufficient when a sequence is rebuilt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SourceChildGraphics {
+    pub owner: Handle,
+    pub kind: i16,
+    pub color: Color,
+    pub invisible: bool,
+    pub linetype_scale: f64,
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1529,6 +1540,10 @@ pub struct CadDocument {
     /// corruption; the writer drops them on an incompatible cross-version save.
     /// `None` when not loaded from DWG (new/DXF).
     pub dwg_source_version: Option<DxfVersion>,
+
+    /// Independent DWG child graphics keyed by the original child handle.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_child_graphics: SeededMap<Handle, SourceChildGraphics>,
 
     /// Source associations with an empty source list or missing reverse links.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -1774,6 +1789,7 @@ impl CadDocument {
             reactors_by_handle: SeededMap::default(),
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
+            source_child_graphics: SeededMap::default(),
             source_hatch_links: SeededMap::default(),
             preview: None,
             raw_acds_data: None,

@@ -541,6 +541,7 @@ struct Pass2Output {
     entities: Vec<std::sync::Arc<EntityType>>,
     entity_next_handles: HashMap<Handle, Handle>,
     objects: HashMap<Handle, crate::objects::ObjectType>,
+    child_graphics: HashMap<Handle, crate::document::SourceChildGraphics>,
     eed_by_handle: HashMap<Handle, Vec<(u64, Vec<u8>)>>,
     xdic_by_handle: HashMap<Handle, Handle>,
     reactors_by_handle: HashMap<Handle, Vec<Handle>>,
@@ -573,6 +574,7 @@ impl Pass2Output {
             entities: Vec::with_capacity(capacity),
             entity_next_handles: HashMap::new(),
             objects: HashMap::with_capacity(capacity / 8),
+            child_graphics: HashMap::new(),
             eed_by_handle: HashMap::new(),
             xdic_by_handle: HashMap::new(),
             reactors_by_handle: HashMap::new(),
@@ -599,6 +601,7 @@ impl Pass2Output {
     fn discard_record(&mut self, handle: Handle) {
         self.entity_next_handles.remove(&handle);
         self.objects.remove(&handle);
+        self.child_graphics.remove(&handle);
         self.eed_by_handle.remove(&handle);
         self.xdic_by_handle.remove(&handle);
         self.reactors_by_handle.remove(&handle);
@@ -2675,6 +2678,9 @@ impl DwgDocumentBuilder {
                     .saturating_add(chunk.output.objects.len());
                 consumed_records = consumed_records.saturating_add(chunk.consumed);
                 document
+                    .source_child_graphics
+                    .extend(chunk.output.child_graphics.drain());
+                document
                     .eed_by_handle
                     .extend(chunk.output.eed_by_handle.drain());
                 document
@@ -4365,7 +4371,20 @@ impl DwgDocumentBuilder {
             );
             // Keep the verbatim record so an untouched entity can be copied on write
             // instead of re-encoded (see EntityCommon::raw_record).
-            if !self.skip_roundtrip_data {
+            if !self.skip_roundtrip_data && matches!(type_code, OBJ_VERTEX_2D | OBJ_SEQEND) {
+                // These records are folded into a parent. Only their independent
+                // display values are needed; geometry is re-encoded from the model.
+                document.child_graphics.insert(
+                    entity_common.handle,
+                    crate::document::SourceChildGraphics {
+                        owner: entity_common.owner_handle,
+                        kind: type_code,
+                        color: entity_common.color,
+                        invisible: entity_common.invisible,
+                        linetype_scale: entity_common.linetype_scale,
+                    },
+                );
+            } else if !self.skip_roundtrip_data {
                 entity_common.raw_record = Some(std::sync::Arc::new(RawRecord {
                     data: reader.raw_merged_data(),
                     handle_bits: reader.get_handle_bits(),
