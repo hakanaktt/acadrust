@@ -13,13 +13,16 @@
 //! space, otherwise one viewport). The root dictionary's
 //! `ACDB_RECOMPOSE_DATA` XRecord lists the INSERTs to rebuild. An object with
 //! one scale only is stored in place instead: the copy itself, with the
-//! object's handle, on its scale layer, and listed itself.
+//! object's handle, on its scale layer, and listed itself. An MTEXT in columns
+//! or with a frame is stored in pieces, a copy's first column being the copy
+//! (see [`mtext_pieces`](super::mtext_pieces)).
 //!
 //! On open AutoCAD rebuilds each listed INSERT as the annotative object
 //! again. The reader does the same: the first copy, on the original layer and
 //! with the INSERT's handle, carrying one annotation context per scale built
-//! from that scale's copy. The INSERT's block, the copies, their layers once
-//! nothing else is on them, and those layers' viewport freezes are dropped.
+//! from that scale's copy. The INSERT's block, the copies and their pieces,
+//! their layers once nothing else is on them, and those layers' viewport
+//! freezes are dropped.
 //! The contexts take the handles the copies free, or one kept for the object
 //! before anything is rebuilt, so every shard of a sharded read gives an
 //! object the handles a single read does.
@@ -32,6 +35,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use super::mtext_pieces::{self, Pieces};
 use crate::document::CadDocument;
 use crate::entities::{Dimension, EntityType};
 use crate::objects::{
@@ -62,6 +66,7 @@ struct Copy {
     scale: Handle,
     layer: Handle,
     view: i32,
+    pieces: Pieces,
 }
 
 /// Rebuild every annotative object the drawing lists in
@@ -207,9 +212,27 @@ fn recompose(
         Some((_, members)) => members.clone(),
         None => vec![handle],
     };
+    let mut pieces: HashMap<Handle, Pieces> = members
+        .iter()
+        .filter_map(|&copy| {
+            let entity = document.get_entity(copy)?;
+            Some((copy, Pieces::of(document, entity, block.is_some())))
+        })
+        .collect();
+    let mut in_pieces = HashSet::new();
+    for piece in members.iter().flat_map(|copy| pieces.get(copy)).flat_map(Pieces::handles) {
+        // A piece is named once, and names none.
+        let own = Pieces::of(document, document.get_entity(piece)?, block.is_some());
+        if !in_pieces.insert(piece) || own.handles().next().is_some() {
+            return None;
+        }
+    }
 
     let mut copies = Vec::with_capacity(members.len());
     for copy in members {
+        if in_pieces.contains(&copy) {
+            continue;
+        }
         let entity = document.get_entity(copy)?;
         let copy_layer = document.layers.get(&entity.common().layer)?.handle;
         let (scale, layer, view) = scale_info(document, owned, copy_layer)?;
@@ -219,6 +242,7 @@ fn recompose(
             scale,
             layer,
             view,
+            pieces: pieces.remove(&copy).unwrap_or_default(),
         });
     }
 
@@ -230,7 +254,9 @@ fn recompose(
             continue;
         }
         match per_scale.iter_mut().find(|chosen| chosen.scale == copy.scale) {
-            Some(chosen) if chosen.view == MODEL_VIEW && copy.view == ALL_VIEWS => *chosen = copy,
+            // Two copies for one scale and view: one of them would be lost.
+            Some(chosen) if chosen.view == copy.view => return None,
+            Some(chosen) if chosen.view == MODEL_VIEW => *chosen = copy,
             Some(_) => {}
             None => per_scale.push(copy),
         }
@@ -255,12 +281,14 @@ fn recompose(
             return None;
         }
         let factor = scale_factor(document, copy.scale)?;
-        contexts.push((copy.scale, context_kind(document, entity, factor)?));
+        let entity = mtext_pieces::whole(document, entity, &copy.pieces);
+        contexts.push((copy.scale, context_kind(document, &entity, factor)?));
     }
 
     // The object: the first copy, where the INSERT was.
     let decomposed = document.get_entity(handle)?.common().clone();
-    let mut object = document.get_entity(first.handle)?.clone();
+    let mut object =
+        mtext_pieces::whole(document, document.get_entity(first.handle)?, &first.pieces).into_owned();
     let factor = scale_factor(document, first.scale);
     {
         let common = object.common_mut();
@@ -314,13 +342,20 @@ fn recompose(
         }
     }
 
+    if let EntityType::MText(mtext) = &object {
+        mtext_pieces::join_fields(document, first.handle, &first.pieces, &mtext.value);
+    }
+
     // Its annotation contexts.
     let manager = annotation_scales(document, handle, &mut object);
     // The copies go first: the contexts take their handles, then the one kept
-    // for the object.
-    let gone: HashSet<Handle> = copies.iter().map(|copy| copy.handle).collect();
+    // for the object. An object stored in place is its own copy.
+    let mut gone = in_pieces;
+    if block.is_some() {
+        gone.extend(copies.iter().map(|copy| copy.handle));
+    }
+    document.remove_entities(gone.iter().copied());
     if let Some((block_name, _)) = &block {
-        document.remove_entities(gone.iter().copied());
         document.block_records.remove(block_name);
     }
     let mut spare = copies
@@ -363,7 +398,7 @@ fn recompose(
 
     consumed.extend(copies.iter().map(|copy| copy.copy_layer));
     document.replace_entity_arc(handle, Arc::new(object));
-    if block.is_some() {
+    if !gone.is_empty() {
         redirect_reactors(document, &gone, handle);
     }
     Some(())

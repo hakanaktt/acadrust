@@ -4481,42 +4481,50 @@ pub(crate) fn recover_roundtrip_gradients(document: &mut crate::document::CadDoc
 /// The checksum an `ACAD_MTEXT_2008_RT` XRecord keeps of the legacy MTEXT
 /// contents it was written next to: the sum of each UTF-16 code unit times its
 /// 1-based position.
-fn mtext_roundtrip_checksum(text: &str) -> f64 {
+pub(crate) fn mtext_roundtrip_checksum(text: &str) -> f64 {
     text.encode_utf16()
         .enumerate()
         .map(|(i, unit)| (i as f64 + 1.0) * f64::from(unit))
         .sum()
 }
 
-fn restored_text(
+/// The MTEXT contents a `_text` FIELD stands for: its code with the cached
+/// value of each child field in place of its `%<\_FldIdx N>%`.
+pub(crate) fn field_text(
+    document: &crate::document::CadDocument,
+    field: crate::types::Handle,
+) -> Option<String> {
+    use crate::objects::ObjectType;
+
+    let Some(ObjectType::Field(field)) = document.objects.get(&field) else {
+        return None;
+    };
+    let mut out = String::new();
+    let mut rest = field.code.as_str();
+    while let Some(p) = rest.find("%<\\_FldIdx ") {
+        out.push_str(rest.get(..p)?);
+        let after = rest.get(p + "%<\\_FldIdx ".len()..)?;
+        let end = after.find(">%")?;
+        let n: usize = after.get(..end)?.trim().parse().ok()?;
+        let Some(ObjectType::Field(child)) = document.objects.get(field.child_fields.get(n)?)
+        else {
+            return None;
+        };
+        out.push_str(&child.value_string.replace('\\', "\\\\"));
+        rest = after.get(end + 2..)?;
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// The 2008+ contents an MTEXT's `ACAD_MTEXT_2008_RT` XRecord keeps for the
+/// legacy contents `legacy`; `None` when it has none for them.
+pub(crate) fn restored_text(
     document: &crate::document::CadDocument,
     m: &crate::entities::MText,
     legacy: &str,
 ) -> Option<String> {
     use crate::objects::{ObjectType, XRecordValue};
-    use crate::types::Handle;
-
-    let field_text = |document: &crate::document::CadDocument, h: Handle| -> Option<String> {
-        let Some(ObjectType::Field(field)) = document.objects.get(&h) else {
-            return None;
-        };
-        let mut out = String::new();
-        let mut rest = field.code.as_str();
-        while let Some(p) = rest.find("%<\\_FldIdx ") {
-            out.push_str(rest.get(..p)?);
-            let after = rest.get(p + "%<\\_FldIdx ".len()..)?;
-            let end = after.find(">%")?;
-            let n: usize = after.get(..end)?.trim().parse().ok()?;
-            let Some(ObjectType::Field(child)) = document.objects.get(field.child_fields.get(n)?)
-            else {
-                return None;
-            };
-            out.push_str(&child.value_string.replace('\\', "\\\\"));
-            rest = after.get(end + 2..)?;
-        }
-        out.push_str(rest);
-        Some(out)
-    };
 
     let Some(xd) = m.common.xdictionary_handle else { return None };
     let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { return None };
