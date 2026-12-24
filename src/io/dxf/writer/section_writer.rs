@@ -213,47 +213,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                         continue;
                     }
                 }
-                #[cfg(feature = "arch")]
-                ObjectType::Arch(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
-                }
-                #[cfg(feature = "mep")]
-                ObjectType::Mep(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
-                }
-                #[cfg(feature = "civil")]
-                ObjectType::Civil(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
-                }
-                #[cfg(feature = "mechanical")]
-                ObjectType::Mechanical(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
-                }
-                #[cfg(feature = "plant")]
-                ObjectType::Plant(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
-                }
-                #[cfg(feature = "map")]
-                ObjectType::Map(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
-                }
-                #[cfg(feature = "raster")]
-                ObjectType::Raster(object) => {
-                    if object.raw_dxf_codes.is_none() {
-                        continue;
-                    }
+                _ if obj
+                    .toolset_record()
+                    .is_some_and(|(_, object)| super::dxf_skips_toolset_object(object, self.dxf_version)) =>
+                {
+                    continue
                 }
                 _ if document.is_unwritten_object(obj) => continue,
                 _ => {}
@@ -288,7 +252,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             for eh in &br.entity_handles {
                 if document
                     .get_entity(*eh)
-                    .is_some_and(super::dxf_skips_arch_entity)
+                    .is_some_and(|entity| super::dxf_skips_arch_entity(entity, self.dxf_version))
                 {
                     continue;
                 }
@@ -300,7 +264,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for h in document.entity_index.keys() {
             if document
                 .get_entity(*h)
-                .is_some_and(super::dxf_skips_arch_entity)
+                .is_some_and(|entity| super::dxf_skips_arch_entity(entity, self.dxf_version))
             {
                 continue;
             }
@@ -406,6 +370,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.root_dict_handle = Self::find_root_dict_handle(&document.objects);
         self.normal_plotstyle_handle =
             Self::normal_plotstyle_handle(&document.objects, self.root_dict_handle);
+        self.prune_toolset_proxies(document, &mut set);
         self.valid_handles = set;
         self.byblock_material = match document
             .objects
@@ -2539,7 +2504,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// spot; every other entity gets it here. `Unknown` entities re-emit their
     /// captured bytes verbatim, so they are skipped.
     fn write_entity_with_owner(&mut self, entity: &EntityType, owner: Handle) -> Result<()> {
-        if super::dxf_skips_arch_entity(entity) {
+        if super::dxf_skips_arch_entity(entity, self.dxf_version) {
             return Ok(());
         }
         self.write_entity_body(entity, owner)?;
@@ -2705,18 +2670,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
                 return Ok(());
             }
-            // A DWG read has no DXF class body. Cached proxy graphics are what
-            // AutoCAD draws for an object whose application is absent, so
-            // emit them as a standard proxy entity. An entity with neither
-            // body nor graphics is omitted; see `dxf_skips_arch_entity`.
+            // A DWG read has no DXF class body. It goes out as a standard
+            // proxy entity: its cached graphics, which are drawn when the
+            // application is absent, and its class-body streams, from which
+            // the application rebuilds the entity. An entity with neither is
+            // omitted; see `dxf_skips_arch_entity`.
             let graphics = e.common.graphic_data.as_deref().unwrap_or_default();
-            if !graphics.is_empty() {
-                let mut unknown = UnknownEntity::new(data.dxf_name.clone());
-                unknown.common = e.common.clone();
-                unknown.dwg_type_code = data.dwg_type_code;
-                return self.write_unknown_entity(&unknown, owner);
+            if graphics.is_empty() && self.toolset_references_missing(e.common.handle, data) {
+                return Ok(());
             }
-            return Ok(());
+            let mut unknown = UnknownEntity::new(data.dxf_name.clone());
+            unknown.common = e.common.clone();
+            unknown.dwg_type_code = data.dwg_type_code;
+            unknown.raw_dwg_data = data.raw_dwg_data.clone();
+            unknown.dwg_handle_bits = data.dwg_handle_bits;
+            unknown.dwg_source_version = data.dwg_source_version;
+            return self.write_unknown_entity(&unknown, owner);
         }
         if let ExtendedEntityData::RegisteredClass(data) = &e.data {
             if data.payload.bit_count != 0 {
@@ -6647,66 +6616,31 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 ObjectType::ProxyObject(obj) => self.write_proxy_object_dxf(obj)?,
                 #[cfg(feature = "arch")]
                 ObjectType::Arch(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 #[cfg(feature = "mep")]
                 ObjectType::Mep(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 #[cfg(feature = "civil")]
                 ObjectType::Civil(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 #[cfg(feature = "mechanical")]
                 ObjectType::Mechanical(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 #[cfg(feature = "plant")]
                 ObjectType::Plant(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 #[cfg(feature = "map")]
                 ObjectType::Map(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 #[cfg(feature = "raster")]
                 ObjectType::Raster(obj) => {
-                    self.write_unknown_object(
-                        &obj.dxf_name,
-                        obj.handle,
-                        obj.owner,
-                        obj.raw_dxf_codes.as_deref(),
-                    )?;
+                    self.write_toolset_object(obj)?;
                 }
                 ObjectType::Unknown {
                     type_name,
@@ -10486,6 +10420,151 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     /// Write an unknown object, preserving raw group codes if available.
+    /// Leaves out of `set` every toolset record that only a proxy's DWG body
+    /// carries (an object, or an entity without graphics) when that body
+    /// refers to a record outside `set`, until no such reference remains.
+    fn prune_toolset_proxies(&self, document: &CadDocument, set: &mut HashSet<Handle>) {
+        let target = self.dxf_version;
+        let references = |streams: Option<super::ToolsetStreams>| -> Vec<Handle> {
+            streams.map_or_else(Vec::new, |streams| {
+                streams.object_ids.into_iter().map(|reference| reference.handle).collect()
+            })
+        };
+        let mut carried: Vec<(Handle, Vec<Handle>)> = Vec::new();
+        for (handle, object) in crate::document::in_key_order(&document.objects) {
+            let Some((_, object)) = object.toolset_record() else {
+                continue;
+            };
+            if object.raw_dxf_codes.is_some() || !set.contains(handle) {
+                continue;
+            }
+            carried.push((
+                *handle,
+                references(super::toolset_streams(
+                    object.raw_dwg_data.as_deref(),
+                    object.raw_dwg_handle_bits,
+                    object.raw_dwg_version,
+                    *handle,
+                    false,
+                    target,
+                )),
+            ));
+        }
+        for entity in document.entities() {
+            let EntityType::Extended(entity) = entity else {
+                continue;
+            };
+            let Some((_, data)) = entity.data.toolset_record() else {
+                continue;
+            };
+            let handle = entity.common.handle;
+            if data.raw_dxf_codes.is_some()
+                || entity.common.graphic_data.as_deref().is_some_and(|g| !g.is_empty())
+                || !set.contains(&handle)
+            {
+                continue;
+            }
+            carried.push((
+                handle,
+                references(super::toolset_streams(
+                    data.raw_dwg_data.as_deref(),
+                    data.dwg_handle_bits,
+                    data.dwg_source_version,
+                    handle,
+                    true,
+                    target,
+                )),
+            ));
+        }
+        loop {
+            let before = set.len();
+            carried.retain(|(handle, references)| {
+                let missing = references
+                    .iter()
+                    .any(|reference| !reference.is_null() && !set.contains(reference));
+                if missing {
+                    set.remove(handle);
+                }
+                !missing
+            });
+            if set.len() == before {
+                break;
+            }
+        }
+    }
+
+    /// Whether a graphics-less toolset entity's DWG body refers to records
+    /// this DXF leaves out; such an entity is omitted instead.
+    fn toolset_references_missing(&self, handle: Handle, data: &crate::classes::ToolsetEntity) -> bool {
+        super::toolset_streams(
+            data.raw_dwg_data.as_deref(),
+            data.dwg_handle_bits,
+            data.dwg_source_version,
+            handle,
+            true,
+            self.dxf_version,
+        )
+        .is_none_or(|streams| self.any_missing(&streams.object_ids))
+    }
+
+    fn any_missing(&self, references: &[crate::objects::ProxyObjectReference]) -> bool {
+        !self.valid_handles.is_empty()
+            && references.iter().any(|reference| {
+                !reference.handle.is_null() && !self.valid_handles.contains(&reference.handle)
+            })
+    }
+
+    /// A toolset object: its DXF class body when it has one, else a proxy
+    /// object carrying its DWG class-body streams. One with neither, or
+    /// whose body refers to records this DXF leaves out, is omitted.
+    #[cfg_attr(
+        not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+        expect(dead_code, reason = "toolset objects exist only with a toolset feature")
+    )]
+    fn write_toolset_object(&mut self, object: &crate::classes::ToolsetObject) -> Result<()> {
+        if let Some(codes) = object.raw_dxf_codes.as_deref() {
+            return self.write_unknown_object(&object.dxf_name, object.handle, object.owner, Some(codes));
+        }
+        let Some(streams) = super::toolset_streams(
+            object.raw_dwg_data.as_deref(),
+            object.raw_dwg_handle_bits,
+            object.raw_dwg_version,
+            object.handle,
+            false,
+            self.dxf_version,
+        ) else {
+            return Ok(());
+        };
+        if self.any_missing(&streams.object_ids) {
+            return Ok(());
+        }
+        let dwg_version = i32::from(
+            crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_internal_version(streams.source),
+        );
+        let maintenance_version = self
+            .source_dwg_context
+            .filter(|(version, _)| *version == streams.source)
+            .map_or(0, |(_, maintenance)| i32::from(maintenance));
+        let proxy = crate::objects::ProxyObject {
+            handle: object.handle,
+            owner: object.owner,
+            reactors: object.reactors.clone(),
+            xdictionary_handle: object.xdictionary_handle,
+            proxy_id: 499,
+            class_id: i32::from(streams.type_code),
+            dxf_subclass: String::new(),
+            version: (maintenance_version << 16) | dwg_version,
+            dwg_version,
+            maintenance_version,
+            from_dxf: false,
+            payload: streams.payload,
+            text_payload: streams.text_payload,
+            object_ids: streams.object_ids,
+            dxf_data: Vec::new(),
+        };
+        self.write_proxy_object_dxf(&proxy)
+    }
+
     fn write_unknown_object(
         &mut self,
         type_name: &str,

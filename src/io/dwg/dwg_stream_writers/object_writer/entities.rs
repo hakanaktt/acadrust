@@ -380,7 +380,9 @@ impl<'a> DwgObjectWriter<'a> {
             ExtendedEntityData::PointCloudEx(_) => {
                 self.class_type_code("POINTCLOUDEX", common::OBJ_POINTCLOUDEX)
             }
-            ExtendedEntityData::Proxy(_) => common::OBJ_PROXY_ENTITY,
+            ExtendedEntityData::Proxy(data) => self
+                .revived_proxy_class(data.class_id, data.dwg_version)
+                .unwrap_or(common::OBJ_PROXY_ENTITY),
             ExtendedEntityData::OleFrame(_) => common::OBJ_OLEFRAME,
             ExtendedEntityData::LayoutPrintConfig(_) => {
                 self.class_type_code("LAYOUTPRINTCONFIG", 0)
@@ -546,14 +548,16 @@ impl<'a> DwgObjectWriter<'a> {
                 self.write_point_cloud_ex_data(data);
             }
             ExtendedEntityData::Proxy(data) => {
-                self.write_proxy_fields(
-                    common::OBJ_PROXY_ENTITY,
-                    data.class_id,
-                    &data.dxf_subclass,
-                    data.dwg_version,
-                    data.maintenance_version,
-                    data.from_dxf,
-                );
+                if type_code == common::OBJ_PROXY_ENTITY {
+                    self.write_proxy_fields(
+                        common::OBJ_PROXY_ENTITY,
+                        data.class_id,
+                        &data.dxf_subclass,
+                        data.dwg_version,
+                        data.maintenance_version,
+                        data.from_dxf,
+                    );
+                }
                 let payload = data.payload.data();
                 for bit_index in 0..data.payload.bit_count as usize {
                     let byte = payload.get(bit_index / 8).copied().unwrap_or(0);
