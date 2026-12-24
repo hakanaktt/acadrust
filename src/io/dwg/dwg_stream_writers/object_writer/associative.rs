@@ -101,11 +101,11 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_assoc_action_param(&mut self, value: &AssocActionParam) {
-        // Before R2013 the word is 0 (AutoCAD 2010 files); a parameter
-        // authored for R2013 (1) is written so, or the reader rejects it.
+        // The word is 0 before R2013 and 1 from R2013 on. A parameter read
+        // from an older file takes the 1 too, or AutoCAD refuses the drawing.
         let r2013 = self.version.r2013_plus(self.dxf_version);
         self.writer
-            .write_bit_short(if r2013 { value.is_r2013 } else { 0 });
+            .write_bit_short(if r2013 { value.is_r2013.max(1) } else { 0 });
         if r2013 {
             self.writer.write_bit_long(value.version);
         }
