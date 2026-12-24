@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
+use super::create::register_base_class;
 use super::decode::{open_entity, open_object};
 use super::{ToolsetEntity, ToolsetObject};
 use crate::entities::EntityType;
@@ -43,7 +44,7 @@ use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
 use crate::io::dwg::dwg_stream_writers::object_writer::native_architecture::NewClassBody;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
-use crate::objects::{ProxyObjectReference, ProxyPayload, ProxyReferenceKind};
+use crate::objects::{ObjectType, ProxyObjectReference, ProxyPayload, ProxyReferenceKind};
 use crate::types::{DxfVersion, Handle, Vector2, Vector3};
 use crate::CadDocument;
 
@@ -293,6 +294,41 @@ pub fn set_native_records(
         }
     }
     Ok(())
+}
+
+/// Adds an object of the class `dxf_name` with `record` as its class body and
+/// returns its handle. `owner` is its owner and only reactor; the caller
+/// lists the object there.
+///
+/// For drawings from AC1024 on. Nothing is added when the record does not
+/// follow the layout of its class.
+pub fn add_native_object(
+    document: &mut CadDocument,
+    dxf_name: &str,
+    owner: Handle,
+    record: &AecRecord,
+) -> Result<Handle, DxfError> {
+    let version = document.version;
+    if version < DxfVersion::AC1024 {
+        return Err(invalid("an object of this class needs a drawing of version AC1024 or later"));
+    }
+    let body = encode(record, version)?;
+    let type_code = register_base_class(document, dxf_name, &record.class_name)?;
+    let handle = document.allocate_handle();
+    let mut writer = DwgObjectWriter::new(document)?;
+    let (raw, bits) = writer.new_architecture_object(type_code, handle, owner, body);
+    drop(writer);
+    let mut object = ToolsetObject::new(dxf_name, handle, owner);
+    object.cpp_class_name = record.class_name.clone();
+    object.reactors.push(owner);
+    object.raw_dwg_data = Some(raw);
+    object.raw_dwg_handle_bits = bits;
+    object.raw_dwg_version = Some(version);
+    if object.native_record()? != *record {
+        return Err(invalid("the written record does not read back the same"));
+    }
+    document.objects.insert(handle, ObjectType::Arch(object));
+    Ok(handle)
 }
 
 fn checked_body(

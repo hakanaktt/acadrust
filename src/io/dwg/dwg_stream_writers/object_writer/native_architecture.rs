@@ -225,6 +225,20 @@ impl DwgObjectWriter<'_> {
         Ok(self.finish_architecture_record())
     }
 
+    /// The record of a new Arch object that `owner` lists.
+    #[cfg(feature = "arch")]
+    pub(crate) fn new_architecture_object(
+        &mut self,
+        type_code: i16,
+        handle: Handle,
+        owner: Handle,
+        body: NewClassBody,
+    ) -> (Vec<u8>, i64) {
+        self.write_common_non_entity_data(type_code, handle, owner, &[owner], &None);
+        self.write_new_class_body(body, Vec::new(), handle, None);
+        self.finish_architecture_record()
+    }
+
     /// The class body in the open record. The references keep the forms the
     /// stored record used as long as their number is the same.
     #[cfg(feature = "arch")]
