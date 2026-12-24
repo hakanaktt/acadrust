@@ -133,16 +133,29 @@ pub enum GradeTarget {
     Elevation { elevation: f64, cut: f64, fill: f64 },
     /// An elevation relative to the footprint's, not 0, at a slope above 0.
     Relative { relative: f64, slope: f64 },
+    /// A surface (`AECC_TIN_SURFACE`), at the cut slope (up to it) and the
+    /// fill slope (down to it), both above 0.
+    Surface { surface: Handle, cut: f64, fill: f64 },
 }
+
+/// The copy's key of a surface target (the surface itself is the copy's
+/// first reference); the criteria has none.
+const SURFACE_KEY: u32 = 0x0F03_3008;
 
 impl GradeTarget {
     /// The criteria's target (key 0x3001).
     fn code(self) -> i32 {
         match self {
+            GradeTarget::Surface { .. } => 0,
             GradeTarget::Elevation { .. } => 1,
             GradeTarget::Relative { .. } => 2,
             GradeTarget::Distance { .. } => 3,
         }
+    }
+
+    /// A target of cut and fill slopes, whose grading has a fill style.
+    fn cut_fill(self) -> bool {
+        matches!(self, GradeTarget::Elevation { .. } | GradeTarget::Surface { .. })
     }
 
     /// The keys a criteria's copy carries, in the copy's key order
@@ -153,6 +166,7 @@ impl GradeTarget {
             GradeTarget::Distance { .. } => &[0x3120, 0x3121, 0x1008, 0x1010, 0x3100, 0x101F, 0x3004, 0x3110, 0x3122, 0x101E],
             GradeTarget::Relative { .. } => &[0x3120, 0x3003, 0x3121, 0x1008, 0x1010, 0x3100, 0x101F, 0x3110, 0x3122, 0x101E],
             GradeTarget::Elevation { .. } => &[0x3102, 0x3120, 0x1008, 0x1010, 0x3100, 0x3112, 0x3101, 0x3002, 0x101F, 0x3110, 0x3111, 0x101E],
+            GradeTarget::Surface { .. } => &[0x3102, 0x3120, 0x1008, 0x1010, 0x3100, 0x3112, 0x3101, 0x3008, 0x101F, 0x3110, 0x3111, 0x101E],
         }
     }
 
@@ -162,6 +176,7 @@ impl GradeTarget {
             GradeTarget::Distance { distance, slope } => vec![(&[0x3004], distance), (&[0x3121, 0x3122], slope)],
             GradeTarget::Relative { relative, slope } => vec![(&[0x3003], relative), (&[0x3121, 0x3122], slope)],
             GradeTarget::Elevation { elevation, cut, fill } => vec![(&[0x3002], elevation), (&[0x3101, 0x3102], cut), (&[0x3111, 0x3112], fill)],
+            GradeTarget::Surface { cut, fill, .. } => vec![(&[0x3101, 0x3102], cut), (&[0x3111, 0x3112], fill)],
         }
     }
 
@@ -170,12 +185,17 @@ impl GradeTarget {
             GradeTarget::Distance { distance, slope } => distance.is_finite() && distance > 0.0 && slope.is_finite() && slope != 0.0,
             GradeTarget::Relative { relative, slope } => relative.is_finite() && relative != 0.0 && slope.is_finite() && slope > 0.0,
             GradeTarget::Elevation { elevation, cut, fill } => elevation.is_finite() && cut.is_finite() && cut > 0.0 && fill.is_finite() && fill > 0.0,
+            GradeTarget::Surface { cut, fill, .. } => cut.is_finite() && cut > 0.0 && fill.is_finite() && fill > 0.0,
         };
         if fine { Ok(()) } else { Err(invalid("the target's value or slopes are out of range")) }
     }
 
-    /// The target a criteria copy's keys hold.
-    fn of(value: impl Fn(u16) -> Option<f64>) -> Option<GradeTarget> {
+    /// The target a criteria copy's keys hold; `surface`, its first
+    /// reference.
+    fn of(value: impl Fn(u16) -> Option<f64>, surface: Option<Handle>) -> Option<GradeTarget> {
+        if let Some(surface) = surface {
+            return Some(GradeTarget::Surface { surface, cut: value(0x3101)?, fill: value(0x3111)? });
+        }
         Some(match (value(0x3004), value(0x3003), value(0x3002)) {
             (Some(distance), _, _) => GradeTarget::Distance { distance, slope: value(0x3122)? },
             (_, Some(relative), _) => GradeTarget::Relative { relative, slope: value(0x3122)? },
@@ -223,13 +243,13 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     if object(doc, g.style).is_none_or(|o| o.dxf_name != "AECC_GRADING_STYLE") {
         return Err(invalid("the style is not a grading style"));
     }
-    let cut_fill = matches!(g.target, GradeTarget::Elevation { .. });
+    let cut_fill = g.target.cut_fill();
     if cut_fill != (g.fill_style != Handle::NULL) || cut_fill && object(doc, g.fill_style).is_none_or(|o| o.dxf_name != "AECC_GRADING_STYLE") {
         return Err(invalid("the fill style is a grading style exactly when the target has cut and fill slopes"));
     }
     let (source, body) = qualified_criteria(doc, g.criteria)?;
     let key = |id: u16| body.keys.iter().find(|(k, _)| k & 0xFFFF == u32::from(id)).map(|(_, v)| v.clone());
-    if key(0x3001) != Some(KeyValue::Long(g.target.code())) || g.target.copy_keys().iter().any(|k| key(*k).is_none()) {
+    if key(0x3001) != Some(KeyValue::Long(g.target.code())) || g.target.copy_keys().iter().any(|k| *k != 0x3008 && key(*k).is_none()) {
         return Err(invalid("the criteria is not of the target's form the stages show (its target and the keys its copy carries)"));
     }
     // The container, its footprint edge and the new topology.
@@ -237,7 +257,13 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     let mut s = Container::parse(data, start, end).ok_or_else(|| invalid("the container's lists do not read"))?;
     let session = doc.civil_session_edges.contains(&(container.value(), edge));
     let faces_before: Vec<i32> = s.faces.iter().map(|x| x.id).collect();
-    let new = s.grade(edge, g, session)?;
+    let drawn: Vec<i32> = doc.civil_session_edges.iter().filter(|(c, e)| *c == container.value() && *e != edge).map(|x| x.1).collect();
+    let marks = Marks {
+        drawn,
+        graded: doc.civil_session_graded.iter().filter(|(c, _)| *c == container.value()).map(|x| x.1).collect(),
+        ends: c.element_heads().unwrap_or_default().iter().filter(|h| h.kind == 1 && h.words[5] != 0).map(|h| h.words[5]).collect(),
+    };
+    let new = s.grade(edge, g, session, &marks)?;
     // The handles, in the application's order: the copy, the daylight,
     // start and end feature lines (a closed footprint's daylight alone),
     // the grading.
@@ -322,7 +348,18 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     if !back.iter().any(|x| x.grading == grading && x.daylight_edge == new.daylight && x.footprint_edge == edge) {
         return Err(invalid("the graded container does not read back with the new grading"));
     }
+    doc.civil_session_graded.extend(new.new_edges().into_iter().map(|e| (container.value(), e)));
     Ok(grading)
+}
+
+/// What a grading tells apart in the container's other edges: the feature
+/// lines drawn this session (`drawn`), the edges gradings wrote this
+/// session (`graded`), and the gradings' end projections (`ends`).
+#[derive(Default)]
+struct Marks {
+    drawn: Vec<i32>,
+    graded: Vec<i32>,
+    ends: Vec<i32>,
 }
 
 /// The form a grading by Grade to Distance of a lone feature line was
@@ -375,7 +412,8 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         Some((_, KeyValue::Double(v))) => Some(*v),
         _ => None,
     };
-    let target = GradeTarget::of(value)?;
+    let surface = body.keys.iter().any(|(k, _)| *k == SURFACE_KEY).then(|| copy.typed_handles().first().map(|r| Handle::new(r.0))).flatten();
+    let target = GradeTarget::of(value, surface)?;
     let topology = c.topology()?;
     // The edges' nodes, as the writer takes them: an arc's ends, not its
     // tessellation.
@@ -634,7 +672,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     // The check: the container before, graded again, is the container now.
     let session = fp.flags & READ_EDGE == 0;
     let mut again = back.clone();
-    let planned = again.grade(edge, g, session)?;
+    let planned = again.grade(edge, g, session, &Marks::default())?;
     let _: Vec<bool> = again.write(&planned, g);
     let prefix = {
         let mut o = Vec::new();
@@ -801,6 +839,10 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
     let mut keys = Vec::new();
     let values = g.target.values();
     for &want in g.target.copy_keys() {
+        if want == 0x3008 {
+            keys.push((SURFACE_KEY, KeyValue::None));
+            continue;
+        }
         let Some((k, v)) = body.keys.iter().find(|(k, _)| k & 0xFFFF == u32::from(want)) else {
             return Err(invalid("the criteria lacks a key its copy carries"));
         };
@@ -819,7 +861,10 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
     }
     let copied = CriteriaBody { head: id, first: Vec::new(), second: Vec::new(), tail_bit: body.tail_bit, tail: body.tail.clone(), keys };
     put_object(doc, "AECC_GRADING_CRITERIA", copy, source.handle, Vec::new(), |w| copied.write(w), Body {
-        refs: vec![soft_pointer(0)],
+        refs: match g.target {
+            GradeTarget::Surface { surface, .. } => vec![soft_pointer(surface.value()), soft_pointer(0)],
+            _ => vec![soft_pointer(0)],
+        },
         strings: vec![name.clone(), String::new(), g.user.clone(), g.user.clone()],
     })?;
     // The criteria: the copy first in its derived ids, references and
@@ -886,6 +931,10 @@ fn read_marked(e: &Edge) -> Edge {
     let mut e = e.clone();
     e.flags |= READ_EDGE;
     let closed = e.flags & 1 != 0;
+    // An end projection's first point as a later session marks it.
+    if let Some(first) = e.vertices.first_mut().filter(|v| v.flags & !0x50 == 0x22) {
+        first.flags |= 0x50;
+    }
     if let Some(last) = e.vertices.last_mut() {
         last.flags &= !8;
         // A closed daylight's last point, as a later grading marks it.
@@ -949,12 +998,15 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
     let members: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).filter(|v| matches!(doc.get_entity(Handle::new(*v)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(d) if d.dxf_name == "AECC_GRADING"))).collect();
     if let Some(&last) = members.last() {
         let handle_bits = usize::try_from(a.raw_dwg_handle_bits).ok().filter(|b| b % 24 == 0 && *b >= 24 && b / 8 <= raw.len()).ok_or_else(|| invalid("the group's handle stream is not 24-bit reference chunks"))?;
-        if raw.len() < 14 || raw[12] != 0x48 || raw[13] > 0xFF - 8 {
+        // The count word: the low three bits of byte 12 and byte 13 (`48 fe`
+        // → `49 06` on the stages, past the byte).
+        if raw.len() < 14 || raw[12] & 0xF8 != 0x48 || u16::from(raw[12] & 7) << 8 | u16::from(raw[13]) > 0x7FF - 8 {
             return Err(invalid("the group's record is not the short form with members the stages show"));
         }
         let tail = raw.len() - handle_bits / 8;
         let chunk = (0..handle_bits / 24).map(|k| tail + k * 3).filter(|&at| raw[at] == 0x42 && u64::from(raw[at + 1]) << 8 | u64::from(raw[at + 2]) == last).last().ok_or_else(|| invalid("the group's handle stream does not hold its last member as a 24-bit chunk"))?;
-        raw[13] += 8;
+        let count = u16::from_be_bytes([raw[12], raw[13]]) + 8;
+        raw[12..14].copy_from_slice(&count.to_be_bytes());
         raw.splice(chunk + 3..chunk + 3, [0x42, (value >> 8) as u8, value as u8]);
         let mut expected: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).collect();
         let at = expected.iter().rposition(|v| *v == last).unwrap_or(expected.len() - 1);
@@ -1546,7 +1598,7 @@ impl Container {
 
     /// Plans the grading of `edge` and applies it to the lists, all but the
     /// new elements' bits (written by [`Container::write`]).
-    fn grade(&mut self, edge: i32, g: &GradeToDistance, session: bool) -> Result<Graded, DxfError> {
+    fn grade(&mut self, edge: i32, g: &GradeToDistance, session: bool, marks: &Marks) -> Result<Graded, DxfError> {
         self.drop_vacant();
         let at = self.edges.iter().position(|e| e.id == edge).ok_or_else(|| invalid("the container keeps no edge of the feature line"))?;
         let fp = self.edges[at].clone();
@@ -1847,20 +1899,42 @@ impl Container {
         // The edges: the footprint's sides, keys, group and marks; read
         // edges take the read marks; the new edges.
         for e in &mut self.edges {
-            if e.flags & READ_EDGE == 0 && !(session && e.id == edge) {
-                e.flags |= READ_EDGE;
+            // A feature line drawn this session and not graded: 0x30 on its
+            // points but the last, its 0x8 kept (measured; read back, the
+            // read marks give both forms alike).
+            if e.flags & READ_EDGE == 0 && marks.drawn.contains(&e.id) {
+                let last = e.vertices.len().saturating_sub(1);
+                for v in &mut e.vertices[..last] {
+                    v.flags |= 0x30;
+                }
+            } else if e.flags & READ_EDGE == 0 && !(session && e.id == edge) {
+                // An edge a grading wrote this session stays unread, its 0x8
+                // kept; one the file came with takes the read marks
+                // (measured: a session's first grading after the file
+                // opened).
+                let read = !marks.graded.contains(&e.id);
+                if read {
+                    e.flags |= READ_EDGE;
+                }
                 if let Some(last) = e.vertices.last_mut() {
-                    last.flags &= !8;
+                    if read {
+                        last.flags &= !8;
+                    }
                     // A closed daylight's last point (its arc or line back
-                    // to its start), written this session, takes 0x10 too.
-                    if e.flags & 1 != 0 && (last.flags == 0x10F_0022 || last.flags == 0x22) {
+                    // to its start) takes 0x10 too.
+                    if e.flags & 1 != 0 && (last.flags & !8 == 0x10F_0022 || last.flags & !8 == 0x22) {
                         last.flags |= 0x10;
                     }
                 }
-                // A grading's end projection written this session takes
-                // 0x10 too, as its start projection has (0x32).
-                if let Some(first) = e.vertices.first_mut().filter(|v| v.flags == 0x22) {
-                    first.flags |= 0x10;
+                // A grading's end projection takes 0x10 too, as its start
+                // projection has (0x32); read with the file, 0x40 as well
+                // (0x22 or 0x32 to 0x72).
+                if let Some(first) = e.vertices.first_mut() {
+                    if read && marks.ends.contains(&e.id) && (first.flags == 0x22 || first.flags == 0x32) {
+                        first.flags = 0x72;
+                    } else if first.flags == 0x22 {
+                        first.flags |= 0x10;
+                    }
                 }
             }
             if e.id == edge {
@@ -1981,18 +2055,23 @@ impl Container {
     }
 
     /// A grading face's last head word: 1, with 8 for a target of cut and
-    /// fill slopes the footprint stands above somewhere (measured on
-    /// elevations down, none up).
+    /// fill slopes the footprint stands above somewhere: a daylight point
+    /// below the footprint point nearest it (measured on elevations and
+    /// surfaces, down, up and across; a one-slope target keeps 1 either
+    /// way).
     fn face_word(&self, footprint: i32, g: &GradeToDistance) -> i32 {
-        let fill = match g.target {
-            GradeTarget::Elevation { elevation, .. } => self
-                .edges
-                .iter()
-                .find(|e| e.id == footprint)
-                .is_some_and(|e| e.vertices.iter().any(|v| self.nodes.iter().any(|x| x.id == v.node && x.z > elevation))),
-            _ => false,
+        let foot: Vec<&Node> = self
+            .edges
+            .iter()
+            .find(|e| e.id == footprint)
+            .map(|e| e.vertices.iter().filter_map(|v| self.nodes.iter().find(|x| x.id == v.node)).collect())
+            .unwrap_or_default();
+        let below = |d: &[f64; 3]| {
+            foot.iter()
+                .min_by(|p, q| (p.x - d[0]).hypot(p.y - d[1]).total_cmp(&(q.x - d[0]).hypot(q.y - d[1])))
+                .is_some_and(|p| d[2] < p.z - 1e-9)
         };
-        if fill { 9 } else { 1 }
+        if g.target.cut_fill() && g.daylight.iter().any(below) { 9 } else { 1 }
     }
 
     /// The container's bits with the new elements written.
@@ -2051,7 +2130,7 @@ impl Container {
         let is = |h: u64, name: &str| object(doc, Handle::new(h)).is_some_and(|o| o.dxf_name == name);
         let grading_entity = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING"));
         let blocks: Vec<usize> = (key_refs + 2..elements_end.saturating_sub(3))
-            .filter(|&i| is(refs[i].1, "AECC_GRADING_STYLE") && (refs[i + 1].1 == 0 || is(refs[i + 1].1, "AECC_GRADING_STYLE")) && is(refs[i + 2].1, "AECC_GRADING_GROUP") && grading_entity(refs[i + 3].1))
+            .filter(|&i| is(refs[i].1, "AECC_GRADING_STYLE") && (refs[i + 1].1 == 0 || is(refs[i + 1].1, "AECC_GRADING_STYLE")) && is(refs[i + 2].1, "AECC_GRADING_GROUP") && (refs[i + 3].1 == 0 || grading_entity(refs[i + 3].1)))
             .map(|i| i - 2)
             .collect();
         let old_groups: Vec<i32> = self.elements.iter().filter(|e| e.kind == 2 && !is_new_element(e.id)).map(|e| e.id).collect();

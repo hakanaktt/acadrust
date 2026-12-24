@@ -2815,12 +2815,14 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
     let refs = o.decode().handles;
     let runs: Vec<[u64; 3]> = refs
         .windows(4)
-        .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && grading(w[3]))
+        // A group whose grading was erased keeps its block, its grading null.
+        .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && (w[3] == 0 || grading(w[3])))
         .map(|w| [w[3], w[0], w[1]])
         .collect();
     let groups = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100);
     groups
         .zip(runs)
+        .filter(|(_, [g, _, _])| *g != 0)
         .filter_map(|(group, [g, cut, fill])| {
             let face = heads.iter().find(|h| h.kind == 1 && h.parent == group.id)?;
             Some(SiteGrading {
