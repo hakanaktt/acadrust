@@ -2032,7 +2032,7 @@ mod tests {
             ["no_rotate", "no_reflect", "no_shear"]
         );
         let text = roundtrip.to_sat_string();
-        assert!(text.starts_with("21200 2 1 1\n"));
+        assert!(text.starts_with("21200 2 1 26\n"));
         assert!(text.contains(" forward double out #\n"));
         assert!(text.contains(" no_rotate no_reflect no_shear #\n"));
     }
