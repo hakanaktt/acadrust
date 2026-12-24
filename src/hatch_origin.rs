@@ -265,7 +265,11 @@ mod tests {
                 .read()
                 .unwrap()
         };
-        let first = roundtrip(&doc);
+        let mut first = roundtrip(&doc);
+        // Exercise the field writer even when verbatim entity reuse is possible.
+        for entity in first.entities_mut() {
+            entity.common_mut().raw_record = None;
+        }
         let second = roundtrip(&first);
         let mut count = 0;
         for e in first.entities() {
