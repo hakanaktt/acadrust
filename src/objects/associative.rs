@@ -971,7 +971,11 @@ impl AssociativeObject {
             }
             AssociativeData::ImpliedSurfaceActionBody(value) => body(&mut value.action_body),
             AssociativeData::EdgeActionParam(value) => {
-                value.curve = value.curve_for_version(r2013).into_owned();
+                // Completed only when it moves with its action from an older
+                // version: an arc without its fourth real is damaged else.
+                if !r2013 || owner != self.owner {
+                    value.curve = value.curve_for_version(r2013).into_owned();
+                }
             }
             _ => {}
         }
