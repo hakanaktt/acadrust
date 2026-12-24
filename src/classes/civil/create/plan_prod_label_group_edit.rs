@@ -155,7 +155,7 @@ pub fn set_plan_prod_label_group_drag(doc: &mut CadDocument, group: Handle, drag
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a plan-production label group"));
         };
         let kind = PlanProdLabelGroupKind::of(a.dxf_name.as_str())
@@ -227,7 +227,7 @@ pub fn remove_plan_prod_label_group(doc: &mut CadDocument, group: Handle) -> Res
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a plan-production label group"));
         };
         if PlanProdLabelGroupKind::of(a.dxf_name.as_str()).is_none() {
@@ -269,10 +269,10 @@ mod tests {
         back
     }
 
-    fn arch(doc: &CadDocument, h: u64) -> crate::classes::arch::ArchEntityData {
+    fn arch(doc: &CadDocument, h: u64) -> crate::classes::ToolsetEntity {
         match doc.get_entity(Handle::new(h)) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("handle {h:X} is not an arch entity"),
             },
             _ => panic!("handle {h:X} missing"),
@@ -377,7 +377,7 @@ mod tests {
             let mut doc = base;
             remove_plan_prod_label_group(&mut doc, Handle::new(0x4973)).expect("the remove writes");
             let counts = |d: &CadDocument, class: &str| {
-                d.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == class))).count()
+                d.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == class))).count()
             };
             assert_eq!(counts(&doc, "AECC_MATCHLINE_LABEL_GROUP"), counts(&target, "AECC_MATCHLINE_LABEL_GROUP"));
             assert_eq!(counts(&doc, "AECC_MATCHLINE"), counts(&target, "AECC_MATCHLINE"));
@@ -396,7 +396,7 @@ mod tests {
             let mut doc = base;
             remove_plan_prod_label_group(&mut doc, Handle::new(handle)).expect("the remove writes");
             let groups = |d: &CadDocument, class: &str| {
-                d.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == class))).count()
+                d.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == class))).count()
             };
             assert_eq!(groups(&doc, "AECC_MATCHLINE_LABEL_GROUP"), groups(&target, "AECC_MATCHLINE_LABEL_GROUP"), "{base_name}");
             assert_eq!(groups(&doc, "AECC_VIEWFRAME_LABEL_GROUP"), groups(&target, "AECC_VIEWFRAME_LABEL_GROUP"), "{base_name}");

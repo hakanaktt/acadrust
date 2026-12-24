@@ -228,7 +228,7 @@ pub fn add_catchment_area_label(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -264,10 +264,10 @@ mod tests {
     }
 
     /// The arch entity at `handle`.
-    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -353,7 +353,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
                         let (_, start, end) = a.label_group_record_at()?;
                         let raw = a.raw_dwg_data.as_deref()?;
                         let bits: Vec<bool> =

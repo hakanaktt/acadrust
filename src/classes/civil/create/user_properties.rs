@@ -159,7 +159,7 @@ pub fn point_properties(doc: &CadDocument) -> Vec<UserProperty> {
     doc.objects
         .values()
         .filter_map(|o| match o {
-            crate::objects::ObjectType::Arch(a) => a.user_property(),
+            crate::objects::ObjectType::Civil(a) => a.user_property(),
             _ => None,
         })
         .collect()

@@ -11,6 +11,7 @@
 //!   the record caches a display cache ~250 ulps off on x/y, exact on z
 //!   (save BLDG9's first vertex). LOT3's closed-loop lengths recompute
 //!   within the same tolerance of the live `Length2D` / `Length3D`.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::SurveyFigure;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -24,7 +25,7 @@ fn figures(dir: &std::ffi::OsStr, drawing: &str) -> Vec<SurveyFigure> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SVFIGURE" => a.survey_figure(),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SVFIGURE" => a.survey_figure(),
                 _ => None,
             },
             _ => None,
@@ -38,7 +39,7 @@ fn geometries(dir: &std::ffi::OsStr, drawing: &str) -> Vec<(SurveyFigure, acadru
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SVFIGURE" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SVFIGURE" => {
                     a.survey_figure().zip(a.survey_figure_geometry())
                 }
                 _ => None,

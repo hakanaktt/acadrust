@@ -620,7 +620,7 @@ pub(crate) fn raw_at_span(data: &[u8], span: (usize, usize)) -> Option<f64> {
 /// here is its own read.
 
 /// The network record's typed walk; see
-/// [`ArchEntityData::network_fields`].
+/// [`ToolsetEntity::network_fields`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkFields {
     /// The class body's first bit (the head's first `bit_long`).
@@ -905,7 +905,7 @@ pub fn network_fields(data: &[u8], start: usize, end: usize) -> Option<NetworkFi
 
 /// One point of an `AECC_NETWORK` record's plan preview, with the
 /// identity its record gives it; see
-/// [`ArchEntityData::network_preview_points`].
+/// [`ToolsetEntity::network_preview_points`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct NetworkPreviewPoint {
     /// The preview polyline that draws the point: its position among
@@ -929,7 +929,7 @@ const MAX_PREVIEW_POINTS: usize = 100_000;
 /// owner or index FIELD) — so the identity the record gives each point
 /// is its own ordering: which polyline record draws it, and where in
 /// the polyline it stands.
-pub fn network_preview_points(data: &crate::classes::arch::ArchEntityData) -> Option<Vec<NetworkPreviewPoint>> {
+pub fn network_preview_points(data: &crate::classes::ToolsetEntity) -> Option<Vec<NetworkPreviewPoint>> {
     if data.dxf_name != "AECC_NETWORK" {
         return None;
     }
@@ -965,7 +965,7 @@ pub fn network_preview_points(data: &crate::classes::arch::ArchEntityData) -> Op
     Some(out)
 }
 
-impl crate::classes::arch::ArchEntityData {
+impl crate::classes::ToolsetEntity {
     /// The record's [`NetworkFields`] — the typed walk of an
     /// `AECC_NETWORK` class body from its first bit past the summary
     /// blob to the deleted-pipe counter and the surviving structure

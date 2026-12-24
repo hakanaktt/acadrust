@@ -95,7 +95,7 @@ fn default_style(doc: &CadDocument) -> Option<u64> {
 /// it.
 pub(super) fn identifier(doc: &CadDocument, profile: u64) -> Option<[u8; 16]> {
     let EntityType::Extended(x) = doc.get_entity(Handle::new(profile))? else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.dxf_name == "AECC_PROFILE").then_some(())?;
     let (data, start, end) = a.main_stream()?;
     let bit = |p: usize| data[p / 8] >> (7 - p % 8) & 1;
@@ -1163,7 +1163,7 @@ pub fn add_static_profile(doc: &mut CadDocument, source: Handle, name: &str, lay
     }
     let src = match doc.get_entity(source) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE" => a,
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE" => a,
             _ => return Err(invalid("source profile not found")),
         },
         _ => return Err(invalid("source profile not found")),
@@ -1214,7 +1214,7 @@ pub fn add_surface_profile_with_chain(doc: &mut CadDocument, alignment: Handle, 
     if name.is_empty() || !offset.is_finite() {
         return Err(invalid("a surface profile needs a name and a finite offset"));
     }
-    if !matches!(doc.get_entity(surface), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE")) {
+    if !matches!(doc.get_entity(surface), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_TIN_SURFACE")) {
         return Err(invalid("surface not found"));
     }
     // An empty chain is the chainless profile [`add_surface_profile`]
@@ -1396,7 +1396,7 @@ pub(super) fn write_curb_return_profile(doc: &mut CadDocument, handle: Handle, i
 
 /// The type-4 class keys' texts of a profile record, in stored order
 /// (after the record's three header texts; the name follows them).
-fn key_texts(a: &crate::classes::arch::ArchEntityData, keys: Option<&[(u32, super::super::alignment::KeyValue)]>) -> Vec<String> {
+fn key_texts(a: &crate::classes::ToolsetEntity, keys: Option<&[(u32, super::super::alignment::KeyValue)]>) -> Vec<String> {
     let Some(pairs) = keys else { return Vec::new() };
     let n4 = pairs.iter().filter(|(k, _)| k >> 24 == 0x04).count();
     let strings = &a.decode().strings;
@@ -1439,7 +1439,7 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     }
     check_curves_fit(pvis, curves)?;
     let Some(EntityType::Extended(x)) = doc.get_entity(profile) else { return Err(invalid("profile not found")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("profile not found")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("profile not found")) };
     if a.dxf_name != "AECC_PROFILE" || a.profile_offset().is_some() {
         return Err(invalid("only a layout profile is rewritten"));
     }
@@ -1564,7 +1564,7 @@ pub(super) fn add_offset_profile_styled(doc: &mut CadDocument, source: Handle, o
     let (parent, map) = super::alignment::offset_station_map(doc, offset_alignment).ok_or_else(|| invalid("the offset alignment's stations cannot be followed"))?;
     let arch = |h: Handle| match doc.get_entity(h) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a),
+            ExtendedEntityData::Civil(a) => Some(a),
             _ => None,
         },
         _ => None,
@@ -1661,10 +1661,10 @@ mod tests {
         doc
     }
 
-    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -1779,7 +1779,7 @@ mod tests {
         for (h, (_, (from, to))) in handles.iter().zip(&curves) {
             let pieces = match back.get_entity(*h) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.profile_pieces(),
+                    ExtendedEntityData::Civil(a) => a.profile_pieces(),
                     _ => panic!(),
                 },
                 _ => panic!(),
@@ -1806,7 +1806,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let arch = |h: Handle| match back.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -1832,7 +1832,7 @@ mod tests {
         let r = add_profile_entities(&mut doc, al, "R", &[ProfileEntity::ParabolaTwoPointsRadius { start: v(0.0, 10.0), end: v(50.0, 11.0), radius: 500.0, crest: true }], None).unwrap();
         let pieces = |h: Handle| match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.profile_pieces(),
+                ExtendedEntityData::Civil(a) => a.profile_pieces(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -1844,7 +1844,7 @@ mod tests {
         use crate::classes::civil::StoredProfileDefinition as D;
         let arch = |h: Handle| match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -1876,7 +1876,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let pieces = |h: Handle| match back.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.profile_pieces(),
+                ExtendedEntityData::Civil(a) => a.profile_pieces(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -1905,7 +1905,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let EntityType::Extended(x) = back.get_entity(op).unwrap() else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         // The parabola crossing the arc's start is cut in two (OB01).
         let o = a.profile_offset().unwrap();
         assert_eq!((o.source, o.slope, o.offset), (fg.value(), 0.02, -10.0));
@@ -2151,7 +2151,7 @@ fn an_update_refuses_the_forms_it_cannot_write() {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE" => {
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE" => {
                             let header = a.profile_header()?;
                             if header.form() != crate::classes::civil::ProfileForm::Design {
                                 return None;
@@ -2228,7 +2228,7 @@ fn the_captured_surface_profile_chain_section_writes_bit_exact() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) if x.common.handle.value() == 0xd13 => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(a.clone()),
+                ExtendedEntityData::Civil(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,
@@ -2295,7 +2295,7 @@ fn the_captured_offset_sampled_chain_section_writes_bit_exact() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(a.clone()),
+                ExtendedEntityData::Civil(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,
@@ -2409,7 +2409,7 @@ fn the_offset_form_is_keyed_on_the_kind_word() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(a.clone()),
+                ExtendedEntityData::Civil(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,

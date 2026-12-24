@@ -989,7 +989,7 @@ pub(super) fn group_settings(doc: &CadDocument, group: Handle) -> Option<GroupSe
 /// for the same text, else one above every override id of the groups.
 fn override_tag(doc: &CadDocument, text: &str) -> i32 {
     let mut top = FIRST_OVERRIDE_TAG - 1;
-    for h in doc.objects.iter().filter(|(_, o)| matches!(o, crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG")).map(|(h, _)| *h) {
+    for h in doc.objects.iter().filter(|(_, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_PG")).map(|(h, _)| *h) {
         let Some(s) = group_settings(doc, h) else { continue };
         for (tag, t) in s.raw.iter().map(|r| (r.0, Some(&r.1))).chain([(s.classification.0, s.classification.1.as_ref())]) {
             if tag as u32 & 0x8000_0000 == 0 {
@@ -1110,7 +1110,7 @@ fn set_draw_order(doc: &mut CadDocument, group: Handle, order: i32) -> Result<()
 /// recent releases write.
 pub fn set_point_group_styles(doc: &mut CadDocument, group: Handle, point_style: u64, label_style: u64) -> Result<(), DxfError> {
     let bad = || invalid("point group record cannot be rewritten");
-    let is = |h: u64, class: &str| matches!(doc.objects.get(&Handle::new(h)), Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == class);
+    let is = |h: u64, class: &str| matches!(doc.objects.get(&Handle::new(h)), Some(crate::objects::ObjectType::Civil(a)) if a.dxf_name == class);
     if !is(point_style, "AECC_POINT_STYLE") || !is(label_style, "AECC_LABEL_COLLECTOR_STYLE") {
         return Err(invalid("not a point style and a point label style"));
     }
@@ -1188,7 +1188,7 @@ fn group_members(doc: &CadDocument) -> Members {
     doc.objects
         .values()
         .filter_map(|o| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG" => {
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_PG" => {
                 let d = a.decode();
                 let name = if d.strings.iter().any(|s| s == "AeccImpAllPointsPG") { "_All Points".to_string() } else { d.strings.first()?.clone() };
                 Some((name, a.point_group_numbers()))
@@ -1201,7 +1201,7 @@ fn group_members(doc: &CadDocument) -> Members {
 /// The drawing's point group named `name`.
 fn group_named(doc: &CadDocument, name: &str) -> Option<Handle> {
     doc.objects.iter().find_map(|(h, o)| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG" && a.decode().strings.first().map(String::as_str) == Some(name) => Some(*h),
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_PG" && a.decode().strings.first().map(String::as_str) == Some(name) => Some(*h),
         _ => None,
     })
 }
@@ -1817,7 +1817,7 @@ mod tests {
         let n = add_point_group_query(&mut doc, "N", None, &q).unwrap();
         assert_eq!(point_group_query(&doc, n), Some(q));
         match doc.objects.get(&n) {
-            Some(crate::objects::ObjectType::Arch(o)) => assert_eq!(o.point_group_numbers(), vec![2, 5, 6]),
+            Some(crate::objects::ObjectType::Civil(o)) => assert_eq!(o.point_group_numbers(), vec![2, 5, 6]),
             _ => panic!("group N is gone"),
         }
         let h = add_point_group_query(&mut doc, "H", None, &PointQuery::WithGroups(None, vec!["G".into()])).unwrap();
@@ -1837,7 +1837,7 @@ mod tests {
         let b = add_point_group(&mut doc, "B", Some("second"), &[1]).unwrap();
         let all = support(&mut doc).unwrap().all_points;
         let order = |doc: &CadDocument, h: Handle| match doc.objects.get(&h) {
-            Some(crate::objects::ObjectType::Arch(o)) => o.point_group_draw_order(),
+            Some(crate::objects::ObjectType::Civil(o)) => o.point_group_draw_order(),
             _ => None,
         };
         // Measured: moving a group renumbers every group 0 (last) up.
@@ -1845,7 +1845,7 @@ mod tests {
         assert_eq!([order(&doc, a), order(&doc, all), order(&doc, b)], [Some(2), Some(1), Some(0)]);
         // The rest of the record is kept.
         match doc.objects.get(&b) {
-            Some(crate::objects::ObjectType::Arch(o)) => {
+            Some(crate::objects::ObjectType::Civil(o)) => {
                 assert_eq!(o.point_group_numbers(), vec![1]);
                 assert_eq!(o.decode().strings.get(1).map(String::as_str), Some("second"));
             }
@@ -1933,7 +1933,7 @@ mod tests {
         let back = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let mut statements: Vec<_> = back.objects.values().filter_map(|o| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_QUERY_STATEMENT" => Some(a.clone()),
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_QUERY_STATEMENT" => Some(a.clone()),
             _ => None,
         }).collect();
         statements.sort_by_key(|s| s.handle.value());

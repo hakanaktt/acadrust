@@ -529,7 +529,7 @@ fn qualified_face_label(doc: &CadDocument, label: Handle) -> Result<QualifiedFac
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the parcel area label was not found"));
     };
-    let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data else {
+    let crate::entities::extended_entity::ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a parcel area label"));
     };
     if a.dxf_name != "AECC_PARCEL_FACE_LABEL" {
@@ -910,7 +910,7 @@ mod tests {
             for e in doc.entities() {
                 let a = match e {
                     crate::entities::EntityType::Extended(x) => match &x.data {
-                        crate::entities::extended_entity::ExtendedEntityData::Arch(a)
+                        crate::entities::extended_entity::ExtendedEntityData::Civil(a)
                             if a.dxf_name == "AECC_PARCEL_SEGMENT_LABEL" => a,
                         _ => continue,
                     },
@@ -1015,7 +1015,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::extended_entity::ExtendedEntityData::Arch(a)
+                    crate::entities::extended_entity::ExtendedEntityData::Civil(a)
                         if a.dxf_name == "AECC_PARCEL_SEGMENT_LABEL" =>
                     {
                         Some((x.common.handle, a.clone()))
@@ -1141,7 +1141,7 @@ mod tests {
         doc.entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::extended_entity::ExtendedEntityData::Arch(a)
+                    crate::entities::extended_entity::ExtendedEntityData::Civil(a)
                         if a.dxf_name == "AECC_PARCEL_FACE_LABEL" =>
                     {
                         Some((x.common.handle, a.typed_handles().len()))
@@ -1170,7 +1170,7 @@ mod tests {
         let mut out = std::collections::BTreeMap::new();
         for e in doc.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
-                if let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data {
+                if let crate::entities::extended_entity::ExtendedEntityData::Civil(a) = &x.data {
                     if let Some(raw) = a.raw_dwg_data.as_ref() {
                         out.insert(x.common.handle.value(), (a.dxf_name.clone(), raw.clone()));
                     }
@@ -1178,7 +1178,7 @@ mod tests {
             }
         }
         for (_, o) in crate::document::in_key_order(&doc.objects) {
-            if let crate::objects::ObjectType::Arch(a) = o {
+            if let crate::objects::ObjectType::Civil(a) = o {
                 if let Some(raw) = a.raw_dwg_data.as_ref() {
                     out.insert(a.handle.value(), (a.dxf_name.clone(), raw.clone()));
                 }
@@ -1247,7 +1247,7 @@ mod tests {
                 crate::entities::EntityType::Extended(x) => x,
                 _ => panic!("the moved label is an entity"),
             };
-            let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data else {
+            let crate::entities::extended_entity::ExtendedEntityData::Civil(a) = &x.data else {
                 panic!("the moved label is an arch record")
             };
             a.typed_handles().iter().map(|r| (r.0, r.1)).collect()

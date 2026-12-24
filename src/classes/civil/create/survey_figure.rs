@@ -131,7 +131,7 @@ use super::stormwater::graphic_image;
 use super::support::*;
 use super::super::survey::{is_straight_2d, TRAILER};
 use crate::classes::arch::decode::open_entity;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -191,7 +191,7 @@ fn quantize(value: f64) -> f64 {
 /// The record's class stream and bit range, anchored the way the shipped
 /// readers anchor it — `open_entity`'s main-stream start/end, never a
 /// scan of `raw_dwg_data` for a marker.
-fn record_stream(a: &ArchEntityData) -> Option<(&[u8], usize, usize)> {
+fn record_stream(a: &ToolsetEntity) -> Option<(&[u8], usize, usize)> {
     let reader = open_entity(a).ok()?;
     let start = usize::try_from(reader.position_in_bits()).ok()?;
     let len = usize::try_from(reader.main_remaining_bits()).ok()?;
@@ -209,7 +209,7 @@ fn record_stream(a: &ArchEntityData) -> Option<(&[u8], usize, usize)> {
 fn context_donor(doc: &CadDocument) -> Option<Handle> {
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name != "AECC_SVFIGURE" {
             continue;
         }
@@ -229,7 +229,7 @@ fn context_donor(doc: &CadDocument) -> Option<Handle> {
 /// carry.
 fn context_bits(doc: &CadDocument, donor: Handle) -> Option<String> {
     let EntityType::Extended(x) = doc.get_entity(donor)? else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let (data, start, _end) = record_stream(a)?;
     let at = start.checked_add(CONTEXT_AT)?;
     let til = at.checked_add(CONTEXT_BITS)?;
@@ -377,7 +377,7 @@ pub fn add_survey_figure_curved(
 /// recorded association).
 fn figure_display_satellite(doc: &CadDocument, figure: Handle) -> Option<Handle> {
     let EntityType::Extended(x) = doc.get_entity(figure)? else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let (value, kind) = *a.typed_handles().get(1)?;
     (kind == 5).then_some(Handle::new(value))
 }
@@ -413,7 +413,7 @@ fn check_references(
     figure_style: Handle,
 ) -> Result<(), DxfError> {
     let is_parcel_face = match doc.get_entity(site_face) {
-        Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL"),
+        Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL"),
         _ => object(doc, site_face).is_some_and(|o| o.dxf_name == "AECC_PARCEL"),
     };
     if !is_parcel_face {
@@ -1002,7 +1002,7 @@ pub fn set_survey_figure_elevation(
     let Some(EntityType::Extended(x)) = doc.get_entity(figure) else {
         return Err(invalid("survey figure not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("survey figure not found"));
     };
     if a.dxf_name != "AECC_SVFIGURE" {
@@ -1225,7 +1225,7 @@ pub fn delete_survey_figure_point(
     let Some(EntityType::Extended(x)) = doc.get_entity(figure) else {
         return Err(invalid("survey figure not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("survey figure not found"));
     };
     if a.dxf_name != "AECC_SVFIGURE" {
@@ -1965,7 +1965,7 @@ pub fn insert_survey_figure_point(
     let Some(EntityType::Extended(xe)) = doc.get_entity(figure) else {
         return Err(invalid("survey figure not found"));
     };
-    let ExtendedEntityData::Arch(a) = &xe.data else {
+    let ExtendedEntityData::Civil(a) = &xe.data else {
         return Err(invalid("survey figure not found"));
     };
     if a.dxf_name != "AECC_SVFIGURE" {
@@ -2439,7 +2439,7 @@ pub fn move_survey_figure_vertex(
     let Some(EntityType::Extended(xe)) = doc.get_entity(figure) else {
         return Err(invalid("survey figure not found"));
     };
-    let ExtendedEntityData::Arch(a) = &xe.data else {
+    let ExtendedEntityData::Civil(a) = &xe.data else {
         return Err(invalid("survey figure not found"));
     };
     if a.dxf_name != "AECC_SVFIGURE" {
@@ -2714,7 +2714,7 @@ mod tests {
     /// the trailer), no framing assumed.
     fn class_bits(doc: &CadDocument, h: Handle) -> String {
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("entity") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         let raw = a.raw_dwg_data.clone().unwrap();
         let bits = bit_string(&raw);
         let (_data, start, end) = record_stream(a).unwrap();
@@ -2929,7 +2929,7 @@ mod tests {
         // after a save/reopen
         let fig = |doc: &CadDocument| {
             let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("entity") };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
             (a.survey_figure().unwrap(), a.survey_figure_geometry().unwrap())
         };
         let (f, g) = fig(&doc);
@@ -2947,7 +2947,7 @@ mod tests {
         // the handle stream keeps the record's references, kinds included:
         // the sixth reference a hard null (code 5), the recorded form
         let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("entity") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         let refs: Vec<(u64, u8)> = a.typed_handles().iter().map(|r| (r.0, r.1)).collect();
         assert_eq!(refs, vec![
             (0, 4), (display.value(), 5), (display.value(), 5), (0, 4),
@@ -3144,7 +3144,7 @@ mod tests {
         let h = add_survey_figure(&mut doc, face, display, style, "RT", "Survey Site", vs, None).unwrap();
         let first = class_bits(&doc, h);
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("entity") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         let g = a.survey_figure_geometry().expect("the written record reads back");
         let mut back: Vec<(f64, f64)> = g.vertices.iter().map(|v| (v.x, v.y)).collect();
         assert_eq!(back[0], *back.last().unwrap(), "the stored closure repeats the first vertex");
@@ -3263,7 +3263,7 @@ mod tests {
         let doc = DwgReader::from_file(dir.join(file)).unwrap().read().unwrap();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let Some(f) = a.survey_figure() else { continue };
             if !f.name.starts_with(name) {
                 continue;
@@ -3377,7 +3377,7 @@ mod tests {
 
     /// The capture record's graphic-image bbox rectangle: the type-6
     /// five-point ring of its graphic section.
-    fn capture_ring(a: &ArchEntityData) -> Vec<Vector3> {
+    fn capture_ring(a: &ToolsetEntity) -> Vec<Vector3> {
         let graphic = crate::classes::arch::decode::entity_graphic_data(a).unwrap();
         let graphics = crate::entities::ProxyGraphics::decode(&graphic).unwrap();
         for record in &graphics.records {
@@ -3408,7 +3408,7 @@ mod tests {
         let doc = DwgReader::from_file(dir.join("state1.dwg")).unwrap().read().unwrap();
         let t1 = doc.entities().find_map(|e| {
             let EntityType::Extended(x) = e else { return None };
-            let ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let ExtendedEntityData::Civil(a) = &x.data else { return None };
             a.survey_figure().filter(|f| f.name == "TESTFIG1").map(|_| a.clone())
         }).unwrap();
         let t1_vs: Vec<(f64, f64)> = t1.survey_figure_geometry().unwrap().vertices.iter()
@@ -3437,7 +3437,7 @@ mod tests {
         let doc = DwgReader::from_file(dir.join("captures.dwg")).unwrap().read().unwrap();
         let cv = doc.entities().find_map(|e| {
             let EntityType::Extended(x) = e else { return None };
-            let ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let ExtendedEntityData::Civil(a) = &x.data else { return None };
             a.survey_figure().filter(|f| f.name.starts_with("CURVED-CAPTURE")).map(|_| a.clone())
         }).unwrap();
         let cv_vs: Vec<(f64, f64)> = cv.survey_figure_geometry().unwrap().vertices.iter()
@@ -3458,7 +3458,7 @@ mod tests {
     /// The written satellite's class body bits (main stream start..end).
     fn satellite_bits(doc: &CadDocument, satellite: Handle) -> String {
         let a = match doc.objects.get(&satellite) {
-            Some(crate::objects::ObjectType::Arch(a)) => a,
+            Some(crate::objects::ObjectType::Civil(a)) => a,
             _ => panic!("satellite object"),
         };
         let (data, start, end) = a.main_stream().unwrap();
@@ -3479,7 +3479,7 @@ mod tests {
             .objects
             .iter()
             .find_map(|(h, o)| match o {
-                crate::objects::ObjectType::Arch(a) => a
+                crate::objects::ObjectType::Civil(a) => a
                     .svfigure_curve_cache()
                     .filter(|c| c.bulges.iter().any(|b| *b != 0.0))
                     .map(|c| (*h, c)),
@@ -3516,7 +3516,7 @@ mod tests {
         assert_eq!(satellite_bits(&doc, sat), satellite_bits(&captured, cap_sat));
         // the decode: the seven typed values, bit for bit, the figure tie
         let sat_obj = match doc.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("satellite object"),
         };
         let cache = sat_obj.svfigure_curve_cache().unwrap();
@@ -3542,7 +3542,7 @@ mod tests {
             ]
         );
         let donor_block = match doc.objects.get(&_display) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.typed_handles(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.typed_handles(),
             _ => panic!("donor satellite"),
         };
         assert!(!donor_block.is_empty());
@@ -3551,7 +3551,7 @@ mod tests {
         // the figure's record points its display-style slots at the
         // satellite and keeps the straight 2D form over the PIs
         let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else { panic!("figure") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         let fig_refs: Vec<(u64, u8)> = a.typed_handles();
         assert_eq!(
             fig_refs,
@@ -3584,7 +3584,7 @@ mod tests {
             let sat = doc.allocate_handle();
             write_curve_cache_satellite(doc, sat, figure, face, vs, bs, &[]).unwrap();
             let o = match doc.objects.get(&sat) {
-                Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+                Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
                 _ => panic!("satellite object"),
             };
             let cache = o.svfigure_curve_cache().unwrap();
@@ -3647,14 +3647,14 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(satellite_bits(&back, sat), before, "the satellite class body survives");
         let sat_obj = match back.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("satellite object"),
         };
         let cache = sat_obj.svfigure_curve_cache().unwrap();
         assert_eq!(cache.figure, fig.value());
         assert_eq!(cache.bulges, vec![0.0, SYNTH_CURVED_BULGE, 0.0, 0.0]);
         let EntityType::Extended(x) = back.get_entity(fig).unwrap() else { panic!("figure") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         let f = a.survey_figure().unwrap();
         assert_eq!((f.name.as_str(), f.site.as_str()), ("CURVED-NEW", "Survey Site"));
     }
@@ -3751,7 +3751,7 @@ mod tests {
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else {
             panic!("entity")
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("arch")
         };
         a.raw_dwg_data.clone().unwrap()
@@ -3768,7 +3768,7 @@ mod tests {
         assert_eq!(class_bits(&doc, fig), class_before);
         // the satellite: the one node's z set, the carried nodes' x/y exact
         let cache = match doc.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!(cache.figure, fig.value());
@@ -3829,7 +3829,7 @@ mod tests {
             "the satellite class bits survive"
         );
         let cache = match back.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!(cache.vertices[1].z, 2.5);
@@ -3863,7 +3863,7 @@ mod tests {
         set_survey_figure_elevation(&mut doc, fig, 1, 2.5).unwrap();
         set_survey_figure_elevation(&mut doc, fig, 2, -1.0).unwrap();
         let cache = match doc.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!((cache.vertices[1].z, cache.vertices[2].z), (2.5, -1.0));
@@ -3979,12 +3979,12 @@ mod tests {
         assert_eq!(class_bits(&doc, fig), class_before);
         // the figure's own traverse read still decodes the pre-delete PIs
         let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else { panic!("figure") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         assert_eq!(a.survey_figure_geometry().unwrap().vertices.len(), SYNTH_STRAIGHT_PIS.len() + 1);
         // the satellite: the remaining PIs in order, the closure repeat
         // regenerated, every bulge zero
         let cache = match doc.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         let mut expect: Vec<Vector3> = SYNTH_STRAIGHT_PIS
@@ -4048,7 +4048,7 @@ mod tests {
             .unwrap();
         assert_eq!(graphic_after, graphic_before, "the bbox graphic survives");
         let cache = match back.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!(cache.figure, fig.value());
@@ -4155,7 +4155,7 @@ mod tests {
         let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else {
             panic!("figure")
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("arch")
         };
         assert_eq!(a.survey_figure().unwrap().name, "FIGURE");
@@ -4265,7 +4265,7 @@ mod tests {
             .get_entity_arc(fig)
             .and_then(|e| match &*e {
                 EntityType::Extended(x) => {
-                    let ExtendedEntityData::Arch(a) = &x.data else {
+                    let ExtendedEntityData::Civil(a) = &x.data else {
                         return None;
                     };
                     a.survey_figure_geometry()
@@ -4282,7 +4282,7 @@ mod tests {
             .objects
             .get(&sat)
             .map(|o| match o {
-                crate::objects::ObjectType::Arch(a) => a.svfigure_curve_cache().unwrap(),
+                crate::objects::ObjectType::Civil(a) => a.svfigure_curve_cache().unwrap(),
                 _ => panic!("satellite"),
             })
             .unwrap();
@@ -4304,7 +4304,7 @@ mod tests {
     /// The satellite's handle-stream slots of `h` (typed handle, kind).
     fn satellite_refs(doc: &CadDocument, h: Handle) -> Vec<(u64, u8)> {
         match doc.objects.get(&h) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.typed_handles(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.typed_handles(),
             _ => panic!("satellite"),
         }
     }
@@ -4353,7 +4353,7 @@ mod tests {
             doc.objects
                 .get(&sat)
                 .map(|o| match o {
-                    crate::objects::ObjectType::Arch(a) => a.svfigure_curve_cache().unwrap(),
+                    crate::objects::ObjectType::Civil(a) => a.svfigure_curve_cache().unwrap(),
                     _ => panic!("satellite"),
                 })
                 .unwrap()
@@ -4416,7 +4416,7 @@ mod tests {
                 .unwrap();
             let (_, sat) = vtx_figure(&doc);
             match doc.objects.get(&sat) {
-                Some(crate::objects::ObjectType::Arch(a)) => (a.topology().unwrap(), a.clone()),
+                Some(crate::objects::ObjectType::Civil(a)) => (a.topology().unwrap(), a.clone()),
                 _ => panic!("satellite"),
             }
         };
@@ -4567,12 +4567,12 @@ mod tests {
         assert_eq!(class_bits(&doc, fig), class_before);
         assert_eq!(graphic_bytes(&doc, fig), graphic_before);
         let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else { panic!("figure") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         assert_eq!(a.survey_figure_geometry().unwrap().vertices.len(), SYNTH_STRAIGHT_PIS.len() + 1);
         // the satellite: the new node at index 1, the others in order,
         // the closure repeat regenerated, every bulge zero
         let cache = match doc.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!(cache.figure, fig.value());
@@ -4586,7 +4586,7 @@ mod tests {
         assert_eq!(cache.bulges, vec![0.0; expect.len()]);
         // the topology reads the spliced chain: one edge, its edit mark set
         let t = doc.objects.get(&sat).and_then(|o| match o {
-            crate::objects::ObjectType::Arch(a) => a.topology(),
+            crate::objects::ObjectType::Civil(a) => a.topology(),
             _ => None,
         });
         assert_eq!(t.as_ref().map(|t| t.edge_flags.len()), Some(1));
@@ -4614,7 +4614,7 @@ mod tests {
         assert_eq!(class_bits(&back, fig), class_before, "the untouched figure survives");
         assert_eq!(graphic_bytes(&back, fig), graphic_before, "the graphic survives");
         let cache = match back.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!(cache.vertices.len(), SYNTH_STRAIGHT_PIS.len() + 2);
@@ -4724,7 +4724,7 @@ mod tests {
         // satellite's values (the moved one in place), the head and
         // trailer carried
         let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else { panic!("figure") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
         let g = a.survey_figure_geometry().unwrap();
         assert_eq!(g.vertices.len(), SYNTH_STRAIGHT_PIS.len() + 1);
         assert_eq!((g.vertices[1].x, g.vertices[1].y), (1250.0, 830.0));
@@ -4733,14 +4733,14 @@ mod tests {
         assert_ne!(class_bits(&doc, fig), class_before, "the traverse moved");
         // the satellite: the mapped stored vertex moved, the marks set
         let cache = match doc.objects.get(&sat) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.svfigure_curve_cache().unwrap(),
             _ => panic!("satellite"),
         };
         assert_eq!(cache.figure, fig.value());
         assert_eq!((cache.vertices[1].x, cache.vertices[1].y), (1250.0, 830.0));
         assert_eq!(cache.vertices[2].x, SYNTH_STRAIGHT_PIS[2].0);
         let t = doc.objects.get(&sat).and_then(|o| match o {
-            crate::objects::ObjectType::Arch(a) => a.topology(),
+            crate::objects::ObjectType::Civil(a) => a.topology(),
             _ => None,
         });
         assert_eq!(t.as_ref().map(|t| t.edge_flags[0] & 0x800 != 0), Some(true));
@@ -4778,7 +4778,7 @@ mod tests {
         assert_eq!(graphic_bytes(&back, fig), graphic_before, "the graphic survives");
         let g = match back.get_entity(fig) {
             Some(EntityType::Extended(x)) => {
-                let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+                let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
                 a.survey_figure_geometry().unwrap()
             }
             _ => panic!("figure"),
@@ -4846,14 +4846,14 @@ mod tests {
         let (index, x, y) = {
             let g = match base_doc.get_entity(capture_figure(&base_doc).0) {
                 Some(EntityType::Extended(x)) => {
-                    let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+                    let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
                     a.survey_figure_geometry().unwrap()
                 }
                 _ => panic!("figure"),
             };
             let g2 = match app_doc.get_entity(app_fig) {
                 Some(EntityType::Extended(x)) => {
-                    let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+                    let ExtendedEntityData::Civil(a) = &x.data else { panic!("arch") };
                     a.survey_figure_geometry().unwrap()
                 }
                 _ => panic!("figure"),
@@ -4883,7 +4883,7 @@ mod tests {
         assert_eq!(mine, theirs, "the satellite class body");
         // the handle stream: the cleared slot, the kept slot and layers
         let refs = |d: &CadDocument, h: Handle| match d.objects.get(&h) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.typed_handles(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.typed_handles(),
             _ => panic!("satellite"),
         };
         let (mr, ar) = (refs(&doc, sat), refs(&app_doc, sat));
@@ -4901,7 +4901,7 @@ mod tests {
     fn capture_figure(doc: &CadDocument) -> (Handle, Handle) {
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_SVFIGURE" {
                 continue;
             }
@@ -4933,7 +4933,7 @@ mod tests {
         let (app_fig, app_sat) = capture_figure(&app_doc);
         let (x, y) = {
             let a = match app_doc.objects.get(&app_sat) {
-                Some(crate::objects::ObjectType::Arch(a)) => a,
+                Some(crate::objects::ObjectType::Civil(a)) => a,
                 _ => panic!("satellite"),
             };
             let v = a.svfigure_curve_cache().unwrap().vertices[1];
@@ -4941,7 +4941,7 @@ mod tests {
         };
         assert_eq!(
             app_doc.objects.get(&app_sat).and_then(|o| match o {
-                crate::objects::ObjectType::Arch(a) => a.svfigure_curve_cache(),
+                crate::objects::ObjectType::Civil(a) => a.svfigure_curve_cache(),
                 _ => None,
             })
             .unwrap()
@@ -4964,7 +4964,7 @@ mod tests {
         // the handle stream: the cleared site-face slot, the kept slot
         // and the display-component layers as the record keeps them
         let refs = |d: &CadDocument, h: Handle| match d.objects.get(&h) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.typed_handles(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.typed_handles(),
             _ => panic!("satellite"),
         };
         let (mr, ar) = (refs(&doc, sat), refs(&app_doc, sat));

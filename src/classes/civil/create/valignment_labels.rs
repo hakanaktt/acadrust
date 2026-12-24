@@ -206,7 +206,7 @@ pub fn add_valignment_curve_label_group(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -410,10 +410,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -516,7 +516,7 @@ mod tests {
             let mut n = 0;
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_VALIGNMENT_PVI_LABEL_GROUP" {
                     continue;
                 }

@@ -11,8 +11,9 @@
 //! the old grammar already admitted, pinned so it stays admitted).
 
 #![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::{ArchEntityData, ArchKind};
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::SectionViewFrame;
 use acadrust::types::{DxfVersion, Handle};
 use acadrust::{DwgReader, document::CadDocument, entities::EntityType, entities::ExtendedEntityData};
@@ -170,14 +171,13 @@ const SDB_ZERO_GAP: &str = "80010087a76a48014801000003000000b4000000240000007898
     8035204294030520810521c94421c965050421c985050421c995050421c9a50505\
     2016940521c94521c99521c9a505050504050f";
 
-fn record(dxf: &str, hex: &str, code: i16, handle_bits: i64) -> ArchEntityData {
+fn record(dxf: &str, hex: &str, code: i16, handle_bits: i64) -> ToolsetEntity {
     let bytes: Vec<u8> = (0..hex.len() / 2)
         .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex"))
         .collect();
-    ArchEntityData {
+    ToolsetEntity {
         dxf_name: dxf.to_string(),
         cpp_class_name: "AeccDbGraphCrossSection".to_string(),
-        kind: ArchKind::Other,
         profiles: Vec::new(),
         dwg_type_code: code,
         dwg_handle_bits: handle_bits,
@@ -269,7 +269,7 @@ fn every_project_objects_view_reads_its_frame() {
     let mut frames = 0;
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name != "AECC_GRAPH_SECTION_VIEW" {
                     continue;
                 }

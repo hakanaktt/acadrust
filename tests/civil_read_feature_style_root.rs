@@ -9,8 +9,9 @@
 //! Every root re-encodes its main stream bit for bit
 //! (`write_feature_style_root`), and the site containers keep reading
 //! through the shipped topology unchanged (the forms refuse each other).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::classes::civil::{write_feature_style_root, FeatureStyleRoot};
 use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use acadrust::objects::ObjectType;
@@ -42,7 +43,7 @@ fn corpus() -> Vec<(String, CadDocument)> {
 
 /// A record's class body: its raw bytes and the bit range of the main
 /// stream (the reader's own span).
-fn main_stream(a: &ArchObject) -> (Vec<u8>, usize, usize) {
+fn main_stream(a: &ToolsetObject) -> (Vec<u8>, usize, usize) {
     let raw = a.raw_dwg_data.as_deref().expect("raw record");
     let version = a.raw_dwg_version.unwrap_or(DxfVersion::AC1032);
     let objects = DwgObjectReader::new(Vec::new(), version, Default::default()).expect("object reader");
@@ -55,14 +56,14 @@ fn main_stream(a: &ArchObject) -> (Vec<u8>, usize, usize) {
 }
 
 /// Writes `root` into a fresh drawing and returns the written record.
-fn reencoded(root: &FeatureStyleRoot) -> ArchObject {
+fn reencoded(root: &FeatureStyleRoot) -> ToolsetObject {
     let mut doc = CadDocument::new();
     doc.version = DxfVersion::AC1032;
     let owner = doc.allocate_handle();
     let handle = doc.allocate_handle();
     write_feature_style_root(&mut doc, handle, owner, root).expect("the root writes");
     match doc.objects.get(&handle) {
-        Some(ObjectType::Arch(a)) => a.clone(),
+        Some(ObjectType::Civil(a)) => a.clone(),
         _ => panic!("the root record is in the drawing"),
     }
 }
@@ -79,7 +80,7 @@ fn every_drawing_has_one_feature_style_root_and_it_reencodes_bit_exact() {
         let mut per_drawing = 0usize;
         #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for o in doc.objects.values() {
-            let ObjectType::Arch(a) = o else { continue };
+            let ObjectType::Civil(a) = o else { continue };
             if a.dxf_name != "AECC_FEATURE_STYLE" {
                 continue;
             }
@@ -98,8 +99,8 @@ fn every_drawing_has_one_feature_style_root_and_it_reencodes_bit_exact() {
                         assert_eq!(guid.len(), 32, "{name} {:#x}: GUID width", a.handle.value());
                         assert!(guid.chars().all(|c| c.is_ascii_hexdigit()), "{name} {:#x}: GUID hex", a.handle.value());
                         match doc.objects.get(&Handle::new(*h)) {
-                            Some(ObjectType::Arch(c)) if c.dxf_name == "AECC_FEATURE_STYLE" && c.owner.value() == a.handle.value() => {}
-                            other => panic!("{name} {:#x}: child {h:#x} is {:?}, not a feature style of the root", a.handle.value(), other.map(|o| match o { ObjectType::Arch(a) => a.dxf_name.clone(), _ => "other".into() })),
+                            Some(ObjectType::Civil(c)) if c.dxf_name == "AECC_FEATURE_STYLE" && c.owner.value() == a.handle.value() => {}
+                            other => panic!("{name} {:#x}: child {h:#x} is {:?}, not a feature style of the root", a.handle.value(), other.map(|o| match o { ObjectType::Civil(a) => a.dxf_name.clone(), _ => "other".into() })),
                         }
                     }
                     // The re-encode: the main stream bit for bit, the

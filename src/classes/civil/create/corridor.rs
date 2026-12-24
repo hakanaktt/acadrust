@@ -11,7 +11,7 @@ use super::profile::new_identifier;
 use super::site::default_style_of;
 use super::label_group_edit::same_record_bits;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
@@ -42,10 +42,10 @@ const END: &str = "101010101010010000001010100001011111000000100";
 /// The lists of a target entry (one per subassembly with targets).
 const TARGET_LISTS: usize = 10;
 
-fn arch(doc: &CadDocument, h: Handle) -> Option<&ArchEntityData> {
+fn arch(doc: &CadDocument, h: Handle) -> Option<&ToolsetEntity> {
     match doc.get_entity(h)? {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a),
+            ExtendedEntityData::Civil(a) => Some(a),
             _ => None,
         },
         _ => None,
@@ -78,7 +78,7 @@ struct Assembly {
 /// texts: "AeccImpAssembly", "", name, "", "", "", per group {name, "",
 ///   then "", "" per node}
 /// ```
-fn read_assembly(a: &ArchEntityData) -> Option<Assembly> {
+fn read_assembly(a: &ToolsetEntity) -> Option<Assembly> {
     (a.dxf_name == "AECC_ASSEMBLY").then_some(())?;
     let (data, start, end) = a.main_stream()?;
     let mut b = Bits::new(data, start, end);
@@ -500,7 +500,7 @@ fn write_corridor(doc: &mut CadDocument, common: EntityCommon, def: &CorridorDef
 
 /// The length of an alignment's elements (an arc's chords taken back to
 /// its arc by its curvature).
-pub(super) fn alignment_length(al: &ArchEntityData) -> f64 {
+pub(super) fn alignment_length(al: &ToolsetEntity) -> f64 {
     let arc = |chord: f64, k: f64| if k.abs() < 1e-12 { chord } else { 2.0 / k.abs() * (chord * k.abs() / 2.0).min(1.0).asin() };
     al.alignment_pieces_with_curvature().iter().map(|(_, k, p)| p.windows(2).map(|w| arc(w[0].distance(&w[1]), *k)).sum::<f64>()).sum()
 }
@@ -682,7 +682,7 @@ fn write_station(data: &mut [u8], at: usize, value: f64) {
 pub fn set_corridor_region_stations(doc: &mut CadDocument, corridor: Handle, region: usize, start: f64, end: f64) -> Result<(), DxfError> {
     let (data, map, regions) = {
         let Some(EntityType::Extended(x)) = doc.get_entity(corridor) else { return Err(invalid("corridor not found")) };
-        let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("the record is not a corridor")) };
+        let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("the record is not a corridor")) };
         if a.dxf_name != "AECC_CORRIDOR" {
             return Err(invalid("the record is not a corridor"));
         }
@@ -745,7 +745,7 @@ pub fn set_corridor_region_stations(doc: &mut CadDocument, corridor: Handle, reg
         write_station(&mut raw, at, value);
     }
     let Some(EntityType::Extended(x)) = doc.get_entity_mut(corridor) else { return Err(invalid("corridor not found")) };
-    let ExtendedEntityData::Arch(a) = &mut x.data else { return Err(invalid("the record is not a corridor")) };
+    let ExtendedEntityData::Civil(a) = &mut x.data else { return Err(invalid("the record is not a corridor")) };
     a.raw_dwg_data = Some(raw);
     Ok(())
 }
@@ -771,7 +771,7 @@ pub fn set_corridor_region_stations(doc: &mut CadDocument, corridor: Handle, reg
 pub fn set_corridor_region_targets(doc: &mut CadDocument, corridor: Handle, region: usize, targets: &[super::super::corridor::RegionTarget]) -> Result<(), DxfError> {
     let (common, def, map, refs) = {
         let Some(EntityType::Extended(x)) = doc.get_entity(corridor) else { return Err(invalid("corridor not found")) };
-        let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("the record is not a corridor")) };
+        let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("the record is not a corridor")) };
         if a.dxf_name != "AECC_CORRIDOR" {
             return Err(invalid("the record is not a corridor"));
         }
@@ -874,7 +874,7 @@ fn qualify_corridor_removal(doc: &CadDocument, handle: Handle) -> Result<(), Dxf
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("the corridor was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a corridor"));
     };
     if a.dxf_name != "AECC_CORRIDOR" {
@@ -923,7 +923,7 @@ mod tests {
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
-    fn mixed_baseline_code_record(second_code: &str) -> ArchEntityData {
+    fn mixed_baseline_code_record(second_code: &str) -> ToolsetEntity {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let handle = doc.allocate_handle();

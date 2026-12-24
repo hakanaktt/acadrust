@@ -38,6 +38,7 @@
 //! against an empty folder. Skipped without `LB61_CAP_DIR`; with
 //! `LB61_CAP_OUT` the crate file is staged write-once as
 //! `LB61_update_crate_flip.dwg` and re-read.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::flip_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -62,7 +63,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -73,7 +74,7 @@ fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 let (record, _, _) = a.label_group_record_at().expect("the label decodes");
                 (record, a.typed_handles())
             }
@@ -89,7 +90,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -163,7 +164,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
             }
             let before = arch_raw(&stage1, h).unwrap_or_else(|| panic!("entity {h:X} vanished"));
             let mine = match &x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
                 _ => panic!("entity {h:X}: not an architecture record"),
             };
             assert_eq!(
@@ -187,7 +188,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
+                    ExtendedEntityData::Civil(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
                     _ => None,
                 },
                 _ => None,
@@ -198,7 +199,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
             entries.sort_by_key(|(h, _)| h.value());
             entries
         } {
-            if let acadrust::objects::ObjectType::Arch(a) = o {
+            if let acadrust::objects::ObjectType::Civil(a) = o {
                 m.insert(h.value(), a.raw_dwg_data.clone());
             }
         }

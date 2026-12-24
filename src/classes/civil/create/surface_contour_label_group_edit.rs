@@ -6,7 +6,7 @@
 
 use super::label_group_edit::{reencodes, same_record_bits};
 use super::support::{hard_pointer, invalid, object, put_entity, soft_pointer, Body};
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::classes::civil::bits::Bits;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -37,7 +37,7 @@ fn qualify(doc: &CadDocument, group: Handle) -> Result<ContourQualified, DxfErro
     let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
         return Err(invalid("the surface contour label group was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a surface contour label group"));
     };
     if a.dxf_name != CLASS_DXF {
@@ -123,7 +123,7 @@ pub fn remove_surface_contour_label_group(doc: &mut CadDocument, group: Handle) 
     qualify(doc, group)?;
     struct Repair {
         owner: Handle,
-        data: ArchEntityData,
+        data: ToolsetEntity,
         raw: Vec<u8>,
         handle_bits: i64,
     }
@@ -131,7 +131,7 @@ pub fn remove_surface_contour_label_group(doc: &mut CadDocument, group: Handle) 
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) if x.common.handle != group => match &x.data {
-                ExtendedEntityData::Arch(a) => a
+                ExtendedEntityData::Civil(a) => a
                     .typed_handles()
                     .iter()
                     .any(|(h, _)| *h == group.value())
@@ -148,7 +148,7 @@ pub fn remove_surface_contour_label_group(doc: &mut CadDocument, group: Handle) 
             let Some(EntityType::Extended(x)) = doc.get_entity(owner) else {
                 return Err(invalid("the group's naming entity was not found"));
             };
-            let ExtendedEntityData::Arch(a) = &x.data else {
+            let ExtendedEntityData::Civil(a) = &x.data else {
                 return Err(invalid("the group's naming entity is not a civil record"));
             };
             let common = &x.common;
@@ -188,7 +188,7 @@ pub fn remove_surface_contour_label_group(doc: &mut CadDocument, group: Handle) 
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(repair.owner) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         *a = repair.data;
@@ -205,7 +205,7 @@ pub fn remove_surface_contour_label_group(doc: &mut CadDocument, group: Handle) 
 /// crate's own readers ([`crate::classes::civil::tin::definitions_at`]
 /// and the definitions read), which self-align: the tag sits after the
 /// definitions, the marker's raw long header and its reactors long.
-fn label_group_trailer_at(data: &ArchEntityData) -> Option<usize> {
+fn label_group_trailer_at(data: &ToolsetEntity) -> Option<usize> {
     let (stream, start, end) = data.main_stream()?;
     let at = crate::classes::civil::tin::definitions_at(stream, start, end)?;
     let mut bits = Bits::new(stream, start, end);

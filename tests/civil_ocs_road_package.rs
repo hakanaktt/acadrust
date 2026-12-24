@@ -1,6 +1,7 @@
 //! The road package OpenCAD Studio builds in code (`civil_packages::road`),
 //! copied here: it must survive a write and read, lay out as a half section
 //! and carry the codes its corridor uses.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::pkt::{
     chain, layout, link, new_part_name, parameter_double, parameter_grade, parameter_side, point_delta, point_slope, read_pkt, shape, write_pkt,

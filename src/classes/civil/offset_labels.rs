@@ -273,7 +273,7 @@ mod tests {
         let mut count = 0;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_OFFSET_ELEVATION_LABEL" {
                 continue;
             }
@@ -287,7 +287,7 @@ mod tests {
             assert_eq!(handles[4], handles[2], "the section view soft and hard");
             match doc.get_entity(view) {
                 Some(EntityType::Extended(vx)) => match &vx.data {
-                    ExtendedEntityData::Arch(va) => {
+                    ExtendedEntityData::Civil(va) => {
                         assert_eq!(va.dxf_name, "AECC_GRAPH_SECTION_VIEW", "the join names a section view");
                     }
                     _ => panic!("the join is not an arch entity"),

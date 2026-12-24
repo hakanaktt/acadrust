@@ -1,7 +1,7 @@
 //! The sample line labeling writer — `AECC_SAMPLELINE_LABELING`
 //! (`AeccDbSampleLineLabeling`), the sample line group's label set
 //! over the group's sample lines (read by the shared label grammar,
-//! [`label_group_record`](crate::classes::civil::ArchEntityData::label_group_record)).
+//! [`label_group_record`](crate::classes::civil::ToolsetEntity::label_group_record)).
 //! Two writers: [`add_sample_line_labeling`], the application's
 //! create (one labeling record for the group, one label node per
 //! sample line), and [`remove_sample_line_labeling`], the `Erase()` —
@@ -61,7 +61,7 @@ fn qualify_sample_line_labeling(doc: &CadDocument, label: Handle) -> Result<Samp
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the sample line labeling was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a sample line labeling"));
     };
     if a.dxf_name != SLL_CLASS_DXF {
@@ -120,7 +120,7 @@ pub fn add_sample_line_labeling(
     let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
         return Err(invalid("the label's group is not an AECC_SAMPLE_LINE_GROUP"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the label's group is not an AECC_SAMPLE_LINE_GROUP"));
     };
     if a.dxf_name != "AECC_SAMPLE_LINE_GROUP" {
@@ -130,7 +130,7 @@ pub fn add_sample_line_labeling(
         let Some(EntityType::Extended(x)) = doc.get_entity(line) else {
             return Err(invalid("a named sample line is not an AECC_SAMPLE_LINE"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("a named sample line is not an AECC_SAMPLE_LINE"));
         };
         if a.dxf_name != "AECC_SAMPLE_LINE" {

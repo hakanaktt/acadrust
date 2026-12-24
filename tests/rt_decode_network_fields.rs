@@ -9,6 +9,7 @@
 //! (owner, index) identity by ordering: 6 polylines, 18 points, and the
 //! crown band is named exactly by 9 (owner, index) positions. Skipped
 //! without `ENTDEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::NetworkPreviewPoint;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -99,7 +100,7 @@ fn the_network_class_body_walks_past_the_summary_blob_to_both_counts() {
         let EntityType::Extended(x) = doc.get_entity(Handle::new(NET)).expect("the network is in the record") else {
             panic!("{name}: the network is not an extended entity");
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("{name}: the network is not an application record");
         };
         let fields = a
@@ -140,7 +141,7 @@ fn the_preview_gives_every_point_an_owner_and_index() {
         let EntityType::Extended(x) = doc.get_entity(Handle::new(NET)).expect("the network is in the record") else {
             panic!("{name}: the network is not an extended entity");
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("{name}: the network is not an application record");
         };
         let points = a

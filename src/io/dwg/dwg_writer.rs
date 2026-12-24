@@ -489,7 +489,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
             )));
         }
         if let crate::entities::EntityType::Extended(entity) = entity {
-            if let crate::entities::ExtendedEntityData::Arch(data) = &entity.data {
+            if let Some((toolset, data)) = entity.data.toolset_record() {
                 if data.raw_dwg_data.is_none()
                     || data
                         .dwg_source_version
@@ -497,8 +497,8 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                     || document.version == DxfVersion::AC1009
                 {
                     return Err(DxfError::NotImplemented(format!(
-                        "Cannot encode Arch entity {} at handle {} as DWG {:?}: compatible raw DWG data is required",
-                        data.dxf_name, entity.common.handle, document.version
+                        "Cannot encode {} entity {} at handle {} as DWG {:?}: compatible raw DWG data is required",
+                        toolset.name(), data.dxf_name, entity.common.handle, document.version
                     )));
                 }
                 DwgObjectWriter::validate_architecture_record(
@@ -544,7 +544,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
         if document.is_unwritten_object(object) {
             continue;
         }
-        if let crate::objects::ObjectType::Arch(object) = object {
+        if let Some((toolset, object)) = object.toolset_record() {
             if object.raw_dwg_data.is_none()
                 || object
                     .raw_dwg_version
@@ -552,8 +552,8 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                 || document.version == DxfVersion::AC1009
             {
                 return Err(DxfError::NotImplemented(format!(
-                    "Cannot encode Arch object {} at handle {} as DWG {:?}: compatible raw DWG data is required",
-                    object.dxf_name, object.handle, document.version
+                    "Cannot encode {} object {} at handle {} as DWG {:?}: compatible raw DWG data is required",
+                    toolset.name(), object.dxf_name, object.handle, document.version
                 )));
             }
             DwgObjectWriter::validate_architecture_object(object, document.version)?;

@@ -42,7 +42,7 @@ fn qualify(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("the offset elevation label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not an offset elevation label"));
     };
     if a.dxf_name != DXF {
@@ -176,7 +176,7 @@ fn qualified(
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the offset elevation label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not an offset elevation label"));
     };
     let Some(typed) = a.offset_elevation_label() else {
@@ -257,7 +257,7 @@ pub fn set_offset_elevation_label_values(
     let Some(EntityType::Extended(x)) = doc.get_entity_mut(label) else {
         return Err(invalid("the offset elevation label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &mut x.data else {
+    let ExtendedEntityData::Civil(a) = &mut x.data else {
         return Err(invalid("the record is not an offset elevation label"));
     };
     let Some(raw) = a.raw_dwg_data.as_mut() else {
@@ -288,7 +288,7 @@ struct HandleEntry {
 }
 
 /// The record's class-body references, walked exactly as the merged
-/// reader walks them (`ArchEntityData::typed_handles`): a fresh
+/// reader walks them (`ToolsetEntity::typed_handles`): a fresh
 /// record reader over the raw bytes, the record's common entity data
 /// read first, so the entity's own handles (its owner, reactors,
 /// extension dictionary and the like) are consumed before the walk
@@ -373,7 +373,7 @@ pub fn set_offset_elevation_label_style(
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the offset elevation label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not an offset elevation label"));
         };
         let Some(raw) = a.raw_dwg_data.as_deref() else {
@@ -410,7 +410,7 @@ pub fn set_offset_elevation_label_style(
     let Some(EntityType::Extended(x)) = doc.get_entity_mut(label) else {
         return Err(invalid("the offset elevation label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &mut x.data else {
+    let ExtendedEntityData::Civil(a) = &mut x.data else {
         return Err(invalid("the record is not an offset elevation label"));
     };
     let Some(raw) = a.raw_dwg_data.as_mut() else {
@@ -551,7 +551,7 @@ mod tests {
     fn typed(doc: &CadDocument, h: Handle) -> Option<OffsetElevationLabel> {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.offset_elevation_label(),
+                ExtendedEntityData::Civil(a) => a.offset_elevation_label(),
                 _ => None,
             },
             _ => None,
@@ -588,7 +588,7 @@ mod tests {
     fn record_len(doc: &CadDocument, h: Handle) -> usize {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data.as_ref().map(|r| r.len()).unwrap_or(0),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data.as_ref().map(|r| r.len()).unwrap_or(0),
                 _ => 0,
             },
             _ => 0,
@@ -641,7 +641,7 @@ mod tests {
     fn record_bytes(doc: &CadDocument, h: Handle) -> (Vec<u8>, usize, usize) {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let (_, start, end) = a.label_group_record_at().expect("the record reads");
                     (a.raw_dwg_data.clone().unwrap_or_default(), start, end)
                 }
@@ -734,7 +734,7 @@ mod tests {
     fn walked(doc: &CadDocument, h: Handle) -> Vec<HandleEntry> {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => handle_entries(
+                ExtendedEntityData::Civil(a) => handle_entries(
                     a.raw_dwg_data.as_deref().unwrap_or(&[]),
                     a.dwg_handle_bits,
                     a.dwg_source_version,
@@ -877,7 +877,7 @@ mod tests {
     #[test]
     fn the_walk_is_the_readers_list() {
         // The writer's walk opens the record the way the reader does
-        // (`ArchEntityData::typed_handles`): the record's common
+        // (`ToolsetEntity::typed_handles`): the record's common
         // entity data is read first, so the walked list is the class
         // body, entry for entry the reader's list. Without the common
         // data the staged record walks as ten — the entity's own
@@ -885,7 +885,7 @@ mod tests {
         let (doc, h) = stage();
         let a = match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a,
+                ExtendedEntityData::Civil(a) => a,
                 _ => panic!("the stage's label is a civil record"),
             },
             _ => panic!("the stage's label is in the drawing"),

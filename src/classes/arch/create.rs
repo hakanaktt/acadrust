@@ -1,6 +1,6 @@
 //! Native Arch constructors encoded from parameters and style defaults.
 
-use super::{ArchEntityData, ArchKind, ArchObject};
+use super::{ToolsetEntity, ArchKind, ToolsetObject};
 use crate::classes::{DxfClass, ProxyFlags};
 use crate::entities::{
     EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData, ProxyGraphicRecord, ProxyGraphics,
@@ -365,7 +365,7 @@ fn construct(
         }
         entity_tail(w, kind, common.handle);
     });
-    let mut data = ArchEntityData::from_parts(name, cpp, common.graphic_data.as_deref());
+    let mut data = ToolsetEntity::from_parts(name, cpp, common.graphic_data.as_deref());
     data.dwg_type_code = type_code;
     data.dwg_handle_bits = handle_bits;
     data.dwg_source_version = Some(DxfVersion::AC1032);
@@ -440,7 +440,7 @@ fn add_style(
         object_prefix(w, schema);
         body(w);
     });
-    let mut object = ArchObject::new(name, handle, owner);
+    let mut object = ToolsetObject::new(name, handle, owner);
     object.cpp_class_name = cpp.into();
     object.reactors.push(owner);
     object.raw_dwg_data = Some(raw);

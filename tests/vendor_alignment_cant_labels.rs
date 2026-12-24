@@ -8,6 +8,7 @@
 //! `0x202BD32`), 10 labels each (the cant critical points of one
 //! alignment each). Runs when `ACADRUST_VENDOR_SAMPLE_DIR` is set (the
 //! vendor `samples/` folder; the drawings are never committed).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{cpp_class_name, CivilKind, KeyValue};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -31,7 +32,7 @@ fn vendor_alignment_cant_labels_decode() {
     let mut handles: Vec<u64> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             continue;
         };
         if a.dxf_name != "AECC_ALIGNMENT_CANT_LABEL_GROUP" {

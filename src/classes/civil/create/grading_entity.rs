@@ -174,7 +174,7 @@ pub(super) fn face_skeleton() -> GradingSkeleton {
 /// (1025, 42.5, 0), the site and label style kept).
 pub(super) fn move_face_grading(doc: &mut CadDocument, grading: Handle, anchor: [f64; 3]) -> Result<(), DxfError> {
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return Err(invalid("the face's grading is missing")) };
-    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("the face's grading is not a grading")) };
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("the face's grading is not a grading")) };
     if a.dxf_name != "AECC_GRADING" {
         return Err(invalid("the face's grading is not a grading"));
     }
@@ -193,7 +193,7 @@ pub(super) fn move_face_grading(doc: &mut CadDocument, grading: Handle, anchor: 
 /// where the grading's center marker and label stand.
 pub fn grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
-    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
     let (data, start, end) = a.main_stream()?;
     let mut b = super::super::bits::Bits::new(data, start, end);
     for _ in 0..6 {
@@ -413,7 +413,7 @@ mod tests {
         let mut found = 0;
         for e in back.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
-                if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_GRADING" {
                         found += 1;
                         assert_eq!(x.common.handle, made);
@@ -463,7 +463,7 @@ mod tests {
         let mut found = 0;
         for e in back.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
-                if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_GRADING" {
                         found += 1;
                         assert_eq!(x.common.handle, made);
@@ -484,7 +484,7 @@ mod tests {
 
     /// The class stream of an entity record as bits (the constant head
     /// search the round's probe uses).
-    fn main_bits(data: &crate::classes::arch::ArchEntityData) -> String {
+    fn main_bits(data: &crate::classes::ToolsetEntity) -> String {
         let raw = data.raw_dwg_data.as_deref().unwrap();
         let blob: String = raw.iter().map(|b| format!("{b:08b}")).collect();
         let head = {

@@ -805,6 +805,7 @@ impl DwgObjectWriter<'_> {
     /// bytes used (see [`HandleRefForm`]); `None` keeps the crate's
     /// present choice, the absolute soft pointer. The civil rewrite keeps
     /// the records it touches on their captured owner chunks.
+    #[cfg(feature = "civil")]
     pub(super) fn write_common_non_entity_data_owner_formed(
         &mut self,
         type_code: i16,
@@ -884,6 +885,7 @@ impl DwgObjectWriter<'_> {
     /// `owner_form` is the reference form the record's own bytes used for the
     /// owner (see [`HandleRefForm`]); `None` keeps the crate's present
     /// choice, the absolute soft pointer.
+    #[cfg_attr(not(feature = "arch"), allow(dead_code, reason = "toolset objects write through it"))]
     pub(super) fn write_complete_non_entity_data(
         &mut self,
         type_code: i16,

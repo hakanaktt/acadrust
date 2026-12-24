@@ -49,7 +49,7 @@ pub(super) struct Defaults {
 /// Settings node named `name` (its first text).
 fn settings_node(doc: &CadDocument, name: &str) -> Option<(u64, Vec<u64>)> {
     doc.objects.iter().find_map(|(h, o)| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" => {
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_SETTINGS_NODE" => {
             let d = a.decode();
             (d.strings.first().map(String::as_str) == Some(name)).then(|| (h.value(), d.handles))
         }
@@ -69,7 +69,7 @@ fn defaults(doc: &CadDocument) -> Option<Defaults> {
     let [.., label_style, point_style] = points[..] else { return None };
     let (create_settings, _) = settings_node(doc, "AeccCreatePoints")?;
     let class_node = doc.objects.iter().find_map(|(h, o)| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_CLASS_NODE" && a.decode().strings.first().map(String::as_str) == Some("AeccDbCogoPoint") => Some(h.value()),
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_CLASS_NODE" && a.decode().strings.first().map(String::as_str) == Some("AeccDbCogoPoint") => Some(h.value()),
         _ => None,
     })?;
     (point_style != 0).then_some(Defaults { point_style, label_style, create_settings, class_node })
@@ -830,7 +830,7 @@ const KEY_APPLY_TRANSFORMATION: u32 = 0x0303_448C;
 pub fn transformation_applied(doc: &CadDocument) -> Option<bool> {
     use crate::classes::civil::alignment::KeyValue;
     let node = doc.objects.iter().find_map(|(h, o)| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_ROOT_SETTINGS_NODE" => Some(*h),
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_ROOT_SETTINGS_NODE" => Some(*h),
         _ => None,
     })?;
     let (_, keys) = settings_keys(doc, node)?;
@@ -886,7 +886,7 @@ pub struct AmbientPrecision {
 pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
     use crate::classes::civil::alignment::KeyValue;
     let node = doc.objects.iter().find_map(|(h, o)| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_ROOT_SETTINGS_NODE" => Some(*h),
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_ROOT_SETTINGS_NODE" => Some(*h),
         _ => None,
     });
     let keys = node.and_then(|n| settings_keys(doc, n)).map(|k| k.1).unwrap_or_default();
@@ -1204,7 +1204,7 @@ pub fn remove_cogo_point(doc: &mut CadDocument, point: Handle) -> Result<(), Dxf
 pub(super) fn point_number(doc: &CadDocument, point: Handle) -> Result<u32, DxfError> {
     match doc.get_entity(point) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(d) => d.cogo_point_number(),
+            ExtendedEntityData::Civil(d) => d.cogo_point_number(),
             _ => None,
         },
         _ => None,
@@ -1322,7 +1322,7 @@ mod tests {
         doc.entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(d) if d.cogo_point_number() == Some(number) => Some(x.common.handle),
+                    ExtendedEntityData::Civil(d) if d.cogo_point_number() == Some(number) => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,

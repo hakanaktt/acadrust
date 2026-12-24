@@ -95,7 +95,7 @@ pub(super) fn metres_per_unit(doc: &CadDocument) -> f64 {
 pub(super) fn source_triangles(doc: &CadDocument, h: Handle) -> Result<Vec<[Vector3; 3]>, DxfError> {
     use crate::entities::{EntityType, ExtendedEntityData};
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return Err(invalid("a merge source is not a surface")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a merge source is not a surface")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("a merge source is not a surface")) };
     let tin = a.tin_surface().or_else(|| a.grid_surface().map(|g| g.to_tin())).ok_or_else(|| invalid("a merge source is not a surface"))?;
     let tris: Vec<[Vector3; 3]> = tin.visible_triangles().filter(|[a, b, c]| proper((a.x, a.y), (b.x, b.y), (c.x, c.y))).collect();
     if tris.is_empty() {

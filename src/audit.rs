@@ -829,8 +829,7 @@ impl CadDocument {
                 ObjectType::Dictionary(value) => value.owner,
                 ObjectType::DictionaryWithDefault(value) => value.owner,
                 ObjectType::Unknown { owner, .. } => *owner,
-                ObjectType::Arch(value) => value.owner,
-                _ => Handle::NULL,
+                other => other.toolset_record().map_or(Handle::NULL, |(_, value)| value.owner),
             };
             if !owner.is_null() {
                 owners.insert(*handle, owner);

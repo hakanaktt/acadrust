@@ -477,7 +477,32 @@ impl DwgObjectWriter<'_> {
             }
             ObjectType::DgnLineStyle(value) => self.write_dgn_line_style_object(value),
             ObjectType::ProxyObject(value) => self.write_proxy_object(value),
+            #[cfg(feature = "arch")]
             ObjectType::Arch(value) => {
+                self.write_architecture_object(value);
+            }
+            #[cfg(feature = "mep")]
+            ObjectType::Mep(value) => {
+                self.write_architecture_object(value);
+            }
+            #[cfg(feature = "civil")]
+            ObjectType::Civil(value) => {
+                self.write_architecture_object(value);
+            }
+            #[cfg(feature = "mechanical")]
+            ObjectType::Mechanical(value) => {
+                self.write_architecture_object(value);
+            }
+            #[cfg(feature = "plant")]
+            ObjectType::Plant(value) => {
+                self.write_architecture_object(value);
+            }
+            #[cfg(feature = "map")]
+            ObjectType::Map(value) => {
+                self.write_architecture_object(value);
+            }
+            #[cfg(feature = "raster")]
+            ObjectType::Raster(value) => {
                 self.write_architecture_object(value);
             }
             ObjectType::VisualStyle(v) => self.write_visual_style(v),
@@ -1587,7 +1612,38 @@ impl DwgObjectWriter<'_> {
                 ObjectType::TableStyle(_) => {
                     self.document.classes.get_by_name("TABLESTYLE").is_some()
                 }
+                #[cfg(feature = "arch")]
                 ObjectType::Arch(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "mep")]
+                ObjectType::Mep(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "civil")]
+                ObjectType::Civil(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "mechanical")]
+                ObjectType::Mechanical(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "plant")]
+                ObjectType::Plant(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "map")]
+                ObjectType::Map(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "raster")]
+                ObjectType::Raster(value) => {
                     value.raw_dwg_data.is_some()
                         && self.raw_passthrough_compatible(value.raw_dwg_version)
                 }

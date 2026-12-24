@@ -16,9 +16,10 @@
 //!   back from the written file.
 //!
 //! Runs when `WSHED_CAP_DIR` names the stage folder.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{add_new_label_style, add_tin_surface, default_surface_style, set_surface_watershed_label_style, NewLabelKind};
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::objects::ObjectType;
 use acadrust::types::{DxfVersion, Handle, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
@@ -39,9 +40,9 @@ fn surface_engine() {
 
 /// The stage's surface style with a watershed reference to read: the
 /// "Border & Contours" style every stage carries.
-fn watershed_style(doc: &CadDocument) -> ArchObject {
-    let found: Vec<&ArchObject> = doc.objects.values().filter_map(|o| match o {
-        ObjectType::Arch(a) if a.dxf_name == "AECC_SURFACE_STYLE" && a.decode().strings.first().is_some_and(|s| s == "Border & Contours") => Some(a),
+fn watershed_style(doc: &CadDocument) -> ToolsetObject {
+    let found: Vec<&ToolsetObject> = doc.objects.values().filter_map(|o| match o {
+        ObjectType::Civil(a) if a.dxf_name == "AECC_SURFACE_STYLE" && a.decode().strings.first().is_some_and(|s| s == "Border & Contours") => Some(a),
         _ => None,
     }).collect();
     assert_eq!(found.len(), 1, "exactly one Border & Contours surface style");
@@ -50,15 +51,15 @@ fn watershed_style(doc: &CadDocument) -> ArchObject {
 
 /// The object at `handle` (the create path works from the handles the
 /// crate's create calls return).
-fn style_at(doc: &CadDocument, handle: Handle) -> ArchObject {
+fn style_at(doc: &CadDocument, handle: Handle) -> ToolsetObject {
     match doc.objects.get(&handle) {
-        Some(ObjectType::Arch(a)) => a.clone(),
+        Some(ObjectType::Civil(a)) => a.clone(),
         _ => panic!("no surface style at {handle:?}"),
     }
 }
 
 /// The record's main-stream bits, the extent included.
-fn record_bits(a: &ArchObject) -> (usize, usize, Vec<bool>) {
+fn record_bits(a: &ToolsetObject) -> (usize, usize, Vec<bool>) {
     let (data, start, end) = a.main_stream().expect("the style record's main stream");
     let bits = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     (start, end, bits)
@@ -96,7 +97,7 @@ fn the_stages_watershed_references_read_as_captured() {
             (Some(Some(h)), Some(want_h)) => {
                 assert_eq!(h, want_h, "stage P{stage}: the reference handle");
                 let target = doc.objects.get(&Handle::new(h)).expect("the referenced style is in the drawing");
-                let ObjectType::Arch(t) = target else { panic!("the referenced style is an object") };
+                let ObjectType::Civil(t) = target else { panic!("the referenced style is an object") };
                 let named = t.label_style_name().unwrap_or_default();
                 assert_eq!(named, name, "stage P{stage}: the referenced style's name");
                 Some((h, named))
@@ -139,17 +140,17 @@ fn switching_the_watershed_reference_carries_the_rest_of_the_record() {
     // The P2 switch, applied in place: B1 to B2.
     set_surface_watershed_label_style(&mut doc, Handle::new(a.handle.value()), Handle::new(b2)).expect("the switch writes");
     let switched = doc.objects.get(&Handle::new(a.handle.value())).expect("the style stays");
-    let ObjectType::Arch(s) = switched else { panic!("the style stays an object") };
+    let ObjectType::Civil(s) = switched else { panic!("the style stays an object") };
     let (_, _, after) = record_bits(s);
     assert_eq!(after, before, "the class body carries bit for bit through the switch");
     assert_eq!(s.surface_watershed_label_style(), Some(Some(b2)), "the switch moved the reference");
     let target = doc.objects.get(&Handle::new(b2)).expect("B2 stays");
-    let ObjectType::Arch(t) = target else { panic!("B2 stays an object") };
+    let ObjectType::Civil(t) = target else { panic!("B2 stays an object") };
     assert_eq!(t.label_style_name().as_deref(), Some("Watershed B2"), "the switched reference names Watershed B2");
     // Unassigning — the slot returns to the application's P0 form.
     set_surface_watershed_label_style(&mut doc, Handle::new(a.handle.value()), Handle::new(0)).expect("the unassign writes");
     let un = doc.objects.get(&Handle::new(a.handle.value())).expect("the style stays");
-    let ObjectType::Arch(u) = un else { panic!("the style stays an object") };
+    let ObjectType::Civil(u) = un else { panic!("the style stays an object") };
     let (_, _, cleared) = record_bits(u);
     assert_eq!(cleared, before, "the class body carries bit for bit through the unassign");
     assert_eq!(u.surface_watershed_label_style(), Some(None), "the unassigned form is the P0 form");
@@ -173,7 +174,7 @@ fn a_fresh_document_gains_the_reference_from_the_crate_alone() {
     let a = style_at(&back, style);
     assert_eq!(a.surface_watershed_label_style(), Some(Some(label.value())), "the written reference reads back");
     let target = back.objects.get(&Handle::new(label.value())).expect("the label style is in the file");
-    let ObjectType::Arch(t) = target else { panic!("the label style is an object") };
+    let ObjectType::Civil(t) = target else { panic!("the label style is an object") };
     assert_eq!(t.label_style_name().as_deref(), Some("Watershed B1"), "the label style's name reads back");
     println!("fresh document: surface style {style:?}, watershed label style {label:?} \"Watershed B1\", reference reads back");
 }

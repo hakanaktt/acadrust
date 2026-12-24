@@ -5,6 +5,7 @@
 //! application's renamed record differs from the writer's output only
 //! in its per-save counter bytes. Skipped without
 //! `BANDCATCHEDIT_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::set_catchment_name;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -15,7 +16,7 @@ const CATCHMENT: u64 = 0x202F;
 fn catchment_of(doc: &acadrust::CadDocument) -> (Vec<String>, Vec<(u64, u8)>, Vec<u8>) {
     match doc.get_entity(Handle::new(CATCHMENT)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 assert_eq!(a.dxf_name, "AECC_CATCHMENT");
                 (a.decode().strings, a.typed_handles(), a.raw_dwg_data.clone().unwrap())
             }

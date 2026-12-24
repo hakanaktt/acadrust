@@ -414,7 +414,7 @@ mod tests {
             let (mut surfaces, mut corridors) = (0u32, 0u32);
             for e in doc.entities() {
                 let crate::entities::EntityType::Extended(x) = e else { continue };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                 let Some(g) = a.section_geometry() else { continue };
                 if a.dxf_name == "AECC_SECTION_CORRIDOR" {
                     corridors += 1;

@@ -205,7 +205,7 @@ fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<crate::classes::ci
 pub(super) fn is_collector(doc: &CadDocument, handle: u64) -> bool {
     matches!(
         doc.objects.get(&Handle::new(handle)),
-        Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"
+        Some(crate::objects::ObjectType::Civil(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"
     )
 }
 
@@ -213,7 +213,7 @@ pub(super) fn is_collector(doc: &CadDocument, handle: u64) -> bool {
 pub(super) fn is_text_style(doc: &CadDocument, handle: u64) -> bool {
     matches!(
         doc.objects.get(&Handle::new(handle)),
-        Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_TEXT_STYLE"
+        Some(crate::objects::ObjectType::Civil(a)) if a.dxf_name == "AECC_LABEL_TEXT_STYLE"
     )
 }
 
@@ -222,7 +222,7 @@ pub(super) fn first_text_style(doc: &CadDocument, collector: u64) -> Option<u64>
     doc.objects
         .get(&Handle::new(collector))
         .and_then(|o| match o {
-            crate::objects::ObjectType::Arch(a) => Some(a),
+            crate::objects::ObjectType::Civil(a) => Some(a),
             _ => None,
         })
         .and_then(|a| a.typed_handles().iter().find(|r| is_text_style(doc, r.0)).map(|r| r.0))
@@ -265,14 +265,14 @@ fn band_text_anchor(doc: &CadDocument, refs: &[(u64, u8)], kind: BandSectionLabe
     let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(view)) else {
         return Err(invalid("the group's view is not a record this crate reads; the application's text-style anchor is not derivable"));
     };
-    let ExtendedEntityData::Arch(v) = &x.data else {
+    let ExtendedEntityData::Civil(v) = &x.data else {
         return Err(invalid("the group's view is not a record this crate reads; the application's text-style anchor is not derivable"));
     };
     let want = band_style_dxf(kind).ok_or_else(|| invalid("the group's class carries no captured text-style anchor (the capture that would settle it: an application save of a text-overridden label group of this class)"))?;
     let band_styles: Vec<u64> = v
         .typed_handles()
         .iter()
-        .filter(|r| matches!(doc.objects.get(&Handle::new(r.0)), Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == want))
+        .filter(|r| matches!(doc.objects.get(&Handle::new(r.0)), Some(crate::objects::ObjectType::Civil(a)) if a.dxf_name == want))
         .map(|r| r.0)
         .collect();
     // The row this group labels: the view's own slot naming the group
@@ -287,7 +287,7 @@ fn band_text_anchor(doc: &CadDocument, refs: &[(u64, u8)], kind: BandSectionLabe
             }
         }
     };
-    let Some(crate::objects::ObjectType::Arch(style)) = doc.objects.get(&Handle::new(band_style)) else {
+    let Some(crate::objects::ObjectType::Civil(style)) = doc.objects.get(&Handle::new(band_style)) else {
         return Err(invalid("the row's band style is not a record this crate reads; the application's text-style anchor is not derivable"));
     };
     let collector = style.typed_handles().get(4).map(|r| r.0).filter(|h| is_collector(doc, *h)).ok_or_else(|| {
@@ -344,7 +344,7 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a band or section label group"));
         };
         let kind = BandSectionLabelGroupKind::of(a.dxf_name.as_str())
@@ -547,7 +547,7 @@ pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> 
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a band or section label group"));
         };
         if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_none() {
@@ -571,7 +571,7 @@ pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> 
     // repaired record is computed before the group is removed.
     struct Repair {
         owner: Handle,
-        data: crate::classes::arch::ArchEntityData,
+        data: crate::classes::ToolsetEntity,
         raw: Vec<u8>,
         handle_bits: i64,
     }
@@ -579,7 +579,7 @@ pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> 
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) if x.common.handle != group => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let slots: Vec<usize> = a
                         .typed_handles()
                         .iter()
@@ -601,7 +601,7 @@ pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> 
             let Some(EntityType::Extended(x)) = doc.get_entity(owner) else {
                 return Err(invalid("the label group's naming entity was not found"));
             };
-            let ExtendedEntityData::Arch(a) = &x.data else {
+            let ExtendedEntityData::Civil(a) = &x.data else {
                 return Err(invalid("the label group's naming entity is not a civil record"));
             };
             let common = &x.common;
@@ -628,7 +628,7 @@ pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> 
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(repair.owner) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         *a = repair.data;
@@ -666,10 +666,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -681,7 +681,7 @@ mod tests {
         doc.entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_some() => Some(x.common.handle),
+                    ExtendedEntityData::Civil(a) if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_some() => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,
@@ -940,7 +940,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(x.common.handle),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,
@@ -961,7 +961,7 @@ mod tests {
         raw[bit / 8] ^= 1 << (7 - bit % 8);
         match doc.get_entity_mut(groups[0]) {
             Some(EntityType::Extended(x)) => match &mut x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(raw),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -994,7 +994,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -1006,7 +1006,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_some() => Some(x.common.handle.value()),
+                        ExtendedEntityData::Civil(a) if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_some() => Some(x.common.handle.value()),
                         _ => None,
                     },
                     _ => None,
@@ -1080,7 +1080,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -1129,7 +1129,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => Some(x.common.handle.value()),
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => Some(x.common.handle.value()),
                         _ => None,
                     },
                     _ => None,

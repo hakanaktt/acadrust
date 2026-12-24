@@ -3,7 +3,8 @@
 //! deletion leaves the owner profile view's class-body reference to the
 //! group zeroed, kind kept, with the record's body bits otherwise equal —
 //! the application's repair. Skipped without `BANDCATCHEDIT_CAP_DIR`.
-use acadrust::classes::arch::ArchEntityData;
+#![cfg(feature = "civil")]
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::remove_band_section_label_group;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -12,10 +13,10 @@ use acadrust::types::Handle;
 const GROUP: u64 = 0x4964;
 const OWNER: u64 = 0x3659;
 
-fn arch(doc: &acadrust::CadDocument, handle: u64) -> ArchEntityData {
+fn arch(doc: &acadrust::CadDocument, handle: u64) -> ToolsetEntity {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("the handle is not an arch entity"),
         },
         _ => panic!("the handle is not in the drawing"),
@@ -25,7 +26,7 @@ fn arch(doc: &acadrust::CadDocument, handle: u64) -> ArchEntityData {
 fn has_namer(doc: &acadrust::CadDocument, handle: u64) -> bool {
     doc.entities().any(|e| match e {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 x.common.handle.value() != handle && a.typed_handles().iter().any(|(h, _)| *h == handle)
             }
             _ => false,

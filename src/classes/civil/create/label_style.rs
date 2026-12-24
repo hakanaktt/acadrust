@@ -501,7 +501,7 @@ pub fn remove_label_style(doc: &mut CadDocument, style: Handle) -> Result<(), Dx
     if node.refs.iter().skip(node.children.len()).any(|r| r.1 == style.value()) {
         return Err(invalid("the style is the collection's default-style pointer's target: removing it needs a capture of the application re-pointing the pointer"));
     }
-    let mut owned: Vec<Handle> = doc.objects.iter().filter_map(|(h, o)| matches!(o, crate::objects::ObjectType::Arch(a) if a.owner == style).then_some(*h)).collect();
+    let mut owned: Vec<Handle> = doc.objects.iter().filter_map(|(h, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.owner == style).then_some(*h)).collect();
     owned.sort();
     let gone = |v: u64| v == style.value() || owned.iter().any(|o| o.value() == v);
     let in_use = |h: &Handle| *h == style || *h == owner || owned.contains(h);
@@ -512,7 +512,7 @@ pub fn remove_label_style(doc: &mut CadDocument, style: Handle) -> Result<(), Dx
     // #1110 rule).
     for e in doc.entities() {
         if let crate::entities::EntityType::Extended(x) = e {
-            if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+            if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                 if in_use(&x.common.handle) {
                     continue;
                 }
@@ -529,7 +529,7 @@ pub fn remove_label_style(doc: &mut CadDocument, style: Handle) -> Result<(), Dx
         if in_use(h) {
             continue;
         }
-        let Some(crate::objects::ObjectType::Arch(a)) = doc.objects.get(h) else { continue };
+        let Some(crate::objects::ObjectType::Civil(a)) = doc.objects.get(h) else { continue };
         if !a.typed_handles().iter().any(|r| gone(r.0)) {
             continue;
         }
@@ -2602,7 +2602,7 @@ mod tests {
             doc.objects
                 .iter()
                 .find_map(|(h, o)| match o {
-                    crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Overall Distance and Bearing") => Some(*h),
+                    crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Overall Distance and Bearing") => Some(*h),
                     _ => None,
                 })
                 .expect("the capture holds the parcel line label style")
@@ -2832,7 +2832,7 @@ mod tests {
                 .objects
                 .iter()
                 .filter_map(|(h, o)| match o {
-                    crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" => Some((h.value(), *h)),
+                    crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" => Some((h.value(), *h)),
                     _ => None,
                 })
                 .collect();

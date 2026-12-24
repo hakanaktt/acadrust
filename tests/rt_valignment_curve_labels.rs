@@ -7,6 +7,7 @@
 //! Oracle: the Civil Tutorials Drawings corpus (D013) — every
 //! `AECC_VALIGNMENT_*_LABEL_GROUP` record across its drawings.
 //! Runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
@@ -46,7 +47,7 @@ fn corpus_valignment_label_groups_round_trip() {
         let mut file_admitted = 0usize;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if !a.dxf_name.starts_with("AECC_VALIGNMENT_") || !a.dxf_name.ends_with("_LABEL_GROUP") {
                 continue;
             }
@@ -108,7 +109,7 @@ fn corpus_valignment_label_groups_by_class() {
         let Ok(doc) = reader.read() else { continue };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if !a.dxf_name.starts_with("AECC_VALIGNMENT_") || !a.dxf_name.ends_with("_LABEL_GROUP") {
                 continue;
             }

@@ -8,6 +8,7 @@
 //! real drawings; it runs only when `ACADRUST_CIVIL_TUTORIALS_DIR` names
 //! the local Civil Tutorials Drawings folder (D013). No drawing content is
 //! embedded here.
+#![cfg(feature = "civil")]
 
 use acadrust::entities::acis::{
     AsmClass, AsmEntity, AsmModel, AsmSabErrorKind, AsmSabReader, AsmSubtype, AsmSabWriter,
@@ -696,7 +697,7 @@ fn the_corpus_round_trips_byte_identically() {
             .objects
             .get(&Handle::new(*handle))
             .map(|o| match o {
-                ObjectType::Arch(a) => a.element_solid_streams()
+                ObjectType::Civil(a) => a.element_solid_streams()
                     .unwrap_or_else(|| panic!("{name} 0x{handle:X}: the elements refuse")),
                 _ => panic!("{name} 0x{handle:X}: not an arch record"),
             })

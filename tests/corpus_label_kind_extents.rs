@@ -40,6 +40,7 @@
 //! failing line is its own hash, 89 without a manifest; no drawing
 //! drift). Runs when `ACADRUST_CODECF_CORPUS_DIRS` is set to the
 //! ':'-separated drawing directories, swept recursively for `.dwg`.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{cpp_class_name, CivilKind, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -80,7 +81,7 @@ fn read_drawing(path: &std::path::Path) -> Result<acadrust::CadDocument, String>
 
 /// The raw class body a record's bits live in (the re-encode compares
 /// over exactly this range; `None` names itself).
-fn raw_body<'a>(a: &'a acadrust::classes::arch::ArchEntityData, name: &str, handle: u64) -> &'a [u8] {
+fn raw_body<'a>(a: &'a acadrust::classes::ToolsetEntity, name: &str, handle: u64) -> &'a [u8] {
     a.raw_dwg_data.as_deref().unwrap_or_else(|| panic!("{name} {handle:#x}: no raw class data"))
 }
 /// The re-encode over the record's class body must match bit for bit
@@ -123,7 +124,7 @@ fn corpus_flowpath_labels_extent() {
         };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_FLOWPATH_LABEL" {
                 continue;
             }
@@ -197,11 +198,11 @@ fn corpus_propfieldobject_text_styles_extent() {
         // and never let the map's order reach the output.
         let mut styles: Vec<&ObjectType> = doc.objects.values().collect();
         styles.sort_by_key(|o| match o {
-            ObjectType::Arch(a) => a.handle.value(),
+            ObjectType::Civil(a) => a.handle.value(),
             _ => 0,
         });
         for style in styles {
-            let ObjectType::Arch(a) = style else { continue };
+            let ObjectType::Civil(a) = style else { continue };
             if a.dxf_name != "AECC_LABEL_TEXT_PROPFIELDOBJECT_STYLE" {
                 continue;
             }

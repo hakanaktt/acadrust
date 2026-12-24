@@ -617,6 +617,7 @@ impl Pass2Output {
 struct ClassNames {
     cpp: HashMap<i16, String>,
     dxf: HashMap<i16, String>,
+    app: HashMap<i16, String>,
 }
 
 impl ClassNames {
@@ -632,7 +633,21 @@ impl ClassNames {
                 .iter()
                 .map(|class| (class.class_number, class.dxf_name.clone()))
                 .collect(),
+            app: document
+                .classes
+                .iter()
+                .map(|class| (class.class_number, class.application_name.clone()))
+                .collect(),
         }
+    }
+
+    /// The toolset of a class number, when this build reads that toolset.
+    fn toolset(&self, code: i16) -> Option<crate::classes::Toolset> {
+        fn get(names: &HashMap<i16, String>, code: i16) -> &str {
+            names.get(&code).map(String::as_str).unwrap_or("")
+        }
+        crate::classes::toolset_of(get(&self.dxf, code), get(&self.cpp, code), get(&self.app, code))
+            .filter(|toolset| toolset.enabled())
     }
 }
 
@@ -6172,13 +6187,13 @@ impl DwgDocumentBuilder {
                                 .cloned()
                                 .filter(|n| !n.is_empty())
                                 .unwrap_or_else(|| format!("DWG_TYPE_{}", type_code));
-                            if crate::classes::arch::is_architecture_name(&name) {
+                            if let Some(toolset) = class_names.toolset(type_code) {
                                 let cpp = class_names
                                     .cpp
                                     .get(&type_code)
                                     .cloned()
                                     .unwrap_or_default();
-                                let mut data = crate::classes::arch::ArchEntityData::from_parts(
+                                let mut data = crate::classes::ToolsetEntity::from_parts(
                                     name,
                                     cpp,
                                     entity_common.graphic_data.as_deref(),
@@ -6187,13 +6202,16 @@ impl DwgDocumentBuilder {
                                 data.dwg_handle_bits = reader.get_handle_bits();
                                 data.raw_dwg_data = Some(reader.raw_merged_data());
                                 data.dwg_source_version = Some(document.version);
+                                #[cfg(feature = "arch")]
                                 data.decode_fields();
-                                document.push_entity(EntityType::Extended(Box::new(
-                                    ExtendedEntity {
-                                        common: entity_common,
-                                        data: ExtendedEntityData::Arch(data),
-                                    },
-                                )));
+                                if let Ok(data) = ExtendedEntityData::from_toolset(toolset, data) {
+                                    document.push_entity(EntityType::Extended(Box::new(
+                                        ExtendedEntity {
+                                            common: entity_common,
+                                            data,
+                                        },
+                                    )));
+                                }
                             } else {
                                 let mut e = UnknownEntity::new(name);
                                 e.common = entity_common;
@@ -8390,8 +8408,8 @@ impl DwgDocumentBuilder {
                         }
                         let type_name =
                             Self::unknown_object_type_name(class_names, raw_type_code);
-                        let object = if crate::classes::arch::is_architecture_name(&type_name) {
-                            let mut arch = crate::classes::arch::ArchObject::new(
+                        let object = if let Some(toolset) = class_names.toolset(raw_type_code) {
+                            let mut arch = crate::classes::ToolsetObject::new(
                                 type_name,
                                 Handle::from(handle),
                                 owner_handle,
@@ -8413,7 +8431,18 @@ impl DwgDocumentBuilder {
                             arch.raw_dwg_data = Some(raw_data);
                             arch.raw_dwg_handle_bits = raw_handle_bits;
                             arch.raw_dwg_version = Some(document.version);
-                            crate::objects::ObjectType::Arch(arch)
+                            match crate::objects::ObjectType::from_toolset(toolset, arch) {
+                                Ok(object) => object,
+                                Err(arch) => crate::objects::ObjectType::Unknown {
+                                    type_name: arch.dxf_name,
+                                    handle: arch.handle,
+                                    owner: arch.owner,
+                                    raw_dxf_codes: None,
+                                    raw_dwg_data: arch.raw_dwg_data,
+                                    raw_dwg_handle_bits: arch.raw_dwg_handle_bits,
+                                    raw_dwg_version: arch.raw_dwg_version,
+                                },
+                            }
                         } else {
                             crate::objects::ObjectType::Unknown {
                                 type_name,

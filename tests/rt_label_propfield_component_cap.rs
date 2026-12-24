@@ -26,8 +26,9 @@
 //! not map verbatim. No per-kind add writer is attempted here.
 //!
 //! Skipped without `LB73_CAP_DIR`.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::objects::ObjectType;
@@ -84,9 +85,9 @@ fn open_stage(dir: &Path, name: &str) -> CadDocument {
         .unwrap_or_else(|e| panic!("{name}: parse: {e}"))
 }
 
-fn object<'a>(doc: &'a CadDocument, handle: u64) -> &'a ArchObject {
+fn object<'a>(doc: &'a CadDocument, handle: u64) -> &'a ToolsetObject {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => a,
+        Some(ObjectType::Civil(a)) => a,
         _ => panic!("{handle:#X}: no arch object in the drawing"),
     }
 }
@@ -96,7 +97,7 @@ fn census(doc: &CadDocument) -> BTreeMap<String, usize> {
     let mut c = BTreeMap::new();
     #[expect(clippy::iter_over_hash_type, reason = "the counts do not depend on order")]
     for (_h, o) in &doc.objects {
-        if let ObjectType::Arch(a) = o {
+        if let ObjectType::Civil(a) = o {
             *c.entry(a.dxf_name.clone()).or_default() += 1;
         }
     }

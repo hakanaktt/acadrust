@@ -4090,15 +4090,15 @@ fn coordination_model_draws_the_definition_box() {
 }
 
 #[test]
+#[cfg(feature = "arch")]
 fn arch_profile_and_proxy_polyline_are_dedicated() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
         ExtendedEntity {
             common: EntityCommon::default(),
-            data: ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
+            data: ExtendedEntityData::Arch(crate::classes::ToolsetEntity {
                 dxf_name: "AEC_WALL".to_string(),
                 cpp_class_name: String::new(),
-                kind: crate::classes::arch::ArchKind::Wall,
                 profiles: vec![vec![Vector3::ZERO, Vector3::new(4.0, 0.0, 0.0)]],
                 dwg_type_code: 0,
                 dwg_handle_bits: 0,

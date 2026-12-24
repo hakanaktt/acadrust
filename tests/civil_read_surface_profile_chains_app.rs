@@ -11,6 +11,7 @@
 //! (the offset-sampled profiles, the fourth `BD` the offset) samples in
 //! pieces whose joints restart at one station — the landings join the
 //! chain.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::Pvi;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -39,7 +40,7 @@ fn profiles(doc: &acadrust::CadDocument) -> Vec<ProfileRow> {
     let mut out = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name != "AECC_PROFILE" {
             continue;
         }

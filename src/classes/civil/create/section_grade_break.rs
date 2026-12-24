@@ -189,7 +189,7 @@ pub fn add_section_grade_break_label_group(
 pub(super) fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -253,10 +253,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -370,7 +370,7 @@ mod tests {
         // Nothing was written.
         assert_eq!(
             doc.entities()
-                .filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP")))
+                .filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP")))
                 .count(),
             0
         );
@@ -395,7 +395,7 @@ mod tests {
         let mut groups = Vec::new();
         for e in oracle.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
-                if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" {
                         let g = a.section_grade_break_group().expect("an oracle group decodes");
                         let (raw, start, end) = main_stream(a);
@@ -414,7 +414,7 @@ mod tests {
         let mut written = Vec::new();
         for e in back.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
-                if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" {
                         let (raw, start, end) = main_stream(a);
                         written.push((raw.to_vec(), start, end));
@@ -442,7 +442,7 @@ mod tests {
 
     /// The record's class body bit range of an arch entity (the crate's
     /// private accessor, mirrored for the test).
-    fn main_stream(a: &crate::classes::arch::ArchEntityData) -> (&[u8], usize, usize) {
+    fn main_stream(a: &crate::classes::ToolsetEntity) -> (&[u8], usize, usize) {
         let reader = crate::classes::arch::decode::open_entity(a).unwrap();
         let start = reader.position_in_bits().try_into().unwrap();
         let len: usize = reader.main_remaining_bits().try_into().unwrap();

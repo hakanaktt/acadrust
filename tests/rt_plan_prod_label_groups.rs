@@ -13,6 +13,7 @@
 //! `AECC_VALIGNMENT_LINE_LABEL_GROUP` (377 labels over the profile's
 //! tangents) and one `AECC_PIPENETWORKBAND_LABELGROUP` (11 labels over
 //! the network's parts), and no other class count moves.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{CivilKind, MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -26,7 +27,7 @@ fn civil_entities(path: &Path) -> Vec<(String, u64, CivilKind)> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.civil_kind().map(|k| (a.dxf_name.clone(), x.common.handle.value(), k)),
+                ExtendedEntityData::Civil(a) => a.civil_kind().map(|k| (a.dxf_name.clone(), x.common.handle.value(), k)),
                 _ => None,
             },
             _ => None,
@@ -57,7 +58,7 @@ fn corpus_plan_prod_label_groups_decode() {
     let mut match_line_groups = 0usize;
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         match a.dxf_name.as_str() {
             "AECC_VIEWFRAME_LABEL_GROUP" => {
                 view_frame_groups += 1;
@@ -74,7 +75,7 @@ fn corpus_plan_prod_label_groups_decode() {
                         doc.entities()
                             .find_map(|e| match e {
                                 EntityType::Extended(x) if x.common.handle.value() == *h => match &x.data {
-                                    ExtendedEntityData::Arch(a) => a.view_frame().map(|f| f.name),
+                                    ExtendedEntityData::Civil(a) => a.view_frame().map(|f| f.name),
                                     _ => None,
                                 },
                                 _ => None,
@@ -93,7 +94,7 @@ fn corpus_plan_prod_label_groups_decode() {
                 assert_ne!(g.group, 0, "the group's view frame group");
                 for h in &g.match_lines {
                     let named = doc.entities().any(|e| match e {
-                        EntityType::Extended(x) if x.common.handle.value() == *h => matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_MATCHLINE"),
+                        EntityType::Extended(x) if x.common.handle.value() == *h => matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_MATCHLINE"),
                         _ => false,
                     });
                     assert!(named, "each label's match line record exists");
@@ -172,7 +173,7 @@ fn capture_l4_adds_two_label_groups() {
     let mut bands = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name == "AECC_PIPENETWORKBAND_LABELGROUP" {
             let g: &PipeNetworkBandGroup = &a.pipe_network_band_group().expect("the pipe network band group reads");
             assert_eq!(g.parts.len(), g.record.labels.len(), "one label per part");

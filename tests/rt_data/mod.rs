@@ -8,7 +8,7 @@
 //! `docs/civil-write.md` documents for the written records.
 #![expect(dead_code, reason = "each rt_data_* test uses only some of these helpers")]
 
-use acadrust::classes::arch::{ArchEntityData, ArchObject};
+use acadrust::classes::{ToolsetEntity, ToolsetObject};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::objects::ObjectType;
 use acadrust::types::{DxfVersion, Handle};
@@ -38,30 +38,30 @@ pub fn rt_data_roundtrip(doc: &CadDocument) -> CadDocument {
 }
 
 /// The civil objects (`AECC_*` non-entity records) of one class name.
-pub fn rt_data_objects(doc: &CadDocument, dxf_name: &str) -> Vec<ArchObject> {
+pub fn rt_data_objects(doc: &CadDocument, dxf_name: &str) -> Vec<ToolsetObject> {
     doc.objects
         .values()
         .filter_map(|o| match o {
-            ObjectType::Arch(a) if a.dxf_name == dxf_name => Some(a.clone()),
+            ObjectType::Civil(a) if a.dxf_name == dxf_name => Some(a.clone()),
             _ => None,
         })
         .collect()
 }
 
 /// The civil object of one class name with this handle.
-pub fn rt_data_object(doc: &CadDocument, handle: Handle) -> Option<ArchObject> {
+pub fn rt_data_object(doc: &CadDocument, handle: Handle) -> Option<ToolsetObject> {
     match doc.objects.get(&handle) {
-        Some(ObjectType::Arch(a)) => Some(a.clone()),
+        Some(ObjectType::Civil(a)) => Some(a.clone()),
         _ => None,
     }
 }
 
 /// The civil entities of one class name with their handles.
-pub fn rt_data_entities<'a>(doc: &'a CadDocument, dxf_name: &str) -> Vec<(Handle, &'a ArchEntityData)> {
+pub fn rt_data_entities<'a>(doc: &'a CadDocument, dxf_name: &str) -> Vec<(Handle, &'a ToolsetEntity)> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(d) if d.dxf_name == dxf_name => Some((x.common.handle, d)),
+                ExtendedEntityData::Civil(d) if d.dxf_name == dxf_name => Some((x.common.handle, d)),
                 _ => None,
             },
             _ => None,

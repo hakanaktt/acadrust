@@ -22,6 +22,7 @@
 //! capture's `MANIFEST.md5` before anything is compared, and the
 //! rebuilt drawing is round-tripped through `OEL_WORK_DIR`. Skipped
 //! without `OEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::set_offset_elevation_label_values;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -56,7 +57,7 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
 /// The handle's raw record bytes (entities).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match arch_of(doc, handle) {
-        Some(ExtendedEntityData::Arch(a)) => a.raw_dwg_data.clone(),
+        Some(ExtendedEntityData::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -65,7 +66,7 @@ fn label_handles(doc: &CadDocument) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -105,7 +106,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -186,7 +187,7 @@ fn the_captured_values_edit_rebuilds_the_application_s_records() {
     // The typed reads carry the walked numbers.
     for (h, offset, elevation) in EDITS {
         match arch_of(&doc, h) {
-            Some(ExtendedEntityData::Arch(a)) => {
+            Some(ExtendedEntityData::Civil(a)) => {
                 let typed = a.offset_elevation_label().expect("the edited record decodes");
                 assert_eq!(typed.offset, offset, "label {h:X}: the offset is the walked number");
                 assert_eq!(typed.elevation, elevation, "label {h:X}: the elevation is the walked number");
@@ -232,7 +233,7 @@ fn the_captured_values_edit_rebuilds_the_application_s_records() {
     assert_eq!(label_handles(&back), theirs, "the round trip keeps the label set");
     for (h, offset, elevation) in EDITS {
         match arch_of(&back, h) {
-            Some(ExtendedEntityData::Arch(a)) => {
+            Some(ExtendedEntityData::Civil(a)) => {
                 let typed = a.offset_elevation_label().expect("the round-tripped record decodes");
                 assert_eq!(typed.offset, offset, "label {h:X}: the offset survives the save");
                 assert_eq!(typed.elevation, elevation, "label {h:X}: the elevation survives the save");

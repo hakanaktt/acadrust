@@ -893,7 +893,7 @@ pub struct FeatureStyleRoot {
 /// The record's text stream keeps each child's GUID (32 hex digits)
 /// after the record's own empty text, and its references the children's
 /// handles; a child style is an `AECC_FEATURE_STYLE` record owned by the
-/// root (see `ArchObject::feature_style_root`). Returns the reference
+/// root (see `ToolsetObject::feature_style_root`). Returns the reference
 /// words, one per child; `None` when the bytes are not the form — a
 /// site container or companion refuses here (its head lists no
 /// children, its table holds points or its graph edges).
@@ -1682,9 +1682,9 @@ pub(crate) mod tests {
     const CORRIDOR_AFTER: &str = "650084c1aa2f812a481d20320300200010085a12840000000000181648000000000001858a04901002909506e6aac900007a1c1d22f5b040921200000000002e59200000000000135608124080002ba16f89cb3400029ba8629bdac5024850004d4e5998f16480005c7d211962d820490300398cb79eeaed10000cc14065926b340001020338e27a0d012080005062b7a6458a000020ff5e0eab60812414000eb749d9dbb140002d2b335917ac10248380000000001f1628000000000003458204a409029012c000040104a6c90740501932425014060c01000010a405014090a422aaa40cb008010041a93240d014064c9024050140432000f0140501404c174a153038299bf9010c0103c050a4050112474b213696ac6fe932415014050240904aaa409014050141d0140e9015910159101591015910159101592aaa0200c02110d42021097c20210982a07f";
 
     /// The corridor container at `hex` as the document reader hands it to
-    /// [`crate::classes::arch::ArchObject::topology`] (the record's raw
+    /// [`crate::classes::ToolsetObject::topology`] (the record's raw
     /// bytes and the bit offset of its handle stream).
-    fn corridor_container(hex: &str, handle_bits: i64) -> crate::classes::arch::ArchObject {
+    fn corridor_container(hex: &str, handle_bits: i64) -> crate::classes::ToolsetObject {
         feature_style_container(hex, handle_bits, 0x1306, 0x1305)
     }
 
@@ -1698,9 +1698,9 @@ pub(crate) mod tests {
 
     /// A container record's raw bytes and its handle-stream bit offset,
     /// as the document reader hands them to
-    /// [`crate::classes::arch::ArchObject::topology`].
-    fn feature_style_container(hex: &str, handle_bits: i64, handle: u64, owner: u64) -> crate::classes::arch::ArchObject {
-        let mut object = crate::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", crate::types::Handle::new(handle), crate::types::Handle::new(owner));
+    /// [`crate::classes::ToolsetObject::topology`].
+    fn feature_style_container(hex: &str, handle_bits: i64, handle: u64, owner: u64) -> crate::classes::ToolsetObject {
+        let mut object = crate::classes::ToolsetObject::new("AECC_FEATURE_STYLE", crate::types::Handle::new(handle), crate::types::Handle::new(owner));
         object.raw_dwg_data = Some(hex_bytes(hex));
         object.raw_dwg_handle_bits = handle_bits;
         object.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
@@ -1978,7 +1978,7 @@ pub(crate) mod tests {
         }
         let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
         let arch = match doc.objects.get(&crate::types::Handle::new(0x112f)) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
         };
         let (data, start, end) = arch.main_stream().expect("the recorded main stream");

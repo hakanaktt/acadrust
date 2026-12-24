@@ -17,9 +17,10 @@
 //!   [`DwgReader::read_with_stats`].
 //! - **Automatic code-page handling** for older drawings.
 //! - Optional Serde serialization and 3D import support.
-//! - **ACAD Arch** classes: preserve native AEC records, construct straight
-//!   walls, doors, and windows, and edit supported parameters. See
-//!   [`classes::arch`].
+//! - **Toolset classes** behind opt-in features: each vertical toolset's
+//!   records (Arch, MEP, Civil, Mechanical, Plant, Map, Raster) get their own
+//!   variant. With a feature off, its records stay
+//!   unknown objects and are written back as stored. See [`classes::Toolset`].
 //!
 //! ## Feature Flags
 //!
@@ -31,6 +32,14 @@
 //! | `render` | No | Enables the display compiler (`render`), which has no GPU dependency. |
 //! | `gpu` | No | Adds the wgpu draw path (`Renderer`, `render_rgba`); implies `render`. |
 //! | `export` | No | Enables GLB export of 3D solids and meshes (`io::export`); implies `render`. |
+//! | `arch` | No | Architecture (AEC) records, constructors, and edits (`classes::arch`). |
+//! | `mep` | No | MEP (building systems) records; implies `arch`. |
+//! | `civil` | No | Civil records and their decoders (`classes::civil`); implies `arch`. |
+//! | `mechanical` | No | Mechanical records. |
+//! | `plant` | No | Plant (piping) records. |
+//! | `map` | No | Map records (`classes::map3d`). |
+//! | `raster` | No | Raster image records. |
+//! | `toolsets` | No | Every toolset feature above. |
 //!
 //! ```toml
 //! [dependencies]
@@ -175,9 +184,17 @@
 //! # }
 //! ```
 //!
+//! ## Toolsets
+//!
+//! [`classes::toolset_of`] names the toolset of a registered class from its
+//! C++ class name, then its application, then its DXF name. A drawing read
+//! with that toolset's feature on keeps the record in its own
+//! [`entities::ExtendedEntityData`] / [`objects::ObjectType`] variant;
+//! `toolset_record` reaches the stored record of any of them.
+//!
 //! ## ACAD Arch
 //!
-//! [`classes::arch`] recognizes AEC, structural, and building-systems classes.
+//! With the `arch` feature, [`classes::arch`] recognizes AEC and structural classes.
 //! A same-version DWG save preserves the native class body. `wall`, `door`,
 //! and `window` build an AC1032 drawing from parameters. `decode` reads any
 //! Arch class, and supported setters update native parameters together with
@@ -197,8 +214,9 @@
 //! | [`io`] | DXF, DWG, and optional import readers and writers |
 //! | [`entities::acis`] | ACIS/SAT/SAB parsing, writing, and primitive builders |
 //! | [`notification`] | Structured parse notifications and recovery counts |
-//! | [`classes::arch`] | ACAD Arch entities, objects, constructors, and edits |
-//! | [`classes::civil`] | Civil 3D class catalog and TIN surface geometry |
+//! | [`classes::toolset`] | Toolset of a registered class and the stored record every toolset shares |
+//! | `classes::arch` | ACAD Arch entities, objects, constructors, and edits (`arch`) |
+//! | `classes::civil` | Civil class catalog and TIN surface geometry (`civil`) |
 //!
 //! ## File Version Support
 //!

@@ -20,6 +20,7 @@
 //! for bit (a label's rendered graphic-image cache, which the
 //! application regenerates on open, is the one part of a label record
 //! the writers do not reproduce, as with every label writer before).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{
     add_spot_elevation_label, add_surface_slope_label, label_style, remove_spot_elevation_label,
@@ -45,7 +46,7 @@ fn labels(doc: &acadrust::CadDocument) -> Vec<(Handle, String, SurfaceLabel)> {
     let mut found = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let Some(kind) = SurfaceLabelKind::of_dxf_name(&a.dxf_name) else { continue };
         let label = match kind {
             SurfaceLabelKind::Slope => a.surface_slope_label(),
@@ -65,10 +66,10 @@ fn class_entry(doc: &acadrust::CadDocument, dxf: &str) -> Option<(String, u32, b
     Some((c.application_name.clone(), u32::from(c.proxy_flags.0), c.is_an_entity))
 }
 
-fn arch_of(doc: &acadrust::CadDocument, h: Handle) -> acadrust::classes::arch::ArchEntityData {
+fn arch_of(doc: &acadrust::CadDocument, h: Handle) -> acadrust::classes::ToolsetEntity {
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!("entity {h:#x}") };
     match &x.data {
-        ExtendedEntityData::Arch(a) => a.clone(),
+        ExtendedEntityData::Civil(a) => a.clone(),
         _ => panic!("entity {h:#x} is not an arch entity"),
     }
 }
@@ -137,7 +138,7 @@ fn the_captured_records_decode_by_their_fields() {
     let surface = |h: Handle| {
         matches!(
             done.get_entity(h),
-            Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE")
+            Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_TIN_SURFACE")
         )
     };
     for (handle, _, label) in &found {
@@ -146,12 +147,12 @@ fn the_captured_records_decode_by_their_fields() {
         assert_eq!(refs[2].0, refs[4].0, "the surface named twice");
         assert!(surface(Handle::new(refs[2].0)), "the reference names a TIN surface");
         assert!(
-            matches!(done.objects.get(&Handle::new(refs[3].0)), Some(ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"),
+            matches!(done.objects.get(&Handle::new(refs[3].0)), Some(ObjectType::Civil(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"),
             "the style slot names a label style collector"
         );
         if label.kind == SurfaceLabelKind::SpotElevation {
             assert!(
-                matches!(done.objects.get(&Handle::new(refs[7].0)), Some(ObjectType::Arch(a)) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE"),
+                matches!(done.objects.get(&Handle::new(refs[7].0)), Some(ObjectType::Civil(a)) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE"),
                 "the marker slot names the roadway marker style"
             );
         }
@@ -436,7 +437,7 @@ fn the_captured_delete_removes_the_record() {
     for e in back.entities() {
         let dxf = match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                ExtendedEntityData::Civil(a) => a.dxf_name.clone(),
                 _ => continue,
             },
             _ => continue,
@@ -447,7 +448,7 @@ fn the_captured_delete_removes_the_record() {
     for e in read(&dir.join("L1_surface_labels_done.dwg")).entities() {
         let dxf = match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                ExtendedEntityData::Civil(a) => a.dxf_name.clone(),
                 _ => continue,
             },
             _ => continue,

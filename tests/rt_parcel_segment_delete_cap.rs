@@ -34,6 +34,7 @@
 //! longer re-encodes bit for bit. The stages are verified against the
 //! capture's `MANIFEST.md5` before anything is compared, so the test
 //! fails over an empty folder. Skipped without `ENTDEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::remove_parcel_segment;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -64,7 +65,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -74,7 +75,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 /// The arch object's whole stored record at `handle`.
 fn object_record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone(),
+        Some(ObjectType::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -84,7 +85,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -97,7 +98,7 @@ fn object_census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.dxf_name.starts_with("AECC") => {
+            ObjectType::Civil(a) if a.dxf_name.starts_with("AECC") => {
                 Some(format!("{} {:X}", a.dxf_name, h.value()))
             }
             _ => None,
@@ -120,7 +121,7 @@ fn naming(doc: &CadDocument, handle: u64) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a)
+                ExtendedEntityData::Civil(a)
                     if a.typed_handles().iter().any(|(h, _)| *h == handle)
                         || x.common.reactors.iter().any(|r| r.value() == handle) =>
                 {
@@ -138,7 +139,7 @@ fn object_names(doc: &CadDocument, handle: u64) -> BTreeSet<u64> {
     doc.objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.typed_handles().iter().any(|(r, _)| *r == handle) => Some(h.value()),
+            ObjectType::Civil(a) if a.typed_handles().iter().any(|(r, _)| *r == handle) => Some(h.value()),
             _ => None,
         })
         .collect()
@@ -148,7 +149,7 @@ fn object_names(doc: &CadDocument, handle: u64) -> BTreeSet<u64> {
 fn refs_of(doc: &CadDocument, handle: u64) -> Vec<(u64, u8)> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.typed_handles().iter().map(|(r, c)| (*r, *c)).collect(),
+            ExtendedEntityData::Civil(a) => a.typed_handles().iter().map(|(r, c)| (*r, *c)).collect(),
             _ => vec![],
         },
         _ => vec![],
@@ -160,7 +161,7 @@ fn refs_of(doc: &CadDocument, handle: u64) -> Vec<(u64, u8)> {
 fn site_link(doc: &CadDocument, handle: u64) -> Option<u64> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.parcel_site(),
+            ExtendedEntityData::Civil(a) => a.parcel_site(),
             _ => None,
         },
         _ => None,
@@ -244,7 +245,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     assert_ne!(catalog_was, catalog_app, "the application's after-file rewrites the catalog def node's bytes (it names no deleted handle, the change is app-only)");
     for e in after.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(_) = &x.data else { continue };
+        let ExtendedEntityData::Civil(_) = &x.data else { continue };
         let h = x.common.handle.value();
         if h == SITE {
             continue;
@@ -271,7 +272,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     }
     for e in after.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(_) = &x.data else { continue };
+        let ExtendedEntityData::Civil(_) = &x.data else { continue };
         let h = x.common.handle.value();
         if h == SITE {
             continue;
@@ -345,7 +346,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let mut broken = DwgReader::from_file(cap.join(BEFORE)).unwrap().read().unwrap();
     match broken.get_entity_mut(Handle::new(TARGET)) {
         Some(EntityType::Extended(x)) => match &mut x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 // The stored record truncated: the re-encode rebuilds the
                 // record's tail (the handle stream), so the roundtrip is
                 // no longer bit for bit and the qualification must refuse.

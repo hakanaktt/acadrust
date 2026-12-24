@@ -12,6 +12,7 @@
 //! refuses any other form; the corpus carries none.
 //!
 //! Runs only when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{LabelDimensionAnchor, SectionGradeBreakGroup};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -65,7 +66,7 @@ fn groups(doc: &acadrust::CadDocument) -> Vec<SectionGradeBreakGroup> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.section_grade_break_group(),
+                ExtendedEntityData::Civil(a) => a.section_grade_break_group(),
                 _ => None,
             },
             _ => None,
@@ -75,7 +76,7 @@ fn groups(doc: &acadrust::CadDocument) -> Vec<SectionGradeBreakGroup> {
 
 fn records(doc: &acadrust::CadDocument) -> usize {
     doc.entities()
-        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP")))
+        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP")))
         .count()
 }
 
@@ -106,7 +107,7 @@ fn every_corpus_grade_break_group_reads_by_its_fields() {
         // bit for bit (the create writer's qualification).
         let lossless = doc.entities().filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => {
                     let data = a.raw_dwg_data.clone().unwrap_or_default();
                     a.label_group_record_at()
                         .map(|(record, start, end)| reencodes(&data, &record, start, end))
@@ -142,7 +143,7 @@ fn other_label_records_do_not_read_as_grade_break_groups() {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name != "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name != "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => {
                     a.section_grade_break_group()
                 }
                 _ => None,

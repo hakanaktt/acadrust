@@ -65,7 +65,7 @@ pub struct ParcelSegmentGeometry {
     pub corners: [Vector2; 4],
 }
 
-/// One part of a parcel (see [`super::ArchEntityData::parcel_entries`]):
+/// One part of a parcel (see [`super::ToolsetEntity::parcel_entries`]):
 /// the label location it keeps and the faces of its site's topology it
 /// covers.
 #[derive(Debug, Clone, PartialEq)]

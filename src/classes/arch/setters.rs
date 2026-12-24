@@ -1,6 +1,7 @@
 //! Transactional edits of decoded native Arch dimensions.
 
-use super::entity::{rewrite_preview, transaction, ArchEditError, ArchEntityData, ArchKind};
+use super::entity::{rewrite_preview, transaction, ArchEditError, ArchKind};
+use crate::classes::toolset::ToolsetEntity;
 use super::geometry::{point_is_finite, positive};
 use super::metrics::{member_frame, near, plan_frame, PlanFrame};
 use crate::types::Vector3;
@@ -10,7 +11,7 @@ use crate::types::Vector3;
 /// The supported axis-aligned layout keeps the native insertion frame fixed
 /// and updates every cached profile together with the native size pair.
 pub fn set_door(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     width: f64,
     height: f64,
@@ -20,7 +21,7 @@ pub fn set_door(
 
 /// Set a window's plan width and height.
 pub fn set_window(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     width: f64,
     height: f64,
@@ -30,7 +31,7 @@ pub fn set_window(
 
 /// Set an opening's width along the wall and its height.
 pub fn set_opening(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     width: f64,
     height: f64,
@@ -40,7 +41,7 @@ pub fn set_opening(
 
 /// Unsupported: native window-assembly placement has not been decoded.
 pub fn set_window_assembly(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -51,7 +52,7 @@ pub fn set_window_assembly(
 /// Unsupported: linked stair rise, tread, and offset parameters are not decoded.
 /// The entity and its graphics stay unchanged.
 pub fn set_stair(
-    _data: &mut ArchEntityData,
+    _data: &mut ToolsetEntity,
     _graphic_data: &mut Option<Vec<u8>>,
     run: f64,
     width: f64,
@@ -65,7 +66,7 @@ pub fn set_stair(
 
 /// Unsupported: native railing placement has not been decoded.
 pub fn set_railing(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -75,7 +76,7 @@ pub fn set_railing(
 
 /// Unsupported: native slab placement has not been decoded.
 pub fn set_slab(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -85,7 +86,7 @@ pub fn set_slab(
 
 /// Unsupported: native roof placement has not been decoded.
 pub fn set_roof(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -95,7 +96,7 @@ pub fn set_roof(
 
 /// Unsupported: native roof-slab placement has not been decoded.
 pub fn set_roof_slab(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -105,7 +106,7 @@ pub fn set_roof_slab(
 
 /// Unsupported: native space placement has not been decoded.
 pub fn set_space(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -115,7 +116,7 @@ pub fn set_space(
 
 /// Unsupported: native curtain-wall placement has not been decoded.
 pub fn set_curtain_wall(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -125,7 +126,7 @@ pub fn set_curtain_wall(
 
 /// Unsupported: native column-grid placement has not been decoded.
 pub fn set_column_grid(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -136,7 +137,7 @@ pub fn set_column_grid(
 /// Set a rectangular member's length along its decoded native placement axis.
 /// Cross-section changes are unsupported and leave the entity unchanged.
 pub fn set_member(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     length: f64,
     breadth: f64,
@@ -187,7 +188,7 @@ pub fn set_member(
 
 /// Unsupported: native mass-element placement has not been decoded.
 pub fn set_mass_element(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -197,7 +198,7 @@ pub fn set_mass_element(
 
 /// Unsupported: native display-theme placement has not been decoded.
 pub fn set_display_theme(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -207,7 +208,7 @@ pub fn set_display_theme(
 
 /// Unsupported: native ceiling-grid placement has not been decoded.
 pub fn set_ceiling_grid(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -216,13 +217,13 @@ pub fn set_ceiling_grid(
 }
 
 fn set_opening_dimensions(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     kind: ArchKind,
     width: f64,
     height: f64,
 ) -> Result<(), ArchEditError> {
-    if data.kind != kind {
+    if data.arch_kind() != kind {
         return Err(ArchEditError::UnsupportedLayout);
     }
     if !positive(width) || !positive(height) {
@@ -283,7 +284,7 @@ fn set_opening_dimensions(
     })
 }
 
-fn rectangular_opening_preview(data: &ArchEntityData, frame: PlanFrame, width: f64) -> bool {
+fn rectangular_opening_preview(data: &ToolsetEntity, frame: PlanFrame, width: f64) -> bool {
     let [profile] = data.profiles.as_slice() else {
         return false;
     };
@@ -306,13 +307,13 @@ fn rectangular_opening_preview(data: &ArchEntityData, frame: PlanFrame, width: f
 }
 
 fn set_kind_bounds(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     _graphic_data: &mut Option<Vec<u8>>,
     kind: ArchKind,
     min: Vector3,
     max: Vector3,
 ) -> Result<(), ArchEditError> {
-    if data.kind != kind {
+    if data.arch_kind() != kind {
         return Err(ArchEditError::UnsupportedLayout);
     }
     if !point_is_finite(min) || !point_is_finite(max) {
@@ -322,7 +323,7 @@ fn set_kind_bounds(
 }
 
 fn member_bounds(
-    data: &ArchEntityData,
+    data: &ToolsetEntity,
     frame: super::metrics::MemberFrame,
 ) -> Option<([f64; 3], [f64; 3])> {
     let mut min = [f64::INFINITY; 3];
@@ -348,7 +349,7 @@ fn member_bounds(
 }
 
 fn rectangular_member_preview(
-    data: &ArchEntityData,
+    data: &ToolsetEntity,
     frame: super::metrics::MemberFrame,
     min: [f64; 3],
     max: [f64; 3],
@@ -377,7 +378,7 @@ fn rectangular_member_preview(
     corners.into_iter().all(|found| found)
 }
 
-fn local_bounds(data: &ArchEntityData, frame: PlanFrame) -> Option<[f64; 4]> {
+fn local_bounds(data: &ToolsetEntity, frame: PlanFrame) -> Option<[f64; 4]> {
     if frame.along.x.abs() > 1e-6 && frame.along.y.abs() > 1e-6 {
         return None;
     }

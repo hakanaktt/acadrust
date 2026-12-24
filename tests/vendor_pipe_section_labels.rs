@@ -8,6 +8,7 @@
 //! (3), `Schachtskizzen/` (3) — 18 records, all of one shape. Runs
 //! when `ACADRUST_VENDOR_SAMPLE_DIR` is set (the vendor `samples/`
 //! folder; the drawings are never committed).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{cpp_class_name, CivilKind, KeyValue};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -21,7 +22,7 @@ fn sweep(path: &std::path::Path, name: &str, expected: usize) -> usize {
     let mut count = 0usize;
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             continue;
         };
         if a.dxf_name != "AECC_PIPE_SECTION_LABEL" {

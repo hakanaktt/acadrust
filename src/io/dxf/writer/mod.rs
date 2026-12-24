@@ -12,7 +12,7 @@ pub use stream_writer::{value_type_for_code, DxfStreamWriter, DxfStreamWriterExt
 pub use text_writer::DxfTextWriter;
 
 use crate::document::CadDocument;
-use crate::entities::{EntityType, ExtendedEntityData};
+use crate::entities::EntityType;
 use crate::error::Result;
 use crate::objects::ObjectType;
 use std::fs::File;
@@ -25,7 +25,7 @@ pub(crate) fn dxf_skips_arch_entity(entity: &EntityType) -> bool {
     let EntityType::Extended(entity) = entity else {
         return false;
     };
-    let ExtendedEntityData::Arch(data) = &entity.data else {
+    let Some((_, data)) = entity.data.toolset_record() else {
         return false;
     };
     data.raw_dxf_codes.is_none()
@@ -120,7 +120,7 @@ pub(crate) fn architecture_omissions(document: &CadDocument) -> Vec<DxfOmission>
         let EntityType::Extended(entity) = entity else {
             continue;
         };
-        let ExtendedEntityData::Arch(data) = &entity.data else {
+        let Some((_, data)) = entity.data.toolset_record() else {
             continue;
         };
         omitted.push(DxfOmission {
@@ -130,7 +130,7 @@ pub(crate) fn architecture_omissions(document: &CadDocument) -> Vec<DxfOmission>
         });
     }
     for (_, object) in crate::document::in_key_order(&document.objects) {
-        let ObjectType::Arch(object) = object else {
+        let Some((_, object)) = object.toolset_record() else {
             continue;
         };
         if object.raw_dxf_codes.is_some() {
@@ -335,22 +335,22 @@ impl<'a> DxfWriter<'a> {
         if self.version != Some(crate::types::DxfVersion::AC1009) {
             return Ok(());
         }
-        let reason = "R12 does not support Arch classes";
+        let reason = "R12 does not support toolset classes";
         for entity in self.document.entities() {
             if let EntityType::Extended(entity) = entity {
-                if let ExtendedEntityData::Arch(data) = &entity.data {
+                if let Some((toolset, data)) = entity.data.toolset_record() {
                     return Err(crate::error::DxfError::NotImplemented(format!(
-                        "Cannot export Arch entity {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
-                        data.dxf_name, entity.common.handle,
+                        "Cannot export {} entity {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
+                        toolset.name(), data.dxf_name, entity.common.handle,
                     )));
                 }
             }
         }
         for (_, object) in crate::document::in_key_order(&self.document.objects) {
-            if let ObjectType::Arch(object) = object {
+            if let Some((toolset, object)) = object.toolset_record() {
                 return Err(crate::error::DxfError::NotImplemented(format!(
-                    "Cannot export Arch object {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
-                    object.dxf_name, object.handle,
+                    "Cannot export {} object {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
+                    toolset.name(), object.dxf_name, object.handle,
                 )));
             }
         }

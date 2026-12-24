@@ -30,6 +30,7 @@
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
 //! an empty folder. Skipped without `ENTDEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::create::remove_assembly;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -62,7 +63,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -72,7 +73,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 /// The arch object's whole stored record at `handle`.
 fn object_record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone(),
+        Some(ObjectType::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -83,7 +84,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     Some(format!("{} {:X}", a.dxf_name, x.common.handle.value()))
                 }
                 _ => None,
@@ -99,7 +100,7 @@ fn object_census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.dxf_name.starts_with("AECC") => Some(format!(
+            ObjectType::Civil(a) if a.dxf_name.starts_with("AECC") => Some(format!(
                 "{} {:X} owner={:X} reactors={:?} xdict={:?}",
                 a.dxf_name,
                 h.value(),
@@ -117,7 +118,7 @@ fn class_census(doc: &CadDocument) -> std::collections::BTreeMap<String, Vec<u64
     let mut map: std::collections::BTreeMap<String, Vec<u64>> = std::collections::BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 map.entry(a.dxf_name.clone()).or_default().push(x.common.handle.value());
             }
         }
@@ -323,7 +324,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let mut renamed_member = DwgReader::from_file(cap.join(BEFORE)).unwrap().read().unwrap();
     match renamed_member.get_entity_mut(Handle::new(MEMBERS[0])) {
         Some(EntityType::Extended(x)) => match &mut x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 // A member renamed to a third class: the family's
                 // all-or-nothing bound refuses before anything goes.
                 a.dxf_name = "AECC_ALIGNMENT".to_string();
@@ -340,7 +341,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let mut renamed = DwgReader::from_file(cap.join(BEFORE)).unwrap().read().unwrap();
     match renamed.get_entity_mut(Handle::new(CORRIDOR)) {
         Some(EntityType::Extended(x)) => match &mut x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 // The corridor renamed to a third class: the naming
                 // record is one the captured delete has no repair for,
                 // the writer refuses.
@@ -358,7 +359,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let mut broken = DwgReader::from_file(cap.join(BEFORE)).unwrap().read().unwrap();
     match broken.get_entity_mut(Handle::new(TARGET)) {
         Some(EntityType::Extended(x)) => match &mut x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 // The stored record truncated: the re-encode rebuilds the
                 // record's tail (the handle stream), so the roundtrip is
                 // no longer bit for bit and the qualification must refuse.

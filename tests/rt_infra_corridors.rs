@@ -13,8 +13,9 @@
 //! boundaries along feature lines have no writer (§3i-a); target entries
 //! need a subassembly with targets (stock subassemblies have no writer,
 //! §3l) and are out of scope.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::pkt::{
     chain, layout, link, new_part_name, parameter_double, parameter_grade, parameter_side,
     point_delta, point_slope, read_pkt, shape, write_pkt, PktPackage, PktSide, PktValue,
@@ -54,14 +55,14 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     back
 }
 
-fn entity(doc: &CadDocument, handle: Handle) -> ArchEntityData {
+fn entity(doc: &CadDocument, handle: Handle) -> ToolsetEntity {
     let EntityType::Extended(e) = doc
         .get_entity(handle)
         .unwrap_or_else(|| panic!("entity {:#x} missing", handle.value()))
     else {
         panic!("handle {:#x} is not an extended entity", handle.value());
     };
-    let ExtendedEntityData::Arch(data) = &e.data else {
+    let ExtendedEntityData::Civil(data) = &e.data else {
         panic!("handle {:#x} is not an Arch entity", handle.value());
     };
     data.clone()

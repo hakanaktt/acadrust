@@ -17,6 +17,7 @@
 //! each parenthesis beyond one per comparison as an empty-text
 //! comparison and answers them (PQ02 D4, PQ04; live re-attested
 //! 2026-11-29), and the writer/reader now round-trip them.
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
@@ -27,7 +28,7 @@ use acadrust::classes::civil::{
 use acadrust::types::Vector3;
 
 /// The group record with this name (its first text; `_All Points` has "").
-fn group_by_name(back: &acadrust::CadDocument, name: &str) -> acadrust::classes::arch::ArchObject {
+fn group_by_name(back: &acadrust::CadDocument, name: &str) -> acadrust::classes::ToolsetObject {
     rt_data::rt_data_objects(back, "AECC_POINT_PG")
         .into_iter()
         .find(|g| {

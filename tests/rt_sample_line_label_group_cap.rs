@@ -41,6 +41,7 @@
 //! early, with an empty folder (or a stage that fails its
 //! `MANIFEST.md5` digest) every test fails. No captured byte ships in
 //! the tree.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{add_sample_line_labeling, remove_sample_line_labeling, set_sample_line_labeling};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -188,10 +189,10 @@ fn save_and_reopen(doc: &CadDocument, tag: &str) -> CadDocument {
 
 // ---- the column helpers (the compare example's port) ----
 
-fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchEntityData> {
+fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     doc.entities().find_map(|e| match e {
         EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,
@@ -212,7 +213,7 @@ fn aecc_handles(doc: &CadDocument) -> BTreeMap<u64, String> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name.starts_with("AECC_") => {
+                ExtendedEntityData::Civil(a) if a.dxf_name.starts_with("AECC_") => {
                     Some((x.common.handle.value(), a.dxf_name.clone()))
                 }
                 _ => None,
@@ -227,7 +228,7 @@ fn census_of(doc: &CadDocument) -> BTreeMap<String, usize> {
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name.starts_with("AECC_") {
                     *census.entry(a.dxf_name.clone()).or_default() += 1;
                 }
@@ -249,7 +250,7 @@ fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
     let mut map = BTreeMap::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if !a.dxf_name.starts_with("AECC_") {
             continue;
         }

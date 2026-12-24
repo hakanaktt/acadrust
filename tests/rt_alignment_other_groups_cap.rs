@@ -27,6 +27,7 @@
 //! variable is unset, and every entry of the folder's `MANIFEST.md5` is
 //! verified before anything reads a stage — with the variable naming an
 //! empty folder, every test fails.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{
     add_alignment_label_group, add_alignment_label_group_with_raw_run, add_alignment_label_group_with_record,
@@ -187,10 +188,10 @@ fn save_and_reopen(doc: &CadDocument, tag: &str) -> CadDocument {
 
 // ---- the column helpers (the compare example's port) ----
 
-fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchEntityData> {
+fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     doc.entities().find_map(|e| match e {
         EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,
@@ -218,7 +219,7 @@ fn aecc_handles(doc: &CadDocument) -> BTreeMap<u64, String> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name.starts_with("AECC_") => {
+                ExtendedEntityData::Civil(a) if a.dxf_name.starts_with("AECC_") => {
                     Some((x.common.handle.value(), a.dxf_name.clone()))
                 }
                 _ => None,
@@ -233,7 +234,7 @@ fn census_of(doc: &CadDocument) -> BTreeMap<String, usize> {
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name.starts_with("AECC_") {
                     *census.entry(a.dxf_name.clone()).or_default() += 1;
                 }
@@ -254,7 +255,7 @@ fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
     let mut map = BTreeMap::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if !FAMILY.contains(&a.dxf_name.as_str()) {
             continue;
         }
@@ -542,7 +543,7 @@ fn obj_kind_owner(doc: &CadDocument) -> BTreeMap<u64, (String, u64)> {
         .iter()
         .map(|(h, o)| {
             let (kind, owner) = match o {
-                ObjectType::Arch(a) => (a.dxf_name.clone(), a.owner.value()),
+                ObjectType::Civil(a) => (a.dxf_name.clone(), a.owner.value()),
                 ObjectType::Unknown { type_name, owner, .. } => (type_name.clone(), owner.value()),
                 other => (
                     format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("?").to_string(),
@@ -1067,7 +1068,7 @@ fn ln3_the_crate_creates_the_group_the_application_way() {
 }
 
 /// The record range's bits, one `u8` 0/1 per bit (offsets as
-/// [`ArchEntityData::label_group_record_at`] gives them).
+/// [`ToolsetEntity::label_group_record_at`] gives them).
 fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
     (start..end).map(|i| (raw[i / 8] >> (7 - i % 8)) & 1).collect()
 }

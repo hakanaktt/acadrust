@@ -482,7 +482,7 @@ pub fn set_section_view_location(doc: &mut CadDocument, view: Handle, at: Vector
     let Some(EntityType::Extended(x)) = doc.get_entity(view) else {
         return Err(invalid("the section view was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a section view"));
     };
     if a.dxf_name != "AECC_GRAPH_SECTION_VIEW" {
@@ -541,7 +541,7 @@ pub fn set_section_view_location(doc: &mut CadDocument, view: Handle, at: Vector
     let Some(EntityType::Extended(x)) = doc.get_entity_mut(view) else {
         return Err(invalid("the section view was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &mut x.data else {
+    let ExtendedEntityData::Civil(a) = &mut x.data else {
         return Err(invalid("the record is not a section view"));
     };
     a.raw_dwg_data = Some(patched);

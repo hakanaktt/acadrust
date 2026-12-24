@@ -26,7 +26,7 @@ type Triangles = Vec<[Vector3; 3]>;
 /// are not read.
 fn definitions_of(doc: &CadDocument, h: Handle) -> Option<(Vec<TinDefinition>, bool)> {
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.civil_kind() == Some(CivilKind::TinSurface)).then(|| a.tin_definitions()).flatten()
 }
 
@@ -94,7 +94,7 @@ fn reaches(doc: &CadDocument, from: Handle, target: Handle, seen: &mut HashSet<H
 /// A paste definition of `h`, named as the surface.
 fn paste_of(doc: &CadDocument, h: Handle) -> Result<TinDefinition, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return Err(invalid("a member is not a surface")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a member is not a surface")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("a member is not a surface")) };
     let name = a.surface_name().ok_or_else(|| invalid("a member is not a surface"))?;
     Ok(TinDefinition { operation: TinOperation::PasteSurface, id: [0; 16], texts: vec![name], sources: vec![h.value()] })
 }
@@ -164,7 +164,7 @@ pub(super) fn rebuildable(o: &TinOperation) -> bool {
 /// simplification), so it cannot be rebuilt here.
 pub fn set_tin_surface_definitions(doc: &mut CadDocument, surface: Handle, definitions: &[TinDefinition], auto_rebuild: bool) -> Result<(), DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(surface) else { return Err(invalid("not a TIN surface")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a TIN surface")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("not a TIN surface")) };
     if a.civil_kind() != Some(CivilKind::TinSurface) {
         return Err(invalid("not a TIN surface"));
     }
@@ -205,7 +205,7 @@ pub fn set_tin_surface_triangles(doc: &mut CadDocument, surface: Handle, geometr
         return Err(invalid("the surface's geometry is not built from lines and boundaries kept in the drawing"));
     }
     let Some(EntityType::Extended(x)) = doc.get_entity(surface) else { return Err(invalid("not a TIN surface")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a TIN surface")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("not a TIN surface")) };
     let common = x.common.clone();
     let name = a.surface_name().unwrap_or_default();
     let strings = a.decode().strings;
@@ -249,7 +249,7 @@ pub fn rebuild_surfaces_pasting(doc: &mut CadDocument, changed: Handle) -> Resul
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.civil_kind() == Some(CivilKind::TinSurface) => Some(x.common.handle),
+                ExtendedEntityData::Civil(a) if a.civil_kind() == Some(CivilKind::TinSurface) => Some(x.common.handle),
                 _ => None,
             },
             _ => None,

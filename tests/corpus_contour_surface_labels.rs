@@ -8,6 +8,7 @@
 //! Oracle: the MCP capture of the contour labeling tutorial run — 9
 //! drawings, 208 records (10+50+50+49+10+10+10+9+10). Runs when
 //! `ACADRUST_CONTOUR_CAP_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{cpp_class_name, CivilKind, KeyValue, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -52,7 +53,7 @@ fn corpus_contour_surface_labels_decode() {
         };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_SURFACE_CONTOUR_LABEL_GROUP" {
                 continue;
             }

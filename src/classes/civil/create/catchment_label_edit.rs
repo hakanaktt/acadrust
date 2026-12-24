@@ -71,7 +71,7 @@ fn qualify(doc: &CadDocument, label: Handle) -> Result<QualifiedLabel, DxfError>
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the catchment area label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a catchment area label"));
     };
     if a.dxf_name != "AECC_CATCHMENTAREA_LABEL" {
@@ -119,7 +119,7 @@ fn base_pairs(refs: &[(u64, u8)]) -> Option<Vec<(u64, u8)>> {
 /// the objects the collector style hard-points names it its owner.
 fn text_style_handle(doc: &CadDocument, style: u64) -> Option<u64> {
     let refs = match doc.objects.get(&Handle::new(style)) {
-        Some(ObjectType::Arch(a)) => a.typed_handles(),
+        Some(ObjectType::Civil(a)) => a.typed_handles(),
         _ => return None,
     };
     let mut found = None;
@@ -127,7 +127,7 @@ fn text_style_handle(doc: &CadDocument, style: u64) -> Option<u64> {
         if code != 5 || h == 0 {
             continue;
         }
-        if let Some(ObjectType::Arch(a)) = doc.objects.get(&Handle::new(h)) {
+        if let Some(ObjectType::Civil(a)) = doc.objects.get(&Handle::new(h)) {
             if a.dxf_name == "AECC_LABEL_TEXT_STYLE" && a.owner.value() == style {
                 if found.is_some() {
                     return None;
@@ -267,7 +267,7 @@ pub fn remove_catchment_area_label(doc: &mut CadDocument, label: Handle) -> Resu
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the catchment area label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a catchment area label"));
         };
         if a.dxf_name != "AECC_CATCHMENTAREA_LABEL" {
@@ -584,7 +584,7 @@ mod tests {
         doc.entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => Some(()),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => Some(()),
                     _ => None,
                 },
                 _ => None,
@@ -595,7 +595,7 @@ mod tests {
     fn typed_of(doc: &CadDocument, handle: Handle) -> crate::classes::civil::CatchmentAreaLabel {
         match doc.get_entity(handle) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.catchment_area_label().expect("the label reads"),
+                ExtendedEntityData::Civil(a) => a.catchment_area_label().expect("the label reads"),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -617,7 +617,7 @@ mod tests {
         // The surviving label reads back (its record round-trips).
         match back.get_entity(second) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     assert!(a.catchment_area_label().is_some(), "the surviving label reads");
                 }
                 _ => panic!("not arch"),
@@ -638,14 +638,14 @@ mod tests {
         // not removed.
         let mut raw = match doc.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone().unwrap(),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone().unwrap(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
         };
         let (_, start, _) = match doc.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.label_group_record_at().unwrap(),
+                ExtendedEntityData::Civil(a) => a.label_group_record_at().unwrap(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -654,7 +654,7 @@ mod tests {
         raw[bit / 8] ^= 1 << (7 - bit % 8);
         match doc.get_entity_mut(label) {
             Some(EntityType::Extended(x)) => match &mut x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(raw),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -680,7 +680,7 @@ mod tests {
         );
         let refs = match doc.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -695,7 +695,7 @@ mod tests {
         assert_eq!(back_typed.overrides, typed.overrides, "the flip survives the save");
         let back_refs = match back.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -719,14 +719,14 @@ mod tests {
         let label2 = add_label(&mut doc2, 0x9006);
         let mut raw = match doc2.get_entity(label2) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone().unwrap(),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone().unwrap(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
         };
         let start = match doc2.get_entity(label2) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.label_group_record_at().unwrap().1,
+                ExtendedEntityData::Civil(a) => a.label_group_record_at().unwrap().1,
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -735,7 +735,7 @@ mod tests {
         raw[bit / 8] ^= 1 << (7 - bit % 8);
         match doc2.get_entity_mut(label2) {
             Some(EntityType::Extended(x)) => match &mut x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(raw),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -760,7 +760,7 @@ mod tests {
         );
         let refs = match doc.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -775,7 +775,7 @@ mod tests {
         assert_eq!(back_typed.overrides, typed.overrides, "the drag survives the save");
         let back_refs = match back.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -847,7 +847,7 @@ mod tests {
         );
         let refs = match doc.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -862,7 +862,7 @@ mod tests {
         assert_eq!(back_typed.overrides, typed.overrides, "the override survives the save");
         let back_refs = match back.get_entity(label) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),

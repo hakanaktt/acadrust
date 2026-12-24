@@ -4,6 +4,7 @@
 //! the rename pair proves and the two reference slots that stand in
 //! every staged record — and the staged pairs are compared by the
 //! census's pair rule, never against a constant.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::Catchment;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -17,7 +18,7 @@ fn catchments_of(doc: &acadrust::CadDocument) -> Vec<(u64, Catchment)> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_CATCHMENT" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_CATCHMENT" => {
                     let c = a.catchment().expect("the catchment record decodes");
                     Some((x.common.handle.value(), c))
                 }
@@ -30,7 +31,7 @@ fn catchments_of(doc: &acadrust::CadDocument) -> Vec<(u64, Catchment)> {
 
 fn count_named(doc: &acadrust::CadDocument, dxf_name: &str) -> usize {
     doc.entities()
-        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == dxf_name)))
+        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == dxf_name)))
         .count()
 }
 
@@ -59,11 +60,11 @@ fn the_rename_pair_reads_through_the_typed_reader() {
 
     // The slots point at the records the captured form names.
     let group_of = |doc: &acadrust::CadDocument, h: Handle| match doc.objects.get(&h) {
-        Some(acadrust::objects::ObjectType::Arch(o)) => o.dxf_name.clone(),
+        Some(acadrust::objects::ObjectType::Civil(o)) => o.dxf_name.clone(),
         _ => panic!("the group handle names no record"),
     };
     let style_of = |doc: &acadrust::CadDocument, h: Handle| match doc.objects.get(&h) {
-        Some(acadrust::objects::ObjectType::Arch(o)) => o.dxf_name.clone(),
+        Some(acadrust::objects::ObjectType::Civil(o)) => o.dxf_name.clone(),
         _ => panic!("the style handle names no record"),
     };
     assert_eq!(group_of(&before, bc[0].1.group.unwrap()), "AECC_STR_CATCHMENT_AREA_GROUP");

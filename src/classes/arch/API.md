@@ -4,8 +4,8 @@ This is the calling guide for `acadrust::classes::arch` in 0.6.7.
 
 AEC classes are exposed through `acadrust::classes::arch`. A drawing is a
 `CadDocument`; its Arch entities contain
-`ExtendedEntityData::Arch(ArchEntityData)`, and its Arch objects
-contain `ObjectType::Arch(ArchObject)`. `ArchKind` identifies the known
+`ExtendedEntityData::Arch(ToolsetEntity)`, and its Arch objects
+contain `ObjectType::Arch(ToolsetObject)`. `ArchKind` identifies the known
 entity classes. Recognizing a class does not imply support for constructing or
 editing every native class field.
 
@@ -20,7 +20,7 @@ Writing an opaque class body into a different DWG version is unsupported.
 DXF export requires native DXF codes for every Arch entity and object.
 DWG-only AEC payloads produce an error before output is written. This prevents
 an apparently successful export that silently loses Arch geometry.
-`ArchObject::new` provides class identity only; a native body is required to
+`ToolsetObject::new` provides class identity only; a native body is required to
 write that object to DWG.
 
 ## Creation
@@ -50,7 +50,7 @@ It requires no input drawings.
 
 ## Decoding any class
 
-`ArchEntityData::decode` and `ArchObject::decode` read any Arch
+`ToolsetEntity::decode` and `ToolsetObject::decode` read any Arch
 class. They do not need a wall, door, or window schema. Both return a
 [`DecodedAec`](crate::classes::arch::DecodedAec):
 

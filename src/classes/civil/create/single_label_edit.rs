@@ -111,7 +111,7 @@ fn own_reference_property() -> LabelProperty {
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(EntityType::Extended(e)) => match &e.data {
-            ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -545,7 +545,7 @@ pub fn add_alignment_single_label(
             .get_entity(alignment)
             .and_then(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.alignment_elements(),
+                    ExtendedEntityData::Civil(a) => a.alignment_elements(),
                     _ => None,
                 },
                 _ => None,
@@ -620,7 +620,7 @@ fn qualify(doc: &CadDocument, handle: Handle, classes: &[&str], what: &str) -> R
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid(&format!("the {what} was not found")));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid(&format!("the record is not a {what}")));
     };
     if !classes.contains(&a.dxf_name.as_str()) {
@@ -661,7 +661,7 @@ fn write_qualified(doc: &mut CadDocument, q: &Qualified, record: &LabelGroupReco
 fn snapshot(doc: &CadDocument, handle: Handle) -> Option<(LabelGroupRecord, Vec<(u64, u8)>)> {
     match doc.get_entity(handle) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some((a.label_group_record()?, a.typed_handles())),
+            ExtendedEntityData::Civil(a) => Some((a.label_group_record()?, a.typed_handles())),
             _ => None,
         },
         _ => None,
@@ -895,7 +895,7 @@ mod tests {
     use crate::classes::civil::{
         add_alignment_with_curves, add_point_label_style, ensure_civil, StationOffsetAnchor, VertexCurve,
     };
-    use crate::classes::arch::ArchEntityData;
+    use crate::classes::ToolsetEntity;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
@@ -906,17 +906,17 @@ mod tests {
         doc
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
         }
     }
 
-    fn refs_of(data: &ArchEntityData) -> Vec<(u64, u8)> {
+    fn refs_of(data: &ToolsetEntity) -> Vec<(u64, u8)> {
         data.typed_handles().iter().map(|r| (r.0, r.1)).collect()
     }
 
@@ -1381,10 +1381,10 @@ mod tests {
     }
 
     /// The entity data at `handle` (a captured drawing's own handle).
-    fn arch_at(doc: &CadDocument, handle: u64) -> ArchEntityData {
+    fn arch_at(doc: &CadDocument, handle: u64) -> ToolsetEntity {
         match doc.get_entity(Handle::new(handle)) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("{handle:#x} is not an arch entity"),
             },
             _ => panic!("{handle:#x} is missing"),
@@ -1400,7 +1400,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if classes.contains(&a.dxf_name.as_str()) => Some(x.common.handle.value()),
+                    ExtendedEntityData::Civil(a) if classes.contains(&a.dxf_name.as_str()) => Some(x.common.handle.value()),
                     _ => None,
                 },
                 _ => None,

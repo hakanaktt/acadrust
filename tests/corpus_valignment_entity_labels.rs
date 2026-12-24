@@ -6,6 +6,7 @@
 //! the typed PVI reader and rebuild from the decode bit for bit (the 9
 //! records' 4 distinct bodies); the other VALIGNMENT families' counts
 //! must not drift. Runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{ClassRun, EntityLabelGroup, EntityLabelKind, LabelGroupRecord, PviLabelGroup};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -51,7 +52,7 @@ fn corpus_entity_label_groups_rebuild_bit_exact_through_the_writer() {
         };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let Some((record, start, end)) = a.label_group_record_at() else {
                 continue;
             };

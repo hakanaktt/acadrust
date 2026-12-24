@@ -19,6 +19,7 @@
 //! verified against the capture's `MANIFEST.md5` before anything is
 //! compared, and the rebuilt drawing is round-tripped through
 //! `OEL_WORK_DIR`. Skipped without `OEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::set_offset_elevation_label_style;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -60,7 +61,7 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
 /// The handle's raw record bytes (entities).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match arch_of(doc, handle) {
-        Some(ExtendedEntityData::Arch(a)) => a.raw_dwg_data.clone(),
+        Some(ExtendedEntityData::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -69,7 +70,7 @@ fn label_handles(doc: &CadDocument) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -103,7 +104,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,

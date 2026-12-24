@@ -3,6 +3,7 @@
 //! name) survives a save and reopen bit-exact; edits (`set_cogo_point`,
 //! `set_cogo_point_name`, `remove_cogo_point`) rewrite the database and the
 //! `_All Points` group from the points read back (civil-write.md §3).
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
@@ -42,7 +43,7 @@ fn cogo_points_survive_a_roundtrip_bit_exact() {
         .entities()
         .find_map(|e| match e {
             acadrust::entities::EntityType::Extended(x) => match &x.data {
-                acadrust::entities::ExtendedEntityData::Arch(d) if d.cogo_point_number() == Some(2) => Some(x.common.handle),
+                acadrust::entities::ExtendedEntityData::Civil(d) if d.cogo_point_number() == Some(2) => Some(x.common.handle),
                 _ => None,
             },
             _ => None,
@@ -134,7 +135,7 @@ fn many_points_are_named_at_once_or_not_at_all() {
 fn point_of(doc: &acadrust::CadDocument, handle: Handle) -> acadrust::classes::civil::CogoPoint {
     let number = match doc.get_entity(handle) {
         Some(acadrust::entities::EntityType::Extended(x)) => match &x.data {
-            acadrust::entities::ExtendedEntityData::Arch(d) => d.cogo_point_number(),
+            acadrust::entities::ExtendedEntityData::Civil(d) => d.cogo_point_number(),
             _ => None,
         },
         _ => None,

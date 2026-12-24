@@ -571,8 +571,27 @@ pub enum ObjectType {
     DgnLineStyle(DgnLineStyleObject),
     /// Fixed ACAD proxy-object schema.
     ProxyObject(Box<ProxyObject>),
-    /// ACAD Arch non-graphical class (style, display rep, anchor, list).
-    Arch(crate::classes::arch::ArchObject),
+    /// Non-graphical object of the Architecture toolset.
+    #[cfg(feature = "arch")]
+    Arch(crate::classes::ToolsetObject),
+    /// Non-graphical object of the Mep toolset.
+    #[cfg(feature = "mep")]
+    Mep(crate::classes::ToolsetObject),
+    /// Non-graphical object of the Civil toolset.
+    #[cfg(feature = "civil")]
+    Civil(crate::classes::ToolsetObject),
+    /// Non-graphical object of the Mechanical toolset.
+    #[cfg(feature = "mechanical")]
+    Mechanical(crate::classes::ToolsetObject),
+    /// Non-graphical object of the Plant toolset.
+    #[cfg(feature = "plant")]
+    Plant(crate::classes::ToolsetObject),
+    /// Non-graphical object of the Map toolset.
+    #[cfg(feature = "map")]
+    Map(crate::classes::ToolsetObject),
+    /// Non-graphical object of the Raster toolset.
+    #[cfg(feature = "raster")]
+    Raster(crate::classes::ToolsetObject),
     /// Unknown object type (stored as raw data)
     Unknown {
         /// Object type name
@@ -604,6 +623,77 @@ pub enum ObjectType {
 }
 
 impl ObjectType {
+
+    /// The toolset record, for any toolset variant.
+    pub fn toolset_record(&self) -> Option<(crate::classes::Toolset, &crate::classes::ToolsetObject)> {
+        #[allow(unreachable_patterns)]
+        match self {
+            #[cfg(feature = "arch")]
+            Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
+            #[cfg(feature = "mep")]
+            Self::Mep(record) => Some((crate::classes::Toolset::Mep, record)),
+            #[cfg(feature = "civil")]
+            Self::Civil(record) => Some((crate::classes::Toolset::Civil, record)),
+            #[cfg(feature = "mechanical")]
+            Self::Mechanical(record) => Some((crate::classes::Toolset::Mechanical, record)),
+            #[cfg(feature = "plant")]
+            Self::Plant(record) => Some((crate::classes::Toolset::Plant, record)),
+            #[cfg(feature = "map")]
+            Self::Map(record) => Some((crate::classes::Toolset::Map, record)),
+            #[cfg(feature = "raster")]
+            Self::Raster(record) => Some((crate::classes::Toolset::Raster, record)),
+            _ => None,
+        }
+    }
+
+    /// The toolset record, for any toolset variant.
+    pub fn toolset_record_mut(&mut self) -> Option<(crate::classes::Toolset, &mut crate::classes::ToolsetObject)> {
+        #[allow(unreachable_patterns)]
+        match self {
+            #[cfg(feature = "arch")]
+            Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
+            #[cfg(feature = "mep")]
+            Self::Mep(record) => Some((crate::classes::Toolset::Mep, record)),
+            #[cfg(feature = "civil")]
+            Self::Civil(record) => Some((crate::classes::Toolset::Civil, record)),
+            #[cfg(feature = "mechanical")]
+            Self::Mechanical(record) => Some((crate::classes::Toolset::Mechanical, record)),
+            #[cfg(feature = "plant")]
+            Self::Plant(record) => Some((crate::classes::Toolset::Plant, record)),
+            #[cfg(feature = "map")]
+            Self::Map(record) => Some((crate::classes::Toolset::Map, record)),
+            #[cfg(feature = "raster")]
+            Self::Raster(record) => Some((crate::classes::Toolset::Raster, record)),
+            _ => None,
+        }
+    }
+
+    /// The variant of `toolset` holding `record`; the record back when this
+    /// build does not have the toolset's feature.
+    pub fn from_toolset(
+        toolset: crate::classes::Toolset,
+        record: crate::classes::ToolsetObject,
+    ) -> Result<Self, crate::classes::ToolsetObject> {
+        #[allow(unreachable_patterns)]
+        match toolset {
+            #[cfg(feature = "arch")]
+            crate::classes::Toolset::Arch => Ok(Self::Arch(record)),
+            #[cfg(feature = "mep")]
+            crate::classes::Toolset::Mep => Ok(Self::Mep(record)),
+            #[cfg(feature = "civil")]
+            crate::classes::Toolset::Civil => Ok(Self::Civil(record)),
+            #[cfg(feature = "mechanical")]
+            crate::classes::Toolset::Mechanical => Ok(Self::Mechanical(record)),
+            #[cfg(feature = "plant")]
+            crate::classes::Toolset::Plant => Ok(Self::Plant(record)),
+            #[cfg(feature = "map")]
+            crate::classes::Toolset::Map => Ok(Self::Map(record)),
+            #[cfg(feature = "raster")]
+            crate::classes::Toolset::Raster => Ok(Self::Raster(record)),
+            _ => Err(record),
+        }
+    }
+
     /// Drop opaque source bytes after changing an object's identity.
     pub(crate) fn clear_storage_data(&mut self) {
         match self {
@@ -626,11 +716,6 @@ impl ObjectType {
                 value.raw_dwg_data = None;
                 value.raw_dwg_version = None;
             }
-            ObjectType::Arch(value) => {
-                value.raw_dwg_data = None;
-                value.raw_dwg_version = None;
-                value.raw_dxf_codes = None;
-            }
             ObjectType::Unknown {
                 raw_dxf_codes,
                 raw_dwg_data,
@@ -642,7 +727,13 @@ impl ObjectType {
                 *raw_dwg_version = None;
             }
             ObjectType::Layout(value) => value.raw_plot_settings_codes = None,
-            _ => {}
+            other => {
+                if let Some((_, value)) = other.toolset_record_mut() {
+                    value.raw_dwg_data = None;
+                    value.raw_dwg_version = None;
+                    value.raw_dxf_codes = None;
+                }
+            }
         }
     }
     /// Return the handle encoded in this object's payload.
@@ -688,7 +779,20 @@ impl ObjectType {
             ObjectType::RegisteredClass(value) => value.handle,
             ObjectType::DgnLineStyle(value) => value.handle,
             ObjectType::ProxyObject(value) => value.handle,
+            #[cfg(feature = "arch")]
             ObjectType::Arch(value) => value.handle,
+            #[cfg(feature = "mep")]
+            ObjectType::Mep(value) => value.handle,
+            #[cfg(feature = "civil")]
+            ObjectType::Civil(value) => value.handle,
+            #[cfg(feature = "mechanical")]
+            ObjectType::Mechanical(value) => value.handle,
+            #[cfg(feature = "plant")]
+            ObjectType::Plant(value) => value.handle,
+            #[cfg(feature = "map")]
+            ObjectType::Map(value) => value.handle,
+            #[cfg(feature = "raster")]
+            ObjectType::Raster(value) => value.handle,
             ObjectType::Unknown { handle, .. } => *handle,
         }
     }
@@ -727,11 +831,6 @@ impl ObjectType {
                 value.raw_dwg_data = source.raw_dwg_data.clone();
                 value.raw_dwg_version = source.raw_dwg_version;
             }
-            (Self::Arch(value), Self::Arch(source)) => {
-                value.raw_dwg_data = source.raw_dwg_data.clone();
-                value.raw_dwg_version = source.raw_dwg_version;
-                value.raw_dxf_codes = source.raw_dxf_codes.clone();
-            }
             (
                 Self::Unknown {
                     raw_dxf_codes,
@@ -750,7 +849,17 @@ impl ObjectType {
                 *raw_dwg_data = source_dwg.clone();
                 *raw_dwg_version = *source_version;
             }
-            _ => {}
+            (value, source) => {
+                if let (Some((toolset, value)), Some((source_toolset, source))) =
+                    (value.toolset_record_mut(), source.toolset_record())
+                {
+                    if toolset == source_toolset {
+                        value.raw_dwg_data = source.raw_dwg_data.clone();
+                        value.raw_dwg_version = source.raw_dwg_version;
+                        value.raw_dxf_codes = source.raw_dxf_codes.clone();
+                    }
+                }
+            }
         }
     }
 
@@ -797,7 +906,20 @@ impl ObjectType {
             ObjectType::RegisteredClass(value) => value.handle = handle,
             ObjectType::DgnLineStyle(value) => value.handle = handle,
             ObjectType::ProxyObject(value) => value.handle = handle,
+            #[cfg(feature = "arch")]
             ObjectType::Arch(value) => value.handle = handle,
+            #[cfg(feature = "mep")]
+            ObjectType::Mep(value) => value.handle = handle,
+            #[cfg(feature = "civil")]
+            ObjectType::Civil(value) => value.handle = handle,
+            #[cfg(feature = "mechanical")]
+            ObjectType::Mechanical(value) => value.handle = handle,
+            #[cfg(feature = "plant")]
+            ObjectType::Plant(value) => value.handle = handle,
+            #[cfg(feature = "map")]
+            ObjectType::Map(value) => value.handle = handle,
+            #[cfg(feature = "raster")]
+            ObjectType::Raster(value) => value.handle = handle,
             ObjectType::Unknown {
                 handle: old_handle, ..
             } => *old_handle = handle,
@@ -845,7 +967,20 @@ impl ObjectType {
             ObjectType::RegisteredClass(value) => value.handle.is_null(),
             ObjectType::DgnLineStyle(value) => value.handle.is_null(),
             ObjectType::ProxyObject(value) => value.handle.is_null(),
+            #[cfg(feature = "arch")]
             ObjectType::Arch(value) => value.handle.is_null(),
+            #[cfg(feature = "mep")]
+            ObjectType::Mep(value) => value.handle.is_null(),
+            #[cfg(feature = "civil")]
+            ObjectType::Civil(value) => value.handle.is_null(),
+            #[cfg(feature = "mechanical")]
+            ObjectType::Mechanical(value) => value.handle.is_null(),
+            #[cfg(feature = "plant")]
+            ObjectType::Plant(value) => value.handle.is_null(),
+            #[cfg(feature = "map")]
+            ObjectType::Map(value) => value.handle.is_null(),
+            #[cfg(feature = "raster")]
+            ObjectType::Raster(value) => value.handle.is_null(),
             ObjectType::Unknown { handle, .. } => handle.is_null(),
         }
     }

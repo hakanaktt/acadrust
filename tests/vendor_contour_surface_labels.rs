@@ -9,6 +9,7 @@
 //! carrying no labels at all. Runs when `ACADRUST_CONTOUR_VENDOR_DIR`
 //! is set (the vendor `samples/` folder; the drawings are never
 //! committed).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{cpp_class_name, CivilKind, KeyValue};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -40,7 +41,7 @@ fn vendor_contour_surface_labels_decode() {
         let mut count = 0usize;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else {
+            let ExtendedEntityData::Civil(a) = &x.data else {
                 continue;
             };
             if a.dxf_name != "AECC_SURFACE_CONTOUR_LABEL_GROUP" {

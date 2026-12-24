@@ -223,11 +223,11 @@ mod tests {
     use crate::io::dwg::DwgReader;
 
     /// The class entity at a raw handle value.
-    fn entity(doc: &CadDocument, h: u64) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: u64) -> crate::classes::ToolsetEntity {
         doc.entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == h => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some(a.clone()),
+                    ExtendedEntityData::Civil(a) => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -254,7 +254,7 @@ mod tests {
             let mut n = 0;
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_SECTION_GRADEBREAK_LABEL_GROUP" {
                     continue;
                 }

@@ -1,5 +1,6 @@
 //! `CadDocument::remove_entities` leaves the drawing as removing the same
 //! handles one at a time does.
+#![cfg(feature = "arch")]
 
 use acadrust::entities::{EntityType, ExtendedEntityData, Line};
 use acadrust::objects::{AssocDependency, AssociativeData, AssociativeObject, ObjectType, XRecord};

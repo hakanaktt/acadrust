@@ -41,6 +41,7 @@
 //! verified against the capture's `MANIFEST.md5` before anything is
 //! compared, so the test fails over an empty folder. Skipped without
 //! `ENTDEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::remove_mass_haul_line;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -72,7 +73,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -82,7 +83,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 /// The arch object's whole stored record at `handle`.
 fn object_record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone(),
+        Some(ObjectType::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -92,7 +93,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -105,7 +106,7 @@ fn object_census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.dxf_name.starts_with("AECC") => {
+            ObjectType::Civil(a) if a.dxf_name.starts_with("AECC") => {
                 Some(format!("{} {:X}", a.dxf_name, h.value()))
             }
             _ => None,
@@ -118,7 +119,7 @@ fn naming(doc: &CadDocument, handle: u64) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a)
+                ExtendedEntityData::Civil(a)
                     if a.typed_handles().iter().any(|(h, _)| *h == handle)
                         || x.common.reactors.iter().any(|r| r.value() == handle) =>
                 {
@@ -134,7 +135,7 @@ fn naming(doc: &CadDocument, handle: u64) -> BTreeSet<u64> {
 /// Whether the arch OBJECT at `handle` names `named` back.
 fn object_names(doc: &CadDocument, handle: u64, named: u64) -> bool {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => a.typed_handles().iter().any(|(h, _)| *h == named),
+        Some(ObjectType::Civil(a)) => a.typed_handles().iter().any(|(h, _)| *h == named),
         _ => false,
     }
 }
@@ -143,7 +144,7 @@ fn object_names(doc: &CadDocument, handle: u64, named: u64) -> bool {
 fn refs_of(doc: &CadDocument, handle: u64) -> Vec<(u64, u8)> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.typed_handles().iter().map(|(r, c)| (*r, *c)).collect(),
+            ExtendedEntityData::Civil(a) => a.typed_handles().iter().map(|(r, c)| (*r, *c)).collect(),
             _ => vec![],
         },
         _ => vec![],
@@ -199,7 +200,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     repaired.sort_unstable();
     for e in after.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(_) = &x.data else { continue };
+        let ExtendedEntityData::Civil(_) = &x.data else { continue };
         let h = x.common.handle.value();
         if repaired.contains(&h) {
             assert_ne!(
@@ -286,7 +287,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     // Every other entity record: the application's own bytes.
     for e in after.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(_) = &x.data else { continue };
+        let ExtendedEntityData::Civil(_) = &x.data else { continue };
         let h = x.common.handle.value();
         if repaired.contains(&h) {
             continue;
@@ -353,7 +354,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let mut broken = DwgReader::from_file(cap.join(BEFORE)).unwrap().read().unwrap();
     match broken.get_entity_mut(Handle::new(TARGET)) {
         Some(EntityType::Extended(x)) => match &mut x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 // The stored record truncated: the re-encode rebuilds the
                 // record's tail (the handle stream), so the roundtrip is
                 // no longer bit for bit and the qualification must refuse.

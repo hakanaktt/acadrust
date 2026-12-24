@@ -14,7 +14,7 @@ use super::network_sizes::{PIPE_SIZES, SIZE_TEMPLATES};
 use super::network_structure_sizes::STRUCTURE_SIZES;
 use super::profile::new_identifier;
 use super::support::*;
-use crate::classes::arch::{ArchEntityData, write_bytes_at_bit};
+use crate::classes::arch::{ToolsetEntity, write_bytes_at_bit};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -89,10 +89,10 @@ pub(super) fn hard_owner(h: u64) -> Ref {
     Ref(DwgReferenceType::HardOwnership, h)
 }
 
-pub(super) fn arch_entity(doc: &CadDocument, handle: Handle) -> Option<&ArchEntityData> {
+pub(super) fn arch_entity(doc: &CadDocument, handle: Handle) -> Option<&ToolsetEntity> {
     match doc.get_entity(handle)? {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a),
+            ExtendedEntityData::Civil(a) => Some(a),
             _ => None,
         },
         _ => None,
@@ -103,7 +103,7 @@ pub(super) fn arch_entity(doc: &CadDocument, handle: Handle) -> Option<&ArchEnti
 fn parts_list(doc: &CadDocument) -> Option<Handle> {
     doc.objects
         .iter()
-        .filter(|(_, o)| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_NETWORK_PART_LIST"))
+        .filter(|(_, o)| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_NETWORK_PART_LIST"))
         .map(|(h, _)| *h)
         .min_by_key(|h| h.value())
 }
@@ -113,7 +113,7 @@ fn parts_list(doc: &CadDocument) -> Option<Handle> {
 /// `0, style, rules, ...`.
 fn family_style(doc: &CadDocument, list: Handle, family: &str) -> Option<(u64, u64)> {
     let item = doc.objects.values().find_map(|o| match o {
-        ObjectType::Arch(a) if a.dxf_name == "AECC_NETWORK_PART_FAMILY_ITEM" && a.owner == list && a.decode().strings.iter().any(|s| s == family) => Some(a),
+        ObjectType::Civil(a) if a.dxf_name == "AECC_NETWORK_PART_FAMILY_ITEM" && a.owner == list && a.decode().strings.iter().any(|s| s == family) => Some(a),
         _ => None,
     })?;
     let filter = object(doc, Handle::new(*item.decode().handles.first()?))?;
@@ -924,7 +924,7 @@ fn connected_pipe_ends(doc: &CadDocument, structure: Handle) -> Option<Vec<(Hand
         let EntityType::Extended(x) = e else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             continue;
         };
         if a.dxf_name != "AECC_PIPE" {
@@ -1699,7 +1699,7 @@ pub fn set_structure_part_size(doc: &mut CadDocument, structure: Handle, family:
 struct RemovedRecord {
     handle: Handle,
     common: EntityCommon,
-    data: ArchEntityData,
+    data: ToolsetEntity,
 }
 
 /// A survivor's repair, pre-encoded before anything moves: the record is
@@ -1714,23 +1714,23 @@ enum SurvivorRepair {
     RefDrop {
         handle: Handle,
         common: EntityCommon,
-        data: ArchEntityData,
+        data: ToolsetEntity,
     },
     PairNull {
         handle: Handle,
         common: EntityCommon,
-        data: ArchEntityData,
+        data: ToolsetEntity,
     },
     NetworkRefresh {
         handle: Handle,
         common: EntityCommon,
-        data: ArchEntityData,
+        data: ToolsetEntity,
         fields: NetworkRefreshFields,
     },
     ViewSlotNull {
         handle: Handle,
         common: EntityCommon,
-        data: ArchEntityData,
+        data: ToolsetEntity,
     },
 }
 
@@ -1741,7 +1741,7 @@ enum SurvivorRepair {
 /// All edits are in place — the data-stream length never moves.
 ///
 /// The fields are located by the record's own typed field walk
-/// ([`ArchEntityData::network_fields`], the decode model merged on
+/// ([`ToolsetEntity::network_fields`], the decode model merged on
 /// main): the walk arrives at the deleted-pipe counter and the
 /// surviving-structure count by position, past the summary blob it
 /// names as a sized-but-uninterpreted span — never by an offset taken
@@ -1806,7 +1806,7 @@ fn write_bd_at(data: &mut [u8], bit: usize, value: f64, what: &str) -> Result<()
 /// Applies the network's mapped field refresh to its encoded record:
 /// the deleted-pipe counter and the structure count, at the spans the
 /// record's own typed field walk located
-/// ([`ArchEntityData::network_fields`]).
+/// ([`ToolsetEntity::network_fields`]).
 fn write_network_fields(
     raw: &mut [u8],
     fields: &NetworkRefreshFields,
@@ -1845,7 +1845,7 @@ fn qualify_removed(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> 
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid(&format!("the {what} was not found")));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid(&format!("the {what} is not a civil record")));
     };
     if a.dxf_name != dxf {
@@ -1957,7 +1957,7 @@ fn collect_namers(
         index += 1;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let handle = x.common.handle;
             if is_removed(removed, handle.value()) || !a.typed_handles().iter().any(|(h, _)| *h == named) {
                 continue;
@@ -1998,13 +1998,13 @@ fn repair_handle(r: &SurvivorRepair) -> u64 {
 /// the record's own references naming graph-part records — the value its
 /// graph-list count field carries before the delete. `None` when the
 /// view names no graph part or more than the byte-form count carries.
-fn graph_list_tail_run(doc: &CadDocument, data: &ArchEntityData) -> Option<u8> {
+fn graph_list_tail_run(doc: &CadDocument, data: &ToolsetEntity) -> Option<u8> {
     let is_graph_part = |h: u64| {
         matches!(
             doc.get_entity(Handle::new(h)),
             Some(EntityType::Extended(x)) if matches!(
                 &x.data,
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRAPH_PROFILE_NETWORK_PART"
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRAPH_PROFILE_NETWORK_PART"
             )
         )
     };
@@ -2020,7 +2020,7 @@ fn graph_list_tail_run(doc: &CadDocument, data: &ArchEntityData) -> Option<u8> {
 
 /// The profile view's graph-list count slot and its after value: the
 /// slot located by the record's own typed class-body walk
-/// ([`ArchEntityData::profile_view_body`], the decode model merged on
+/// ([`ToolsetEntity::profile_view_body`], the decode model merged on
 /// main), the after value the packed tail list's before length minus
 /// the nulled slots. The walked count must read the packed tail
 /// list's before length — the value the record's own references
@@ -2029,7 +2029,7 @@ fn graph_list_tail_run(doc: &CadDocument, data: &ArchEntityData) -> Option<u8> {
 /// no graph part, or the nulled count outgrows the list.
 fn graph_list_count_slot(
     doc: &CadDocument,
-    data: &ArchEntityData,
+    data: &ToolsetEntity,
     nulled: usize,
 ) -> Option<(usize, u8)> {
     let expected = graph_list_tail_run(doc, data)?;
@@ -2043,7 +2043,7 @@ fn graph_list_count_slot(
 /// structure count the count field follows.
 fn network_refresh_fields(
     doc: &CadDocument,
-    network: &ArchEntityData,
+    network: &ToolsetEntity,
     erased_extra: &[u64],
     removed: &[RemovedRecord],
     structure: bool,
@@ -2055,7 +2055,7 @@ fn network_refresh_fields(
         .iter()
         .map(|(h, _)| *h)
         .filter(|h| *h != 0 && !is_removed(*h))
-        .filter(|h| matches!(doc.get_entity(Handle::new(*h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE")))
+        .filter(|h| matches!(doc.get_entity(Handle::new(*h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_STRUCTURE")))
         .collect();
     let count = survivors.len();
     u8::try_from(count)
@@ -2176,7 +2176,7 @@ fn apply_repair(doc: &mut CadDocument, version: crate::types::DxfVersion, repair
     let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
         return Err(invalid("a repaired record was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &mut x.data else {
+    let ExtendedEntityData::Civil(a) = &mut x.data else {
         return Err(invalid("a repaired record is not a civil record"));
     };
     a.raw_dwg_data = Some(raw);
@@ -2250,7 +2250,7 @@ fn remove_network_part(doc: &mut CadDocument, part: Handle, structure: bool) -> 
     let removed_handles: Vec<u64> = removed.iter().map(|r| r.handle.value()).collect();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let h = x.common.handle.value();
         if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
             continue;
@@ -2318,7 +2318,7 @@ pub fn remove_network(doc: &mut CadDocument, network: Handle) -> Result<(), DxfE
     for h in &region {
         let class = match doc.get_entity(Handle::new(*h)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.dxf_name.as_str(),
+                ExtendedEntityData::Civil(a) => a.dxf_name.as_str(),
                 _ => "",
             },
             _ => "",
@@ -2344,7 +2344,7 @@ pub fn remove_network(doc: &mut CadDocument, network: Handle) -> Result<(), DxfE
     repairs.retain(|r| !removed_handles.contains(&repair_handle(r)));
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let h = x.common.handle.value();
         if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
             continue;
@@ -2411,7 +2411,7 @@ mod tests {
         let n0 = add_pipe_network(&mut fresh, "N", None).unwrap();
         let list = parts_list(&fresh).unwrap();
         assert_eq!(read_network(&fresh, n0).unwrap().list, list.value());
-        assert_eq!(fresh.objects.values().filter(|o| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_NETWORK_PART_FAMILY_ITEM" && a.owner == list)).count(), 33);
+        assert_eq!(fresh.objects.values().filter(|o| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_NETWORK_PART_FAMILY_ITEM" && a.owner == list)).count(), 33);
         assert!(family_style(&fresh, list, NULL_STRUCTURE.family).is_some());
         let s0 = add_structure(&mut fresh, n0, v(0.0, 0.0, 0.0), 0.0).unwrap();
         // A part's identifier (365 bits in for a structure at the origin):
@@ -3219,7 +3219,7 @@ mod tests {
                         if x.common.handle.value() == handle =>
                     {
                         match &x.data {
-                            ExtendedEntityData::Arch(a) => Some(a.clone()),
+                            ExtendedEntityData::Civil(a) => Some(a.clone()),
                             _ => None,
                         }
                     }
@@ -3246,7 +3246,7 @@ mod tests {
                 let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Civil(a) = &x.data else {
                     continue;
                 };
                 let structure = match a.dxf_name.as_str() {
@@ -3548,7 +3548,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,

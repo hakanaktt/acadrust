@@ -101,7 +101,7 @@ pub fn set_segment_label_line_style(
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the segment label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a segment label"));
         };
         let dxf = segment_dxf(a.dxf_name.as_str())
@@ -179,7 +179,7 @@ mod tests {
         doc.entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some((
+                    ExtendedEntityData::Civil(a) => Some((
                         a.label_group_record().unwrap().encoded(),
                         a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
                     )),
@@ -225,7 +225,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == 0x5422 => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some(a.segment_label().unwrap()),
+                    ExtendedEntityData::Civil(a) => Some(a.segment_label().unwrap()),
                     _ => None,
                 },
                 _ => None,

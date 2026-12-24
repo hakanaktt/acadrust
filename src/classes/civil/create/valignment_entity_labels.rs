@@ -269,7 +269,7 @@ pub fn add_valignment_entity_label_group(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -557,10 +557,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -721,11 +721,11 @@ mod tests {
             println!("PLABELS_CAP_DIR not set — nothing to compare");
             return;
         };
-        let stage = |name: &str| -> (Handle, crate::classes::arch::ArchEntityData) {
+        let stage = |name: &str| -> (Handle, crate::classes::ToolsetEntity) {
             let doc = DwgReader::from_file(std::path::Path::new(&dir).join(name)).unwrap().read().unwrap();
             let found = doc.entities().find_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => {
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => {
                         Some((x.common.handle, a.clone()))
                     }
                     _ => None,
@@ -759,7 +759,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => Some(a.clone()),
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,

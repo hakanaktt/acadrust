@@ -11,6 +11,7 @@
 //!
 //! Reads the capture pair under `CATCHMENTLABELS_CAP_DIR`; runs only
 //! when it is mounted.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{add_new_label_style, label_style, NewLabelKind};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -45,7 +46,7 @@ fn the_used_label_style_reads_with_its_text_component() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
                     Some(a.typed_handles()[3].0)
                 }
                 _ => None,

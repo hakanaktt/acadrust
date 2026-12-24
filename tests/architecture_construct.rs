@@ -2,6 +2,7 @@
 //!
 //! Fixture tests are explicitly ignored. Running them with `--ignored` requires
 //! the named local drawings; missing files are test failures.
+#![cfg(feature = "arch")]
 
 use acadrust::classes::arch::{
     continuous_wall_outline, continuous_walls, set_continuous_wall, set_profile_bounds, set_wall,
@@ -29,7 +30,7 @@ fn set_wall_rewrites_start_direction_and_size() {
         let ExtendedEntityData::Arch(data) = &entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Wall {
+        if data.arch_kind() != ArchKind::Wall {
             continue;
         }
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
@@ -197,7 +198,7 @@ fn autocad_keeps_the_rewritten_vertical_wall() {
             let ExtendedEntityData::Arch(data) = &entity.data else {
                 return None;
             };
-            (data.kind == ArchKind::Wall).then_some(data.profiles.first().cloned())
+            (data.arch_kind() == ArchKind::Wall).then_some(data.profiles.first().cloned())
         })
         .flatten()
         .expect("wall");
@@ -560,7 +561,7 @@ fn sample_aec_records_share_one_envelope() {
             );
             if straight_fixture
                 && matches!(
-                    data.kind,
+                    data.arch_kind(),
                     ArchKind::Wall
                         | ArchKind::Door
                         | ArchKind::Window
@@ -960,7 +961,7 @@ fn constructor_parameters_are_validated_before_encoding() {
 fn read_first(
     doc: &acadrust::CadDocument,
     class_name: &str,
-) -> Option<acadrust::classes::arch::ArchEntityData> {
+) -> Option<acadrust::classes::ToolsetEntity> {
     doc.entities().find_map(|entity| {
         let EntityType::Extended(entity) = entity else {
             return None;
@@ -1032,7 +1033,7 @@ fn deciphered_sizes_match_the_samples_and_can_be_rewritten() {
     }
 }
 
-fn read_class(file_name: &str, class_name: &str) -> acadrust::classes::arch::ArchEntityData {
+fn read_class(file_name: &str, class_name: &str) -> acadrust::classes::ToolsetEntity {
     let path = sample_dir().join(file_name);
     assert!(path.is_file(), "missing fixture: {}", path.display());
     let doc = DwgReader::from_file(&path).unwrap().read().unwrap();

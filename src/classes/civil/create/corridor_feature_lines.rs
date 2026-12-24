@@ -23,7 +23,7 @@
 //! ```
 //!
 //! The keyed form and the edge id are the class's
-//! [`site_feature_line_edge`](crate::classes::civil::ArchEntityData::site_feature_line_edge)
+//! [`site_feature_line_edge`](crate::classes::civil::ToolsetEntity::site_feature_line_edge)
 //! skeleton, shared with `AECC_AUTO_FEATURE_LINE` — there the keyed form
 //! closes with a BL 0x17 and a 103-bit tail, here with the marker, the
 //! edge and the carried tail.
@@ -69,7 +69,7 @@ impl CorridorFeatureLineCarry {
 fn edge_and_tail(doc: &crate::CadDocument, handle: Handle) -> Option<(i32, String)> {
     use crate::classes::civil::bits::Bits;
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     if a.dxf_name != "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
         return None;
     }
@@ -342,7 +342,7 @@ mod tests {
         let EntityType::Extended(x) = doc.get_entity(handle).unwrap() else {
             panic!("no entity at {handle:?}")
         };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("not an arch entity") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("not an arch entity") };
         let reader = open_entity(a).unwrap();
         let raw = a.raw_dwg_data.as_deref().unwrap();
         let start = usize::try_from(reader.position_in_bits()).unwrap();
@@ -369,7 +369,7 @@ mod tests {
         let mut lines = Vec::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name == "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
                 lines.push(x.common.handle);
             }
@@ -378,7 +378,7 @@ mod tests {
         for h in lines.clone() {
             let (layer, name, code, container, style, corridor, edge, carry) = {
                 let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("expected EntityType::Extended") };
-                let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
+                let ExtendedEntityData::Civil(a) = &x.data else { panic!("expected ExtendedEntityData::Civil") };
                 let strings = a.decode().strings;
                 let refs = a.typed_handles();
                 (
@@ -411,7 +411,7 @@ mod tests {
         let mut lines = Vec::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name == "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
                 lines.push(x.common.handle);
             }
@@ -436,7 +436,7 @@ mod tests {
         for h in captured_lines(&done) {
             let (name, code, style, container, edge, carry) = {
                 let EntityType::Extended(x) = done.get_entity(h).unwrap() else { panic!("expected EntityType::Extended") };
-                let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
+                let ExtendedEntityData::Civil(a) = &x.data else { panic!("expected ExtendedEntityData::Civil") };
                 let strings = a.decode().strings;
                 let refs = a.typed_handles();
                 (
@@ -504,7 +504,7 @@ mod tests {
         let mut items: Vec<(String, String, Handle, i32, CorridorFeatureLineCarry, CorridorFeatureLineSite)> = Vec::new();
         for h in captured_lines(&done) {
             let EntityType::Extended(x) = done.get_entity(h).unwrap() else { panic!("expected EntityType::Extended") };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!("expected ExtendedEntityData::Civil") };
             let strings = a.decode().strings;
             let refs = a.typed_handles();
             let carry = CorridorFeatureLineCarry::from_record(&done, h).expect("the captured line carries a tail");

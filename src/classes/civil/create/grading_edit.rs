@@ -26,7 +26,7 @@
 use super::super::alignment::{read_key, KeyValue};
 use super::super::bits::Bits;
 use super::support::*;
-use crate::classes::arch::ArchObject;
+use crate::classes::ToolsetObject;
 use crate::classes::civil::GradingGroupRecord;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -192,7 +192,7 @@ impl CriteriaBody {
 
 /// The criteria record at `handle`, qualified: parsed and re-encoded
 /// bit for bit.
-pub(super) fn qualified_criteria(doc: &CadDocument, handle: Handle) -> Result<(ArchObject, CriteriaBody), DxfError> {
+pub(super) fn qualified_criteria(doc: &CadDocument, handle: Handle) -> Result<(ToolsetObject, CriteriaBody), DxfError> {
     let Some(a) = object(doc, handle) else {
         return Err(invalid("the grading criteria was not found"));
     };
@@ -369,7 +369,7 @@ const GRADING_TOOLS_KEY: u32 = 0x8000_04E2;
 /// `AECC_SETTINGS_NODE` whose first text is `AeccGradingTools`.
 fn grading_tools_node(doc: &CadDocument) -> Option<Handle> {
     doc.objects.iter().find_map(|(h, o)| match o {
-        ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGradingTools") => Some(*h),
+        ObjectType::Civil(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGradingTools") => Some(*h),
         _ => None,
     })
 }
@@ -410,7 +410,7 @@ pub fn set_grading_tools_criteria(doc: &mut CadDocument, criteria: Handle) -> Re
         .objects
         .iter()
         .find_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" && a.typed_handles().iter().any(|r| r.0 == criteria.value()) => Some(*h),
+            ObjectType::Civil(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" && a.typed_handles().iter().any(|r| r.0 == criteria.value()) => Some(*h),
             _ => None,
         })
         .ok_or_else(|| invalid("no grading criteria set lists the criteria"))?;
@@ -419,7 +419,7 @@ pub fn set_grading_tools_criteria(doc: &mut CadDocument, criteria: Handle) -> Re
             .objects
             .iter()
             .find_map(|(h, o)| match o {
-                ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGrading") => Some(*h),
+                ObjectType::Civil(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGrading") => Some(*h),
                 _ => None,
             })
             .ok_or_else(|| invalid("the drawing keeps no grading settings to put the grading tools' under"))?;
@@ -563,7 +563,7 @@ pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfE
     if !matches!(
         doc.get_entity(grading),
         Some(EntityType::Extended(x))
-            if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING")
+            if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING")
     ) {
         return Err(invalid("the handle is not a grading (AECC_GRADING entity)"));
     }
@@ -662,7 +662,7 @@ pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfE
     } else {
         out[13] = count - 8;
     }
-    let Some(ObjectType::Arch(g)) = doc.objects.get_mut(&group) else {
+    let Some(ObjectType::Civil(g)) = doc.objects.get_mut(&group) else {
         return Err(invalid("the group's record left the drawing while it was rewritten"));
     };
     g.raw_dwg_data = Some(out);
@@ -689,7 +689,7 @@ fn is_grading_entity(doc: &CadDocument, value: u64) -> bool {
     matches!(
         doc.get_entity(Handle::from(value)),
         Some(EntityType::Extended(x))
-            if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING")
+            if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING")
     )
 }
 
@@ -719,7 +719,7 @@ mod tests {
     /// stage's record: the bit-for-bit test.
     fn record_raw(doc: &CadDocument, handle: u64) -> Vec<u8> {
         match doc.objects.get(&Handle::from(handle)) {
-            Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone().unwrap(),
+            Some(ObjectType::Civil(a)) => a.raw_dwg_data.clone().unwrap(),
             _ => panic!("record {handle:X} missing"),
         }
     }
@@ -727,7 +727,7 @@ mod tests {
     /// The record's raw bytes and its handle-stream bit length.
     fn record_arch(doc: &CadDocument, handle: u64) -> (Vec<u8>, usize) {
         match doc.objects.get(&Handle::from(handle)) {
-            Some(ObjectType::Arch(a)) => (
+            Some(ObjectType::Civil(a)) => (
                 a.raw_dwg_data.clone().unwrap(),
                 usize::try_from(a.raw_dwg_handle_bits).unwrap(),
             ),
@@ -746,11 +746,11 @@ mod tests {
             // The references first: a mismatch here names the slot and
             // both values; the raw compare that follows is the bit test.
             let written = match doc.objects.get(&Handle::from(*h)) {
-                Some(ObjectType::Arch(a)) => a.typed_handles(),
+                Some(ObjectType::Civil(a)) => a.typed_handles(),
                 _ => panic!("record {h:X} missing"),
             };
             let stage_refs = match stage.objects.get(&Handle::from(*h)) {
-                Some(ObjectType::Arch(a)) => a.typed_handles(),
+                Some(ObjectType::Civil(a)) => a.typed_handles(),
                 _ => panic!("record {h:X} missing from the stage"),
             };
             assert_eq!(written, stage_refs, "record {h:X} references differ from the captured stage");

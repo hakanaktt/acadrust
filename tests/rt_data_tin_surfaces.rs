@@ -7,6 +7,7 @@
 //! fresh identifier), so the tests compare operations, texts and sources
 //! but not `TinDefinition::id`; they assert only that it reads back as 16
 //! bytes.
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;

@@ -5,6 +5,7 @@
 //!
 //! Oracle: Sections-Project-Objects.dwg — one `AEC_MVBLOCK_DEF` ("Eastern
 //! White Pine", two views) and 21 `AEC_MVBLOCK_REF` placements.
+#![cfg(feature = "arch")]
 
 use acadrust::classes::arch::{
     add_mv_block_def, add_mv_block_ref, MvBlockDef, MvBlockRef,

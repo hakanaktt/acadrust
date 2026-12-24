@@ -25,7 +25,7 @@ use super::intersection::qualify_civil_removal;
 use super::support::*;
 use super::default_styles::{ensure_site_styles, KEY_FEATURE_LINE_STYLES, KEY_PARCEL_STYLES};
 use super::tree::{ensure_alignment_tree, DEFAULT_STYLE_ID, KEY_STYLES};
-use crate::classes::arch::ArchObject;
+use crate::classes::ToolsetObject;
 use crate::classes::civil::alignment::same_solved_point;
 use crate::classes::civil::FeatureStyleRoot;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
@@ -2186,9 +2186,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         Body { refs, strings },
     )?;
     if let Some(read) = read {
-        let fields = |o: &ArchObject| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>());
+        let fields = |o: &ToolsetObject| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>());
         if object(doc, handle).is_some_and(|o| fields(o) == fields(&read) && o.typed_handles() == read.typed_handles()) {
-            doc.objects.insert(handle, crate::objects::ObjectType::Arch(read));
+            doc.objects.insert(handle, crate::objects::ObjectType::Civil(read));
         }
     }
     for (m, id) in members.iter().zip(&edge_ids) {
@@ -2206,7 +2206,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
 /// pointers) and their GUIDs in its text stream after the record's own
 /// empty text; the body is the container's empty form and the fixed
 /// closing (see `super::super::topology::style_root`). The inverse of
-/// the reader ([`crate::classes::civil::ArchObject::feature_style_root`]):
+/// the reader ([`crate::classes::civil::ToolsetObject::feature_style_root`]):
 /// a root read from an application drawing re-encodes its main stream
 /// bit for bit.
 pub fn write_feature_style_root(doc: &mut CadDocument, handle: Handle, owner: Handle, root: &FeatureStyleRoot) -> Result<(), DxfError> {
@@ -2268,7 +2268,7 @@ fn parcel_numbers(doc: &CadDocument, parcels: &[u64]) -> Vec<i32> {
         .iter()
         .filter_map(|h| match doc.get_entity(Handle::new(*h)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0).or_else(|| a.parcel_entries().map(|(n, _)| n)),
+                ExtendedEntityData::Civil(a) => a.parcel_face().map(|f| f.0).or_else(|| a.parcel_entries().map(|(n, _)| n)),
                 _ => None,
             },
             _ => None,
@@ -2306,7 +2306,7 @@ fn ungraded(next: &NextIds) -> Result<(), DxfError> {
 fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member>, Vec<u64>, u64, NextIds), DxfError> {
     let refused = || invalid("the site is not one this crate writes");
     let Some(EntityType::Extended(x)) = doc.get_entity(site) else { return Err(invalid("site not found")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(refused()) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(refused()) };
     if a.dxf_name != "AECC_PARCEL" || a.face_name().is_none() || a.parcel_site().is_some() {
         return Err(invalid("the record is not a site"));
     }
@@ -2360,7 +2360,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             return Err(invalid("the site is graded and its lot lines are attached; it is not written"));
         }
         let member = |h: u64| match doc.get_entity(Handle::new(h)) {
-            Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Arch(a) if matches!(a.dxf_name.as_str(), "AECC_ALIGNMENT" | "AECC_FEATURE_LINE" | "AECC_PARCEL_SEGMENT" | "AECC_PROFILE")),
+            Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Civil(a) if matches!(a.dxf_name.as_str(), "AECC_ALIGNMENT" | "AECC_FEATURE_LINE" | "AECC_PARCEL_SEGMENT" | "AECC_PROFILE")),
             _ => false,
         };
         let at = (elevation_points..refs.len())
@@ -2410,7 +2410,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             .iter()
             .find_map(|h| match doc.get_entity(Handle::new(*h)) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" => a.typed_handles().get(4).map(|r| r.0).filter(|s| *s != 0),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_FEATURE_LINE" => a.typed_handles().get(4).map(|r| r.0).filter(|s| *s != 0),
                     _ => None,
                 },
                 _ => None,
@@ -2425,7 +2425,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     };
     let dxf = |h: u64| match doc.get_entity(Handle::new(h)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -2565,7 +2565,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         || (bits_of(doc) != before && (graded || !rewritten_as_read(doc, container, &o)))
         || (graded && object(doc, container).map(|x| x.typed_handles()).as_ref() != Some(&refs))
     {
-        doc.objects.insert(container, crate::objects::ObjectType::Arch(o));
+        doc.objects.insert(container, crate::objects::ObjectType::Civil(o));
         return Err(refused());
     }
     Ok((container, members, parcels, style, next))
@@ -2577,7 +2577,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
 /// solved-point tolerance and the bulges within `1e-9` of their
 /// magnitude — the resplit arcs go through tan and atan chains, and a
 /// platform's libm rounds those ulps its own way.
-fn rewritten_as_read(doc: &CadDocument, container: Handle, before: &ArchObject) -> bool {
+fn rewritten_as_read(doc: &CadDocument, container: Handle, before: &ToolsetObject) -> bool {
     let Some(before) = before.topology() else { return false };
     let Some(after) = object(doc, container).and_then(|o| o.topology()) else { return false };
     before.next_node == after.next_node
@@ -2603,11 +2603,11 @@ fn rewritten_as_read(doc: &CadDocument, container: Handle, before: &ArchObject) 
 /// record names in place of a companion), `None` for a siteless one.
 pub(super) fn site_container_of(doc: &CadDocument, alignment: Handle) -> Option<Handle> {
     let Some(EntityType::Extended(x)) = doc.get_entity(alignment) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let container = Handle::new(a.typed_handles().get(1)?.0);
     let o = object(doc, container).filter(|o| o.dxf_name == "AECC_FEATURE_STYLE")?;
     match doc.get_entity(o.owner) {
-        Some(EntityType::Extended(s)) => matches!(&s.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL").then_some(container),
+        Some(EntityType::Extended(s)) => matches!(&s.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL").then_some(container),
         _ => None,
     }
 }
@@ -2679,7 +2679,7 @@ pub fn add_site(doc: &mut CadDocument, name: &str, description: &str) -> Result<
 /// chords), empty for another record.
 fn alignment_path(doc: &CadDocument, alignment: u64) -> Vec<PathPoint> {
     let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(alignment)) else { return Vec::new() };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Vec::new() };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Vec::new() };
     let mut out: Vec<PathPoint> = Vec::new();
     for (_, _, points) in a.alignment_pieces_with_curvature() {
         let skip = usize::from(out.last().zip(points.first()).is_some_and(|(p, q)| p.0.distance(q) < 1e-9));
@@ -2773,8 +2773,8 @@ pub struct FeatureLineVertex {
 /// [`TopologyVertex::is_grading_break`](crate::classes::civil::TopologyVertex::is_grading_break)).
 pub fn feature_line_breaks(doc: &CadDocument, feature_line: Handle) -> Option<Vec<bool>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
-    let Some(crate::objects::ObjectType::Arch(o)) = doc.objects.get(&Handle::new(a.feature_line_container()?)) else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&Handle::new(a.feature_line_container()?)) else { return None };
     let topology = o.feature_line_topology()?;
     let index = topology.edge_ids.iter().position(|id| Some(*id) == a.feature_line_edge())?;
     Some(topology.edges[index].iter().map(|v| v.is_grading_break()).collect())
@@ -2805,13 +2805,13 @@ pub struct SiteGrading {
 /// The gradings site container `container` keeps (see [`SiteGrading`]);
 /// empty when it keeps none or its elements cannot be read.
 pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
-    let Some(crate::objects::ObjectType::Arch(o)) = doc.objects.get(&container) else { return Vec::new() };
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
     let Some(heads) = o.element_heads() else { return Vec::new() };
     let is = |h: u64, name: &str| match doc.objects.get(&Handle::new(h)) {
-        Some(crate::objects::ObjectType::Arch(a)) => a.dxf_name == name,
+        Some(crate::objects::ObjectType::Civil(a)) => a.dxf_name == name,
         _ => false,
     };
-    let grading = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING"));
+    let grading = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING"));
     let refs = o.decode().handles;
     let runs: Vec<[u64; 3]> = refs
         .windows(4)
@@ -2844,10 +2844,10 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
 /// cannot be read, or the container keeps no edge with its id.
 pub fn feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let container = Handle::new(a.feature_line_container()?);
     let o = match doc.objects.get(&container) {
-        Some(crate::objects::ObjectType::Arch(o)) => o,
+        Some(crate::objects::ObjectType::Civil(o)) => o,
         _ => return None,
     };
     let topology = o.feature_line_topology()?;
@@ -2867,16 +2867,16 @@ pub fn feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<
 /// the corridor edge is arc + 3 tangents over 5 nodes, the arc's bulge
 /// on its first vertex), read through the container's topology as
 /// [`feature_line_vertices`] does
-/// ([`crate::classes::civil::ArchObject::corridor_edge_vertices`]). `None` when the
+/// ([`crate::classes::civil::ToolsetObject::corridor_edge_vertices`]). `None` when the
 /// record is not an auto feature line, its container or edge cannot be
 /// read, or the container keeps no edge with its id.
 pub fn auto_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let container = Handle::new(a.auto_feature_line_container()?);
     let edge = a.auto_feature_line_edge()?;
     let o = match doc.objects.get(&container) {
-        Some(crate::objects::ObjectType::Arch(o)) => o,
+        Some(crate::objects::ObjectType::Civil(o)) => o,
         _ => return None,
     };
     Some(o.corridor_edge_vertices(edge)?.iter().map(|v| FeatureLineVertex {
@@ -2893,11 +2893,11 @@ pub fn auto_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Op
 /// or the edge cannot be read.
 pub fn auto_corridor_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let container = Handle::new(a.auto_corridor_feature_line_container()?);
     let edge = a.auto_corridor_feature_line_edge()?;
     let o = match doc.objects.get(&container) {
-        Some(crate::objects::ObjectType::Arch(o)) => o,
+        Some(crate::objects::ObjectType::Civil(o)) => o,
         _ => return None,
     };
     Some(o.corridor_edge_vertices(edge)?.iter().map(|v| FeatureLineVertex {
@@ -2930,7 +2930,7 @@ const NAME_UPPER_CASE: u32 = 2450;
 /// application keeps no name for it in the record either).
 pub fn parcel_name(doc: &CadDocument, parcel: Handle) -> Option<String> {
     let Some(EntityType::Extended(x)) = doc.get_entity(parcel) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     // A record that stores its name (the application's older form,
     // `Labels-Parcels.dwg` "Road : 9") reads it directly.
     let (stored, _) = a.face_name().unwrap_or_default();
@@ -2939,7 +2939,7 @@ pub fn parcel_name(doc: &CadDocument, parcel: Handle) -> Option<String> {
     }
     let style = Handle::new(a.parcel_style()?);
     let o = match doc.objects.get(&style) {
-        Some(crate::objects::ObjectType::Arch(o)) if o.dxf_name == "AECC_PARCEL_STYLE" => o,
+        Some(crate::objects::ObjectType::Civil(o)) if o.dxf_name == "AECC_PARCEL_STYLE" => o,
         _ => return None,
     };
     let strings = o.decode().strings;
@@ -3030,7 +3030,7 @@ pub fn add_closed_feature_line(doc: &mut CadDocument, site: Option<Handle>, name
 /// record is not a feature line or its edge cannot be read.
 pub fn feature_line_closed(doc: &CadDocument, feature_line: Handle) -> Option<bool> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     if a.dxf_name != "AECC_FEATURE_LINE" {
         return None;
     }
@@ -3125,7 +3125,7 @@ fn add_feature_line_closing(doc: &mut CadDocument, site: Option<Handle>, name: &
 /// The drawing's first feature line style (`AECC_FEATURELINE_STYLE`).
 fn first_feature_line_style(doc: &CadDocument) -> Option<u64> {
     doc.objects.values().find_map(|o| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURELINE_STYLE" => Some(a.handle.value()),
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURELINE_STYLE" => Some(a.handle.value()),
         _ => None,
     })
 }
@@ -3259,7 +3259,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         // label (PD03: face 3, (25, 25)).
         for (i, h) in parcels.iter().enumerate().filter(|(i, h)| **h != 0 && old.face_ids.get(i + 1) != new.face_ids.get(i + 1)) {
             let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(*h)) else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let refs = a.typed_handles();
             let (Some((number, _)), style, label_style) = (a.parcel_face(), refs.get(3).map_or(0, |r| r.0), refs.get(4).map_or(0, |r| r.0)) else { continue };
             let common = x.common.clone();
@@ -3277,7 +3277,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         .filter(|h| **h != 0)
         .map(|h| match doc.get_entity(Handle::new(*h)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let refs = a.typed_handles();
                     a.parcel_face().zip(a.parcel_label()).map(|((n, _), l)| (*h, n, l, refs.get(3).map_or(0, |r| r.0), refs.get(4).map_or(0, |r| r.0), x.common.clone()))
                 }
@@ -3619,7 +3619,7 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         return Err(invalid("the ends of a feature line are PIs"));
     }
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return Err(invalid("feature line not found")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("the record is not a feature line")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("the record is not a feature line")) };
     if a.dxf_name != "AECC_FEATURE_LINE" {
         return Err(invalid("the record is not a feature line"));
     }
@@ -4003,7 +4003,7 @@ pub fn remove_parcel_segment(doc: &mut CadDocument, segment: Handle) -> Result<(
     qualify_civil_removal(doc, segment, "AECC_PARCEL_SEGMENT", "parcel segment")?;
     let seed_refs = match doc.get_entity(segment) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.typed_handles(),
+            ExtendedEntityData::Civil(a) => a.typed_handles(),
             _ => return Err(refused()),
         },
         _ => return Err(refused()),
@@ -4065,7 +4065,7 @@ pub fn remove_parcel_segment(doc: &mut CadDocument, segment: Handle) -> Result<(
         let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else {
             return Err(invalid(&format!("the face {f}'s parcel {h:X} was not found")));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid(&format!("the face {f}'s parcel {h:X} is not a civil record")));
         };
         if a.dxf_name != "AECC_PARCEL" {
@@ -4200,7 +4200,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         Some(s) => s,
         None => match doc.get_entity(site) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles().get(6).map_or(0, |r| r.0),
+                ExtendedEntityData::Civil(a) => a.typed_handles().get(6).map_or(0, |r| r.0),
                 _ => 0,
             },
             _ => 0,
@@ -4238,7 +4238,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         .iter()
         .map(|h| match doc.get_entity(Handle::new(*h)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.parcel_face().zip(a.parcel_label()).map(|((n, f), l)| (*h, n, f, l)),
+                ExtendedEntityData::Civil(a) => a.parcel_face().zip(a.parcel_label()).map(|((n, f), l)| (*h, n, f, l)),
                 _ => None,
             },
             _ => None,
@@ -4288,7 +4288,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
                 continue;
             }
             let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let refs = a.typed_handles();
             let (style, label_style) = (refs.get(3).map_or(style, |r| r.0), refs.get(4).map_or(label_style, |r| r.0));
             let common = x.common.clone();
@@ -4411,7 +4411,7 @@ fn join_groups(
         .iter()
         .map(|h| match doc.get_entity(Handle::new(*h)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.parcel_face().zip(a.parcel_label()).map(|((n, f), l)| (*h, n, f, l)),
+                ExtendedEntityData::Civil(a) => a.parcel_face().zip(a.parcel_label()).map(|((n, f), l)| (*h, n, f, l)),
                 _ => None,
             },
             _ => None,
@@ -4470,7 +4470,7 @@ fn join_groups(
             Some(k) => out.push(write_parcel_over(doc, made[k].clone(), site, number, &ids, &[], label, z, style, label_style)?),
             None => {
                 let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 let refs = a.typed_handles();
                 let (style, label_style) = (refs.get(3).map_or(style, |r| r.0), refs.get(4).map_or(label_style, |r| r.0));
                 let common = x.common.clone();
@@ -4524,7 +4524,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
     ungraded(&next)?;
     let adopts = match doc.get_entity(record) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_PARCEL_SEGMENT" && a.typed_handles().iter().any(|r| r.0 == container.value()),
+            ExtendedEntityData::Civil(a) => a.dxf_name == "AECC_PARCEL_SEGMENT" && a.typed_handles().iter().any(|r| r.0 == container.value()),
             _ => false,
         },
         _ => false,
@@ -4541,7 +4541,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
     let (_, members, _, _, next) = members_of(doc, site)?;
     let own = match doc.get_entity(record) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.parcel_segment_edge(),
+            ExtendedEntityData::Civil(a) => a.parcel_segment_edge(),
             _ => None,
         },
         _ => None,
@@ -4668,7 +4668,7 @@ pub fn add_parcel_drawn_rings(doc: &mut CadDocument, site: Handle, rings: &[Draw
     for (k, record) in records.iter().enumerate() {
         let adopts = match doc.get_entity(*record) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_PARCEL_SEGMENT" && a.typed_handles().iter().any(|r| r.0 == container.value()),
+                ExtendedEntityData::Civil(a) => a.dxf_name == "AECC_PARCEL_SEGMENT" && a.typed_handles().iter().any(|r| r.0 == container.value()),
                 _ => false,
             },
             _ => false,
@@ -4678,7 +4678,7 @@ pub fn add_parcel_drawn_rings(doc: &mut CadDocument, site: Handle, rings: &[Draw
         }
         let own = match doc.get_entity(*record) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.parcel_segment_edge(),
+                ExtendedEntityData::Civil(a) => a.parcel_segment_edge(),
                 _ => None,
             },
             _ => None,
@@ -4724,7 +4724,7 @@ pub fn add_parcel_drawn_rings(doc: &mut CadDocument, site: Handle, rings: &[Draw
         Some(s) => s,
         None => match doc.get_entity(site) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles().get(6).map_or(0, |r| r.0),
+                ExtendedEntityData::Civil(a) => a.typed_handles().get(6).map_or(0, |r| r.0),
                 _ => 0,
             },
             _ => 0,
@@ -4811,7 +4811,7 @@ pub fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteGeometry
     let mut faces = Vec::new();
     for &h in &parcels {
         let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let (Some((_, face)), Some(label)) = (a.parcel_face(), a.parcel_label()) else { continue };
         let prefer = arrangement.face_number(face).unwrap_or(0);
         let Some(f) = arrangement.face_at(label, prefer) else { continue };
@@ -4842,7 +4842,7 @@ const FILETIME_UNIX: f64 = 11_644_473_600.0;
 /// them) of a style's two FILETIMEs: last modified, then created. They
 /// are the style's keyed values 0x1600101F and 0x1600101E, found in its
 /// key list; both or neither.
-pub(super) fn style_times(o: &ArchObject) -> Vec<usize> {
+pub(super) fn style_times(o: &ToolsetObject) -> Vec<usize> {
     let (Some((data, start, end)), Some((_, first, _))) = (o.main_stream(), fields_of(o)) else {
         return Vec::new();
     };
@@ -4864,11 +4864,11 @@ const INFO_STYLES: [&str; 3] = ["AECC_PARCEL_STYLE", "AECC_ROADWAYMARKER_STYLE",
 
 /// The Information string a style's last modifier is in: the fourth in a
 /// marker or grading style, the fifth in a parcel style (measured).
-fn modifier_index(o: &ArchObject) -> usize {
+fn modifier_index(o: &ToolsetObject) -> usize {
     if o.dxf_name == "AECC_PARCEL_STYLE" { 4 } else { 3 }
 }
 
-fn style_record(doc: &CadDocument, style: Handle) -> Option<(&ArchObject, Vec<bool>)> {
+fn style_record(doc: &CadDocument, style: Handle) -> Option<(&ToolsetObject, Vec<bool>)> {
     let o = object(doc, style).filter(|o| INFO_STYLES.contains(&o.dxf_name.as_str()))?;
     let (data, start, end) = fields_of(o)?;
     Some((o, (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect()))
@@ -5144,7 +5144,7 @@ fn next_parcel_name_id(doc: &CadDocument) -> i32 {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL" => {
                     let (data, start, end) = a.main_stream()?;
                     let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
                     for _ in 0..6 {
@@ -5281,7 +5281,7 @@ pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], s
             continue;
         }
         let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { return Err(invalid("a parcel of the site cannot be read")) };
-        let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a parcel of the site cannot be read")) };
+        let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("a parcel of the site cannot be read")) };
         let Some(((number, face), label)) = a.parcel_face().zip(a.parcel_label()) else {
             if order.iter().any(|o| o.value() == h) {
                 return Err(invalid("a parcel union is not renumbered"));
@@ -5401,9 +5401,9 @@ pub fn parcel_style_choices(doc: &CadDocument, command: &str) -> ParcelStyleChoi
         out.curve_label_styles = lists.next().unwrap_or_default();
     }
     // The settings chain: the command's node, then its owners.
-    let node = |a: &ArchObject| a.dxf_name == "AECC_SETTINGS_NODE";
+    let node = |a: &ToolsetObject| a.dxf_name == "AECC_SETTINGS_NODE";
     let mut at = doc.objects.values().find_map(|o| match o {
-        crate::objects::ObjectType::Arch(a) if node(a) && a.decode().strings.first().is_some_and(|s| s == command) => Some(a),
+        crate::objects::ObjectType::Civil(a) if node(a) && a.decode().strings.first().is_some_and(|s| s == command) => Some(a),
         _ => None,
     });
     let pick = |list: &[(String, Handle)], handles: &[u64]| handles.iter().find_map(|h| list.iter().find(|s| s.1.value() == *h).map(|s| s.1));
@@ -5482,7 +5482,7 @@ const KEY_SITE_ELEVATION: u32 = 0x0200_800B;
 /// elevation) and 0x02008022 (BD mid-ordinate distance); the record's
 /// first three references are the spiral, arc and line layers; the
 /// counters sit in the container (see
-/// [`crate::classes::civil::ArchObject::parcel_counters`]).
+/// [`crate::classes::civil::ToolsetObject::parcel_counters`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SiteSettings {
     /// Flatten to `elevation` (else the members keep their elevations).
@@ -5752,10 +5752,10 @@ mod tests {
         doc
     }
 
-    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -5911,7 +5911,7 @@ mod tests {
         let Some(dir) = std::env::var_os("SITENAME_CAP_DIR").map(std::path::PathBuf::from) else { return };
         let site_records = |doc: &CadDocument| doc.entities().filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" && a.decode().strings.first().map(String::as_str) == Some("AeccImpFace") => Some(x.common.handle),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL" && a.decode().strings.first().map(String::as_str) == Some("AeccImpFace") => Some(x.common.handle),
                 _ => None,
             },
             _ => None,
@@ -6252,7 +6252,7 @@ mod tests {
         add_feature_line(&mut doc, s, "FLW", &[p(10.0, 10.0, 5.0), p(90.0, 10.0, 7.0)], None).unwrap();
         let grading = doc.entities().filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING" => Some(x.common.handle.value()),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" => Some(x.common.handle.value()),
                 _ => None,
             },
             _ => None,
@@ -6295,7 +6295,7 @@ mod tests {
         assert!((lens - 0.29488391230952893).abs() < 1e-9, "{lens}");
         let grading = back.entities().find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING" => Some(x.common.handle.value()),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" => Some(x.common.handle.value()),
                 _ => None,
             },
             _ => None,
@@ -6354,7 +6354,7 @@ mod tests {
     }
 
     fn count_arch(doc: &CadDocument, dxf: &str) -> usize {
-        doc.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == dxf))).count()
+        doc.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == dxf))).count()
     }
 
     #[test]
@@ -6427,7 +6427,7 @@ mod tests {
         assert_eq!(count_arch(&back, "AECC_PARCEL"), count_arch(&doc, "AECC_PARCEL"));
         let (back_record_handle, back_record) = back.entities().find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT" => Some((x.common.handle, a.clone())),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL_SEGMENT" => Some((x.common.handle, a.clone())),
                 _ => None,
             },
             _ => None,
@@ -6511,7 +6511,7 @@ mod tests {
         // The parcels' records carry the drawn rings and their labels.
         let parcels: Vec<_> = doc.entities().filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => Some(a.clone()),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => Some(a.clone()),
                 _ => None,
             },
             _ => None,
@@ -6700,7 +6700,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => {
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => {
                         Some((a.parcel_face().unwrap_or_default().0, a.parcel_face().unwrap_or_default().1, a.profiles.clone()))
                     }
                     _ => None,
@@ -6788,7 +6788,7 @@ mod tests {
         assert_eq!((read.flatten, read.elevation, read.tessellation, read.next_manual, read.next_auto), (true, 3.5, 0.25, 4, 22));
         let number = match back.get_entity(parcels[0]) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0),
+                ExtendedEntityData::Civil(a) => a.parcel_face().map(|f| f.0),
                 _ => None,
             },
             _ => None,
@@ -6820,7 +6820,7 @@ mod tests {
         let (_, made) = add_lot_line(&mut doc, s, &[w(50.0, 0.0), w(50.0, 100.0)], false, None).unwrap();
         let mut all: Vec<Handle> = doc.entities().filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.parcel_face().is_some() && a.parcel_site() == Some(s.value()) => Some(x.common.handle),
+                ExtendedEntityData::Civil(a) if a.parcel_face().is_some() && a.parcel_site() == Some(s.value()) => Some(x.common.handle),
                 _ => None,
             },
             _ => None,
@@ -6829,7 +6829,7 @@ mod tests {
         all.extend(made);
         renumber_parcels(&mut doc, s, &all, 50, 1).unwrap();
         let mut numbers: Vec<i32> = all.iter().filter_map(|h| match doc.get_entity(*h) {
-            Some(EntityType::Extended(x)) => match &x.data { ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0), _ => None },
+            Some(EntityType::Extended(x)) => match &x.data { ExtendedEntityData::Civil(a) => a.parcel_face().map(|f| f.0), _ => None },
             _ => None,
         }).collect();
         numbers.sort_unstable();
@@ -6981,7 +6981,7 @@ mod tests {
         assert_eq!((b.key, b.index, b.angle), (2, 4.0, -0.5));
         // The records' references to the container are not members.
         let members: Vec<usize> = back.objects.values().filter_map(|o| match o {
-            crate::objects::ObjectType::Arch(a) if a.owner.value() == s.value() && a.topology().is_some() => Some(a.site_members().len()),
+            crate::objects::ObjectType::Civil(a) if a.owner.value() == s.value() && a.topology().is_some() => Some(a.site_members().len()),
             _ => None,
         }).collect();
         assert_eq!(members, vec![3]);
@@ -7017,7 +7017,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.parcel_site().is_some() => a.parcel_face().zip(a.parcel_label()).map(|((n, f), l)| (n, f, l)),
+                    ExtendedEntityData::Civil(a) if a.parcel_site().is_some() => a.parcel_face().zip(a.parcel_label()).map(|((n, f), l)| (n, f, l)),
                     _ => None,
                 },
                 _ => None,
@@ -7092,7 +7092,7 @@ mod tests {
         }
         let doc = DwgReader::from_file(&path).unwrap().read().unwrap();
         let arch = match doc.objects.get(&Handle::new(0x112f)) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
         };
         let root = arch.feature_style_root().expect("the recorded root decodes");
@@ -7119,7 +7119,7 @@ mod tests {
         let mut out: Vec<Handle> = Vec::new();
         for e in doc.entities() {
             if let EntityType::Extended(x) = e {
-                if let ExtendedEntityData::Arch(a) = &x.data {
+                if let ExtendedEntityData::Civil(a) = &x.data {
                     // The parcels' container record carries the same
                     // class name and no parts of its own.
                     if a.dxf_name == "AECC_PARCEL" && a.parcel_entries().is_some() {
@@ -7187,7 +7187,7 @@ mod tests {
             .iter()
             .map(|h| match doc.get_entity(*h) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0),
+                    ExtendedEntityData::Civil(a) => a.parcel_face().map(|f| f.0),
                     _ => None,
                 },
                 _ => None,
@@ -7199,7 +7199,7 @@ mod tests {
         for h in &made {
             let label = match doc.get_entity(*h) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.parcel_label(),
+                    ExtendedEntityData::Civil(a) => a.parcel_label(),
                     _ => None,
                 },
                 _ => None,
@@ -7292,7 +7292,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => {
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => {
                             Some((x.common.handle, parcel_name(doc, x.common.handle).unwrap_or_default()))
                         }
                         _ => None,
@@ -7315,14 +7315,14 @@ mod tests {
         // record changed beyond the per-save stamp (same body length).
         let site_of = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.parcel_site().unwrap(),
+                ExtendedEntityData::Civil(a) => a.parcel_site().unwrap(),
                 _ => panic!(),
             },
             _ => panic!(),
         };
         let body_len = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.main_stream().map(|(_, s, e)| e - s).unwrap(),
+                ExtendedEntityData::Civil(a) => a.main_stream().map(|(_, s, e)| e - s).unwrap(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -7343,7 +7343,7 @@ mod tests {
         // the erased parcel's labels/tables: the captured drawing has none
         let labels = |doc: &CadDocument| {
             doc.entities()
-                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT_LABEL" || a.dxf_name == "AECC_PARCEL_SEGMENT_TABLE")))
+                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL_SEGMENT_LABEL" || a.dxf_name == "AECC_PARCEL_SEGMENT_TABLE")))
                 .count()
         };
         assert_eq!(labels(&before), 0, "the capture holds no label or table of the erased parcel");
@@ -7358,7 +7358,7 @@ mod tests {
             doc.entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT" => {
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL_SEGMENT" => {
                             let (data, s, e) = a.main_stream().unwrap();
                             let body = (s..e).map(|p| (data[p / 8] >> (7 - p % 8)) & 1).collect::<Vec<u8>>();
                             Some((x.common.handle.value(), (body, a.typed_handles())))
@@ -7391,7 +7391,7 @@ mod tests {
             let mut segments = std::collections::BTreeSet::new();
             for e in doc.entities() {
                 if let EntityType::Extended(x) = e {
-                    if let ExtendedEntityData::Arch(a) = &x.data {
+                    if let ExtendedEntityData::Civil(a) = &x.data {
                         if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() {
                             parcels.insert(x.common.handle.value());
                         } else if a.dxf_name == "AECC_PARCEL_SEGMENT" {
@@ -7402,7 +7402,7 @@ mod tests {
             }
             for e in doc.entities() {
                 if let EntityType::Extended(x) = e {
-                    if let ExtendedEntityData::Arch(a) = &x.data {
+                    if let ExtendedEntityData::Civil(a) = &x.data {
                         let h = x.common.handle.value();
                         for (v, _) in a.typed_handles() {
                             if parcels.contains(&h) {
@@ -7461,7 +7461,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a)
+                        ExtendedEntityData::Civil(a)
                             if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_none() =>
                         {
                             Some((x.common.handle, parcel_name(doc, x.common.handle).unwrap_or_default()))
@@ -7479,7 +7479,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" => {
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL" => {
                             let site = a.parcel_site()?;
                             Some((x.common.handle, parcel_name(doc, x.common.handle).unwrap_or_default(), site))
                         }
@@ -7512,7 +7512,7 @@ mod tests {
         let bits_of = |doc: &CadDocument, h: Handle| -> String {
             match doc.get_entity(h) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) => {
+                    ExtendedEntityData::Civil(a) => {
                         let (d, s, e) = a.main_stream().unwrap();
                         (s..e).map(|p| char::from(b'0' + ((d[p / 8] >> (7 - p % 8)) & 1))).collect()
                     }
@@ -7524,7 +7524,7 @@ mod tests {
         let refs_of = |doc: &CadDocument, h: Handle| -> Vec<(u64, u8)> {
             match doc.get_entity(h) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.typed_handles(),
+                    ExtendedEntityData::Civil(a) => a.typed_handles(),
                     _ => panic!(),
                 },
                 _ => panic!(),
@@ -7555,7 +7555,7 @@ mod tests {
         // four-text form whose body differs.
         let a = match after.get_entity(new_site) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a,
+                ExtendedEntityData::Civil(a) => a,
                 _ => panic!(),
             },
             _ => panic!(),

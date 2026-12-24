@@ -73,7 +73,7 @@ pub fn dem_grid(doc: &CadDocument, grid: &GridSurface) -> GridSurface {
 /// The surface (TIN or grid) at `h` as a TIN.
 fn surface_tin(doc: &CadDocument, h: Handle) -> Result<TinSurface, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return Err(invalid("a volume source is not a surface")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a volume source is not a surface")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("a volume source is not a surface")) };
     a.tin_surface().or_else(|| a.grid_surface().map(|g| g.to_tin())).filter(|t| t.visible_triangles().next().is_some()).ok_or_else(|| invalid("a volume source surface has no triangles"))
 }
 
@@ -362,9 +362,9 @@ mod tests {
         back
     }
 
-    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         a.clone()
     }
 
@@ -422,7 +422,7 @@ mod tests {
         let mut doc = drawing();
         let h = add_dem_grid_surface(&mut doc, &props("DEM"), "c:/x/a.asc", 0, &dem()).unwrap();
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(h) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &mut x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &mut x.data else { panic!() };
         assert_eq!(a.surface_less_detail(), Some(false));
         assert!(a.set_surface_less_detail(true));
         let back = reread(&doc);

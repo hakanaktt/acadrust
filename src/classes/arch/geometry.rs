@@ -1,55 +1,13 @@
 //! Geometry in Arch proxy graphics and measured native wall fields.
 
-use super::ArchEntityData;
-use crate::entities::{ProxyGraphicRecord, ProxyGraphics};
+use crate::classes::toolset::ToolsetEntity;
+pub use crate::classes::toolset::{decode_profiles, polyline_from_type6};
+pub(crate) use crate::classes::toolset::point_is_finite;
+use crate::entities::ProxyGraphics;
 use crate::io::dwg::dwg_stream_readers::{
     merged_reader::DwgMergedReader, object_reader::DwgObjectReader,
 };
 use crate::types::{DxfVersion, Vector3};
-
-const POINT_BYTES: usize = 24;
-const MAX_POINTS: usize = 100_000;
-
-/// Decode a type-6 profile payload: `u32` count, then `count` XYZ doubles.
-pub fn polyline_from_type6(data: &[u8]) -> Option<Vec<Vector3>> {
-    let count = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
-    if !(2..=MAX_POINTS).contains(&count) {
-        return None;
-    }
-    let needed = 4usize.checked_add(count.checked_mul(POINT_BYTES)?)?;
-    if needed > data.len() {
-        return None;
-    }
-    (0..count)
-        .map(|index| {
-            let offset = 4 + index * POINT_BYTES;
-            let point = Vector3::new(
-                read_f64(data, offset)?,
-                read_f64(data, offset + 8)?,
-                read_f64(data, offset + 16)?,
-            );
-            point_is_finite(point).then_some(point)
-        })
-        .collect()
-}
-
-/// Profiles carried by an entity's proxy-graphics blob.
-pub fn decode_profiles(graphic_data: Option<&[u8]>) -> Vec<Vec<Vector3>> {
-    let Some(graphics) = graphic_data.and_then(ProxyGraphics::decode) else {
-        return Vec::new();
-    };
-    graphics
-        .records
-        .into_iter()
-        .filter_map(|record| match record {
-            ProxyGraphicRecord::Unknown {
-                record_type: 6,
-                data,
-            } => polyline_from_type6(&data),
-            _ => None,
-        })
-        .collect()
-}
 
 /// Map complete encoded profile runs, without scanning for isolated coordinate values.
 ///
@@ -104,14 +62,7 @@ fn encode_profile(points: &[Vector3]) -> Vec<u8> {
     bytes
 }
 
-fn read_f64(data: &[u8], offset: usize) -> Option<f64> {
-    let value = f64::from_le_bytes(data.get(offset..offset + 8)?.try_into().ok()?);
-    value.is_finite().then_some(value)
-}
-
-pub(crate) fn point_is_finite(point: Vector3) -> bool {
-    point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
-}
+const POINT_BYTES: usize = 24;
 
 pub(crate) fn positive(value: f64) -> bool {
     value.is_finite() && value > f64::EPSILON
@@ -124,7 +75,7 @@ pub(crate) struct NativeRecord {
 }
 
 /// Decode the actual common header; graphics and the class body need not be byte aligned.
-pub(crate) fn native_record_layout(data: &ArchEntityData) -> Option<NativeRecord> {
+pub(crate) fn native_record_layout(data: &ToolsetEntity) -> Option<NativeRecord> {
     let version = data
         .dwg_source_version
         .filter(|version| *version >= DxfVersion::AC1021)?;
@@ -159,7 +110,7 @@ pub(crate) fn native_record_layout(data: &ArchEntityData) -> Option<NativeRecord
 }
 
 /// Historical measured offsets start immediately after the cached graphics.
-pub(crate) fn native_body_bit(data: &ArchEntityData) -> Option<i64> {
+pub(crate) fn native_body_bit(data: &ToolsetEntity) -> Option<i64> {
     let record = native_record_layout(data)?;
     Some(record.preview_bit + record.preview.len() as i64 * 8)
 }
@@ -175,14 +126,14 @@ pub(crate) struct NativePlanFrame {
 
 /// A wall's plan frame. Schema 568 walls lay out the frame and the class fields
 /// the same way as schema 569 ones.
-pub(crate) fn wall_plan_frame(data: &ArchEntityData) -> Option<NativePlanFrame> {
+pub(crate) fn wall_plan_frame(data: &ToolsetEntity) -> Option<NativePlanFrame> {
     native_plan_frame(data, 569).or_else(|| native_plan_frame(data, 568))
 }
 
 /// Decode the shared AecDbEntity placement prefix and leave the reader at its class fields.
 /// The tag follows [`read_entity_tag`](super::decode::read_entity_tag): a zero flag
 /// byte stores the local box before the frame.
-pub(crate) fn native_plan_frame(data: &ArchEntityData, schema: i16) -> Option<NativePlanFrame> {
+pub(crate) fn native_plan_frame(data: &ToolsetEntity, schema: i16) -> Option<NativePlanFrame> {
     let mut reader = native_record_layout(data)?.body;
     let marker = reader.read_bit_short();
     if !matches!(marker, 50 | 60 | 70 | 80)
@@ -271,7 +222,7 @@ pub(crate) struct StraightWallFields {
 /// height, justification, width, a fourth double, two bits, five groups,
 /// bit short 2, one more group (from R2010), the marker and the baseline length.
 /// Compact zero/one doubles retain their encoded size when edited.
-pub(crate) fn find_straight_wall_fields(data: &ArchEntityData) -> Option<StraightWallFields> {
+pub(crate) fn find_straight_wall_fields(data: &ToolsetEntity) -> Option<StraightWallFields> {
     let frame = wall_plan_frame(data)?;
     let marker = frame.marker;
     let mut reader = frame.body;
@@ -337,6 +288,7 @@ fn read_empty_group(reader: &mut DwgMergedReader, marker: i16) -> Option<()> {
         .then_some(())
 }
 
+#[cfg_attr(not(feature = "civil"), allow(dead_code, reason = "the civil record edits write through it"))]
 pub(crate) fn write_bytes_at_bit(data: &mut [u8], bit_index: i64, bytes: &[u8]) -> bool {
     let Ok(bit_index) = usize::try_from(bit_index) else {
         return false;

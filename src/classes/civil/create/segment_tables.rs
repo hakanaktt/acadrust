@@ -43,7 +43,7 @@
 
 use super::support::*;
 use super::label_group_edit::same_record_bits;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
@@ -170,12 +170,12 @@ pub fn remove_segment_table(doc: &mut CadDocument, table: Handle) -> Result<(), 
     qualify_table(doc, table, "the parcel segment table")?;
     // The surviving tables and their repairs, all-or-nothing: nothing
     // is removed or written until every record qualifies.
-    let mut repairs: Vec<(Handle, ArchEntityData, Vec<u8>, i64)> = Vec::new();
-    let survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = doc
+    let mut repairs: Vec<(Handle, ToolsetEntity, Vec<u8>, i64)> = Vec::new();
+    let survivors: Vec<(Handle, EntityCommon, ToolsetEntity)> = doc
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) if x.common.handle.value() != erased => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT_TABLE" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL_SEGMENT_TABLE" => {
                     Some((x.common.handle, x.common.clone(), a.clone()))
                 }
                 _ => None,
@@ -227,7 +227,7 @@ pub fn remove_segment_table(doc: &mut CadDocument, table: Handle) -> Result<(), 
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -250,7 +250,7 @@ fn qualify_table(
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid(&format!("{what} was not found")));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a parcel segment table"));
     };
     if a.dxf_name != "AECC_PARCEL_SEGMENT_TABLE" {
@@ -278,7 +278,7 @@ mod tests {
         let EntityType::Extended(x) = doc.get_entity(handle).unwrap() else {
             panic!("no entity at {handle:?}")
         };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("not an arch entity") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("not an arch entity") };
         let reader = crate::classes::arch::decode::open_entity(a).unwrap();
         let raw = a.raw_dwg_data.as_deref().unwrap();
         let start = usize::try_from(reader.position_in_bits()).unwrap();
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(class_stream(&doc, pair_table), format!("{}{SIBLING_TABLE_BODY}", recorded_head()));
         let typed = |doc: &CadDocument, handle: Handle| {
             let EntityType::Extended(x) = doc.get_entity(handle).unwrap() else { panic!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
             a.segment_table().unwrap()
         };
         assert_eq!(typed(&doc, area).table_style, Some(style.value()));
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(class_stream(&back, pair_table), format!("{}{SIBLING_TABLE_BODY}", recorded_head()));
         let read = |handle: Handle| {
             let EntityType::Extended(x) = back.get_entity(handle).unwrap() else { panic!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
             a.segment_table().unwrap()
         };
         assert_eq!(read(area).table_style, Some(style.value()));

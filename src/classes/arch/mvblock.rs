@@ -14,7 +14,7 @@
 //! application stored them. Forms the typed fields cannot hold are refused.
 
 use super::decode::{open_entity, open_object, read_entity_tag, read_object_tag, AecPlacement};
-use super::{ArchEntityData, ArchObject};
+use super::{ToolsetEntity, ToolsetObject};
 use crate::classes::{DxfClass, ProxyFlags};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData};
 use crate::error::DxfError;
@@ -112,7 +112,7 @@ impl MvBlockRef {
     ///
     /// `None` when the record is another class, uses a different schema, or
     /// does not follow the stored layout (references, texts, placement).
-    pub fn decode(data: &ArchEntityData) -> Option<MvBlockRef> {
+    pub fn decode(data: &ToolsetEntity) -> Option<MvBlockRef> {
         if data.dxf_name != "AEC_MVBLOCK_REF" {
             return None;
         }
@@ -157,7 +157,7 @@ impl MvBlockDef {
     ///
     /// `None` when the record is another class, uses a different schema, or
     /// does not follow the stored layout.
-    pub fn decode(object: &ArchObject) -> Option<MvBlockDef> {
+    pub fn decode(object: &ToolsetObject) -> Option<MvBlockDef> {
         if object.dxf_name != "AEC_MVBLOCK_DEF" {
             return None;
         }
@@ -199,7 +199,7 @@ impl MvBlockDef {
 
 /// The class-body bits of a reference record: after the entity envelope and
 /// its trailing prefix marker, to the end of the main stream.
-fn ref_class_body(data: &ArchEntityData) -> Option<ClassBody> {
+fn ref_class_body(data: &ToolsetEntity) -> Option<ClassBody> {
     let mut reader = open_entity(data).ok()?;
     read_entity_tag(&mut reader);
     if reader.check_error().is_err() || reader.read_bit_short() != 80 {
@@ -210,7 +210,7 @@ fn ref_class_body(data: &ArchEntityData) -> Option<ClassBody> {
 
 /// The class-body bits of a definition record: after the object prefix (the
 /// two name texts, a clear byte, and the closing marker) to the main end.
-fn def_class_body(object: &ArchObject) -> Option<ClassBody> {
+fn def_class_body(object: &ToolsetObject) -> Option<ClassBody> {
     let mut reader = open_object(object).ok()?;
     read_object_tag(&mut reader);
     if reader.read_bit_short() != 80 {
@@ -398,7 +398,7 @@ pub fn add_mv_block_def(doc: &mut CadDocument, def: &MvBlockDef) -> Result<Handl
             w.write_variable_text(text);
         }
     });
-    let mut object = ArchObject::new("AEC_MVBLOCK_DEF", handle, dictionary);
+    let mut object = ToolsetObject::new("AEC_MVBLOCK_DEF", handle, dictionary);
     object.cpp_class_name = "AecDbMvBlockDef".into();
     object.reactors.push(dictionary);
     object.raw_dwg_data = Some(raw);
@@ -478,7 +478,7 @@ pub fn add_mv_block_ref(doc: &mut CadDocument, reference: &MvBlockRef, layer: Op
             w.write_variable_text(text);
         }
     });
-    let mut data = ArchEntityData::from_parts("AEC_MVBLOCK_REF", "AecDbMvBlockRef", None);
+    let mut data = ToolsetEntity::from_parts("AEC_MVBLOCK_REF", "AecDbMvBlockRef", None);
     data.dwg_type_code = type_code;
     data.dwg_handle_bits = handle_bits;
     data.dwg_source_version = Some(DxfVersion::AC1032);

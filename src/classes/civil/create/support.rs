@@ -2,7 +2,7 @@
 //! shares.
 
 use super::super::bits::Bits;
-use crate::classes::arch::{ArchEntityData, ArchObject};
+use crate::classes::arch::{ToolsetEntity, ToolsetObject};
 use crate::classes::{DxfClass, ProxyFlags};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData};
 use crate::error::DxfError;
@@ -359,13 +359,13 @@ fn put_record(
         fields(w);
         finish(w, &body);
     });
-    let mut object = ArchObject::new(dxf, handle, owner);
+    let mut object = ToolsetObject::new(dxf, handle, owner);
     object.cpp_class_name = CLASSES.iter().find(|c| c.dxf == dxf).map(|c| c.cpp).unwrap_or("").into();
     object.reactors = reactors;
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
     object.raw_dwg_version = Some(DxfVersion::AC1032);
-    doc.objects.insert(handle, ObjectType::Arch(object));
+    doc.objects.insert(handle, ObjectType::Civil(object));
     Ok(())
 }
 
@@ -384,7 +384,7 @@ pub(super) fn rewrite_object(doc: &mut CadDocument, handle: Handle, fields: impl
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
     object.raw_dwg_version = Some(DxfVersion::AC1032);
-    doc.objects.insert(handle, ObjectType::Arch(object));
+    doc.objects.insert(handle, ObjectType::Civil(object));
     Ok(())
 }
 
@@ -469,7 +469,7 @@ pub(super) fn rewrite_object_keeping_handle_tail(
             object.raw_dwg_data = Some(out);
             object.raw_dwg_handle_bits = old_bits;
             object.raw_dwg_version = Some(DxfVersion::AC1032);
-            doc.objects.insert(handle, ObjectType::Arch(object));
+            doc.objects.insert(handle, ObjectType::Civil(object));
             return Ok(());
         }
     }
@@ -477,13 +477,13 @@ pub(super) fn rewrite_object_keeping_handle_tail(
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
     object.raw_dwg_version = Some(DxfVersion::AC1032);
-    doc.objects.insert(handle, ObjectType::Arch(object));
+    doc.objects.insert(handle, ObjectType::Civil(object));
     Ok(())
 }
 
 /// The references of a civil object as written: kind and handle, in
 /// stream order.
-pub(super) fn refs_of(object: &ArchObject) -> Option<Vec<Ref>> {
+pub(super) fn refs_of(object: &ToolsetObject) -> Option<Vec<Ref>> {
     object
         .typed_handles()
         .into_iter()
@@ -515,13 +515,13 @@ pub(super) fn put_entity(
         finish(w, &body);
     });
     let cpp = CLASSES.iter().find(|c| c.dxf == dxf).map(|c| c.cpp).unwrap_or("");
-    let mut data = ArchEntityData::from_parts(dxf, cpp, common.graphic_data.as_deref());
+    let mut data = ToolsetEntity::from_parts(dxf, cpp, common.graphic_data.as_deref());
     data.dwg_type_code = type_code;
     data.dwg_handle_bits = handle_bits;
     data.dwg_source_version = Some(DxfVersion::AC1032);
     data.raw_dwg_data = Some(raw);
     let handle = common.handle;
-    let entity = EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Arch(data) }));
+    let entity = EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Civil(data) }));
     if let Some(slot) = doc.get_entity_mut(handle) {
         *slot = entity;
         return Ok(handle);
@@ -551,12 +551,12 @@ pub(super) fn put_new_entities(
                 fields(i, w);
                 finish(w, body);
             });
-            let mut data = ArchEntityData::from_parts(dxf, cpp, common.graphic_data.as_deref());
+            let mut data = ToolsetEntity::from_parts(dxf, cpp, common.graphic_data.as_deref());
             data.dwg_type_code = type_code;
             data.dwg_handle_bits = handle_bits;
             data.dwg_source_version = Some(DxfVersion::AC1032);
             data.raw_dwg_data = Some(raw);
-            EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Arch(data) }))
+            EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Civil(data) }))
         })
         .collect();
     drop(writer);
@@ -567,16 +567,16 @@ pub(super) fn put_new_entities(
 }
 
 /// The civil object at `handle`.
-pub(super) fn object<'a>(doc: &'a CadDocument, handle: Handle) -> Option<&'a ArchObject> {
+pub(super) fn object<'a>(doc: &'a CadDocument, handle: Handle) -> Option<&'a ToolsetObject> {
     match doc.objects.get(&handle) {
-        Some(ObjectType::Arch(a)) => Some(a),
+        Some(ObjectType::Civil(a)) => Some(a),
         _ => None,
     }
 }
 
 /// Main stream (data, first body bit after the version word, end) of a
 /// civil object.
-pub(super) fn fields_of(object: &ArchObject) -> Option<(&[u8], usize, usize)> {
+pub(super) fn fields_of(object: &ToolsetObject) -> Option<(&[u8], usize, usize)> {
     let (data, start, end) = object.main_stream()?;
     let mut b = Bits::new(data, start, end);
     (b.bit_short()? == VERSION).then_some(())?;

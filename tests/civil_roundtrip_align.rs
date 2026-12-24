@@ -14,8 +14,9 @@
 //!   application samples the surface), so their asserts are structural
 //!   only; the sampled chain is written by `add_surface_profile_with_chain`
 //!   (tests/civil_write_surface_profile_chains.rs).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::{
     add_alignment, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_alignment_with_curves, add_curb_return, add_curb_return_with, add_curb_return_with_profile, add_design_speeds, add_offset_alignment, add_offset_alignment_with_widenings, add_offset_profile, add_profile, add_profile_entities, add_profile_with_curves, add_station_equations, add_surface_profile, add_tin_surface, ensure_civil, display_station, AlignmentElement, AlignmentElementKind, AlignmentKind, BestFitPoint, BestFitRegression, AlignmentPiece, AlignmentType, CurbReturnCurve, CurbReturnProfile, DesignSpeed, ProfileEntity, ProfilePiece, StationEquation, VertexCurve, VerticalCurve, Widening,
 };
@@ -49,10 +50,10 @@ fn drawing() -> CadDocument {
     doc
 }
 
-fn arch(doc: &CadDocument, h: Handle) -> ArchEntityData {
+fn arch(doc: &CadDocument, h: Handle) -> ToolsetEntity {
     match doc.get_entity(h) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("not an arch entity"),
         },
         _ => panic!("entity missing"),
@@ -479,7 +480,7 @@ fn rt_align_curb_return_quadrant_profiles_round_trip() {
 fn profile_by_name(doc: &CadDocument, name: &str) -> Handle {
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_PROFILE" && a.profile_name().as_deref() == Some(name) {
                     return x.common.handle;
                 }
@@ -714,7 +715,7 @@ fn an_app_written_alignments_name_is_not_its_created_by_name() {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => a.alignment_name(),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" => a.alignment_name(),
                 _ => None,
             },
             _ => None,
@@ -742,7 +743,7 @@ fn the_parameterless_offsets_decode_and_the_real_form_stays_refused() {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" => {
                     a.alignment_name().map(|n| (n, a.alignment_type()))
                 }
                 _ => None,
@@ -778,7 +779,7 @@ fn rt_align_transitions_over_arcs_round_trip() {
     let back = roundtrip(&doc, "transitions_over_arcs_parent");
     let spans = match back.get_entity(p) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.alignment_pieces_with_curvature(),
+            ExtendedEntityData::Civil(a) => a.alignment_pieces_with_curvature(),
             _ => panic!("not an arch entity"),
         },
         _ => panic!("parent missing"),
@@ -808,7 +809,7 @@ fn rt_align_transitions_over_arcs_round_trip() {
     let back = roundtrip(&doc, "transitions_over_arcs_shared");
     let (o, elements) = match back.get_entity(off) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => (a.alignment_offset_parameters().expect("decodes"), a.alignment_elements().unwrap()),
+            ExtendedEntityData::Civil(a) => (a.alignment_offset_parameters().expect("decodes"), a.alignment_elements().unwrap()),
             _ => panic!("not an arch entity"),
         },
         _ => panic!("offset missing"),
@@ -961,7 +962,7 @@ fn rt_align_the_oracle_fixed_arcs_rebuild_station_exact() {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(a.clone()),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(a.clone()),
                 _ => None,
             },
             _ => None,

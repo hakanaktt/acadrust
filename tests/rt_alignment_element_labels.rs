@@ -9,6 +9,7 @@
 //! `AECC_ALIGNMENT_TANGENT_LABEL` and `AECC_ALIGNMENT_CURVE_LABEL`
 //! record across its drawings (103 records). Runs when
 //! `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{
     add_alignment_element_label, AlignmentElementLabelCarried, AlignmentElementLabelGroup,
@@ -44,7 +45,7 @@ fn element_labels_rebuild_the_corpus_records_bit_exact() {
         let mut sources: Vec<(Handle, Handle, AlignmentElementLabelGroup, String, Vec<u8>)> = Vec::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let kind = match a.dxf_name.as_str() {
                 "AECC_ALIGNMENT_TANGENT_LABEL" => AlignmentElementLabelKind::Tangent,
                 "AECC_ALIGNMENT_CURVE_LABEL" => AlignmentElementLabelKind::Curve,
@@ -114,7 +115,7 @@ fn element_labels_rebuild_the_corpus_records_bit_exact() {
                 .entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == *handle_value => match &x.data {
-                        ExtendedEntityData::Arch(a) => a.label_group_record().map(|r| r.encoded()),
+                        ExtendedEntityData::Civil(a) => a.label_group_record().map(|r| r.encoded()),
                         _ => None,
                     },
                     _ => None,

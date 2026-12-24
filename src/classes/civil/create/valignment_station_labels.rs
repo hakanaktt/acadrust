@@ -276,7 +276,7 @@ pub fn add_valignment_station_label_group(
     let sibling = if group.kind == StationLabelGroupKind::MinorStation {
         doc.entities().find_map(|e| {
             let crate::entities::EntityType::Extended(x) = e else { return None };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
             if a.dxf_name != StationLabelGroupKind::Station.dxf() {
                 return None;
             }
@@ -319,7 +319,7 @@ pub fn add_valignment_station_label_group(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -353,10 +353,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),

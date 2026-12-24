@@ -11,8 +11,9 @@
 //! first, §2), each child owned by the root, `_All Points` with the
 //! point, and the point style collection listing the unnamed default
 //! style (id 30, §2a).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::classes::civil::{add_cogo_point, cogo_points, ensure_civil};
 use acadrust::objects::ObjectType;
 use acadrust::types::{DxfVersion, Vector3};
@@ -29,15 +30,15 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     back
 }
 
-fn object<'a>(doc: &'a CadDocument, handle: acadrust::types::Handle) -> &'a ArchObject {
+fn object<'a>(doc: &'a CadDocument, handle: acadrust::types::Handle) -> &'a ToolsetObject {
     match doc.objects.get(&handle) {
-        Some(ObjectType::Arch(a)) => a,
+        Some(ObjectType::Civil(a)) => a,
         _ => panic!("no Arch object at {:#x}", handle.value()),
     }
 }
 
 /// The class-body reference values of an object, in stream order.
-fn object_refs(o: &ArchObject) -> Vec<u64> {
+fn object_refs(o: &ToolsetObject) -> Vec<u64> {
     o.typed_handles().iter().map(|r| r.0).collect()
 }
 
@@ -84,7 +85,7 @@ fn tree_bootstrap_and_point_style_defaults_survive() {
     // first in stored order with no stored name (§3), and it lists the
     // written point.
     let group_node = object(&back, acadrust::types::Handle::new(children[0]));
-    let groups: Vec<&ArchObject> = group_node
+    let groups: Vec<&ToolsetObject> = group_node
         .decode()
         .handles
         .iter()
@@ -114,11 +115,11 @@ fn tree_bootstrap_and_point_style_defaults_survive() {
     // The point style collection (style tree key 35) lists the unnamed
     // default style (id 30, §2a): two AECC_POINT_STYLE records, one
     // owning the other, the owned one without a name.
-    let styles: Vec<&ArchObject> = back
+    let styles: Vec<&ToolsetObject> = back
         .objects
         .values()
         .filter_map(|o| match o {
-            ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_STYLE" => Some(a),
+            ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_STYLE" => Some(a),
             _ => None,
         })
         .collect();

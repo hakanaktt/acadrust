@@ -135,7 +135,7 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     // The footprint and its site.
     let (container, edge) = match doc.get_entity(g.feature_line) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" => (
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_FEATURE_LINE" => (
                 Handle::new(a.feature_line_container().ok_or_else(|| invalid("the feature line names no site container"))?),
                 a.feature_line_edge().ok_or_else(|| invalid("the feature line names no edge"))?,
             ),
@@ -220,7 +220,7 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
 /// whether it is of that form at all is [`remove_grading_to_distance`]'s
 /// check.
 pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeToDistance> {
-    let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
+    let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
         super::site::site_gradings(doc, *h).into_iter().find(|x| x.grading == grading).map(|x| (*h, x))
     })?;
     let layer = match doc.get_entity(grading)? {
@@ -229,13 +229,13 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
     };
     let feature_line = doc.entities().find_map(|e| match e {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" && a.feature_line_container() == Some(container.value()) && a.feature_line_edge() == Some(site.footprint_edge) => Some(x.common.handle),
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_FEATURE_LINE" && a.feature_line_container() == Some(container.value()) && a.feature_line_edge() == Some(site.footprint_edge) => Some(x.common.handle),
             _ => None,
         },
         _ => None,
     })?;
     let group = doc.objects.iter().find_map(|(h, o)| match o {
-        ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_GROUP" && a.typed_handles().iter().any(|r| r.0 == grading.value()) => Some(*h),
+        ObjectType::Civil(a) if a.dxf_name == "AECC_GRADING_GROUP" && a.typed_handles().iter().any(|r| r.0 == grading.value()) => Some(*h),
         _ => None,
     })?;
     let c = object(doc, container)?;
@@ -301,7 +301,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
 pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &GradeToDistance) -> Result<(), DxfError> {
     let (container, edge) = match doc.get_entity(g.feature_line) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" => (
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_FEATURE_LINE" => (
                 Handle::new(a.feature_line_container().ok_or_else(|| invalid("the feature line names no site container"))?),
                 a.feature_line_edge().ok_or_else(|| invalid("the feature line names no edge"))?,
             ),
@@ -492,7 +492,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
 fn sibling_refs(doc: &CadDocument, site: Handle) -> (Handle, Handle) {
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 let r = a.typed_handles();
                 if a.dxf_name == "AECC_GRADING" && r.len() == 6 && r[1].0 == site.value() && r[4].0 != 0 {
                     return (site, Handle::new(r[4].0));
@@ -504,13 +504,13 @@ fn sibling_refs(doc: &CadDocument, site: Handle) -> (Handle, Handle) {
 }
 
 /// The criteria copy at `copy` and the criteria's record listing it.
-fn write_copy(doc: &mut CadDocument, source: &crate::classes::arch::ArchObject, body: &CriteriaBody, copy: Handle, g: &GradeToDistance) -> Result<(), DxfError> {
+fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, body: &CriteriaBody, copy: Handle, g: &GradeToDistance) -> Result<(), DxfError> {
     // The copy's id: a derived id no criteria uses yet.
     let mut top = 0_i32;
     let mut names = 0_u64;
     #[expect(clippy::iter_over_hash_type, reason = "the highest id and a count, whatever the order")]
     for o in doc.objects.values() {
-        if let ObjectType::Arch(a) = o {
+        if let ObjectType::Civil(a) = o {
             if a.dxf_name == "AECC_GRADING_CRITERIA" {
                 if let Some((d, s, e)) = fields_of(a) {
                     if let Some(b) = CriteriaBody::parse(d, s, e) {
@@ -599,11 +599,11 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
     if value > 0xFFFF {
         return Err(invalid("the grading's handle does not fit the 24-bit reference form a group lists"));
     }
-    let Some(ObjectType::Arch(a)) = doc.objects.get(&group) else {
+    let Some(ObjectType::Civil(a)) = doc.objects.get(&group) else {
         return Err(invalid("the group's record was not found"));
     };
     let mut raw = a.raw_dwg_data.clone().ok_or_else(|| invalid("the group's record carries no raw bytes"))?;
-    let members: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).filter(|v| matches!(doc.get_entity(Handle::new(*v)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(d) if d.dxf_name == "AECC_GRADING"))).collect();
+    let members: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).filter(|v| matches!(doc.get_entity(Handle::new(*v)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(d) if d.dxf_name == "AECC_GRADING"))).collect();
     if let Some(&last) = members.last() {
         let handle_bits = usize::try_from(a.raw_dwg_handle_bits).ok().filter(|b| b % 24 == 0 && *b >= 24 && b / 8 <= raw.len()).ok_or_else(|| invalid("the group's handle stream is not 24-bit reference chunks"))?;
         if raw.len() < 14 || raw[12] != 0x48 || raw[13] > 0xFF - 8 {
@@ -616,7 +616,7 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
         let mut expected: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).collect();
         let at = expected.iter().rposition(|v| *v == last).unwrap_or(expected.len() - 1);
         expected.insert(at + 1, value);
-        let Some(ObjectType::Arch(a)) = doc.objects.get_mut(&group) else {
+        let Some(ObjectType::Civil(a)) = doc.objects.get_mut(&group) else {
             return Err(invalid("the group is not in the drawing"));
         };
         a.raw_dwg_data = Some(raw);
@@ -641,7 +641,7 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
     raw[12] = 0x48;
     raw.insert(13, count);
     expected.insert(1, value);
-    let Some(ObjectType::Arch(a)) = doc.objects.get_mut(&group) else {
+    let Some(ObjectType::Civil(a)) = doc.objects.get_mut(&group) else {
         return Err(invalid("the group is not in the drawing"));
     };
     a.raw_dwg_data = Some(raw);
@@ -1285,7 +1285,7 @@ impl Container {
         // The groups' blocks in the element references: style, fill style
         // or null, group, grading (see `site_gradings`), two before.
         let is = |h: u64, name: &str| object(doc, Handle::new(h)).is_some_and(|o| o.dxf_name == name);
-        let grading_entity = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING"));
+        let grading_entity = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING"));
         let blocks: Vec<usize> = (key_refs + 2..elements_end.saturating_sub(3))
             .filter(|&i| is(refs[i].1, "AECC_GRADING_STYLE") && (refs[i + 1].1 == 0 || is(refs[i + 1].1, "AECC_GRADING_STYLE")) && is(refs[i + 2].1, "AECC_GRADING_GROUP") && grading_entity(refs[i + 3].1))
             .map(|i| i - 2)

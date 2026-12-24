@@ -810,7 +810,7 @@ const POND_STYLE_TEMPLATES: &[Template] = &[
 fn pond_style_of(doc: &CadDocument, entity: Handle) -> Option<Handle> {
     match doc.get_entity(entity) {
         Some(EntityType::Extended(x)) => match &x.data {
-            crate::entities::ExtendedEntityData::Arch(a) => {
+            crate::entities::ExtendedEntityData::Civil(a) => {
                 let sw = a.stormwater()?;
                 (sw.style != 0).then(|| Handle::new(sw.style))
             }
@@ -931,7 +931,7 @@ fn extension_dictionary(doc: &CadDocument, entity: Handle) -> Result<Handle, Dxf
 fn entity_dxf(doc: &CadDocument, entity: Handle) -> Result<String, DxfError> {
     match doc.get_entity(entity) {
         Some(EntityType::Extended(x)) => match &x.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Ok(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Ok(a.dxf_name.clone()),
             _ => Err(invalid("not an arch entity")),
         },
         _ => Err(invalid("entity missing")),
@@ -984,9 +984,9 @@ mod tests {
         ]
     }
 
-    fn arch_object(doc: &CadDocument, handle: Handle) -> crate::classes::arch::ArchObject {
+    fn arch_object(doc: &CadDocument, handle: Handle) -> crate::classes::ToolsetObject {
         match doc.objects.get(&handle) {
-            Some(ObjectType::Arch(a)) => a.clone(),
+            Some(ObjectType::Civil(a)) => a.clone(),
             _ => panic!("no arch object at {:#x}", handle.value()),
         }
     }
@@ -1150,7 +1150,7 @@ mod tests {
         // The pond entity itself still decodes.
         let data = match back.get_entity(pond) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not an arch entity"),
             },
             _ => panic!("pond missing"),
@@ -1324,7 +1324,7 @@ mod tests {
     fn pond_style(doc: &CadDocument, entity: Handle) -> Option<Handle> {
         match doc.get_entity(entity) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let sw = a.stormwater()?;
                     (sw.style != 0).then(|| Handle::new(sw.style))
                 }
@@ -1350,7 +1350,7 @@ mod tests {
 
     fn node_children(doc: &CadDocument, node: Handle) -> Vec<(i32, Handle)> {
         let o = match doc.objects.get(&node) {
-            Some(ObjectType::Arch(a)) => a.clone(),
+            Some(ObjectType::Civil(a)) => a.clone(),
             _ => panic!("node missing"),
         };
         let (data, start, end) = o.main_stream().unwrap();
@@ -1389,7 +1389,7 @@ mod tests {
         assert_bits(&payload_bits(&back, collection), CAPTURED_POND_STYLE_PARENT, "S1 parent (file)");
         assert_bits(&payload_bits(&back, style), CAPTURED_POND_STYLE_CHILD, "S1 child (file)");
         let refs: Vec<(u64, u8)> = match back.objects.get(&style) {
-            Some(ObjectType::Arch(a)) => a.typed_handles(),
+            Some(ObjectType::Civil(a)) => a.typed_handles(),
             _ => panic!("style missing"),
         };
         assert_eq!(refs.len(), 22, "the style's reference stream");
@@ -1433,7 +1433,7 @@ mod tests {
             };
             assert_bits(&payload_bits(&doc, h), CAPTURED_DISP_REP_POND, "S3 display representation");
             let refs: Vec<(u64, u8)> = match doc.objects.get(&h) {
-                Some(ObjectType::Arch(a)) => a.typed_handles(),
+                Some(ObjectType::Civil(a)) => a.typed_handles(),
                 _ => panic!("display representation missing"),
             };
             assert_eq!(refs, vec![(0, 5)], "the representation's captured null hard pointer");
@@ -1505,7 +1505,7 @@ mod tests {
                 Some(EntityType::Extended(x)) => x.clone(),
                 _ => panic!("pond entity missing"),
             };
-            if let ExtendedEntityData::Arch(data) = &entity.data {
+            if let ExtendedEntityData::Civil(data) = &entity.data {
                 let sw = data.stormwater().expect("pond decodes");
                 assert_eq!(sw.outlines.len(), 1, "outline sections");
             }

@@ -9,8 +9,9 @@
 //! - corridor and pipe network section sources are not written (§3j);
 //! - views of sampled sections are not written; the unsampled view constants are -20..20 in elevation
 //!   with the line's offsets padded by 20 and rounded out to 10 (§3j).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::{
     add_alignment, add_sample_line, add_sample_line_group, add_sections, add_section_view,
     add_section_view_group, add_tin_surface,
@@ -58,20 +59,20 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     back
 }
 
-fn entity(doc: &CadDocument, handle: Handle) -> ArchEntityData {
+fn entity(doc: &CadDocument, handle: Handle) -> ToolsetEntity {
     let EntityType::Extended(e) = doc
         .get_entity(handle)
         .unwrap_or_else(|| panic!("entity {:#x} missing", handle.value()))
     else {
         panic!("handle {:#x} is not an extended entity", handle.value());
     };
-    let ExtendedEntityData::Arch(data) = &e.data else {
+    let ExtendedEntityData::Civil(data) = &e.data else {
         panic!("handle {:#x} is not an Arch entity", handle.value());
     };
     data.clone()
 }
 
-fn refs(data: &ArchEntityData) -> Vec<u64> {
+fn refs(data: &ToolsetEntity) -> Vec<u64> {
     data.typed_handles().iter().map(|r| r.0).collect()
 }
 
@@ -237,7 +238,7 @@ fn a_sample_line_s_sides_carry_its_swath_widths() {
     let line = add_sample_line(&mut doc, g, "SL1", 250.0, 25.0, 15.0, None).unwrap();
     let read = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.sample_line_vertices().unwrap(),
+            ExtendedEntityData::Civil(a) => a.sample_line_vertices().unwrap(),
             _ => panic!("not arch"),
         },
         _ => panic!("missing"),
@@ -259,7 +260,7 @@ fn a_sample_line_s_sides_carry_its_swath_widths() {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SAMPLE_LINE" => a.sample_line_vertices(),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SAMPLE_LINE" => a.sample_line_vertices(),
                 _ => None,
             },
             _ => None,

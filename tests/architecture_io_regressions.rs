@@ -1,4 +1,5 @@
-use acadrust::classes::arch::{ArchEntityData, ArchObject};
+#![cfg(feature = "arch")]
+use acadrust::classes::{ToolsetEntity, ToolsetObject};
 use acadrust::classes::DxfClass;
 use acadrust::entities::{EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData};
 use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
@@ -54,7 +55,7 @@ fn drawing() -> (CadDocument, Handle) {
     writer.write_handle(DwgReferenceType::HardPointer, target.value());
     let raw = writer.merge();
     let handle_bits = raw.len() as i64 * 8 - writer.handle_start_bits();
-    let mut data = ArchEntityData::from_parts("AEC_WALL", "AecDbWall", None);
+    let mut data = ToolsetEntity::from_parts("AEC_WALL", "AecDbWall", None);
     data.raw_dwg_data = Some(raw);
     data.dwg_handle_bits = handle_bits;
     data.dwg_type_code = class_number;
@@ -152,7 +153,7 @@ fn object_drawing() -> (CadDocument, Handle, Handle) {
     writer.write_handle(DwgReferenceType::HardPointer, root.value());
     let raw = writer.merge();
     let handle_bits = raw.len() as i64 * 8 - writer.handle_start_bits();
-    let mut object = ArchObject::new("AEC_WALL_STYLE", handle, root);
+    let mut object = ToolsetObject::new("AEC_WALL_STYLE", handle, root);
     object.reactors.push(root);
     object.xdictionary_handle = Some(xdictionary);
     object.raw_dwg_data = Some(raw);
@@ -337,7 +338,7 @@ fn dxf_export_writes_arch_proxy_graphics_as_a_proxy_entity() {
 fn dxf_export_omits_arch_objects_without_a_dxf_body() {
     let mut doc = CadDocument::new();
     let handle = Handle::from(0x1000);
-    let object = ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL);
+    let object = ToolsetObject::new("AEC_WALL_STYLE", handle, Handle::NULL);
     doc.objects.insert(handle, ObjectType::Arch(object));
     let root = doc.header.named_objects_dict_handle;
     let ObjectType::Dictionary(dictionary) = doc.objects.get_mut(&root).unwrap() else {
@@ -369,7 +370,7 @@ fn dxf_export_drops_xdata_handles_that_point_at_omitted_arch_objects() {
     let handle = Handle::from(0x1000);
     doc.objects.insert(
         handle,
-        ObjectType::Arch(ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL)),
+        ObjectType::Arch(ToolsetObject::new("AEC_WALL_STYLE", handle, Handle::NULL)),
     );
     let layer = doc.layers.get("0").unwrap().handle;
     let mut line = acadrust::entities::Line::from_points(

@@ -7,6 +7,7 @@
 //! Oracle: the Civil Tutorials Drawings corpus (D013) — every
 //! `AECC_VALIGNMENT_*_LABEL_GROUP` record across its drawings. Runs when
 //! `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::CivilKind;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -50,7 +51,7 @@ fn corpus_valignment_station_types_decode() {
         };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if !a.dxf_name.starts_with("AECC_VALIGNMENT_") || !a.dxf_name.ends_with("_LABEL_GROUP") {
                 continue;
             }
@@ -134,7 +135,7 @@ fn swept_refs(expect_hgeom: usize) {
         let Ok(doc) = reader.read() else { continue };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_VALIGNMENT_HAGEOMPOINT_LABEL_GROUP" {
                 continue;
             }

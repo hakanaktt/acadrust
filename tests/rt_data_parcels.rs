@@ -6,6 +6,7 @@
 //! on an edge read from a file when another member joins, the newest
 //! member's point marks 0x10/0x20, and lot lines that meet an arc or an
 //! alignment or feature line (the writer refuses them).
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
@@ -25,7 +26,7 @@ fn site_of(back: &acadrust::CadDocument, name: &str) -> Handle {
     panic!("site {name} missing");
 }
 
-fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::arch::ArchObject {
+fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::ToolsetObject {
     rt_data::rt_data_objects(back, "AECC_FEATURE_STYLE")
         .into_iter()
         .find(|c| c.owner == site)

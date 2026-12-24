@@ -23,6 +23,17 @@ render = ["dep:earcut", "dep:fontdue", "dep:image"]
 gpu = ["render", "dep:wgpu", "dep:pollster"]
 # GLB (binary glTF 2.0) export of 3D solids and meshes, built on the scene compiler.
 export = ["render", "dep:serde_json"]
+# Vertical toolset classes. Off by default: without a toolset's feature its
+# records stay unknown entities and objects and are saved back unchanged.
+# `arch` also carries the AEC platform classes MEP and Civil build on.
+arch = []
+mep = ["arch"]
+civil = ["arch"]
+mechanical = []
+plant = []
+map = []
+raster = []
+toolsets = ["arch", "mep", "civil", "mechanical", "plant", "map", "raster"]
 
 [dependencies]
 # Enum dispatch
@@ -82,6 +93,22 @@ criterion = "0.5"
 proptest = "1.4"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 winit = "0.30"
+
+[[example]]
+name = "architecture"
+required-features = ["arch"]
+
+[[example]]
+name = "architecture_create"
+required-features = ["arch"]
+
+[[example]]
+name = "aec_blank"
+required-features = ["arch"]
+
+[[example]]
+name = "watershed_style_acceptance"
+required-features = ["civil"]
 
 [[example]]
 name = "render_view"

@@ -201,7 +201,7 @@ pub fn set_valignment_label_group(doc: &mut CadDocument, group: Handle, update: 
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a vertical-alignment label group"));
         };
         let kind = ValignmentLabelGroupKind::of(a.dxf_name.as_str())
@@ -381,7 +381,7 @@ pub fn set_valignment_minor_station_interval(
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a minor station label group"));
         };
         if a.dxf_name != ValignmentLabelGroupKind::MinorStation.dxf() {
@@ -476,7 +476,7 @@ pub fn set_valignment_minor_station_interval(
                 "the record's sibling major station group was not found",
             ));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record's sibling is not a major station group"));
         };
         if a.dxf_name != ValignmentLabelGroupKind::Station.dxf() {
@@ -656,7 +656,7 @@ pub fn remove_valignment_label_group(doc: &mut CadDocument, group: Handle) -> Re
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a vertical-alignment label group"));
         };
         if ValignmentLabelGroupKind::of(a.dxf_name.as_str()).is_none() {
@@ -676,7 +676,7 @@ pub fn remove_valignment_label_group(doc: &mut CadDocument, group: Handle) -> Re
     let mut minors = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name != ValignmentLabelGroupKind::MinorStation.dxf() {
             continue;
         }
@@ -726,10 +726,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -812,7 +812,7 @@ mod tests {
         doc.entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" || a.dxf_name.contains("PROFILE_VIEW") => Some(x.common.handle.value()),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" || a.dxf_name.contains("PROFILE_VIEW") => Some(x.common.handle.value()),
                     _ => None,
                 },
                 _ => None,
@@ -831,7 +831,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(x.common.handle),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,
@@ -854,7 +854,7 @@ mod tests {
         raw[bit / 8] ^= 1 << (7 - bit % 8);
         match doc.get_entity_mut(h) {
             Some(EntityType::Extended(x)) => match &mut x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(raw),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -880,7 +880,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -901,7 +901,7 @@ mod tests {
             let doc = open(name);
             let found = doc.entities().find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == 0x1043 => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some(a.clone()),
+                    ExtendedEntityData::Civil(a) => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -926,7 +926,7 @@ mod tests {
             doc.entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name.contains("LABEL_GROUP") => Some(x.common.handle),
+                        ExtendedEntityData::Civil(a) if a.dxf_name.contains("LABEL_GROUP") => Some(x.common.handle),
                         _ => None,
                     },
                     _ => None,
@@ -999,7 +999,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -1062,7 +1062,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_VALIGNMENT_PVI_LABEL_GROUP" => Some(x.common.handle.value()),
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_VALIGNMENT_PVI_LABEL_GROUP" => Some(x.common.handle.value()),
                         _ => None,
                     },
                     _ => None,

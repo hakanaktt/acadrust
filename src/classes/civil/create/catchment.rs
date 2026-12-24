@@ -81,7 +81,7 @@ const GROUPS_BODY: &str = "00000010100001011000000000000000000100000001001000000
 fn groups_collection(doc: &CadDocument) -> Option<Handle> {
     doc.objects
         .iter()
-        .find_map(|(h, o)| matches!(o, crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_STR_CATCHMENT_AREA_GROUPS").then_some(*h))
+        .find_map(|(h, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_STR_CATCHMENT_AREA_GROUPS").then_some(*h))
 }
 
 /// Creates a catchment the way the application's `Catchment.Create`
@@ -213,9 +213,9 @@ mod tests {
     fn census(doc: &CadDocument, dxf: &str) -> usize {
         let entities = doc
             .entities()
-            .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == dxf)))
+            .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == dxf)))
             .count();
-        let objects = doc.objects.values().filter(|o| matches!(o, ObjectType::Arch(a) if a.dxf_name == dxf)).count();
+        let objects = doc.objects.values().filter(|o| matches!(o, ObjectType::Civil(a) if a.dxf_name == dxf)).count();
         entities + objects
     }
 

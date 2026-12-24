@@ -21,6 +21,7 @@
 //! created record of `C` equals `A`'s counterpart. Runs when
 //! `CTR41_CAP_DIR` is set; an empty folder fails (no test may pass without
 //! its stages).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{add_surface_contour_label_group, SurfaceContourLabelGroup};
 use acadrust::classes::civil::LabelGroupRecord;
@@ -83,7 +84,7 @@ fn arch(doc: &CadDocument, handle: u64) -> Record {
     else {
         panic!("{handle:#x} is not in the drawing");
     };
-    let ExtendedEntityData::Arch(a) = &e.data else {
+    let ExtendedEntityData::Civil(a) = &e.data else {
         panic!("{handle:#x} is not an architecture entity");
     };
     let (record, start, end) = a

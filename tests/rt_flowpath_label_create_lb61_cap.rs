@@ -38,6 +38,7 @@
 //! against an empty folder. Skipped without `LB61_CAP_DIR`; with
 //! `LB61_CAP_OUT` the crate file is staged write-once as
 //! `LB61_create_crate.dwg` and re-read.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{add_flow_path_label, NewFlowPathLabel};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -64,7 +65,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -74,17 +75,17 @@ fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 fn arch_of(doc: &CadDocument, handle: u64) -> Option<String> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
     }
 }
 
-fn arch_data(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchEntityData> {
+fn arch_data(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,
@@ -92,7 +93,7 @@ fn arch_data(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::
 }
 
 /// The label's decoded record and reference stream.
-fn decoded_of(a: &acadrust::classes::arch::ArchEntityData) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
+fn decoded_of(a: &acadrust::classes::ToolsetEntity) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
     let (record, _, _) = a.label_group_record_at().expect("the label decodes");
     (record, a.typed_handles())
 }
@@ -103,7 +104,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -117,7 +118,7 @@ fn arch_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
+                ExtendedEntityData::Civil(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
                 _ => None,
             },
             _ => None,
@@ -128,7 +129,7 @@ fn arch_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
         entries.sort_by_key(|(h, _)| h.value());
         entries
     } {
-        if let acadrust::objects::ObjectType::Arch(a) = o {
+        if let acadrust::objects::ObjectType::Civil(a) = o {
             m.insert(h.value(), a.raw_dwg_data.clone());
         }
     }

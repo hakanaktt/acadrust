@@ -4,7 +4,7 @@ use super::geometry::{
     native_body_bit, native_plan_frame, native_record_layout, positive, read_bit_double_at,
     read_encoded_double,
 };
-use super::{ArchEntityData, ArchKind};
+use super::{ToolsetEntity, ArchKind};
 use crate::types::{DxfVersion, Vector3};
 
 #[derive(Clone, Copy)]
@@ -58,11 +58,11 @@ pub(crate) struct MemberFrame {
 }
 
 /// The measured layout is currently supported only in AC1032 Arch records.
-pub(crate) fn native_record(data: &ArchEntityData) -> Option<(&[u8], i64)> {
+pub(crate) fn native_record(data: &ToolsetEntity) -> Option<(&[u8], i64)> {
     if data.dwg_source_version != Some(DxfVersion::AC1032) {
         return None;
     }
-    if super::kind_of(&data.dxf_name) != Some(data.kind) {
+    if super::kind_of(&data.dxf_name) != Some(data.arch_kind()) {
         return None;
     }
     let raw = data.raw_dwg_data.as_deref()?;
@@ -73,9 +73,9 @@ pub(crate) fn native_record(data: &ArchEntityData) -> Option<(&[u8], i64)> {
     Some((raw, native_body_bit(data)?))
 }
 
-pub(crate) fn plan_frame(data: &ArchEntityData) -> Option<PlanFrame> {
+pub(crate) fn plan_frame(data: &ToolsetEntity) -> Option<PlanFrame> {
     native_record(data)?;
-    let schema = match data.kind {
+    let schema = match data.arch_kind() {
         ArchKind::Door => 558,
         ArchKind::Window => 559,
         ArchKind::Opening => 560,
@@ -102,22 +102,22 @@ pub(crate) fn plan_frame(data: &ArchEntityData) -> Option<PlanFrame> {
 }
 
 /// Door leaf width and height, excluding the insertion elevation and swing clearance.
-pub fn door_size(data: &ArchEntityData) -> Option<OpeningSize> {
+pub fn door_size(data: &ToolsetEntity) -> Option<OpeningSize> {
     opening_pair(data, ArchKind::Door)
 }
 
 /// Opening width along the wall, and its height.
-pub fn opening_size(data: &ArchEntityData) -> Option<OpeningSize> {
+pub fn opening_size(data: &ToolsetEntity) -> Option<OpeningSize> {
     opening_pair(data, ArchKind::Opening)
 }
 
 /// Window width and height. The insertion-point Z coordinate is the sill elevation.
-pub fn window_size(data: &ArchEntityData) -> Option<OpeningSize> {
+pub fn window_size(data: &ToolsetEntity) -> Option<OpeningSize> {
     opening_pair(data, ArchKind::Window)
 }
 
-fn opening_pair(data: &ArchEntityData, kind: ArchKind) -> Option<OpeningSize> {
-    if data.kind != kind {
+fn opening_pair(data: &ToolsetEntity, kind: ArchKind) -> Option<OpeningSize> {
+    if data.arch_kind() != kind {
         return None;
     }
     let (raw, _) = native_record(data)?;
@@ -144,8 +144,8 @@ fn opening_pair(data: &ArchEntityData, kind: ArchKind) -> Option<OpeningSize> {
 }
 
 /// Dimensions of the measured straight-stair layout.
-pub fn stair_size(data: &ArchEntityData) -> Option<StairSize> {
-    if data.kind != ArchKind::Stair {
+pub fn stair_size(data: &ToolsetEntity) -> Option<StairSize> {
+    if data.arch_kind() != ArchKind::Stair {
         return None;
     }
     let (raw, body) = native_record(data)?;
@@ -177,8 +177,8 @@ pub fn stair_size(data: &ArchEntityData) -> Option<StairSize> {
 }
 
 /// Dimensions of the measured rectangular structural-member layout.
-pub fn member_size(data: &ArchEntityData) -> Option<MemberSize> {
-    if data.kind != ArchKind::StructuralMember {
+pub fn member_size(data: &ToolsetEntity) -> Option<MemberSize> {
+    if data.arch_kind() != ArchKind::StructuralMember {
         return None;
     }
     let (raw, body) = native_record(data)?;
@@ -208,7 +208,7 @@ pub fn member_size(data: &ArchEntityData) -> Option<MemberSize> {
 }
 
 /// Placement frame stored immediately after the member's native origin.
-pub(crate) fn member_frame(data: &ArchEntityData) -> Option<MemberFrame> {
+pub(crate) fn member_frame(data: &ToolsetEntity) -> Option<MemberFrame> {
     let (raw, body) = native_record(data)?;
     let mut bit = body + 453;
     let mut values = [0.0; 12];

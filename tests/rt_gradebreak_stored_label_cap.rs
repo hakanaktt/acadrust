@@ -31,8 +31,9 @@
 //! against an empty folder. Skipped without `LB34_CAP_DIR`; with
 //! `LB34_CAP_OUT` the crate file is staged write-once as
 //! `LB34c3_crate_create.dwg` and re-read.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::create::add_section_grade_break_label_group;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -53,10 +54,10 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_of(doc: &CadDocument, handle: u64) -> Option<ArchEntityData> {
+fn arch_of(doc: &CadDocument, handle: u64) -> Option<ToolsetEntity> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,
@@ -67,7 +68,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -180,7 +181,7 @@ fn the_captured_stored_label_create_rebuilds_the_application_s_group() {
             let before = arch_of(&stage1_raw, x.common.handle.value())
                 .unwrap_or_else(|| panic!("entity {:X} vanished", x.common.handle.value()));
             let mine_raw = match &x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
                 _ => panic!("entity {:X}: not an architecture record", x.common.handle.value()),
             };
             assert_eq!(
