@@ -9,7 +9,10 @@
 //! elevation graded left (8 at 4:1 up, 10 at 2:1 down); and three-point
 //! feature lines graded 10 at 2:1 up, on the inside of their corner
 //! (left of a left turn: 90°, 45° and 150° between the segments' lines)
-//! and on the outside (right of a left turn, the same angles), 2026-12-23.
+//! and on the outside (right of a left turn, the same angles), 2026-12-23;
+//! then three-point feature lines on the other side of a turn and with
+//! the daylight below, and four-point ones with two corners (both outside,
+//! outside then inside, inside then outside), 2026-12-24.
 //! Each stage changes the site's container, the
 //! criteria the grading uses (a copy of it joins the drawing), three new
 //! feature lines, the new grading and its group, and nothing else of the
@@ -28,9 +31,9 @@
 //!   element and its face element (the face's solid a four-sided plane a
 //!   segment: footprint, end projection, daylight, start projection; a
 //!   corner trims the inside's two at the offsets' meeting point and sets
-//!   a cone between the outside's, the element's own graph its corner's
-//!   lines), the daylight's nodes (its ends; the meeting point, or the
-//!   arc's ends), three edges (daylight, its arc a bulge, start and end
+//!   a cone between the outside's, the element's own graph its corners'
+//!   lines one after another), the daylight's nodes (its ends; each
+//!   corner's meeting point or arc's ends), three edges (daylight, its arc a bulge, start and end
 //!   projection) and a graph face; the footprint's edge names the keys and
 //!   the group, its points but the last the 0x30 marks and the new face's
 //!   side; the island enters last (at the daylight's end on the right, the
@@ -44,13 +47,11 @@
 //!   footprint's edge and the group element) and the group's new member.
 //!
 //! Refused, by name: anything the stages do not show — a footprint that
-//! is not a lone feature line of two or three points with free ends and
-//! one elevation, the outside of a corner left of a right turn or with the
-//! daylight below, a criteria not of the distance form, a level slope, a
-//! container whose lists'
-//! hash order would change, whose element references cannot be placed by
-//! their neighbours, or that holds list forms whose references are not
-//! known.
+//! is not a lone feature line of straight segments with free ends and one
+//! elevation, a segment between two inside corners, a criteria not of the
+//! distance form, a level slope, a container whose element references
+//! cannot be placed by their neighbours, or that holds list forms whose
+//! references are not known.
 
 use super::super::alignment::KeyValue;
 use super::super::bits::Bits;
@@ -71,8 +72,7 @@ use crate::CadDocument;
 /// [`add_grading_to_distance`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GradeToDistance {
-    /// The footprint: a lone feature line of two or three points of a
-    /// site.
+    /// The footprint: a lone feature line of straight segments of a site.
     pub feature_line: Handle,
     /// The grading group (`AECC_GRADING_GROUP`) of the footprint's site,
     /// without gradings yet.
@@ -90,10 +90,9 @@ pub struct GradeToDistance {
     pub slope: f64,
     /// The daylight's points, from across the footprint's start to across
     /// its end: the footprint graded to `distance` at `slope` on the side.
-    /// Two for a footprint of two points. With a corner, three on its
-    /// inside (the offsets' meeting point between) or four on its outside
-    /// (the ends of the arc about the corner between). The caller solves
-    /// them; the record stores them as given.
+    /// Between them, for each corner in order, the offsets' meeting point
+    /// on its inside, or the ends of the arc about it on its outside. The
+    /// caller solves them; the record stores them as given.
     pub daylight: Vec<[f64; 3]>,
     /// The layer of the grading and its feature lines.
     pub layer: String,
@@ -337,8 +336,8 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let (face, outside) = if g.left { (first.left, first.right) } else { (first.right, first.left) };
     let daylight = before.edges.iter().find(|e| e.id == site.daylight_edge).ok_or_else(|| invalid("the daylight edge is gone"))?;
     let day_nodes: Vec<i32> = daylight.vertices.iter().map(|v| v.node).collect();
-    if !(2..=4).contains(&day_nodes.len()) || day_nodes.windows(2).any(|w| w[1] != w[0] + 1) {
-        return Err(invalid("the daylight edge is not the two to four points of consecutive nodes this writer gives"));
+    if day_nodes.len() < 2 || day_nodes.windows(2).any(|w| w[1] != w[0] + 1) {
+        return Err(invalid("the daylight edge is not the consecutive nodes this writer gives"));
     }
     let (start_node, end_node) = (day_nodes[0], day_nodes[day_nodes.len() - 1]);
     let ids = (k1 == k0 + 1 && site.start_edge == site.daylight_edge + 1 && site.end_edge == site.daylight_edge + 2)
@@ -381,11 +380,10 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
             e.lists = Default::default();
         }
     }
-    if !g.left {
-        if let Some(island) = back.faces.iter_mut().find(|x| x.id == outside) {
-            if let Some(l) = island.loops.iter_mut().find(|l| **l == (end_node, 0)) {
-                *l = (a, 0);
-            }
+    if let Some(island) = back.faces.iter_mut().find(|x| x.id == outside) {
+        let left_by = if g.left { a } else { end_node };
+        if let Some(l) = island.loops.iter_mut().find(|l| l.0 == left_by) {
+            *l = (a, 0);
         }
     }
     (back.next_key, back.next_element, back.next_node, back.next_edge, back.next_face) = (k0, ge, start_node, site.daylight_edge, face);
@@ -834,15 +832,12 @@ struct Graded {
     face: i32,
     footprint: i32,
     word: i32,
-    /// Per footprint segment, its face before the corner trims it:
+    /// Per footprint segment, its face before the corners trim it:
     /// segment start and end, the end's and the start's offset.
     quads: Vec<[[f64; 3]; 4]>,
-    /// The daylight's points: its ends as the caller solved them, the
-    /// corner's between.
-    day: Vec<[f64; 3]>,
-    corner: Option<Corner>,
-    /// The footprint's corner point (with a corner).
-    at: [f64; 3],
+    /// The footprint's corners in order, the one between each segment and
+    /// the next.
+    corners: Vec<Corner>,
     inner: Inner,
     length: f64,
     anchor: [f64; 3],
@@ -904,30 +899,46 @@ fn move_refs(refs: &[Ref], from: &Orders, to: &Orders) -> Option<Vec<Ref>> {
     Some(out)
 }
 
-/// A three-point footprint's corner, as its daylight turns it.
+/// A footprint's corner, as its daylight turns it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Corner {
     /// The inside of the turn: the offsets meet at one point.
-    Miter,
-    /// The outside: an arc about the corner, its sweep (radians,
-    /// counter-clockwise).
-    Arc(f64),
+    Miter([f64; 3]),
+    /// The outside: an arc about the corner `at` from `q1` to `q2`, its
+    /// sweep (radians, counter-clockwise).
+    Arc { at: [f64; 3], q1: [f64; 3], q2: [f64; 3], sweep: f64 },
 }
 
-/// The face element's own graph: its corner's edges (the face's nodes from
+/// The face element's own graph: its corners' edges (the face's nodes from
 /// 1, edges `(first point's flags, from, to, last point's flags)`, the
-/// face's entry).
+/// face's entries, one a corner).
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Inner {
     nodes: Vec<[f64; 3]>,
     edges: Vec<(i32, i32, i32, i32)>,
-    entry: Option<(i32, i32)>,
+    entries: Vec<(i32, i32)>,
 }
 
 impl Inner {
     /// The references the graph takes: two nulls an edge and a face.
     fn refs(&self) -> usize {
-        2 * (self.edges.len() + usize::from(self.entry.is_some()))
+        2 * (self.edges.len() + usize::from(!self.entries.is_empty()))
+    }
+
+    /// A corner's graph after the ones before: its nodes and edges
+    /// numbered on, its first edge marked as a later corner's (0x80), and
+    /// every edge but the graph's last marked 0x30.
+    fn push(&mut self, corner: Inner) {
+        let k = self.nodes.len() as i32;
+        let later = !self.edges.is_empty();
+        self.nodes.extend(corner.nodes);
+        for (i, (flags, from, to, end)) in corner.edges.into_iter().enumerate() {
+            if let Some(last) = self.edges.last_mut() {
+                last.0 |= 0x30;
+            }
+            self.edges.push((if later && i == 0 { flags | 0x80 } else { flags }, from + k, to + k, end));
+        }
+        self.entries.extend(corner.entries.into_iter().map(|(node, rank)| (node + k, rank)));
     }
 
     /// The graph after the face's solid: the gate, nodes, edges, faces
@@ -959,10 +970,14 @@ impl Inner {
             }
         }
         bl(&mut o, 2);
-        bl(&mut o, i32::from(self.entry.is_some()));
-        if let Some((node, k)) = self.entry {
-            for x in [1, 1, 7, 1, node, k] {
+        bl(&mut o, i32::from(!self.entries.is_empty()));
+        if !self.entries.is_empty() {
+            for x in [1, 1, 7, self.entries.len() as i32] {
                 bl(&mut o, x);
+            }
+            for (node, k) in &self.entries {
+                bl(&mut o, *node);
+                bl(&mut o, *k);
             }
         }
         bl(&mut o, 0);
@@ -1178,7 +1193,7 @@ impl Container {
         let outside = fp.vertices.first().map_or(0, |v| v.left);
         let v = &fp.vertices;
         let count = v.len();
-        let lone = (count == 2 || count == 3)
+        let lone = count >= 2
             && v[0].kind == 0
             && v[count - 1].kind == 2
             && v[1..count - 1].iter().all(|x| x.kind == 0 && x.flags & !0x30 == 0x2)
@@ -1189,7 +1204,7 @@ impl Container {
             && v[0].flags & !0x30 == 0x82
             && fp.lists.iter().all(|l| l.is_empty());
         if !lone {
-            return Err(invalid("the footprint is not a lone feature line of two or three points (the stages' forms)"));
+            return Err(invalid("the footprint is not a lone feature line of straight segments (the stages' forms)"));
         }
         let ids: Vec<i32> = v.iter().map(|x| x.node).collect();
         let shared = self.edges.iter().filter(|e| e.id != edge).any(|e| e.vertices.iter().any(|x| ids.contains(&x.node)));
@@ -1222,61 +1237,83 @@ impl Container {
         if count == 2 && given.len() != 2 {
             return Err(invalid("the daylight of a footprint of two points has two points"));
         }
-        let (a, b) = (points[0], points[count - 1]);
-        let (quads, day, corner, corner_at, inner) = if count == 2 {
-            (vec![[a, b, c, d]], vec![d, c], None, a, Inner::default())
-        } else {
-            let p = points[1];
-            let unit = |p: [f64; 3], q: [f64; 3]| {
-                let k = span(p, q);
-                [(q[0] - p[0]) / k, (q[1] - p[1]) / k]
-            };
-            let (u1, u2) = (unit(a, p), unit(p, b));
-            let z = d[2];
-            if given.iter().any(|q| q[2] != z) {
-                return Err(invalid("the daylight's points are not at one elevation"));
-            }
+        let z = d[2];
+        if count > 2 && given.iter().any(|q| q[2] != z) {
+            return Err(invalid("the daylight's points are not at one elevation"));
+        }
+        let unit = |p: [f64; 3], q: [f64; 3]| {
+            let k = span(p, q);
+            [(q[0] - p[0]) / k, (q[1] - p[1]) / k]
+        };
+        let along = |from: [f64; 3], to: [f64; 3], u: [f64; 2]| (to[0] - from[0]) * u[0] + (to[1] - from[1]) * u[1];
+        let run = |from: [f64; 3], u: [f64; 2], by: f64| [from[0] + by * u[0], from[1] + by * u[1], z];
+        // Each corner takes the daylight's points across from it: the
+        // offsets' meeting point on its inside, the arc's two ends on its
+        // outside.
+        let mut day = vec![d];
+        let mut corners = Vec::new();
+        let mut inner = Inner::default();
+        let mut next = 1;
+        let mismatch = || invalid("the daylight's points do not match the footprint's corners (one on the inside of each, the arc's two ends on the outside)");
+        for i in 1..count - 1 {
+            let (p, u1, u2) = (points[i], unit(points[i - 1], points[i]), unit(points[i], points[i + 1]));
             let turn = u1[0] * u2[1] - u1[1] * u2[0];
             if turn.abs() < 1e-9 {
-                return Err(invalid("the footprint does not turn at its middle point"));
+                return Err(invalid("the footprint does not turn at a middle point"));
             }
-            // Each segment's face before the corner trims it ends where
-            // its daylight, run on along the segment, is across from the
-            // corner.
-            let along = |from: [f64; 3], to: [f64; 3], u: [f64; 2]| (to[0] - from[0]) * u[0] + (to[1] - from[1]) * u[1];
-            let run = |from: [f64; 3], u: [f64; 2], by: f64| [from[0] + by * u[0], from[1] + by * u[1], z];
-            let outside = (turn > 0.0) != g.left;
-            let (day, corner, inner, q1, q2) = if outside {
-                let [_, q1, q2, _] = given[..] else {
-                    return Err(invalid("the daylight round the outside of a corner has four points (the arc's ends between)"));
+            if (turn > 0.0) != g.left {
+                let (Some(&q1), Some(&q2)) = (given.get(next), given.get(next + 1)) else {
+                    return Err(mismatch());
                 };
+                next += 2;
                 // The arc's sweep about the corner, as the record's bulge
                 // stores it.
                 let (r1, r2) = ([q1[0] - p[0], q1[1] - p[1]], [q2[0] - p[0], q2[1] - p[1]]);
                 let sweep = (r1[0] * r2[1] - r1[1] * r2[0]).atan2(r1[0] * r2[0] + r1[1] * r2[1]);
                 // On the left of a right turn the arc's edge runs back to
                 // the corner, its end marked.
-                let inner = if g.left {
-                    Inner { nodes: vec![q1, p, q2], edges: vec![(0x32, 1, 2, 0xA), (0x82, 3, 2, 0x80_000A)], entry: Some((1, 0)) }
+                inner.push(if g.left {
+                    Inner { nodes: vec![q1, p, q2], edges: vec![(0x32, 1, 2, 0xA), (0x82, 3, 2, 0x80_000A)], entries: vec![(1, 0)] }
                 } else {
-                    Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entry: Some((1, entry_rank(p, q1, q2))) }
-                };
-                (vec![d, q1, q2, c], Corner::Arc(sweep), inner, q1, q2)
+                    Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entries: vec![(1, entry_rank(p, q1, q2))] }
+                });
+                day.extend([q1, q2]);
+                corners.push(Corner::Arc { at: p, q1, q2, sweep });
             } else {
-                let [_, m, _] = given[..] else {
-                    return Err(invalid("the daylight on the inside of a corner has three points (the offsets' meeting point between)"));
+                let Some(&m) = given.get(next) else {
+                    return Err(mismatch());
                 };
-                if along(d, m, u1) <= 0.0 || along(m, c, u2) <= 0.0 {
-                    return Err(invalid("the daylight's offsets cross before the corner (the footprint's segments are too short for the distance)"));
+                next += 1;
+                let after = given.get(next).copied().unwrap_or(c);
+                if along(*day.last().unwrap(), m, u1) <= 0.0 || along(m, after, u2) <= 0.0 {
+                    return Err(invalid("the daylight's offsets cross before a corner (the footprint's segments are too short for the distance)"));
                 }
                 // From the meeting point on the left, from the corner on
                 // the right.
-                let inner = Inner { nodes: if g.left { vec![m, p] } else { vec![p, m] }, edges: vec![(0x2, 1, 2, 0xA)], entry: Some((1, 0)) };
-                (vec![d, m, c], Corner::Miter, inner, run(d, u1, span(a, p)), run(c, u2, -span(p, b)))
+                inner.push(Inner { nodes: if g.left { vec![m, p] } else { vec![p, m] }, edges: vec![(0x2, 1, 2, 0xA)], entries: vec![(1, 0)] });
+                day.push(m);
+                corners.push(Corner::Miter(m));
+            }
+        }
+        if next != given.len() - 1 {
+            return Err(mismatch());
+        }
+        day.push(c);
+        // Each segment's face before the corners trim it ends where its
+        // daylight, run on along the segment, is across from the corner.
+        let mut quads = Vec::new();
+        for j in 0..count - 1 {
+            let (p, q, u) = (points[j], points[j + 1], unit(points[j], points[j + 1]));
+            let from = if j == 0 { Some(d) } else if let Corner::Arc { q2, .. } = corners[j - 1] { Some(q2) } else { None };
+            let to = if j == count - 2 { Some(c) } else if let Corner::Arc { q1, .. } = corners[j] { Some(q1) } else { None };
+            let (from, to) = match (from, to) {
+                (Some(f), Some(t)) => (f, t),
+                (Some(f), None) => (f, run(f, u, span(p, q))),
+                (None, Some(t)) => (run(t, u, -span(p, q)), t),
+                (None, None) => return Err(invalid("a segment between two inside corners is not a form the stages measured")),
             };
-            let quads = vec![[a, p, q1, d], [p, b, c, q2]];
-            (quads, day, Some(corner), p, inner)
-        };
+            quads.push([p, q, to, from]);
+        }
         let anchor = g.anchor;
         if !anchor.iter().all(|v| v.is_finite()) {
             return Err(invalid("the grading's anchor must be a finite point"));
@@ -1292,9 +1329,7 @@ impl Container {
             footprint: edge,
             word: if g.left { LEFT_WORD } else { RIGHT_WORD },
             quads,
-            day: day.clone(),
-            corner,
-            at: corner_at,
+            corners: corners.clone(),
             inner,
             length,
             anchor,
@@ -1375,13 +1410,16 @@ impl Container {
             }
         };
         let mut daylight = vec![(0, 0xB2, start_node, None)];
-        match corner {
-            Some(Corner::Miter) => daylight.push((0, 0x32, day_ids[1], None)),
-            Some(Corner::Arc(sweep)) => {
-                daylight.push((1, 0x10F_0032, day_ids[1], Some((sweep / 4.0).tan())));
-                daylight.push((0, 0x32, day_ids[2], None));
+        let mut ids_on = day_ids[1..].iter().copied();
+        for corner in &corners {
+            let id = ids_on.next().unwrap_or(0);
+            match corner {
+                Corner::Miter(_) => daylight.push((0, 0x32, id, None)),
+                Corner::Arc { sweep, .. } => {
+                    daylight.push((1, 0x10F_0032, id, Some((sweep / 4.0).tan())));
+                    daylight.push((0, 0x32, ids_on.next().unwrap_or(0), None));
+                }
             }
-            None => {}
         }
         daylight.push((2, 0xA, end_node, None));
         let (a_node, b_node) = (ids[0], ids[count - 1]);
@@ -1401,7 +1439,9 @@ impl Container {
         let island = self.faces.iter_mut().find(|x| x.id == outside).ok_or_else(|| invalid("the footprint's face is missing"))?;
         let at = island.loops.iter().position(|l| *l == (a_node, 0)).ok_or_else(|| invalid("the footprint's face does not enter at its start (the stages' island form)"))?;
         island.loops.remove(at);
-        island.loops.push(if g.left { (a_node, 0) } else { (end_node, 0) });
+        // The island leaves the footprint's start along the footprint
+        // (left), the daylight's end along the end projection (right).
+        island.loops.push(if g.left { (a_node, entry_rank(points[0], points[1], day[0])) } else { (end_node, entry_rank(c_end, b_end, day[day.len() - 2])) });
         let new_faces = vec![Face { id: graded.face, id2: graded.face, flags: 0xE, loops: vec![entry] }];
         self.next_face += 1;
         insert_hashed(&mut self.faces, new_faces, |x| x.id, true)?;
@@ -1626,31 +1666,45 @@ fn insert_hashed<T>(list: &mut Vec<T>, new: Vec<T>, id: impl Fn(&T) -> i32, reor
 /// record's references in field order.
 fn face_solid(n: &Graded, g: &GradeToDistance) -> Vec<u8> {
     let mut s = Solid(vec![AsmClass::AsmHeader { version: "231.0.0.65535".into() }, AsmClass::Body { head: -1, first_lump: 2, tail: [-1, -1] }]);
-    let last = n.quads.len() - 1;
-    let lumps: Vec<i32> = (0..n.quads.len() + usize::from(matches!(n.corner, Some(Corner::Arc(_))))).map(|_| s.reserve()).collect();
+    // From the last segment back to the first, each outside corner's
+    // cone after the segment it leads into; an inside corner trims the
+    // segments either side of it to the offsets' meeting point.
+    enum Part {
+        Quad(usize, Option<(bool, P3)>),
+        Cone(P3, P3, P3, f64),
+    }
+    let mut parts = Vec::new();
+    for j in (0..n.quads.len()).rev() {
+        let before = j.checked_sub(1).map(|i| n.corners[i]);
+        let trim = match (n.corners.get(j), before) {
+            (Some(Corner::Miter(m)), _) => Some((true, *m)),
+            (_, Some(Corner::Miter(m))) => Some((false, m)),
+            _ => None,
+        };
+        parts.push(Part::Quad(j, trim));
+        if let Some(Corner::Arc { at, q1, q2, sweep }) = before {
+            parts.push(Part::Cone(at, q1, q2, sweep));
+        }
+    }
+    let lumps: Vec<i32> = parts.iter().map(|_| s.reserve()).collect();
     if let AsmClass::Body { first_lump, .. } = &mut s.0[1] {
         *first_lump = lumps[0];
     }
-    let next = |i: usize| lumps.get(i + 1).copied().unwrap_or(-1);
-    match n.corner {
-        None => s.quad(lumps[0], -1, n.quads[0], None),
-        Some(Corner::Miter) => {
-            let m = n.day[1];
-            s.quad(lumps[0], next(0), n.quads[last], Some((false, m)));
-            s.quad(lumps[1], next(1), n.quads[0], Some((true, m)));
-        }
-        Some(Corner::Arc(sweep)) => {
-            s.quad(lumps[0], next(0), n.quads[last], None);
-            // The cone's axis points to the daylight (down when it falls);
-            // an arc turning clockwise about it (the left of a right turn,
-            // or a falling daylight) stands from its end.
-            let up = if n.day[1][2] < n.at[2] { -1.0 } else { 1.0 };
-            if sweep * up < 0.0 {
-                s.cone(lumps[1], next(1), n.at, n.day[2], n.day[1], -sweep * up, up);
-            } else {
-                s.cone(lumps[1], next(1), n.at, n.day[1], n.day[2], sweep * up, up);
+    for (i, part) in parts.into_iter().enumerate() {
+        let next = lumps.get(i + 1).copied().unwrap_or(-1);
+        match part {
+            Part::Quad(j, trim) => s.quad(lumps[i], next, n.quads[j], trim),
+            Part::Cone(at, q1, q2, sweep) => {
+                // The cone's axis points to the daylight (down when it
+                // falls); an arc turning clockwise about it (the left of a
+                // right turn, or a falling daylight) stands from its end.
+                let up = if q1[2] < at[2] { -1.0 } else { 1.0 };
+                if sweep * up < 0.0 {
+                    s.cone(lumps[i], next, at, q2, q1, -sweep * up, up);
+                } else {
+                    s.cone(lumps[i], next, at, q1, q2, sweep * up, up);
+                }
             }
-            s.quad(lumps[2], next(2), n.quads[0], None);
         }
     }
     let m = AsmModel {
@@ -1979,13 +2033,18 @@ mod tests {
     fn a_face_elements_graph_gives_its_reference_count() {
         let (a, p, b) = ([0.0, 0.0, 10.0], [50.0, 0.0, 10.0], [50.0, 50.0, 10.0]);
         let quad = [a, p, [50.0, 10.0, 15.0], [0.0, 10.0, 15.0]];
-        let miter = Inner { nodes: vec![[40.0, 10.0, 15.0], p], edges: vec![(0x2, 1, 2, 0xA)], entry: Some((1, 0)) };
+        let m = [40.0, 10.0, 15.0];
+        let miter = Inner { nodes: vec![m, p], edges: vec![(0x2, 1, 2, 0xA)], entries: vec![(1, 0)] };
         let (q1, q2) = ([50.0, -10.0, 15.0], [60.0, 0.0, 15.0]);
-        let arc = Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entry: Some((1, 0)) };
+        let arc = Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entries: vec![(1, 0)] };
+        let mut both = arc.clone();
+        both.push(miter.clone());
+        let around = Corner::Arc { at: p, q1, q2, sweep: std::f64::consts::FRAC_PI_2 };
         let forms = [
-            (None, vec![quad], vec![quad[3], quad[2]], Inner::default()),
-            (Some(Corner::Miter), vec![quad, [p, b, [40.0, 50.0, 15.0], [40.0, 0.0, 15.0]]], vec![quad[3], [40.0, 10.0, 15.0], [40.0, 50.0, 15.0]], miter),
-            (Some(Corner::Arc(std::f64::consts::FRAC_PI_2)), vec![[a, p, q1, [0.0, -10.0, 15.0]], [p, b, [60.0, 50.0, 15.0], q2]], vec![[0.0, -10.0, 15.0], q1, q2, [60.0, 50.0, 15.0]], arc),
+            (Vec::new(), vec![quad], Inner::default()),
+            (vec![Corner::Miter(m)], vec![quad, [p, b, [40.0, 50.0, 15.0], [40.0, 0.0, 15.0]]], miter),
+            (vec![around], vec![[a, p, q1, [0.0, -10.0, 15.0]], [p, b, [60.0, 50.0, 15.0], q2]], arc),
+            (vec![around, Corner::Miter([60.0, 40.0, 15.0])], vec![[a, p, q1, [0.0, -10.0, 15.0]], [p, b, [60.0, 50.0, 15.0], q2], [b, [0.0, 50.0, 10.0], [0.0, 40.0, 15.0], [50.0, 40.0, 15.0]]], both),
         ];
         let g = GradeToDistance {
             feature_line: Handle::NULL,
@@ -2003,7 +2062,7 @@ mod tests {
             product: "acadrust".into(),
             anchor: [0.0; 3],
         };
-        for (corner, quads, day, inner) in forms {
+        for (corners, quads, inner) in forms {
             let expected = inner.refs();
             let n = Graded {
                 keys: [1, 2],
@@ -2016,9 +2075,7 @@ mod tests {
                 footprint: 1,
                 word: LEFT_WORD,
                 quads,
-                day,
-                corner,
-                at: p,
+                corners,
                 inner,
                 length: 100.0,
                 anchor: [0.0; 3],
