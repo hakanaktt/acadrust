@@ -146,9 +146,10 @@ fn a_cells_text_style_is_named_in_a_dxf() {
         .unwrap();
     let text = String::from_utf8(bytes).unwrap();
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    // not the class of that name in the CLASSES section
     let table = lines
-        .iter()
-        .position(|l| *l == "AcDbTable")
+        .windows(2)
+        .position(|pair| pair == ["100", "AcDbTable"])
         .expect("the table's section");
     let named = lines[table..]
         .windows(2)
