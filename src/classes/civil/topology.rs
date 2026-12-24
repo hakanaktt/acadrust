@@ -621,6 +621,25 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     Some((bits.pos, Some((body_at, used)), Some(head)))
 }
 
+/// How many edges and faces the own graph of the face element at `pos`
+/// lists. `None` for another element, or a graph with a vacant edge slot
+/// (whose references are not measured).
+pub(super) fn face_graph_size(data: &[u8], pos: usize, end: usize) -> Option<(usize, usize)> {
+    let (body, used) = element_inner(data, pos, end)?.1?;
+    let mut bits = Bits::new(data, body + used * 8, end);
+    // `BL 3, BL 0, BL 0, BL 1, BL 0` before the elements, the gate after
+    // them (both checked by the walk above).
+    for _ in 0..5 {
+        bits.bit_long()?;
+    }
+    let mut bits = Bits::new(data, elements(data, bits.pos, end)?, end);
+    bits.bit_long()?;
+    let (nodes, after, _) = node_list(data, bits.pos, end)?;
+    let (edges, _, _, faces, vacant, _) = edges(data, after, end, &nodes)?;
+    vacant.is_empty().then_some(())?;
+    Some((edges.len(), face_list(data, faces, end)?.0.len()))
+}
+
 /// The span of a container's elevation-point table and element list in
 /// its main stream: from the table's next free key to the site graph's
 /// gate word.

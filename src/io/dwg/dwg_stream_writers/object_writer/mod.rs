@@ -1334,7 +1334,8 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit(view.perspective);
         self.writer.write_bit(view.front_clipping);
         self.writer.write_bit(view.back_clipping);
-        self.writer.write_bit(view.front_clip_at_eye);
+        // Set when the front clip is at the eye: the opposite of DXF bit 16.
+        self.writer.write_bit(!view.front_clip_at_eye);
 
         if self.version.r2000_plus() {
             self.writer.write_byte(view.render_mode.to_value() as u8);
@@ -3082,6 +3083,93 @@ mod registered_class_proxy_tests {
                 class_number(&doc, OBJECT_CLASS.0),
                 "{version:?}: the proxy object names no class"
             );
+        }
+    }
+}
+
+/// The view mode of a VIEW record. A DWG stores four bits of DXF group 71,
+/// the last one (front clip at the eye) as the opposite of DXF bit 16 (front
+/// clip not at the eye).
+#[cfg(test)]
+mod view_mode_tests {
+    use super::*;
+    use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+    use crate::tables::View;
+    use crate::DxfWriter;
+
+    /// The four view mode bits written for the view `handle`.
+    fn dwg_bits(doc: &CadDocument, handle: Handle) -> [bool; 4] {
+        let (output, handles, _, _) = DwgObjectWriter::new(doc).unwrap().write();
+        let offsets: HashMap<u64, i64> = handles
+            .iter()
+            .map(|(handle, offset)| (*handle, i64::from(*offset)))
+            .collect();
+        let offset = usize::try_from(offsets[&handle.value()]).unwrap();
+        let reader = DwgObjectReader::new(output, doc.version, offsets).unwrap();
+        let (type_code, mut record) = reader.read_record_at(offset).unwrap();
+        assert_eq!(type_code, common::OBJ_VIEW);
+        reader.read_common_non_entity_data(&mut record, type_code);
+        assert_eq!(record.read_variable_text(), "V1");
+        if reader.version().r2007_plus() {
+            record.read_bit_short(); // xref resolved
+        } else {
+            record.read_bit(); // xref referenced
+            record.read_bit_short(); // xref index
+            record.read_bit(); // xref dependent
+        }
+        record.read_bit_double(); // height
+        record.read_bit_double(); // width
+        record.read_2raw_double(); // center
+        record.read_3bit_double(); // target
+        record.read_3bit_double(); // direction
+        for _ in 0..4 {
+            record.read_bit_double(); // twist, lens length, front and back clip
+        }
+        std::array::from_fn(|_| record.read_bit())
+    }
+
+    /// Group 71 of the only VIEW record in the DXF of `doc`.
+    fn dxf_view_mode(doc: &CadDocument) -> i32 {
+        let dxf = DxfWriter::new(doc).write_to_vec().unwrap();
+        let text = String::from_utf8(dxf).unwrap();
+        let mut lines = text.lines().map(str::trim);
+        let mut in_view = false;
+        while let Some(code) = lines.next() {
+            let value = lines.next().expect("a value for each code");
+            if code == "0" {
+                in_view = value == "VIEW";
+            } else if in_view && code == "71" {
+                return value.parse().unwrap();
+            }
+        }
+        panic!("no VIEW record with a group 71");
+    }
+
+    #[test]
+    fn the_front_clip_bit_is_the_opposite_of_dxf_bit_16() {
+        for version in [
+            DxfVersion::AC1015,
+            DxfVersion::AC1018,
+            DxfVersion::AC1024,
+            DxfVersion::AC1032,
+        ] {
+            for (front_clipping, bit_16) in [(false, false), (true, false), (true, true)] {
+                let mut doc = CadDocument::with_version(version);
+                let mut view = View::new("V1");
+                view.handle = doc.allocate_handle();
+                view.front_clipping = front_clipping;
+                view.front_clip_at_eye = bit_16;
+                let handle = view.handle;
+                doc.views.add(view).unwrap();
+
+                let mode = i32::from(front_clipping) * 2 + i32::from(bit_16) * 16;
+                assert_eq!(dxf_view_mode(&doc), mode, "{version:?}");
+                assert_eq!(
+                    dwg_bits(&doc, handle),
+                    [false, front_clipping, false, !bit_16],
+                    "{version:?}: DXF 71 = {mode}"
+                );
+            }
         }
     }
 }
