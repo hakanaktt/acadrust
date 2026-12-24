@@ -13,6 +13,7 @@ use acadrust::{
     objects::{ObjectType, ProxyPayload},
     CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, Handle,
 };
+use std::fmt::Write;
 use std::io::Cursor;
 
 const ENTITY: u64 = 0x1F0;
@@ -28,19 +29,23 @@ const DATA: [u8; 5] = [0x12, 0x34, 0x56, 0x78, 0x9A];
 fn dxf(application: &str, filed: i32, from_dxf: i32) -> CadDocument {
     let mut text = String::from("0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n9\n$HANDSEED\n5\n400\n0\nENDSEC\n0\nSECTION\n2\nCLASSES\n");
     for (name, cpp, entity) in [("SPDSNOTE", "mcsDbObjectNote", 1), ("SPDSDATACONTAINER", "mcsDbDataContainer", 0)] {
-        text += &format!("0\nCLASS\n1\n{name}\n2\n{cpp}\n3\n{application}\n90\n0\n91\n1\n280\n0\n281\n{entity}\n");
+        write!(text, "0\nCLASS\n1\n{name}\n2\n{cpp}\n3\n{application}\n90\n0\n91\n1\n280\n0\n281\n{entity}\n").unwrap();
     }
     let streams = "162\n24\n311\nC0A1B2\n161\n40\n310\n123456789A\n";
     let version = format!("71\n{filed}\n97\n0\n70\n{from_dxf}\n");
-    text += &format!(
+    write!(
+        text,
         "0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nACAD_PROXY_ENTITY\n5\n1F0\n330\n1F\n100\nAcDbEntity\n8\n0\n\
          100\nAcDbProxyEntity\n90\n498\n91\n500\n{version}160\n8\n310\n0800000000000000\n{streams}94\n0\n\
          0\nENDSEC\n0\nSECTION\n2\nOBJECTS\n"
-    );
+    )
+    .unwrap();
     for (handle, reference) in [("1F1", "1F0"), ("1F2", "1F1")] {
-        text += &format!(
+        write!(
+            text,
             "0\nACAD_PROXY_OBJECT\n5\n{handle}\n330\nC\n100\nAcDbProxyObject\n90\n499\n91\n501\n{version}{streams}330\n{reference}\n94\n0\n"
-        );
+        )
+        .unwrap();
     }
     text += "0\nENDSEC\n0\nEOF\n";
     DxfReader::from_reader(Cursor::new(text.into_bytes())).unwrap().read().unwrap()
