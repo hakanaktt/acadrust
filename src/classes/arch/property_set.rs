@@ -10,7 +10,7 @@
 //! Records are read in every version their layout covers. New ones are
 //! written for drawings from AC1024 on.
 
-use super::record::{add_native_object, set_native_records, AecClassTag, AecField, AecRecord, AecValue};
+use super::record::{add_native_objects, set_native_records, AecClassTag, AecField, AecRecord, AecValue, NewObject};
 use super::ToolsetObject;
 use crate::error::DxfError;
 use crate::objects::{Dictionary, ObjectType};
@@ -235,7 +235,7 @@ pub fn add_property_set_definition(
         unnamed(AecValue::Byte(0)),
     ]);
     let owner = ensure_named_dictionary(document, DEFINITIONS)?;
-    let handle = add_native_object(document, "AEC_PROPERTY_SET_DEF", owner, &wrapper("AecDbPropertySetDef", body))?;
+    let handle = add_one(document, "AEC_PROPERTY_SET_DEF", owner, wrapper("AecDbPropertySetDef", body))?;
     list(document, owner, name, handle);
     Ok(handle)
 }
@@ -302,24 +302,59 @@ pub fn apply_definition_to(document: &mut CadDocument, definition: Handle, class
     set_native_records(document, &[(definition, record)])
 }
 
-/// Attaches a set of `definition` to an entity or object and returns its
-/// handle. A property takes the value in `values`, else its default; an
-/// automatic one is not stored.
-pub fn attach_property_set(
+/// An entity or object that takes a set, with the values that differ from
+/// the defaults, by property index.
+pub type Attachment = (Handle, Vec<(i32, PropertyValue)>);
+
+/// Attaches a set of `definition` to each object and returns the sets'
+/// handles: to all of them, or to none. A property without a value given
+/// takes its default; an automatic one is not stored.
+pub fn attach_property_sets(
     document: &mut CadDocument,
-    object: Handle,
     definition: Handle,
-    values: &[(i32, PropertyValue)],
-) -> Result<Handle, DxfError> {
+    objects: &[Attachment],
+) -> Result<Vec<Handle>, DxfError> {
     let known = read_definition(document, "", definition).ok_or_else(unreadable)?;
-    if document.get_entity(object).is_none() && !document.objects.contains_key(&object) {
-        return Err(invalid("there is no object to attach the property set to"));
+    let mut records = Vec::with_capacity(objects.len());
+    for (at, (object, values)) in objects.iter().enumerate() {
+        if document.get_entity(*object).is_none() && !document.objects.contains_key(object) {
+            return Err(invalid("there is no object to attach the property set to"));
+        }
+        let twice = objects.iter().take(at).any(|(other, _)| other == object);
+        if twice || property_sets(document, *object).iter().any(|set| set.definition == definition) {
+            return Err(invalid("the object already has this property set"));
+        }
+        records.push(wrapper("AecDbPropertySet", set_body(&known, *object, values)?));
     }
-    if property_sets(document, object).iter().any(|set| set.definition == definition) {
-        return Err(invalid("the object already has this property set"));
+    let mut new = Vec::with_capacity(objects.len());
+    for ((object, _), record) in objects.iter().zip(records) {
+        let extension = document.ensure_extension_dictionary(*object);
+        let owner = match sets_dictionary(document, *object) {
+            Some(owner) => owner,
+            None => {
+                let owner = add_dictionary(document, extension, true);
+                list(document, extension, SETS, owner);
+                owner
+            }
+        };
+        new.push(NewObject { dxf_name: "AecDbPropertySet", owner, record });
     }
+    let added = add_native_objects(document, &new)?;
+    for (NewObject { owner, .. }, set) in new.iter().zip(&added) {
+        let free = |n: &i32| dictionary(document, *owner).is_none_or(|sets| entry(sets, &format!("*A{n}")).is_none());
+        let number = (1..).find(free).unwrap_or(1);
+        list(document, *owner, &format!("*A{number}"), *set);
+    }
+    Ok(added)
+}
+
+fn set_body(
+    definition: &PropertySetDefinition,
+    object: Handle,
+    values: &[(i32, PropertyValue)],
+) -> Result<AecRecord, DxfError> {
     let mut items = Vec::new();
-    for property in known.properties.iter().filter(|property| !property.automatic) {
+    for property in definition.properties.iter().filter(|property| !property.automatic) {
         let given = values.iter().find(|(index, _)| *index == property.index).map(|(_, value)| value);
         let value = given.or(property.default.as_ref()).filter(|value| property.kind.holds(value));
         let value = value.ok_or_else(|| invalid(format!("the property {:?} cannot be written", property.name)))?;
@@ -330,22 +365,10 @@ pub fn attach_property_set(
     body.fields.extend([
         version(),
         named("object", AecValue::Reference(object, 5)),
-        named("definition", AecValue::Reference(definition, 5)),
+        named("definition", AecValue::Reference(definition.handle, 5)),
         named("properties", array(items)),
     ]);
-    let extension = document.ensure_extension_dictionary(object);
-    let owner = match sets_dictionary(document, object) {
-        Some(owner) => owner,
-        None => {
-            let owner = add_dictionary(document, extension, true);
-            list(document, extension, SETS, owner);
-            owner
-        }
-    };
-    let handle = add_native_object(document, "AecDbPropertySet", owner, &wrapper("AecDbPropertySet", body))?;
-    let number = (1..).find(|n| dictionary(document, owner).is_none_or(|sets| entry(sets, &format!("*A{n}")).is_none()));
-    list(document, owner, &format!("*A{}", number.unwrap_or(1)), handle);
-    Ok(handle)
+    Ok(body)
 }
 
 /// Takes a set off the object it is attached to.
@@ -359,24 +382,28 @@ pub fn detach_property_set(document: &mut CadDocument, set: Handle) -> Result<()
     Ok(())
 }
 
-/// Changes one value of a set.
-pub fn set_property_value(
+/// Changes the value of the property `index` in each set: in all, or in none.
+pub fn set_property_values(
     document: &mut CadDocument,
-    set: Handle,
+    sets: &[Handle],
     index: i32,
     value: &PropertyValue,
 ) -> Result<(), DxfError> {
-    let mut record = editable(document, set, "AecDbPropertySet")?;
-    let mut done = false;
-    edit_items(record.body_mut().ok_or_else(unreadable)?, |list| {
-        let Some(item) = list.iter_mut().find(|item| item.integer("index") == Some(index)) else { return };
-        let kind = PropertyKind::read(item.integer("kind").unwrap_or(-1));
-        done = kind.holds(value) && item.set("value", stored(value).1);
-    })?;
-    if !done {
-        return Err(invalid("the property set has no such property, or one of another type"));
+    let mut edits = Vec::with_capacity(sets.len());
+    for &set in sets {
+        let mut record = editable(document, set, "AecDbPropertySet")?;
+        let mut done = false;
+        edit_items(record.body_mut().ok_or_else(unreadable)?, |list| {
+            let Some(item) = list.iter_mut().find(|item| item.integer("index") == Some(index)) else { return };
+            let kind = PropertyKind::read(item.integer("kind").unwrap_or(-1));
+            done = kind.holds(value) && item.set("value", stored(value).1);
+        })?;
+        if !done {
+            return Err(invalid("the property set has no such property, or one of another type"));
+        }
+        edits.push((set, record));
     }
-    set_native_records(document, &[(set, record)])
+    set_native_records(document, &edits)
 }
 
 /// Makes each set name the object it is given with: a copied set still names
@@ -416,6 +443,11 @@ fn record_of(document: &CadDocument, handle: Handle, class: &str) -> Option<AecR
 
 fn editable(document: &CadDocument, handle: Handle, class: &str) -> Result<AecRecord, DxfError> {
     record_of(document, handle, class).ok_or_else(unreadable)
+}
+
+fn add_one(document: &mut CadDocument, dxf_name: &'static str, owner: Handle, record: AecRecord) -> Result<Handle, DxfError> {
+    let added = add_native_objects(document, &[NewObject { dxf_name, owner, record }])?;
+    added.first().copied().ok_or_else(unreadable)
 }
 
 fn body(record: &AecRecord) -> Result<&AecRecord, DxfError> {
@@ -576,7 +608,7 @@ fn standard_format(document: &mut CadDocument) -> Result<Handle, DxfError> {
     body.fields.push(unnamed(AecValue::Long(0)));
     let owner = ensure_named_dictionary(document, FORMATS)?;
     let record = wrapper("AecDbScheduleDataFormat", body);
-    let handle = add_native_object(document, "AEC_SCHEDULE_DATA_FORMAT", owner, &record)?;
+    let handle = add_one(document, "AEC_SCHEDULE_DATA_FORMAT", owner, record)?;
     list(document, owner, "Standard", handle);
     Ok(handle)
 }
