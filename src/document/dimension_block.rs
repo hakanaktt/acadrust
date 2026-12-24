@@ -64,40 +64,15 @@ impl CadDocument {
         }
     }
 
-    /// Build `dimension`'s graphics block (`*D`) from the dimension and its
-    /// style as ACAD draws it, and name it in the dimension's `block_name`.
-    /// A `*D` block the dimension already names is rebuilt in place.
-    ///
-    /// Linear, aligned, angular two-line, radius and diameter dimensions,
-    /// with closed filled or `_None` arrows, or for linear and aligned the
-    /// tick blocks `_Oblique` and `_ArchTick` when the drawing defines them.
-    /// The values come from the style's child for the dimension's type
-    /// (`<style>$0` linear and aligned, `$2` angular, `$3` diameter, `$4`
-    /// radius) when the drawing has one, as ACAD's dimension commands name
-    /// that child; a text style with a fixed height sets the text height.
-    /// Text the dimension does not mark user-positioned is placed where ACAD
-    /// puts it by default, and its middle point is written back. Text is
-    /// measured by the font's nominal widths; [`Self::build_dimension_block_measured`]
-    /// takes a measure of the real font. What this cannot build as ACAD does
-    /// is refused.
-    pub fn build_dimension_block(&mut self, dimension: Handle) -> Result<String> {
-        self.build_dimension_block_measured(dimension, &mut |_| None)
-    }
-
-    /// [`Self::build_dimension_block`], with `measure` giving the width and
-    /// height of the dimension's text, an MTEXT at the origin, unrotated, in
-    /// its style and height. `None` falls back to the nominal widths.
-    pub fn build_dimension_block_measured(
-        &mut self,
-        dimension: Handle,
+    /// The entities of `dim`'s graphics block as [`Self::build_dimension_block`]
+    /// builds it, without adding anything to the drawing.
+    pub(crate) fn dimension_block_parts(
+        &self,
+        dim: &Dimension,
         measure: &mut dyn FnMut(&MText) -> Option<(f64, f64)>,
-    ) -> Result<String> {
-        let Some(EntityType::Dimension(dim)) = self.get_entity(dimension) else {
-            return Err("no dimension with that handle".into());
-        };
-        let dim = dim.clone();
+    ) -> Result<Vec<EntityType>> {
         let base = dim.base();
-        let family = match dim.as_ref() {
+        let family = match dim {
             Dimension::Linear(_) | Dimension::Aligned(_) => Some(0),
             Dimension::Angular2Ln(_) | Dimension::Angular3Pt(_) => Some(2),
             Dimension::Diameter(_) => Some(3),
@@ -128,8 +103,46 @@ impl CadDocument {
             let arrow = self.dimension_arrow(style.dimblk, &style.dimblk_name)?;
             [arrow.clone(), arrow]
         };
-        let mut parts = dimension_block_entities(&dim, &style, &arrows, measure)?;
+        let mut parts = dimension_block_entities(dim, &style, &arrows, measure)?;
         self.name_linetypes(&mut parts);
+        Ok(parts)
+    }
+
+    /// Build `dimension`'s graphics block (`*D`) from the dimension and its
+    /// style as ACAD draws it, and name it in the dimension's `block_name`.
+    /// A `*D` block the dimension already names is rebuilt in place.
+    ///
+    /// Linear, aligned, angular (two-line and three-point), radius and
+    /// diameter dimensions,
+    /// with closed filled or `_None` arrows, or for linear and aligned the
+    /// tick blocks `_Oblique` and `_ArchTick` when the drawing defines them.
+    /// The values come from the style's child for the dimension's type
+    /// (`<style>$0` linear and aligned, `$2` angular, `$3` diameter, `$4`
+    /// radius) when the drawing has one, as ACAD's dimension commands name
+    /// that child; a text style with a fixed height sets the text height.
+    /// Text the dimension does not mark user-positioned is placed where ACAD
+    /// puts it by default, and its middle point is written back. Text is
+    /// measured by the font's nominal widths; [`Self::build_dimension_block_measured`]
+    /// takes a measure of the real font. What this cannot build as ACAD does
+    /// is refused.
+    pub fn build_dimension_block(&mut self, dimension: Handle) -> Result<String> {
+        self.build_dimension_block_measured(dimension, &mut |_| None)
+    }
+
+    /// [`Self::build_dimension_block`], with `measure` giving the width and
+    /// height of the dimension's text, an MTEXT at the origin, unrotated, in
+    /// its style and height. `None` falls back to the nominal widths.
+    pub fn build_dimension_block_measured(
+        &mut self,
+        dimension: Handle,
+        measure: &mut dyn FnMut(&MText) -> Option<(f64, f64)>,
+    ) -> Result<String> {
+        let Some(EntityType::Dimension(dim)) = self.get_entity(dimension) else {
+            return Err("no dimension with that handle".into());
+        };
+        let dim = dim.clone();
+        let parts = self.dimension_block_parts(&dim, measure)?;
+        let base = dim.base();
 
         if !self.layers.contains("Defpoints") {
             let mut layer = Layer::new("Defpoints");

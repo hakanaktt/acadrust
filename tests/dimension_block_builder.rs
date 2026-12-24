@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use acadrust::entities::{
-    Arc, Circle, Dimension, DimensionAligned, DimensionAngular2Ln, DimensionDiameter,
+    Arc, Circle, Dimension, DimensionAligned, DimensionAngular2Ln, DimensionAngular3Pt,
+    DimensionDiameter,
     DimensionLinear, DimensionRadius, EntityType, Line,
 };
 use acadrust::objects::{AssociativeData, DimensionOsnap, ObjectType};
@@ -202,6 +203,64 @@ fn angular_two_lines() {
         modes,
         vec![(0, 13, first), (1, 1, first), (2, 13, second), (3, 1, second)]
     );
+}
+
+/// A three-point angle (#1657): the arc between the rays through its points,
+/// in the sector the arc point picks (more than half a turn outside the
+/// smaller one), two arrows at its ends and the four definition points.
+#[test]
+fn angular_three_points() {
+    // (arc point, the arc's start and end angle in degrees)
+    for (arc_point, from, to) in [
+        (point(5.0, 5.0), 0.0f64, 90.0f64),
+        (point(-5.0, -5.0), 90.0, 360.0),
+    ] {
+        let mut doc = drawing();
+        let mut dim =
+            DimensionAngular3Pt::new(point(0.0, 0.0), point(10.0, 0.0), point(0.0, 10.0));
+        dim.definition_point = arc_point;
+        let dimension = add(&mut doc, EntityType::Dimension(Box::new(Dimension::Angular3Pt(dim))));
+        let doc = round_trip(doc, dimension, &[]);
+        let content = block_content(&doc, dimension);
+        assert_eq!(content["SOLID"], 2, "{to}");
+        assert_eq!(content["MTEXT"], 1, "{to}");
+        assert_eq!(content["POINT"], 4, "{to}");
+        let Some(EntityType::Dimension(dim)) = doc.get_entity(dimension) else {
+            panic!("dimension lost");
+        };
+        // The arc (broken for the text) stops short of each closed arrow
+        // by the arrow's length.
+        let step = 2.5 / 50f64.sqrt();
+        let same = |a: f64, b: f64| {
+            (a - b).rem_euclid(std::f64::consts::TAU).min((b - a).rem_euclid(std::f64::consts::TAU))
+                < 1e-6
+        };
+        let (mut starts, mut ends) = (Vec::new(), Vec::new());
+        for entity in doc.entities_in_block(&dim.base().block_name) {
+            if let EntityType::Arc(arc) = entity {
+                assert!(arc.center.distance(&Vector3::ZERO) < 1e-9);
+                assert!((arc.radius - 50f64.sqrt()).abs() < 1e-9);
+                starts.push(arc.start_angle);
+                ends.push(arc.end_angle);
+            }
+        }
+        assert!(starts.iter().any(|a| same(*a, from.to_radians() + step)), "{to}: {starts:?}");
+        assert!(ends.iter().any(|a| same(*a, to.to_radians() - step)), "{to}: {ends:?}");
+    }
+}
+
+/// Exploding a three-point angle that has no block yet gives its arc and
+/// arrows too, not only the rays and the text (#1657).
+#[test]
+fn exploded_three_point_angle_has_its_arc_and_arrows() {
+    let mut doc = drawing();
+    let mut dim = DimensionAngular3Pt::new(point(0.0, 0.0), point(10.0, 0.0), point(0.0, 10.0));
+    dim.definition_point = point(5.0, 5.0);
+    let parts = doc.explode_entity(&EntityType::Dimension(Box::new(Dimension::Angular3Pt(dim))));
+    let count = |name: &str| parts.iter().filter(|p| p.entity_type() == name).count();
+    assert!(count("ARC") >= 1, "{:?}", parts.iter().map(|p| p.entity_type()).collect::<Vec<_>>());
+    assert_eq!(count("SOLID"), 2);
+    assert_eq!(count("MTEXT"), 1);
 }
 
 #[test]
