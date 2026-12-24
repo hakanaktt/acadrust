@@ -120,6 +120,11 @@ pub struct GradeToDistance {
     /// places it; the record stores it as given. A grading read back keeps
     /// the one its record holds.
     pub anchor: [f64; 3],
+    /// A straight footprint crossing its target (the daylight's middle
+    /// point on the footprint, between its ends) parts the grading in two
+    /// faces, the second with a marker of its own: where it stands, given
+    /// exactly then.
+    pub second_anchor: Option<[f64; 3]>,
 }
 
 /// What a grading grades to. Slopes are rise over run (2:1 = 0.5).
@@ -328,9 +333,9 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     let (parcel, label_style) = sibling_refs(doc, site);
     let skeleton = GradingSkeleton {
         head_bits: face_skeleton().head_bits,
-        k: 1,
-        section_counters: vec![i16::try_from(new.face).ok().ok_or_else(|| invalid("the graph face id does not fit a short"))?],
-        second_point: None,
+        k: if new.split.is_some() { 2 } else { 1 },
+        section_counters: [Some(new.face), new.split.map(|s| s.face)].into_iter().flatten().map(|f| i16::try_from(f).ok().ok_or_else(|| invalid("the graph face id does not fit a short"))).collect::<Result<_, _>>()?,
+        second_point: new.split.and(g.second_anchor),
         // The run: the footprint's edge and the group element (the second
         // stage tells the edge from the face element).
         run: [1, i16::try_from(edge).ok().ok_or_else(|| invalid("the footprint edge does not fit a short"))?, i16::try_from(new.group_element).ok().ok_or_else(|| invalid("the element id does not fit a short"))?],
@@ -439,6 +444,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         utc_offset: 0,
         product: String::new(),
         anchor: super::grading_entity::grading_anchor(doc, grading)?,
+        second_anchor: super::grading_entity::grading_second_anchor(doc, grading),
     })
 }
 
@@ -510,9 +516,13 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
     let fp = before.edges.iter().find(|e| e.id == edge).cloned().ok_or_else(|| invalid("the footprint's edge is gone"))?;
     let closed = fp.flags & 1 != 0;
-    let (Some(&[k0, k1]), Some(&[ge])) = (fp.lists[0].get(..2).filter(|_| fp.lists[0].len() == 2), fp.lists[1].get(..1).filter(|_| fp.lists[1].len() == 1)) else {
-        return Err(invalid("the footprint's edge does not name two keys and one group"));
+    // Two keys, or three round a crossing (its key between the ends').
+    let (k0, split_key, k1, ge) = match (fp.lists[0].as_slice(), fp.lists[1].as_slice()) {
+        (&[k0, k1], &[ge]) => (k0, 0, k1, ge),
+        (&[k0, km, k1], &[ge]) => (k0, km, k1, ge),
+        _ => return Err(invalid("the footprint's edge does not name two keys (three round a crossing) and one group")),
     };
+    let split = split_key != 0;
     let first = fp.vertices.first().ok_or_else(|| invalid("the footprint's edge has no points"))?;
     let daylight = before.edges.iter().find(|e| e.id == site.daylight_edge).ok_or_else(|| invalid("the daylight edge is gone"))?;
     let (face, mut outside) = if g.left { (first.left, first.right) } else { (first.right, first.left) };
@@ -543,29 +553,32 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     // grading's may follow them (its keys, elements, nodes and edges gone,
     // the inside of its closed footprint kept under its new id).
     let last_edge = site.daylight_edge + lines_made - 1;
-    let after = before.keys.iter().any(|k| k.key > k1)
-        || before.elements.iter().any(|e| e.id > ge + 1)
+    let (last_key, last_element, last_face) = if split { (k1 + 1, ge + 2, face + 1) } else { (k1, ge + 1, face) };
+    let after = before.keys.iter().any(|k| k.key > last_key)
+        || before.elements.iter().any(|e| e.id > last_element)
         || before.nodes.iter().any(|n| n.id > end_node)
         || before.edges.iter().any(|e| e.id > last_edge);
     let ids = (k1 == k0 + 1 && projections)
+        && (!split || split_key == k1 + 1 && !closed)
         && !after
-        && before.next_key >= k0 + 2
-        && before.next_element >= ge + 2
+        && before.next_key > last_key
+        && before.next_element > last_element
         && before.next_node > end_node
         && before.next_edge > last_edge
-        && before.next_face > face;
+        && before.next_face > last_face;
     if !ids {
         return Err(invalid("the grading's ids are not the last the container gave (something was added after it)"));
     }
     // The container before the grading.
     let mut back = before.clone();
     let fe = ge + 1;
+    let faces_of: Vec<i32> = if split { vec![fe, fe + 1] } else { vec![fe] };
     let removed: Vec<i32> = [site.daylight_edge, site.start_edge, site.end_edge].into_iter().filter(|x| *x != 0).collect();
-    back.keys.retain(|k| k.key != k0 && k.key != k1);
-    back.elements.retain(|e| e.id != ge && e.id != fe);
+    back.keys.retain(|k| k.key != k0 && k.key != k1 && k.key != split_key);
+    back.elements.retain(|e| e.id != ge && !faces_of.contains(&e.id));
     back.nodes.retain(|n| !day_nodes.contains(&n.id));
     back.edges.retain(|e| !removed.contains(&e.id));
-    back.faces.retain(|x| x.id != face);
+    back.faces.retain(|x| x.id != face && x.id != last_face);
     // A closed footprint's inside face goes back to an id it had: its old
     // one is kept nowhere, so the first free one (the ids name the face
     // and its grading's section only).
@@ -607,6 +620,8 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let a = first.node;
     for e in &mut back.edges {
         if e.id == edge {
+            // A crossing's point goes with the daylight's.
+            e.vertices.retain(|v| !day_nodes.contains(&v.node));
             let ring = e.vertices.len() - usize::from(!closed);
             // A closed ring's inside on its left drawn counter-clockwise,
             // on its right clockwise.
@@ -634,6 +649,8 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
         let n = self::key_refs(k.form).ok_or_else(|| invalid("the container keeps an elevation key form whose references are not measured"))?;
         if k.key == k0 || k.key == k1 {
             key_refs.extend([key_at, key_at + 1]);
+        } else if k.key == split_key {
+            key_refs.push(key_at);
         }
         key_at += n;
     }
@@ -649,7 +666,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
         }
     }
     for (i, x) in before.faces.iter().enumerate() {
-        if x.id == face {
+        if x.id == face || x.id == last_face {
             let at = elements_end + 2 * before.edges.len() + 2 * i;
             drop.extend([at, at + 1]);
         }
@@ -663,7 +680,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     if lines.len() != removed.len() {
         return Err(invalid("the container does not reference the grading's feature lines"));
     }
-    let mut before_kept = Orders::of(&before).without(&[k0, k1], &[ge, ge + 1], &removed, &[face]);
+    let mut before_kept = Orders::of(&before).without(&[k0, k1, split_key], &[ge, fe, fe + 1], &removed, &[face, last_face]);
     before_kept.faces.iter_mut().filter(|x| closed && x.0 == inside).for_each(|x| x.0 = restored);
     // The grading the inside face holds (its graph face's second reference).
     let held = before.faces.iter().position(|x| closed && x.id == inside).map(|i| Handle::new(refs[elements_end + 2 * before.edges.len() + 2 * i + 1].1)).filter(|h| *h != Handle::NULL);
@@ -674,23 +691,29 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let mut again = back.clone();
     let planned = again.grade(edge, g, session, &Marks::default())?;
     let _: Vec<bool> = again.write(&planned, g);
-    let prefix = {
-        let mut o = Vec::new();
-        head(&mut o, fe, 1, planned.word, [k0, k1, planned.daylight, edge, planned.start_edge, planned.end_edge, again.face_word(edge, g)]);
-        o.extend([false, false]);
-        bs(&mut o, 2);
-        o
-    };
-    let face_bits = |x: &Container| x.elements.iter().find(|e| e.id == fe).map(|e| e.bits.clone()).unwrap_or_default();
-    let (was, now) = (face_bits(&before), face_bits(&again));
-    let mut doubles = Vec::new();
-    let suffix = planned.tail_with(&mut doubles, 0);
-    let read = [1, 2].map(|r| planned.tail_with(&mut Vec::new(), r));
-    // The doubles the corner gives (the daylight's corner points, the
-    // arc's bulge) as near as the application's own arithmetic: within
-    // 1e-9; every other bit as written (the face as read may have been
-    // rewritten in a later session).
-    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && [&suffix, &read[0], &read[1]].iter().any(|s| ends_near(v, s, &doubles)));
+    let parts = planned.face_parts(&g.daylight);
+    if parts.iter().map(|p| p.element).ne(faces_of.iter().copied()) {
+        return Err(invalid("the container is not the form this writer grades (graded again, its faces differ)"));
+    }
+    let face_same = parts.iter().all(|part| {
+        let prefix = {
+            let mut o = Vec::new();
+            head(&mut o, part.element, 1, planned.word, [part.keys[0], part.keys[1], planned.daylight, edge, part.ends[0], part.ends[1], again.face_word(edge, g, &part.daylight)]);
+            o.extend([false, false]);
+            bs(&mut o, 2);
+            o
+        };
+        let face_bits = |x: &Container| x.elements.iter().find(|e| e.id == part.element).map(|e| e.bits.clone()).unwrap_or_default();
+        let (was, now) = (face_bits(&before), face_bits(&again));
+        let mut doubles = Vec::new();
+        let suffix = planned.tail_of(&mut doubles, 0, part.around, part.range);
+        let read = [1, 2].map(|r| planned.tail_of(&mut Vec::new(), r, part.around, part.range));
+        // The doubles the corner gives (the daylight's corner points, the
+        // arc's bulge) as near as the application's own arithmetic: within
+        // 1e-9; every other bit as written (the face as read may have been
+        // rewritten in a later session).
+        [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && [&suffix, &read[0], &read[1]].iter().any(|s| ends_near(v, s, &doubles)))
+    });
     // The lists bucket by bucket, in any order within one: a bucket a later
     // grading split and taking it back merged keeps its ids, not their
     // order before the split (the references compare in the same order).
@@ -707,7 +730,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
         // there.
         && by_bucket(&again.faces, |x| x.id).into_iter().map(|x| island_sorted(x, outside)).eq(by_bucket(&before.faces, |x| x.id).into_iter().map(|x| island_sorted(x, outside)))
         && again.elements.len() == before.elements.len()
-        && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (p.id == fe || p == q));
+        && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (faces_of.contains(&p.id) || p == q));
     if !(lists_same && face_same) {
         return Err(invalid("the container is not the form this writer grades (graded again, its lists differ)"));
     }
@@ -718,19 +741,37 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     // The face's four references and its graph's nulls: where grading
     // again puts them.
     let block = 4 + planned.inner.refs();
+    // Where each face's block may start: its two container references,
+    // its projections' (the container, or null), its graph's nulls.
+    let starts = |ends: [i32; 2]| -> Vec<usize> {
+        let end = |e: i32| if e == 0 { 0 } else { container.value() };
+        (key_at..elements_end.saturating_sub(block - 1))
+            .filter(|&i| (i..i + block).all(|k| !drop.contains(&k)) && (i..i + 2).all(|k| refs[k].1 == container.value()) && refs[i + 2].1 == end(ends[0]) && refs[i + 3].1 == end(ends[1]) && (i + 4..i + block).all(|k| refs[k].1 == 0))
+            .collect()
+    };
+    let firsts = starts(parts[0].ends);
+    let seconds: Vec<Option<usize>> = match parts.get(1) {
+        Some(p) => starts(p.ends).into_iter().map(Some).collect(),
+        None => vec![None],
+    };
     let mut found = None;
-    for i in key_at..elements_end.saturating_sub(block - 1) {
-        let ends = if closed { 0 } else { container.value() };
-        if drop.contains(&i) || !(i..i + 2).all(|k| refs[k].1 == container.value() && !drop.contains(&k)) || !(i + 2..i + 4).all(|k| refs[k].1 == ends && !drop.contains(&k)) || !(i + 4..i + block).all(|k| refs[k].1 == 0 && !drop.contains(&k)) {
-            continue;
-        }
-        let without = kept(&(i..i + block).collect::<Vec<_>>());
-        let Some(without) = move_refs(&without, &before_kept, &Orders::of(&back)) else { continue };
-        let placed = again.place_refs(doc, without.clone(), &planned, container, copy, g, &lines, grading)?;
-        let Some(placed) = move_refs(&placed, &Orders::of(&again), &Orders::of(&before)) else { continue };
-        if same(&placed, &refs) {
-            found = Some(without);
-            break;
+    'search: for i in &firsts {
+        for j in &seconds {
+            let mut gone: Vec<usize> = (*i..i + block).collect();
+            if let Some(j) = j {
+                if (*j..j + block).any(|k| gone.contains(&k)) {
+                    continue;
+                }
+                gone.extend(*j..j + block);
+            }
+            let without = kept(&gone);
+            let Some(without) = move_refs(&without, &before_kept, &Orders::of(&back)) else { continue };
+            let placed = again.place_refs(doc, without.clone(), &planned, container, copy, g, &lines, grading)?;
+            let Some(placed) = move_refs(&placed, &Orders::of(&again), &Orders::of(&before)) else { continue };
+            if same(&placed, &refs) {
+                found = Some(without);
+                break 'search;
+            }
         }
     }
     let refs_back = found.ok_or_else(|| invalid("the container's references are not the ones this writer places"))?;
@@ -1147,10 +1188,25 @@ struct Graded {
     start: f64,
     length: f64,
     anchor: [f64; 3],
+    /// Where the footprint crosses the target, parting the face in two.
+    split: Option<Split>,
     /// The keys (with their reference counts), edges and graph faces in
     /// the container's order before: a list that adds a bucket is ordered
     /// anew, and its references move with it (see [`move_refs`]).
     before: Orders,
+}
+
+/// Where a straight footprint crosses its grading's target: the daylight
+/// meets the footprint there, a node of both, and parts the face in two
+/// (measured: a sloped footprint graded to a surface). The second face
+/// takes a key of its own at the point, a face element and a graph face.
+#[derive(Debug, Clone, Copy)]
+struct Split {
+    at: [f64; 3],
+    chainage: f64,
+    key: i32,
+    face_element: i32,
+    face: i32,
 }
 
 /// A container's keys, elements, edges and graph faces in list order,
@@ -1355,19 +1411,31 @@ impl Graded {
         [self.daylight, self.start_edge, self.end_edge].into_iter().filter(|x| *x != 0).collect()
     }
 
-    /// The face element after its solid: its graph, parent, and the
-    /// footprint's length.
-    fn tail(&self) -> Vec<bool> {
-        self.tail_with(&mut Vec::new(), 0)
+    /// The face elements: each with its head's keys and end projections,
+    /// its daylight's points, its parts (see `quads`), the face elements
+    /// before and after it and where it starts and ends along the
+    /// footprint. One, or two either side of a crossing.
+    fn face_parts(&self, daylight: &[[f64; 3]]) -> Vec<FacePart> {
+        let [k0, k1] = self.keys;
+        let Some(s) = self.split else {
+            return vec![FacePart { element: self.face_element, keys: [k0, k1], ends: [self.start_edge, self.end_edge], daylight: daylight.to_vec(), quads: self.quads.clone(), around: [0, 0], range: [self.start, self.length] }];
+        };
+        let [a, b, c, d] = self.quads[0];
+        vec![
+            FacePart { element: self.face_element, keys: [k0, s.key], ends: [self.start_edge, 0], daylight: daylight[..2].to_vec(), quads: vec![[a, s.at, s.at, d]], around: [0, s.face_element], range: [self.start, s.chainage] },
+            FacePart { element: s.face_element, keys: [s.key, k1], ends: [0, self.end_edge], daylight: daylight[1..].to_vec(), quads: vec![[s.at, b, c, s.at]], around: [self.face_element, 0], range: [s.chainage, self.length] },
+        ]
     }
 
-    /// [`Graded::tail`], noting where its graph's doubles start; `read`
-    /// above 0, as a later session rewrites it: its graph's edges without
-    /// their session mark (0x8 on their end flags), and at 2 its entries
-    /// ranked first too, every edge from a node entered past its first
-    /// marked 0x80 (seen on an L footprint graded inward, after another
-    /// grading's erase).
-    fn tail_with(&self, doubles: &mut Vec<usize>, read: u8) -> Vec<bool> {
+    /// The face element after its solid: its graph, parent, the face
+    /// elements `around` it (0 for none) and its `range` along the
+    /// footprint; noting where its graph's doubles start; `read` above 0,
+    /// as a later session rewrites it: its graph's edges without their
+    /// session mark (0x8 on their end flags), and at 2 its entries ranked
+    /// first too, every edge from a node entered past its first marked
+    /// 0x80 (seen on an L footprint graded inward, after another grading's
+    /// erase).
+    fn tail_of(&self, doubles: &mut Vec<usize>, read: u8, around: [i32; 2], range: [f64; 2]) -> Vec<bool> {
         let mut inner = self.inner.clone();
         if read > 0 {
             inner.edges.iter_mut().for_each(|e| e.3 &= !8);
@@ -1382,12 +1450,23 @@ impl Graded {
         }
         let mut o = inner.bits_with(doubles);
         bl(&mut o, self.group_element);
-        bl(&mut o, 0);
-        bl(&mut o, 0);
-        bd(&mut o, self.start);
-        bd(&mut o, self.length);
+        bl(&mut o, around[0]);
+        bl(&mut o, around[1]);
+        bd(&mut o, range[0]);
+        bd(&mut o, range[1]);
         o
     }
+}
+
+/// One face element of a grading (see [`Graded::face_parts`]).
+struct FacePart {
+    element: i32,
+    keys: [i32; 2],
+    ends: [i32; 2],
+    daylight: Vec<[f64; 3]>,
+    quads: Vec<[[f64; 3]; 4]>,
+    around: [i32; 2],
+    range: [f64; 2],
 }
 
 /// The references a face element's own graph takes: two nulls an edge and
@@ -1634,9 +1713,10 @@ impl Container {
             let n = self.nodes.iter().find(|n| n.id == *id).ok_or_else(|| invalid("a footprint node is missing"))?;
             points.push([n.x, n.y, n.z]);
         }
-        // A closed footprint may slope (its daylight rising with it); an
-        // open one is graded level (the stages' forms).
-        if !closed && points.iter().any(|p| p[2] != points[0][2]) {
+        // A closed footprint may slope (its daylight rising with it), and a
+        // straight one; an open one of corners is graded level (the stages'
+        // forms).
+        if !closed && count > 2 && points.iter().any(|p| p[2] != points[0][2]) {
             return Err(invalid("the footprint is not level (the stages grade a level open feature line)"));
         }
         // The segments: point j to the next, round to the start when closed.
@@ -1673,8 +1753,23 @@ impl Container {
         if !given.iter().flatten().all(|v| v.is_finite()) || given.windows(2).any(|w| w[0][0] == w[1][0] && w[0][1] == w[1][1]) {
             return Err(invalid("the daylight's points must be distinct finite points"));
         }
-        if count == 2 && given.len() != 2 {
-            return Err(invalid("the daylight of a footprint of two points has two points"));
+        // A straight footprint crossing its target: the daylight's middle
+        // point on the footprint, between its ends.
+        let crossing = match (closed, count, given.as_slice()) {
+            (false, 2, [_, m, _]) => {
+                let (a, b) = (points[0], points[1]);
+                let k = span(a, *m) / span(a, b);
+                (k > 1e-9 && k < 1.0 - 1e-9 && (span(a, *m) + span(*m, b) - span(a, b)).abs() <= 1e-6).then_some((*m, span(a, *m)))
+            }
+            _ => None,
+        };
+        if count == 2 && given.len() != 2 && crossing.is_none() {
+            return Err(invalid("the daylight of a footprint of two points has two points (three when it crosses the target, the middle on the footprint)"));
+        }
+        // ponytail: measured on the left only; the right's loop entries are
+        // not known.
+        if crossing.is_some() && (!g.left || g.second_anchor.is_none()) {
+            return Err(invalid("a grading crossing its target is written on the left of its footprint, its second face's marker given"));
         }
         let z = d[2];
         if !closed && count > 2 && given.iter().any(|q| q[2] != z) {
@@ -1709,7 +1804,7 @@ impl Container {
         };
         let mut corners = Vec::new();
         let mut graphs = Vec::new();
-        let mut next = 1;
+        let mut next = 1 + usize::from(crossing.is_some());
         let end = if closed && !outside_at(0) { given.len() } else { given.len() - 1 };
         for i in 1..count - usize::from(!closed) {
             let p = pt(i);
@@ -1846,6 +1941,7 @@ impl Container {
             start: if closed && !outside_at(0) { along(a, d, dir(0)) } else { 0.0 },
             length,
             anchor,
+            split: crossing.map(|(at, chainage)| Split { at, chainage, key: self.next_key + 2, face_element: self.next_element + 2, face: face + 1 }),
             before,
         };
         let day = given.clone();
@@ -1853,29 +1949,33 @@ impl Container {
         let day_ids: Vec<i32> = (0..day.len() as i32).map(|i| first_node + i).collect();
         let (start_node, end_node) = (first_node, *day_ids.last().unwrap());
         // The keys: the footprint's start and end.
+        // A crossing's key (form 24) at its point, the end's one on.
+        let split_points = usize::from(graded.split.is_some());
         let mut new_keys = Vec::new();
-        for (key, index) in graded.keys.iter().zip([0.0, segs as f64]) {
+        let ends = graded.keys.iter().zip([0.0, (segs + split_points) as f64]).map(|(k, i)| (*k, 22, i));
+        for (key, form, index) in ends.chain(graded.split.map(|s| (s.key, 24, 1.0))) {
             let mut o = Vec::new();
-            bl(&mut o, *key);
-            bl(&mut o, 22);
+            bl(&mut o, key);
+            bl(&mut o, form);
             bd(&mut o, index);
             // The flag word: the side at bit 9 (17 bits, measured).
             o.extend("100000000".chars().map(|c| c == '1'));
             o.push(g.left);
             o.extend("0101010".chars().map(|c| c == '1'));
-            bl(&mut o, *key);
+            bl(&mut o, key);
             bl(&mut o, 0);
             bl(&mut o, 0);
-            new_keys.push(KeyEntry { key: *key, form: 22, bits: o });
+            new_keys.push(KeyEntry { key, form, bits: o });
         }
-        self.next_key += 2;
+        self.next_key += 2 + split_points as i32;
         insert_hashed(&mut self.keys, new_keys, |k| k.key, true)?;
         // The elements (bits written later; placeholders keep the order).
-        let new_elements = vec![
+        let mut new_elements = vec![
             Element { id: graded.group_element, kind: 2, bits: Vec::new() },
             Element { id: graded.face_element, kind: 1, bits: Vec::new() },
         ];
-        self.next_element += 2;
+        new_elements.extend(graded.split.map(|s| Element { id: s.face_element, kind: 1, bits: Vec::new() }));
+        self.next_element += 2 + split_points as i32;
         insert_hashed(&mut self.elements, new_elements, |e| e.id, true)?;
         // The nodes: the daylight's points.
         let new_nodes = day.iter().zip(&day_ids).map(|(p, id)| Node { id: *id, x: p[0], y: p[1], z: p[2], next: 0 }).collect();
@@ -1955,6 +2055,13 @@ impl Container {
                 }
                 e.lists[0] = graded.keys.to_vec();
                 e.lists[1] = vec![graded.group_element];
+                // The crossing: a point of the footprint (0x430), the second
+                // face beside it on, its key between the ends'.
+                if let Some(s) = graded.split {
+                    let (l, r) = if g.left { (s.face, behind) } else { (behind, s.face) };
+                    e.vertices.insert(1, Vertex { kind: 0, flags: 0x430, node: day_ids[1], left: l, right: r, bulge: None });
+                    e.lists[0].insert(1, s.key);
+                }
             }
         }
         let new_edge = |id: i32, points: Vec<(i32, i32, i32, Option<f64>)>, (l, r): (i32, i32)| {
@@ -1967,6 +2074,8 @@ impl Container {
             }
         };
         let mut daylight = vec![(0, 0xB2, start_node, None)];
+        // Through the crossing, the footprint's point.
+        daylight.extend(graded.split.map(|_| (0, 0x32, day_ids[1], None)));
         let mut ids_on = day_ids[1..].iter().copied();
         for corner in &corners[..count - 2 + usize::from(closed)] {
             let id = ids_on.next().unwrap_or(0);
@@ -1996,6 +2105,14 @@ impl Container {
         if !closed {
             new_edges.push(new_edge(graded.start_edge, vec![(0, 0x32, a_node, None), (2, 0xA, start_node, None)], sides(!g.left)));
             new_edges.push(new_edge(graded.end_edge, vec![(0, 0x22, b_node, None), (2, 0xA, end_node, None)], sides(g.left)));
+        }
+        // Past the crossing the daylight and the end projection bound the
+        // second face.
+        if let Some(s) = graded.split {
+            (new_edges[0].vertices[1].left, new_edges[0].vertices[1].right) = if g.left { (beyond, s.face) } else { (s.face, beyond) };
+            new_edges[0].lists[2].push(s.face_element);
+            (new_edges[2].vertices[0].left, new_edges[2].vertices[0].right) = if g.left { (s.face, outside) } else { (outside, s.face) };
+            new_edges[2].lists[2] = vec![s.face_element];
         }
         self.next_edge += new_edges.len() as i32;
         insert_hashed(&mut self.edges, new_edges, |e| e.id, true)?;
@@ -2047,8 +2164,16 @@ impl Container {
             // The island leaves the footprint's start along the footprint
             // (left), the daylight's end along the end projection (right).
             self.faces[island].loops.push(if g.left { (a_node, entry_rank(a, pt(1), day[0])) } else { (end_node, entry_rank(c_end, b_end, day[day.len() - 2])) });
-            new_faces.push(Face { id: f, id2: f, flags: 0xE, loops: vec![entry] });
-            self.next_face += 1;
+            match graded.split {
+                None => new_faces.push(Face { id: f, id2: f, flags: 0xE, loops: vec![entry] }),
+                // The first face enters the footprint's start by the start
+                // projection, the second where a whole face would.
+                Some(s) => {
+                    new_faces.push(Face { id: f, id2: f, flags: 0xE, loops: vec![(a_node, entry_rank(a, day[0], pt(1)))] });
+                    new_faces.push(Face { id: s.face, id2: s.face, flags: 0xE, loops: vec![entry] });
+                }
+            }
+            self.next_face += 1 + split_points as i32;
         }
         insert_hashed(&mut self.faces, new_faces, |x| x.id, true)?;
         Ok(graded)
@@ -2059,7 +2184,7 @@ impl Container {
     /// below the footprint point nearest it (measured on elevations and
     /// surfaces, down, up and across; a one-slope target keeps 1 either
     /// way).
-    fn face_word(&self, footprint: i32, g: &GradeToDistance) -> i32 {
+    fn face_word(&self, footprint: i32, g: &GradeToDistance, daylight: &[[f64; 3]]) -> i32 {
         let foot: Vec<&Node> = self
             .edges
             .iter()
@@ -2071,7 +2196,7 @@ impl Container {
                 .min_by(|p, q| (p.x - d[0]).hypot(p.y - d[1]).total_cmp(&(q.x - d[0]).hypot(q.y - d[1])))
                 .is_some_and(|p| d[2] < p.z - 1e-9)
         };
-        if g.target.cut_fill() && g.daylight.iter().any(below) { 9 } else { 1 }
+        if g.target.cut_fill() && daylight.iter().any(below) { 9 } else { 1 }
     }
 
     /// The container's bits with the new elements written.
@@ -2081,20 +2206,24 @@ impl Container {
         // The footprint edge stands in the group's and face's fourth word.
         let mut group = Vec::new();
         head(&mut group, n.group_element, 2, n.word, [k0, k1, 0, footprint, 0, 0, n.face_element]);
-        let mut face = Vec::new();
-        head(&mut face, n.face_element, 1, n.word, [k0, k1, n.daylight, footprint, n.start_edge, n.end_edge, self.face_word(footprint, g)]);
-        face.extend([false, false]);
-        bs(&mut face, 2);
-        for byte in face_solid(n, g) {
-            for i in (0..8).rev() {
-                face.push(byte >> i & 1 == 1);
+        let mut faces = Vec::new();
+        for part in n.face_parts(&g.daylight) {
+            let mut face = Vec::new();
+            head(&mut face, part.element, 1, n.word, [part.keys[0], part.keys[1], n.daylight, footprint, part.ends[0], part.ends[1], self.face_word(footprint, g, &part.daylight)]);
+            face.extend([false, false]);
+            bs(&mut face, 2);
+            for byte in face_solid(n, g, &part.quads) {
+                for i in (0..8).rev() {
+                    face.push(byte >> i & 1 == 1);
+                }
             }
+            face.extend(n.tail_of(&mut Vec::new(), 0, part.around, part.range));
+            faces.push((part.element, face));
         }
-        face.extend(n.tail());
         for e in &mut self.elements {
             if e.id == n.group_element {
                 e.bits = group.clone();
-            } else if e.id == n.face_element {
+            } else if let Some((_, face)) = faces.iter().find(|x| x.0 == e.id) {
                 e.bits = face.clone();
             }
         }
@@ -2106,12 +2235,15 @@ impl Container {
     fn place_refs(&self, doc: &CadDocument, refs: Vec<Ref>, n: &Graded, container: Handle, copy: Handle, g: &GradeToDistance, lines: &[Handle], grading: Handle) -> Result<Vec<Ref>, DxfError> {
         let soft = |h: u64| Ref(DwgReferenceType::SoftPointer, h);
         let hard = |h: u64| Ref(DwgReferenceType::HardPointer, h);
-        let is_new_key = |k: i32| n.keys.contains(&k);
-        let is_new_element = |e: i32| e == n.group_element || e == n.face_element;
+        let split_key = n.split.map_or(0, |s| s.key);
+        let split_element = n.split.map_or(0, |s| s.face_element);
+        let split_face = n.split.map_or(0, |s| s.face);
+        let is_new_key = |k: i32| n.keys.contains(&k) || k == split_key && k != 0;
+        let is_new_element = |e: i32| e == n.group_element || e == n.face_element || e == split_element && e != 0;
         // The old entries' references in the lists' new order (a renamed
         // face's with it).
         let new_edges = n.new_edges();
-        let now = Orders::of(self).without(&n.keys, &[n.group_element, n.face_element], &new_edges, &[n.face]);
+        let now = Orders::of(self).without(&[n.keys[0], n.keys[1], split_key], &[n.group_element, n.face_element, split_element], &new_edges, &[n.face, split_face]);
         let refs = move_refs(&refs, &n.before, &now).ok_or_else(|| invalid("the container's references do not follow its lists"))?;
         // The old lists' reference counts.
         let mut key_refs = 0;
@@ -2119,7 +2251,7 @@ impl Container {
             key_refs += self::key_refs(k.form).ok_or_else(|| invalid("the container keeps an elevation key form whose references are not measured"))?;
         }
         let old_edges = self.edges.len() - new_edges.len();
-        let old_faces = self.faces.len() - 1;
+        let old_faces = self.faces.len() - 1 - usize::from(n.split.is_some());
         let tail = 2 * (old_edges + old_faces);
         if refs.len() < key_refs + tail {
             return Err(invalid("the container's references are fewer than its lists take"));
@@ -2184,7 +2316,9 @@ impl Container {
         // Keys: after the references of the keys before them.
         let mut at = 0;
         for (i, k) in self.keys.iter().enumerate() {
-            if is_new_key(k.key) {
+            if k.key == split_key {
+                inserts.push((at, i, vec![hard(0)]));
+            } else if is_new_key(k.key) {
                 inserts.push((at, i, vec![hard(0), hard(copy.value())]));
             } else {
                 at += self::key_refs(k.form).unwrap_or(1);
@@ -2193,14 +2327,19 @@ impl Container {
         let group_at = place(n.group_element, &[])?;
         let face_at = place(n.face_element, &[(n.group_element, group_at)])?;
         let gi = order.iter().position(|x| *x == n.group_element).unwrap();
-        let fi = order.iter().position(|x| *x == n.face_element).unwrap();
         inserts.push((group_at, 1000 + gi, vec![soft(0), soft(container.value()), hard(g.style.value()), hard(g.fill_style.value()), hard(g.group.value()), hard(grading.value())]));
-        // The face's last two (as its start and end projections; none
-        // round a closed footprint).
-        let ends = if n.start_edge == 0 { 0 } else { container.value() };
-        let mut face_refs = vec![soft(container.value()), soft(container.value()), soft(ends), soft(ends)];
-        face_refs.extend(vec![soft(0); n.inner.refs()]);
-        inserts.push((face_at, 1000 + fi, face_refs));
+        // Each face's last two: as its start and end projections (none
+        // round a closed footprint, one either side of a crossing).
+        let mut placed = vec![(n.group_element, group_at)];
+        for part in n.face_parts(&g.daylight) {
+            let at = if part.element == n.face_element { face_at } else { place(part.element, &placed)? };
+            placed.push((part.element, at));
+            let end = |e: i32| soft(if e == 0 { 0 } else { container.value() });
+            let mut face_refs = vec![soft(container.value()), soft(container.value()), end(part.ends[0]), end(part.ends[1])];
+            face_refs.extend(vec![soft(0); n.inner.refs()]);
+            let i = order.iter().position(|x| *x == part.element).unwrap();
+            inserts.push((at, 1000 + i, face_refs));
+        }
         // Edges and graph faces: two each, in list order.
         let mut at = elements_end;
         for (i, e) in self.edges.iter().enumerate() {
@@ -2211,7 +2350,7 @@ impl Container {
             }
         }
         for (i, f) in self.faces.iter().enumerate() {
-            if f.id == n.face {
+            if f.id == n.face || f.id == split_face && f.id != 0 {
                 inserts.push((at, 3000 + i, vec![soft(0), soft(grading.value())]));
             } else {
                 at += 2;
@@ -2291,7 +2430,7 @@ fn insert_hashed<T>(list: &mut Vec<T>, new: Vec<T>, id: impl Fn(&T) -> i32, reor
 /// outside corner sets a cone's lump between them. The records number in
 /// the order the stream walks them: breadth first from the body, each
 /// record's references in field order.
-fn face_solid(n: &Graded, g: &GradeToDistance) -> Vec<u8> {
+fn face_solid(n: &Graded, g: &GradeToDistance, quads: &[[P3; 4]]) -> Vec<u8> {
     let mut s = Solid(vec![AsmClass::AsmHeader { version: "231.0.0.65535".into() }, AsmClass::Body { head: -1, first_lump: 2, tail: [-1, -1] }]);
     // From the last segment back to the first, each outside corner's
     // cone after the segment it leads into; an inside corner trims the
@@ -2302,7 +2441,7 @@ fn face_solid(n: &Graded, g: &GradeToDistance) -> Vec<u8> {
         Quad(usize, [Option<P3>; 2]),
         Cone(P3, P3, P3, f64),
     }
-    let segs = n.quads.len();
+    let segs = quads.len();
     let closed = n.corners.len() == segs;
     let miter = |c: Option<&Corner>| if let Some(Corner::Miter(m)) = c { Some(*m) } else { None };
     let mut parts = Vec::new();
@@ -2323,7 +2462,7 @@ fn face_solid(n: &Graded, g: &GradeToDistance) -> Vec<u8> {
     for (i, part) in parts.into_iter().enumerate() {
         let next = lumps.get(i + 1).copied().unwrap_or(-1);
         match part {
-            Part::Quad(j, trim) => s.quad(lumps[i], next, n.quads[j], trim),
+            Part::Quad(j, trim) => s.quad(lumps[i], next, quads[j], trim),
             Part::Cone(at, q1, q2, sweep) => {
                 // The cone's axis points to the daylight (down when it
                 // falls); an arc turning clockwise about it (the left of a
@@ -2426,6 +2565,14 @@ impl Solid {
     /// the offsets' meeting points.
     fn quad(&mut self, lump: i32, next_lump: i32, q: [P3; 4], trim: [Option<P3>; 2]) {
         let [a, b, c, d] = q;
+        // A face either side of a crossing: its footprint's end at its
+        // daylight's (the first), or its start (the second).
+        if b == c {
+            return self.triangle(lump, next_lump, [a, b, d]);
+        }
+        if a == d {
+            return self.triangle(lump, next_lump, [a, b, c]);
+        }
         let cross = |p: P3, q: P3| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
         // The normal from the unit footprint and end projection, made unit
         // again; the u-direction square to it and to north.
@@ -2474,6 +2621,23 @@ impl Solid {
         self.vertex(vd, ed, false, from);
         self.vertex(va, ef, false, a);
         self.vertex(vb, ef, true, b);
+    }
+
+    /// A triangular face's lump, round its points in order.
+    fn triangle(&mut self, lump: i32, next_lump: i32, p: [P3; 3]) {
+        let cross = |p: P3, q: P3| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+        let normal = unit(cross(unit(sub(p[0], p[1])), unit(sub(p[1], p[2]))));
+        let u = unit([normal[2], 0.0, -normal[0]]);
+        let origin = [0, 1, 2].map(|i| (p[0][i] + p[1][i] + p[2][i]) / 3.0);
+        let lp = self.lump(lump, next_lump, AsmClass::PlaneSurface { head: -1, origin, normal, u_direction: u, unknown: [false; 5] }, false);
+        let edges = [self.reserve(), self.reserve(), self.reserve()];
+        let vertices = [self.reserve(), self.reserve(), self.reserve()];
+        let co = self.ring(lp, &edges, &[false; 3]);
+        for i in 0..3 {
+            let (from, to) = (p[i], p[(i + 1) % 3]);
+            self.edge(edges[i], vertices[i], 0.0, vertices[(i + 1) % 3], 1.0, co[i], AsmClass::StraightCurve { head: -1, origin: from, direction: sub(to, from), parameter_range: Some((0.0, 1.0)) });
+            self.vertex(vertices[i], edges[i], false, from);
+        }
     }
 
     /// An outside corner's cone lump: about the corner `at`, the daylight's
@@ -2686,6 +2850,7 @@ mod tests {
             utc_offset: 0,
             product: "acadrust".into(),
             anchor: [0.0; 3],
+            second_anchor: None,
         };
         for (corners, quads, inner) in forms {
             let expected = inner.refs();
@@ -2707,6 +2872,7 @@ mod tests {
                 start: 0.0,
                 length: 100.0,
                 anchor: [0.0; 3],
+                split: None,
                 before: Orders::default(),
             };
             let mut c = Container {
