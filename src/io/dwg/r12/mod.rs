@@ -694,12 +694,13 @@ fn complete_table_records(document: &CadDocument, records: &mut DxfRecords) {
         !record.string(2).eq_ignore_ascii_case("BYLAYER")
             && !record.string(2).eq_ignore_ascii_case("BYBLOCK")
     });
-    // `AcadAnnotative` is synthesized for newer documents. Keep it when the
-    // drawing's extended data actually names the application; otherwise the
-    // entity encoder cannot resolve that reference.
+    // The native usage word distinguishes imported rows from defaults
+    // synthesized by the DXF bridge. Keep even unused imported registrations.
     let keep_annotative = records_reference_application(records, "ACADANNOTATIVE");
     records.tables[7].retain(|record| {
-        keep_annotative || !record.string(2).eq_ignore_ascii_case("ACADANNOTATIVE")
+        record.native_table_usage.is_some()
+            || keep_annotative
+            || !record.string(2).eq_ignore_ascii_case("ACADANNOTATIVE")
     });
     let mut in_system_space = false;
     records.blocks.retain(|record| {
