@@ -39,10 +39,9 @@
 //!   copy (after a null), a group its styles, group and grading, a face
 //!   four of the container (and two nulls an edge and a face of its own
 //!   graph), an edge its feature line, a graph face its grading.
-//! - The three feature lines (no style), the grading (its anchor at the
-//!   face's centre, at the mean of the footprint's elevation and the
-//!   face's; its section counter the graph face; its run the footprint's
-//!   edge and the group element) and the group's new member.
+//! - The three feature lines (no style), the grading (its anchor as the
+//!   caller gives it; its section counter the graph face; its run the
+//!   footprint's edge and the group element) and the group's new member.
 //!
 //! Refused, by name: anything the stages do not show — a footprint that
 //! is not a lone feature line of two or three points with free ends and
@@ -107,42 +106,10 @@ pub struct GradeToDistance {
     pub utc_offset: i32,
     /// The application name the face's solid stream names.
     pub product: String,
-    /// Where the grading's center marker and label stand; `None` places
-    /// them by [`grade_to_distance_anchor`]. A grading read back keeps the
-    /// one its record holds.
-    pub anchor: Option<[f64; 3]>,
-}
-
-/// Where the center marker and label of a grading by Grade to Distance
-/// stand, from its footprint's points and the daylight's (as
-/// [`GradeToDistance::daylight`] gives them): a straight grading's at its
-/// face's middle, a corner's on the last segment's face, at the stages'
-/// elevations. `None` for other forms.
-// ponytail: four of the six corner stages; a 90° outside corner and a
-// sharp inside one put it elsewhere (their rule not found).
-pub fn grade_to_distance_anchor(footprint: &[[f64; 3]], daylight: &[[f64; 3]]) -> Option<[f64; 3]> {
-    let foot = footprint.first()?[2];
-    let mean = |q: [[f64; 3]; 4], i: usize| (q[0][i] + q[1][i] + q[2][i] + q[3][i]) / 4.0;
-    match (footprint, daylight) {
-        ([a, b], [d, c]) => {
-            let q = [*a, *b, *c, *d];
-            Some([mean(q, 0), mean(q, 1), (foot + mean(q, 2)) / 2.0])
-        }
-        ([_, p, b], [_, rest @ .., c]) => {
-            let length = (b[0] - p[0]).hypot(b[1] - p[1]);
-            let (q2, w) = match rest {
-                // The inside: the last face runs back from the daylight's
-                // end by the segment's length.
-                [_] => ([c[0] - (b[0] - p[0]), c[1] - (b[1] - p[1]), c[2]], 1.0 / 3.0),
-                [_, q2] => (*q2, 3.0 / 7.0),
-                _ => return None,
-            };
-            (length > 0.0).then_some(())?;
-            let q = [*p, *b, *c, q2];
-            Some([mean(q, 0), mean(q, 1), foot + (c[2] - foot) * w])
-        }
-        _ => None,
-    }
+    /// Where the grading's center marker and label stand. The caller
+    /// places it; the record stores it as given. A grading read back keeps
+    /// the one its record holds.
+    pub anchor: [f64; 3],
 }
 
 /// The side's bit in a group, face and elevation-key word (`0x301` left,
@@ -324,7 +291,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         now: 0.0,
         utc_offset: 0,
         product: String::new(),
-        anchor: super::grading_entity::grading_anchor(doc, grading),
+        anchor: super::grading_entity::grading_anchor(doc, grading)?,
     })
 }
 
@@ -1384,10 +1351,10 @@ impl Container {
             let quads = vec![[a, p, q1, d], [p, b, c, q2]];
             (quads, day, Some(corner), p, inner)
         };
-        let anchor = match g.anchor {
-            Some(kept) => kept,
-            None => grade_to_distance_anchor(&points, given).ok_or_else(|| invalid("the grading's label cannot be placed"))?,
-        };
+        let anchor = g.anchor;
+        if !anchor.iter().all(|v| v.is_finite()) {
+            return Err(invalid("the grading's anchor must be a finite point"));
+        }
         let graded = Graded {
             keys: [self.next_key, self.next_key + 1],
             group_element: self.next_element,
