@@ -54,7 +54,7 @@
 
 use super::super::alignment::KeyValue;
 use super::super::bits::Bits;
-use super::super::topology::element;
+use super::super::topology::{element, face_graph_size};
 use super::grading_edit::{qualified_criteria, CriteriaBody};
 use super::grading_entity::{face_skeleton, write_grading, GradingSkeleton};
 use super::site::write_feature_line;
@@ -989,95 +989,12 @@ impl Graded {
     }
 }
 
-/// Reads a container element's bits as written.
-struct Reader<'a>(&'a [bool], usize);
-
-impl Reader<'_> {
-    fn byte(&mut self) -> Option<u8> {
-        let bits = self.0.get(self.1..self.1 + 8)?;
-        self.1 += 8;
-        Some(bits.iter().fold(0, |v, b| v << 1 | u8::from(*b)))
-    }
-    fn code(&mut self) -> Option<(bool, bool)> {
-        let c = (*self.0.get(self.1)?, *self.0.get(self.1 + 1)?);
-        self.1 += 2;
-        Some(c)
-    }
-    fn bl(&mut self) -> Option<i32> {
-        match self.code()? {
-            (false, false) => Some(i32::from_le_bytes([self.byte()?, self.byte()?, self.byte()?, self.byte()?])),
-            (false, true) => self.byte().map(i32::from),
-            (true, false) => Some(0),
-            (true, true) => None,
-        }
-    }
-    fn bd(&mut self) -> Option<f64> {
-        match self.code()? {
-            (false, false) => {
-                let mut b = [0; 8];
-                for x in &mut b {
-                    *x = self.byte()?;
-                }
-                Some(f64::from_le_bytes(b))
-            }
-            (false, true) => Some(1.0),
-            (true, false) => Some(0.0),
-            (true, true) => None,
-        }
-    }
-}
-
-/// The references a face element's own graph takes (two nulls an edge and
-/// a face, see [`Inner::refs`]), read from the element's bits: the graph
-/// after the solid from its gate, the parent, the zeros and the length
-/// ending the element. `None` when no gate reads so.
+/// The references a face element's own graph takes: two nulls an edge and
+/// a face (see [`Inner::refs`]). `None` when the element does not read.
 fn graph_refs(bits: &[bool]) -> Option<usize> {
-    let mut gate = Vec::new();
-    bl(&mut gate, GATE);
-    let gate = &gate[2..];
-    let read = |at: usize| -> Option<usize> {
-        let mut r = Reader(bits, at + gate.len());
-        let n = r.bl()?;
-        (r.bl()? == n - 1 && n >= 1).then_some(())?;
-        r.bl()?;
-        for _ in 0..n - 1 {
-            r.bd()?;
-            r.bd()?;
-            r.bd()?;
-            r.1 += 3;
-            r.bl()?;
-        }
-        let e = r.bl()?;
-        (r.bl()? == e - 1 && e >= 1).then_some(())?;
-        for _ in 0..19 * (e - 1) {
-            r.bl()?;
-        }
-        r.bl()?;
-        let f = r.bl()?;
-        (f >= 0).then_some(())?;
-        // A face: three words, its entries' count and each entry's node
-        // and rank.
-        for _ in 0..f {
-            r.bl()?;
-            r.bl()?;
-            r.bl()?;
-            let k = r.bl()?;
-            (0..=64).contains(&k).then_some(())?;
-            for _ in 0..2 * k {
-                r.bl()?;
-            }
-        }
-        (r.bl()? == 0).then_some(())?;
-        // The parent group, an element beside it or zero, a zero, the
-        // range's start and end along the footprint.
-        r.bl()?;
-        r.bl()?;
-        (r.bl()? == 0).then_some(())?;
-        r.bd()?;
-        r.bd()?;
-        (r.1 == bits.len()).then_some(2 * (e - 1 + f) as usize)
-    };
-    (0..bits.len().saturating_sub(gate.len())).rev().filter(|&at| bits[at..at + gate.len()] == *gate).find_map(read)
+    let data: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << (7 - i))).collect();
+    let (edges, faces) = face_graph_size(&data, 0, bits.len())?;
+    Some(2 * (edges + faces))
 }
 
 /// Which of a node's two edges a face enters by: its rank by direction
@@ -2048,5 +1965,81 @@ fn bd(o: &mut Vec<bool>, v: f64) {
 fn byte(o: &mut Vec<bool>, b: u8) {
     for i in (0..8).rev() {
         o.push(b >> i & 1 == 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A face element's references are counted from its record: what the
+    /// writer gives a straight grading's face, an inside corner's and an
+    /// outside corner's.
+    #[test]
+    fn a_face_elements_graph_gives_its_reference_count() {
+        let (a, p, b) = ([0.0, 0.0, 10.0], [50.0, 0.0, 10.0], [50.0, 50.0, 10.0]);
+        let quad = [a, p, [50.0, 10.0, 15.0], [0.0, 10.0, 15.0]];
+        let miter = Inner { nodes: vec![[40.0, 10.0, 15.0], p], edges: vec![(0x2, 1, 2, 0xA)], entry: Some((1, 0)) };
+        let (q1, q2) = ([50.0, -10.0, 15.0], [60.0, 0.0, 15.0]);
+        let arc = Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entry: Some((1, 0)) };
+        let forms = [
+            (None, vec![quad], vec![quad[3], quad[2]], Inner::default()),
+            (Some(Corner::Miter), vec![quad, [p, b, [40.0, 50.0, 15.0], [40.0, 0.0, 15.0]]], vec![quad[3], [40.0, 10.0, 15.0], [40.0, 50.0, 15.0]], miter),
+            (Some(Corner::Arc(std::f64::consts::FRAC_PI_2)), vec![[a, p, q1, [0.0, -10.0, 15.0]], [p, b, [60.0, 50.0, 15.0], q2]], vec![[0.0, -10.0, 15.0], q1, q2, [60.0, 50.0, 15.0]], arc),
+        ];
+        let g = GradeToDistance {
+            feature_line: Handle::NULL,
+            group: Handle::NULL,
+            criteria: Handle::NULL,
+            style: Handle::NULL,
+            left: true,
+            distance: 10.0,
+            slope: 0.5,
+            daylight: Vec::new(),
+            layer: String::new(),
+            user: String::new(),
+            now: 1.7e9,
+            utc_offset: 0,
+            product: "acadrust".into(),
+            anchor: [0.0; 3],
+        };
+        for (corner, quads, day, inner) in forms {
+            let expected = inner.refs();
+            let n = Graded {
+                keys: [1, 2],
+                group_element: 1,
+                face_element: 2,
+                daylight: 2,
+                start_edge: 3,
+                end_edge: 4,
+                face: 2,
+                footprint: 1,
+                word: LEFT_WORD,
+                quads,
+                day,
+                corner,
+                at: p,
+                inner,
+                length: 100.0,
+                anchor: [0.0; 3],
+                before: Orders::default(),
+            };
+            let mut c = Container {
+                head: Vec::new(),
+                next_key: 3,
+                keys: Vec::new(),
+                next_element: 3,
+                elements: vec![Element { id: 2, kind: 1, bits: Vec::new() }],
+                next_node: 1,
+                nodes: Vec::new(),
+                next_edge: 1,
+                edges: Vec::new(),
+                next_face: 1,
+                faces: Vec::new(),
+                rest: Vec::new(),
+            };
+            c.write(&n, &g);
+            assert_eq!(graph_refs(&c.elements[0].bits), Some(expected));
+        }
     }
 }
