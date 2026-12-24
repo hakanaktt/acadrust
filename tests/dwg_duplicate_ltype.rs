@@ -44,3 +44,18 @@ fn explicit_entity_reference_survives_duplicate_names() {
         );
     }
 }
+
+#[test]
+fn changed_name_overrides_the_old_linetype_reference() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1014);
+    let mut line = acadrust::Line::from_coords(0., 0., 0., 1., 0., 0.);
+    line.common.linetype = "Continuous".into();
+    line.common.linetype_handle = Some(doc.line_types.get("ByBlock").unwrap().handle);
+    doc.add_entity(acadrust::EntityType::Line(line)).unwrap();
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    assert_eq!(
+        read.entities().next().unwrap().common().linetype_handle,
+        Some(doc.line_types.get("Continuous").unwrap().handle)
+    );
+}
