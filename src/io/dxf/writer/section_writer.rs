@@ -3416,6 +3416,19 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_double(40, value.major_radius)?;
                 self.writer.write_double(41, value.minor_radius)?;
             }
+            SolidHistoryOperation::SubentColor(value) => {
+                self.write_solid_history_base_dxf(&value.base)?;
+                self.writer.write_subclass("AcDbShSubentColor")?;
+                self.writer.write_i32(90, value.operation_major)?;
+                self.writer.write_i32(91, value.operation_minor)?;
+                self.writer.write_i32(92, value.ordinal)?;
+                self.writer.write_i32(93, value.operand)?;
+                self.writer.write_bool(290, value.enabled)?;
+                self.writer.write_color(63, value.color)?;
+                if let Some(true_color) = value.color.to_true_color_value() {
+                    self.writer.write_i32(421, true_color)?;
+                }
+            }
             SolidHistoryOperation::Boolean(value) => {
                 self.write_solid_history_base_dxf(&value.base)?;
                 self.writer.write_subclass("AcDbShBoolean")?;

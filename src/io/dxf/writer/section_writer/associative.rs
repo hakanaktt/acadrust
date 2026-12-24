@@ -478,7 +478,6 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
             && value.minor == 0
             && value.dependencies.is_empty()
             && value.values.is_empty()
-            && value.dependency.is_null()
         {
             return Ok(());
         }
@@ -497,10 +496,6 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         }
         self.writer.write_i32(90, value.marker)?;
         self.writer.write_i32(90, value.values.len() as i32)?;
-        if value.values.is_empty() {
-            self.writer.write_i32(90, value.empty_value_marker)?;
-            self.writer.write_handle(330, value.dependency)?;
-        }
         for item in &value.values {
             self.write_assoc_value_param(item)?;
         }
@@ -581,7 +576,14 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
     fn write_assoc_annotation_base(&mut self, value: &AssocAnnotationBase) -> Result<()> {
         self.write_assoc_action_body(&value.action_body)?;
         if self.dxf_version < crate::types::DxfVersion::AC1027 {
-            return self.write_assoc_parameter_subclass(&value.older_body());
+            let body = value.older_body();
+            self.write_assoc_parameter_subclass(&body)?;
+            // The annotation's own version and dependency.
+            if body.values.is_empty() {
+                self.writer.write_i32(90, body.empty_value_marker)?;
+                self.writer.write_handle(330, body.dependency)?;
+            }
+            return Ok(());
         }
         let (version, dependency) = value.later_fields();
         self.writer.write_i16(90, version)?;
@@ -828,14 +830,9 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 self.writer.write_subclass("AcDbAssocGeomDependency")?;
                 self.writer.write_i16(90, value.class_version)?;
                 self.writer.write_bool(290, value.enabled)?;
-                let subent = &value.persistent_subent;
-                let class_name = if subent.class_name.is_empty() {
-                    AssocPersistentSubentId::class_name_for_code(subent.class_code)
-                        .unwrap_or_default()
-                } else {
-                    subent.class_name.as_str()
-                };
-                self.writer.write_string(1, class_name)?;
+                let r2013_plus = self.dxf_version >= crate::types::DxfVersion::AC1027;
+                let subent = value.persistent_subent.for_version(r2013_plus);
+                self.writer.write_string(1, subent.resolved_class_name())?;
                 for item in &subent.values {
                     self.writer.write_i32(90, *item)?;
                 }
@@ -1018,8 +1015,11 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
             AssociativeData::FaceActionParam(value) => {
                 self.write_assoc_single_dependency(
                     &value.single_dependency,
-                    "AcDbAssocFaceActionParam",
+                    "AcDbAssocAsmBodyActionParam",
                 )?;
+                self.writer.write_bool(290, false)?; // no body of its own
+                self.writer.write_subclass("AcDbAssocFaceActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
                 self.writer.write_i32(90, value.index)?;
             }
             AssociativeData::VertexActionParam(value) => {

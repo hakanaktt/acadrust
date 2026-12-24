@@ -411,6 +411,24 @@ fn register_class(
         .ok_or_else(|| invalid("Arch class was not registered"))
 }
 
+/// The class number of an object class of the base application, registered as
+/// that application does when the drawing does not know the class yet.
+pub(super) fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str) -> Result<i16, DxfError> {
+    if !document.classes.contains(name) {
+        let mut class = DxfClass::new(name, cpp);
+        class.application_name = APPLICATION.replacen("AecArchBase80", "AecBase80", 1);
+        class.proxy_flags = ProxyFlags(129);
+        class.dwg_version = 23;
+        class.maintenance_version = 3;
+        document.classes.add_or_update(class);
+    }
+    document
+        .classes
+        .get_by_name(name)
+        .map(|class| class.class_number)
+        .ok_or_else(|| invalid("Arch class was not registered"))
+}
+
 fn add_style(
     document: &mut CadDocument,
     dictionary_name: &str,

@@ -405,6 +405,7 @@ pub fn read_solid_history_data(
             | "ACSH_CONE_CLASS"
             | "ACSH_PYRAMID_CLASS"
             | "ACSH_TORUS_CLASS"
+            | "ACSH_SUBENT_COLOR_CLASS"
             | "ACSH_BOOLEAN_CLASS"
             | "ACSH_CHAMFER_CLASS"
             | "ACSH_FILLET_CLASS"
@@ -467,6 +468,17 @@ pub fn read_solid_history_data(
             radius: reader.read_bit_double(),
             top_radius: reader.read_bit_double(),
         })),
+        "ACSH_SUBENT_COLOR_CLASS" => {
+            SolidHistoryOperation::SubentColor(Box::new(SolidHistorySubentColor {
+                base,
+                operation_major: reader.read_bit_long(),
+                operation_minor: reader.read_bit_long(),
+                ordinal: reader.read_bit_long(),
+                operand: reader.read_bit_long(),
+                enabled: reader.read_bit(),
+                color: reader.read_cm_color(),
+            }))
+        }
         "ACSH_TORUS_CLASS" => SolidHistoryOperation::Torus(Box::new(SolidHistoryTorus {
             base,
             operation_major: reader.read_bit_long(),

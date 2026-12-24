@@ -128,10 +128,6 @@ impl<'a> DwgObjectWriter<'a> {
         self.write_assoc_handles(DwgReferenceType::HardOwnership, &value.dependencies);
         self.writer.write_bit_long(value.marker);
         self.writer.write_bit_long(value.values.len() as i32);
-        if value.values.is_empty() {
-            self.writer.write_bit_long(value.empty_value_marker);
-            self.write_assoc_handle(DwgReferenceType::HardPointer, value.dependency);
-        }
         self.write_assoc_values(&value.values);
     }
 
@@ -190,7 +186,13 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit_short(version);
             self.write_assoc_handle(DwgReferenceType::HardPointer, dependency);
         } else {
-            self.write_assoc_parameter_body(&value.older_body());
+            let body = value.older_body();
+            self.write_assoc_parameter_body(&body);
+            // The annotation's own version and dependency.
+            if body.values.is_empty() {
+                self.writer.write_bit_long(body.empty_value_marker);
+                self.write_assoc_handle(DwgReferenceType::HardPointer, body.dependency);
+            }
         }
     }
 
@@ -878,19 +880,20 @@ impl<'a> DwgObjectWriter<'a> {
                 self.write_assoc_dependency(&value.dependency);
                 self.writer.write_bit_short(value.class_version);
                 self.writer.write_bit(value.enabled);
-                let subent = &value.persistent_subent;
-                if self.version.r2013_plus(self.dxf_version) {
+                let r2013_plus = self.version.r2013_plus(self.dxf_version);
+                let subent = value.persistent_subent.for_version(r2013_plus);
+                if r2013_plus {
                     self.writer.write_bit(subent.leading_flag);
                     self.writer.write_bit_long(
                         AssocPersistentSubentId::code_for_class_name(&subent.class_name)
                             .unwrap_or(subent.class_code),
                     );
-                    for item in &subent.values {
-                        self.writer.write_bit_long(*item);
-                    }
                 } else {
                     self.writer
                         .write_variable_text(subent.resolved_class_name());
+                }
+                for item in &subent.values {
+                    self.writer.write_bit_long(*item);
                 }
                 self.writer.write_bit(subent.dependent_on_compound_object);
             }
@@ -1077,6 +1080,8 @@ impl<'a> DwgObjectWriter<'a> {
             }
             AssociativeData::FaceActionParam(value) => {
                 self.write_assoc_single_dependency(&value.single_dependency);
+                self.writer.write_bit(false); // no body of its own
+                self.writer.write_bit_long(value.class_version);
                 self.writer.write_bit_long(value.index);
             }
             AssociativeData::VertexActionParam(value) => {

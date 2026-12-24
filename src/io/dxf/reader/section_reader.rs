@@ -461,6 +461,7 @@ fn is_dynamic_block_object_name(name: &str) -> bool {
             | "ACSH_REVOLVE_CLASS"
             | "ACSH_SPHERE_CLASS"
             | "ACSH_SWEEP_CLASS"
+            | "ACSH_SUBENT_COLOR_CLASS"
             | "ACSH_TORUS_CLASS"
             | "ACSH_WEDGE_CLASS"
             | "ACDB_BLOCKREPRESENTATION_DATA"
@@ -977,6 +978,7 @@ fn dynamic_block_cpp_name(name: &str) -> &'static str {
         "ACSH_REVOLVE_CLASS" => "AcDbShRevolve",
         "ACSH_SPHERE_CLASS" => "AcDbShSphere",
         "ACSH_SWEEP_CLASS" => "AcDbShSweep",
+        "ACSH_SUBENT_COLOR_CLASS" => "AcDbShSubentColor",
         "ACSH_TORUS_CLASS" => "AcDbShTorus",
         "ACSH_WEDGE_CLASS" => "AcDbShWedge",
         "ACDB_BLOCKREPRESENTATION_DATA" => "AcDbBlockRepresentationData",
@@ -4577,6 +4579,24 @@ impl<'a> SectionReader<'a> {
                         minor_radius: fields.f64(section, 41),
                     }),
                 ))
+            }
+            "ACSH_SUBENT_COLOR_CLASS" => {
+                let section = "AcDbShSubentColor";
+                let color = match true_color_bits(&fields.text(section, 421)) {
+                    Some(bits) => Color::from_true_color_value(bits),
+                    None => Color::from_index(fields.i16(section, 63)),
+                };
+                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::SubentColor(Box::new(
+                    SolidHistorySubentColor {
+                        base: dynamic_dxf_history_base(&fields),
+                        operation_major: fields.i32(section, 90),
+                        operation_minor: fields.i32(section, 91),
+                        ordinal: fields.i32(section, 92),
+                        operand: fields.i32(section, 93),
+                        enabled: fields.i32(section, 290) != 0,
+                        color,
+                    },
+                )))
             }
             "ACSH_BOOLEAN_CLASS" => {
                 let section = "AcDbShBoolean";
