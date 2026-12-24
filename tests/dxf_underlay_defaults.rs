@@ -33,7 +33,7 @@ fn underlay_dxf(kind: UnderlayType) -> (String, Handle) {
 /// The same without the groups of the underlay's own section.
 fn without(text: &str, codes: &[&str]) -> Vec<u8> {
     let lines: Vec<&str> = text.lines().collect();
-    let mut out = String::new();
+    let mut out: Vec<&str> = Vec::new();
     let mut inside = false;
     for pair in lines.chunks_exact(2) {
         let (code, value) = (pair[0].trim(), pair[1]);
@@ -43,10 +43,10 @@ fn without(text: &str, codes: &[&str]) -> Vec<u8> {
             _ => {}
         }
         if !(inside && codes.contains(&code)) {
-            out.push_str(&format!("{}\n{value}\n", pair[0]));
+            out.extend(pair);
         }
     }
-    out.into_bytes()
+    out.join("\n").into_bytes()
 }
 
 fn shown(doc: &CadDocument, handle: Handle) -> (UnderlayDisplayFlags, u8, u8) {
