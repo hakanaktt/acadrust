@@ -163,6 +163,12 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<TinSurface> 
     triangulation_at(data, start, end).and_then(|pos| read_at(data, pos, end)).map(|(s, _)| s)
 }
 
+/// The bits the triangulation block takes; `None` when it does not read.
+pub(super) fn triangulation_span(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
+    let from = triangulation_at(data, start, end)?;
+    Some((from, read_at(data, from, end)?.1))
+}
+
 /// The triangulation a snapshot keeps: after the surface's triangulation
 /// `BL 0, BL n` (1 with a snapshot), then "MMS01" and the snapshot's
 /// triangulation (TS01 to TS04); `None` without a snapshot.
@@ -895,17 +901,22 @@ pub(super) fn definitions_at(data: &[u8], start: usize, end: usize) -> Option<us
     Some(bits.pos)
 }
 
-/// After the definitions: RL, `BL n`, 6 bits `100010`, `RC 5` (4 in newer
-/// drawings), `RC k`, `k` x 2 bytes, "MMS01"; returns where the
-/// triangulation starts. `n` counts the surface's region reactors (the
+/// After the definitions: RL, `BL n`, BL (0 in most surfaces, up to 227 in
+/// the samples), 4 bits `0010`, `RC 5` (4 in newer drawings), `RC k`, `k` x
+/// 2 bytes, "MMS01"; returns where the triangulation starts. The records of
+/// a 2010 drawing (12 of 12) have the eight bytes [`OLDER_MARKER`] before
+/// "MMS01". `n` counts the surface's region reactors (the
 /// `AECC_REGION_PERSISTENT_REACTOR` references after its sources in the
 /// handle list): 0 in most surfaces, where the BL and the next 14 bits
 /// read as `RS 0x05A2` (0x04A2); 1 once a region reactor is attached
 /// (the tutorials' "EG" in Corridor-5b and Corridor-5c, the same record
 /// as Corridor-5a's but for that reference).
+// ponytail: the second BL, the 4 bits and the eight bytes are not named.
 fn marker(bits: &mut Bits<'_>) -> Option<usize> {
     read_marker(bits, TrailerExpectation::Any)
 }
+
+const OLDER_MARKER: [u8; 8] = [0, 0, 0, 0, 0, 3, 0x44, 0x0A];
 
 enum TrailerExpectation {
     Any,
@@ -916,20 +927,27 @@ enum TrailerExpectation {
 fn read_marker(bits: &mut Bits<'_>, expectation: TrailerExpectation) -> Option<usize> {
     let header = bits.raw_long()?;
     let reactors = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
+    if matches!(expectation, TrailerExpectation::Any) {
+        bits.bit_long()?;
+        (bits.bits_value(4)? == 0b0010 && matches!(bits.raw_short_byte()?, 4 | 5)).then_some(())?;
+        let k = usize::from(bits.raw_short_byte()?);
+        bits.skip(16 * k)?;
+        let at = bits.pos;
+        if !OLDER_MARKER.iter().all(|c| bits.raw_short_byte() == Some(*c)) {
+            bits.pos = at;
+        }
+        return b"MMS01".iter().all(|c| bits.raw_short_byte() == Some(*c)).then_some(bits.pos);
+    }
     let tag = (bits.bits_value(6)?, bits.raw_short_byte()?);
     let extended_count = header == 0x01df_ffff && matches!(tag, (17, 130) | (20, 98));
     let extended_reference = header == -1 && matches!(tag, (16, 18) | (16, 34));
     let extended = match expectation {
-        TrailerExpectation::Any => extended_count || extended_reference,
+        TrailerExpectation::Any => false,
         TrailerExpectation::AlternateCompactCount => extended_count,
         TrailerExpectation::WideCount => extended_reference && tag.1 == 18,
     };
-    if reactors == 0 && extended {
-        // These layouts place the format byte before the word count.
-        (bits.raw_short_byte()? == 5).then_some(())?;
-    } else {
-        (matches!(expectation, TrailerExpectation::Any) && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
-    }
+    // These layouts place the format byte before the word count.
+    (reactors == 0 && extended && bits.raw_short_byte()? == 5).then_some(())?;
     let k = usize::from(bits.raw_short_byte()?);
     bits.skip(16 * k)?;
     (b"MMS01".iter().all(|c| bits.raw_short_byte() == Some(*c))).then_some(bits.pos)

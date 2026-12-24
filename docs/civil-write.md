@@ -3109,10 +3109,34 @@ profile. Written with no alignment and profile, it opens with AUDIT 0
 errors but the API cannot read the baseline (null object) and the
 rebuild skips it.
 
+`set_built_corridor(doc, corridor, &CorridorDefinition, &CorridorBuild)`
+writes the sections, the feature lines and the box a rebuild gives into a
+corridor's record, built before or not, with its own definition or a
+changed one: names, settings, surfaces, boundaries from polygons, baselines,
+regions and their ranges, frequencies and targets. The corridor keeps its
+handle, styles and identifiers, and an applied subassembly the parameters
+the application worked out for it at the nearest station; one never applied
+takes the subassembly's own. A region's end that moves in a corridor locked
+to geometry gets a new anchor in its alignment, put into the alignment's
+record with every other bit as it was. `set_corridor_definition(doc, corridor, def)` changes
+the definition of a corridor that is not built the same way, and leaves it
+out of date. The surfaces a corridor makes are records of their own: `set_tin_surface_stored_triangles` gives one the
+triangles the rebuild works out, its definitions kept.
+
+```text
+Samples: the 45 built corridors of 37 drawings. Read into the record's
+fields and written again, each gives the same bits, texts and references.
+Written again from their sections and lines only, they differ from the
+application's records in one thing: the pieces of a feature line with a
+gap are runs of their own here, one run there. A corridor added with the
+same definition and given the same sections has the application's codes,
+stations, applied subassemblies, points, links, shapes, lines and box.
+Not claimed: opening these records in the application, and which of
+several target objects a station reached (the first one is named).
+```
+
 `corridor_definition()` reads the definition of any corridor record
-(fields of built corridors too; names and references of corridors without
-built stations, whose texts and references are not interleaved with the
-built ones). It also reads corridor surfaces (build flag, link and feature
+(names and references of built corridors too). It also reads corridor surfaces (build flag, link and feature
 line code flags, overhang correction) and their boundaries and masks
 (kind, polygon corners, feature line components): the surface head is
 `B, B build, B, BL n link codes, n x B breakline, BL 0, BL m feature line
@@ -3141,7 +3165,7 @@ per boundary.
 | corridor surfaces, link and feature line codes, overhang correction, build flag; boundaries and masks from polygons and the corridor extents; maximum triangle side length | yes | yes | §3i (the application makes each built surface's TIN surface) |
 | boundaries along feature lines | yes (component count) | no | they refer to built feature lines |
 | feature line code settings (connect, draw, pay items) | count only | no | codes exist only once built |
-| built results (stations, applied assemblies, feature lines) | yes (feature lines) | no | written out of date; the application builds them |
+| built results (stations, applied assemblies, feature lines) | yes | yes, as the caller's rebuild gives them (`set_built_corridor`) | §3i; `add_corridor_with` writes a corridor out of date, for the application to build |
 | corridor without baselines | yes | yes | after `RC 32` the record holds a constant 42-bit run in place of the layout, the baselines and the end (CB01, CB02); the code set style is the drawing's default; E-CB1 opens with AUDIT 0 and the API lists the corridor |
 
 ### Code set styles read back

@@ -110,7 +110,7 @@ impl TargetKind {
             TargetKind::Elevation => 9,
         }
     }
-    fn of_list(list: usize) -> Option<Self> {
+    pub(super) fn of_list(list: usize) -> Option<Self> {
         [TargetKind::Surface, TargetKind::Offset, TargetKind::Elevation].into_iter().find(|k| k.list() == list)
     }
 }
@@ -194,8 +194,9 @@ pub struct CorridorBoundary {
 }
 
 /// What a corridor record defines: its settings, surfaces and baselines.
-/// Names and references are read for a corridor that holds no built
-/// stations (their texts and references follow the built ones otherwise).
+/// The names of a corridor that holds built stations are read when its
+/// record is read whole (their texts follow the built ones); they are empty
+/// otherwise.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CorridorDefinition {
@@ -712,7 +713,7 @@ fn walk(bits: &mut Bits<'_>) -> Option<Walked> {
         w.groups.push((0..n).map(|_| fields_group(bits)).collect::<Option<Groups>>()?);
         let through_codes = text_slots.checked_add(n)?;
         w.built_code_texts.push(text_slots..through_codes);
-        let (stations, extra_texts) = built_baseline_tail(bits, baseline + 1 < baselines)?;
+        let (stations, extra_texts) = built_baseline_tail(bits, baseline + 1 < baselines, guids)?;
         text_slots = through_codes.checked_add(1 + stations.len() + extra_texts)?;
         w.built_text_end = text_slots;
         line.stations = stations;
@@ -735,40 +736,54 @@ fn walk(bits: &mut Bits<'_>) -> Option<Walked> {
     Some(w)
 }
 
-/// The ordinary tail has two bits and an identifier. Between baselines it
-/// includes the added stations after two more bits. The observed tagged
-/// tail begins with B 1, the one-byte BL 2, a bit and an identifier. Its
-/// transition is BL 0, or BL 2 followed by three identifiers separated by
-/// the bit pairs 00 and 10.
-fn built_baseline_tail(bits: &mut Bits<'_>, has_next: bool) -> Option<(Vec<(f64, String)>, usize)> {
-    let start = bits.pos;
-    let mut extra_texts = 0;
-    if bits.bit()? && bits.bits_value(2)? == 1 && bits.raw_short_byte()? == 2 {
-        bits.skip(1 + 128)?;
-        if has_next {
-            match bits.bit_long()? {
-                0 => {}
-                2 => {
-                    bits.skip(128)?;
-                    (bits.bits_value(2)? == 0).then_some(())?;
-                    bits.skip(128)?;
-                    (bits.bits_value(2)? == 2).then_some(())?;
-                    bits.skip(128)?;
-                    // This form stores two texts after the baseline name.
-                    extra_texts = 2;
-                }
-                _ => return None,
-            }
+/// A baseline ends with `B 1, BL, B`, its identifier and `BL n` added
+/// stations: BL 0 and B 0 in the ordinary form, BL 2 in the tagged one. The
+/// last baseline has them too. In a corridor locked to its alignments'
+/// geometry each added station follows the identifier of its anchor.
+///
+/// A tagged transition of a corridor that is not marked as locked was seen
+/// with BL 2 followed by three identifiers separated by the bit pairs 00
+/// and 10: two such stations.
+fn built_baseline_tail(bits: &mut Bits<'_>, has_next: bool, guids: bool) -> Option<(Vec<(f64, String)>, usize)> {
+    bits.bit()?;
+    let tagged = bits.bit_long()? == 2;
+    bits.skip(1 + 128)?;
+    if !has_next {
+        // Records are read whose last baseline ends here.
+        let at = bits.pos;
+        let stations = built_stations(bits, guids).filter(|s| s.iter().all(|s| s.0.is_finite()));
+        if stations.is_none() {
+            bits.pos = at;
         }
-    } else {
-        bits.pos = start;
-        bits.skip(2 + 128)?;
-        if has_next {
-            bits.skip(2)?;
-            return Some((added_stations(bits)?, 0));
-        }
+        return Some((stations.unwrap_or_default(), 0));
     }
-    Some((Vec::new(), extra_texts))
+    let at = bits.pos;
+    if tagged && !guids && bits.bit_long()? == 2 {
+        bits.skip(128)?;
+        (bits.bits_value(2)? == 0).then_some(())?;
+        bits.skip(128)?;
+        (bits.bits_value(2)? == 2).then_some(())?;
+        bits.skip(128)?;
+        // This form stores two texts after the baseline name.
+        return Some((Vec::new(), 2));
+    }
+    bits.pos = at;
+    Some((built_stations(bits, guids)?, 0))
+}
+
+/// `BL n`, `n x {[identifier of its anchor], BD}`: the added stations of a
+/// built baseline.
+fn built_stations(bits: &mut Bits<'_>, guids: bool) -> Option<Vec<(f64, String)>> {
+    if !guids {
+        return added_stations(bits);
+    }
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 130 <= bits.remaining())?;
+    (0..n)
+        .map(|_| {
+            bits.skip(128)?;
+            Some((bits.bit_double()?, String::new()))
+        })
+        .collect()
 }
 
 /// `BL n, n x BD`: a baseline's added stations (descriptions are texts).
@@ -1113,8 +1128,8 @@ fn name(w: &mut Walked, strings: &[String], refs: &[u64]) -> Option<()> {
     Some(())
 }
 
-/// The definition of a corridor. Names and references are filled for a
-/// corridor that holds no built station.
+/// The definition of a corridor. Names are filled for a corridor that holds
+/// no built station.
 pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &[String], refs: &[u64]) -> Option<CorridorDefinition> {
     let mut w = walk(&mut Bits::new(data, start, end))?;
     // The surfaces' references open the stream in built records too.
