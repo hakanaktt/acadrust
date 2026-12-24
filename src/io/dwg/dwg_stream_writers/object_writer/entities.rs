@@ -2740,8 +2740,12 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_dimension_ordinate(&mut self, d: &DimensionOrdinate) {
+        // The stored figure carries the style's linear factor, so it is kept;
+        // one never set follows the geometry.
         let mut base = d.base.clone();
-        base.actual_measurement = d.measurement();
+        if base.actual_measurement == 0.0 {
+            base.actual_measurement = d.measurement();
+        }
         self.write_common_dimension_data(common::OBJ_DIMENSION_ORDINATE, &base);
         self.writer.write_3bit_double(d.definition_point);
         self.writer.write_3bit_double(d.feature_location);

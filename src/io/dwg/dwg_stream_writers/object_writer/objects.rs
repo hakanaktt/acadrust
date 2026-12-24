@@ -333,8 +333,10 @@ pub(crate) fn object_class_names(object: &ObjectType) -> Vec<std::borrow::Cow<'_
                 Cow::Owned(format!("ACDB{canonical}")),
             ];
         }
+        // An application's record keeps its class: without it the number it
+        // is written with names another class, or none.
         other => match other.toolset_record() {
-            Some((_, value)) => &value.dxf_name,
+            Some((_, record)) => &record.dxf_name,
             None => return Vec::new(),
         },
     };
