@@ -183,3 +183,32 @@ fn a_first_segment_without_width_does_not_lose_the_rest() {
     let wide = scene(lw(0.0, 0.0, &arrow), true);
     assert!(covered(&wide, Vector3::new(47.0, 16.0, 0.0)));
 }
+
+/// An arrow drawn from its head: each dash is as wide as the polyline is at
+/// its own place, not as wide as at the start.
+#[test]
+fn a_dash_takes_the_width_at_its_place() {
+    let arrow = [(2.0, 0.0), (0.0, 0.0), (0.0, 0.0)];
+    let wide = scene(lw(0.0, 0.0, &arrow), true);
+    assert!(covered(&wide, Vector3::new(1.0, 0.8, 0.0)), "the head");
+    assert!(covered(&wide, Vector3::new(23.0, 0.3, 0.0)), "a later dash");
+    assert!(!covered(&wide, Vector3::new(23.0, 0.8, 0.0)), "too wide");
+    assert!(!covered(&wide, Vector3::new(47.5, 6.0, 0.0)), "no width");
+    assert!(!covered(&wide, Vector3::new(8.0, 0.3, 0.0)), "a gap");
+}
+
+/// The width goes on tapering inside one dash.
+#[test]
+fn a_heavy_polyline_tapers_along_a_dash() {
+    let mut poly = Polyline2D::new();
+    for &(x, y) in &POINTS {
+        poly.add_vertex(Vertex2D::new(Vector3::new(x, y, 0.0)));
+    }
+    poly.vertices[0].start_width = 1.0;
+    poly.vertices[0].end_width = 5.7;
+    poly.common.linetype = "MAIN".to_string();
+    let wide = scene(EntityType::Polyline2D(poly), true);
+    // Both on the dash from 40 to 46, 5.1 and 5.5 wide there.
+    assert!(covered(&wide, Vector3::new(45.0, 2.65, 0.0)));
+    assert!(!covered(&wide, Vector3::new(41.0, 2.65, 0.0)));
+}
