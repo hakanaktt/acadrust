@@ -1677,7 +1677,10 @@ impl Container {
             return Err(invalid("the daylight of a footprint of two points has two points"));
         }
         let z = d[2];
-        if !closed && count > 2 && given.iter().any(|q| q[2] != z) {
+        // A target of cut and fill slopes (an elevation, a surface) meets
+        // the ground where it does: its daylight's points at their own
+        // elevations.
+        if !closed && count > 2 && !g.target.cut_fill() && given.iter().any(|q| q[2] != z) {
             return Err(invalid("the daylight's points are not at one elevation"));
         }
         let along = |from: [f64; 3], to: [f64; 3], u: [f64; 2]| (to[0] - from[0]) * u[0] + (to[1] - from[1]) * u[1];
@@ -1720,6 +1723,20 @@ impl Container {
                 let (Some(&q1), Some(&q2), true) = (given.get(next), given.get(next + 1), next + 1 < end) else {
                     return Err(mismatch());
                 };
+                // The arc turns as the daylight's lines either side of it
+                // do: about the corner at a distance; at its own reach on
+                // either side to a target of cut and fill slopes (measured
+                // on a surface: within 0.03% of the stored bulge).
+                // ponytail: the application solves that arc against the
+                // ground; its exact rule is not found.
+                let sweep = match g.target.cut_fill() {
+                    true => {
+                        let (before, after) = (given[next - 1], given.get(next + 2).copied().unwrap_or(given[0]));
+                        let (u, v) = ([q1[0] - before[0], q1[1] - before[1]], [after[0] - q2[0], after[1] - q2[1]]);
+                        (u[0] * v[1] - u[1] * v[0]).atan2(u[0] * v[0] + u[1] * v[1])
+                    }
+                    false => sweep_of(p, q1, q2),
+                };
                 next += 2;
                 // On the left of a right turn the arc's edge runs back to
                 // the corner, its end marked.
@@ -1728,7 +1745,7 @@ impl Container {
                 } else {
                     Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entries: vec![(1, entry_rank(p, q1, q2))] }
                 });
-                corners.push(Corner::Arc { at: p, q1, q2, sweep: sweep_of(p, q1, q2) });
+                corners.push(Corner::Arc { at: p, q1, q2, sweep });
             } else {
                 let Some(&m) = given.get(next).filter(|_| next < end) else {
                     return Err(mismatch());
