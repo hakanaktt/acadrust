@@ -39,10 +39,9 @@
 //!   copy (after a null), a group its styles, group and grading, a face
 //!   four of the container (and two nulls an edge and a face of its own
 //!   graph), an edge its feature line, a graph face its grading.
-//! - The three feature lines (no style), the grading (its anchor at the
-//!   face's centre, at the mean of the footprint's elevation and the
-//!   face's; its section counter the graph face; its run the footprint's
-//!   edge and the group element) and the group's new member.
+//! - The three feature lines (no style), the grading (its anchor as the
+//!   caller gives it; its section counter the graph face; its run the
+//!   footprint's edge and the group element) and the group's new member.
 //!
 //! Refused, by name: anything the stages do not show — a footprint that
 //! is not a lone feature line of two or three points with free ends and
@@ -55,7 +54,7 @@
 
 use super::super::alignment::KeyValue;
 use super::super::bits::Bits;
-use super::super::topology::element;
+use super::super::topology::{element, face_graph_size};
 use super::grading_edit::{qualified_criteria, CriteriaBody};
 use super::grading_entity::{face_skeleton, write_grading, GradingSkeleton};
 use super::site::write_feature_line;
@@ -107,6 +106,10 @@ pub struct GradeToDistance {
     pub utc_offset: i32,
     /// The application name the face's solid stream names.
     pub product: String,
+    /// Where the grading's center marker and label stand. The caller
+    /// places it; the record stores it as given. A grading read back keeps
+    /// the one its record holds.
+    pub anchor: [f64; 3],
 }
 
 /// The side's bit in a group, face and elevation-key word (`0x301` left,
@@ -265,7 +268,12 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         _ => None,
     };
     let topology = c.topology()?;
-    let points = |id: i32| topology.edge_ids.iter().position(|e| *e == id).map(|i| topology.edge_points(i));
+    // The edges' nodes, as the writer takes them: an arc's ends, not its
+    // tessellation.
+    let points = |id: i32| {
+        let i = topology.edge_ids.iter().position(|e| *e == id)?;
+        Some(topology.edges.get(i)?.iter().map(|v| crate::types::Vector3::new(v.point.x, v.point.y, v.z)).collect::<Vec<_>>())
+    };
     let (foot, day) = (points(site.footprint_edge)?, points(site.daylight_edge)?);
     let (a, b, d0) = (foot.first()?, foot.get(1)?, day.first()?);
     let left = (b.x - a.x) * (d0.y - a.y) - (b.y - a.y) * (d0.x - a.x) > 0.0;
@@ -283,6 +291,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         now: 0.0,
         utc_offset: 0,
         product: String::new(),
+        anchor: super::grading_entity::grading_anchor(doc, grading)?,
     })
 }
 
@@ -346,6 +355,16 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     back.nodes.retain(|n| !day_nodes.contains(&n.id));
     back.edges.retain(|e| !removed.contains(&e.id));
     back.faces.retain(|x| x.id != face);
+    // Fewer nodes, fewer buckets: the list ordered as at its size again
+    // (the inverse of the order grading puts it in when it adds one).
+    let bucket = hash_bucket(back.nodes.len());
+    back.nodes.sort_by_key(|n| bucket(n.id));
+    let bucket = hash_bucket(back.keys.len());
+    back.keys.sort_by_key(|k| bucket(k.key));
+    let bucket = hash_bucket(back.edges.len());
+    back.edges.sort_by_key(|e| bucket(e.id));
+    let bucket = hash_bucket(back.faces.len());
+    back.faces.sort_by_key(|x| bucket(x.id));
     let node_ids: Vec<i32> = back.nodes.iter().map(|n| n.id).collect();
     for (i, n) in back.nodes.iter_mut().enumerate() {
         n.next = node_ids.get(i + 1).copied().unwrap_or(0);
@@ -412,6 +431,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     if lines.len() != 3 {
         return Err(invalid("the container does not reference the grading's three feature lines"));
     }
+    let before_kept = Orders::of(&before).without(&[k0, k1], &removed, &[face]);
     let kept = |extra: &[usize]| -> Vec<Ref> { refs.iter().enumerate().filter(|(i, _)| !drop.contains(i) && !extra.contains(i)).map(|(_, r)| *r).collect() };
     let same = |x: &[Ref], y: &[Ref]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p.1 == q.1 && p.0 == q.0);
     // The check: the container before, graded again, is the container now.
@@ -428,15 +448,27 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     };
     let face_bits = |x: &Container| x.elements.iter().find(|e| e.id == fe).map(|e| e.bits.clone()).unwrap_or_default();
     let (was, now) = (face_bits(&before), face_bits(&again));
-    let suffix = planned.tail();
-    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && v.ends_with(&suffix));
-    let lists_same = again.keys == before.keys
-        && again.nodes == before.nodes
+    let mut doubles = Vec::new();
+    let suffix = planned.tail_with(&mut doubles);
+    // The doubles the corner gives (the daylight's corner points, the
+    // arc's bulge) as near as the application's own arithmetic: within
+    // 1e-9; every other bit as written.
+    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && ends_near(v, &suffix, &doubles));
+    // The lists bucket by bucket, in any order within one: a bucket a later
+    // grading split and taking it back merged keeps its ids, not their
+    // order before the split (the references compare in the same order).
+    let lists_same = by_bucket(&again.keys, |k| k.key) == by_bucket(&before.keys, |k| k.key)
+        && again.nodes.len() == before.nodes.len()
+        && by_bucket(&again.nodes, |n| n.id).iter().zip(&by_bucket(&before.nodes, |n| n.id)).all(|(p, q)| p.id == q.id && near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z))
         // An edge written this session (its last point's 0x8 mark, no read
         // mark) takes the read marks once a later grading is written: a
         // grading taken back after a later one finds its own edges so.
-        && again.edges.iter().map(read_marked).eq(before.edges.iter().map(read_marked))
-        && again.faces == before.faces
+        && again.edges.len() == before.edges.len()
+        && by_bucket(&again.edges, |e| e.id).into_iter().map(read_marked).zip(by_bucket(&before.edges, |e| e.id).into_iter().map(read_marked)).all(|(p, q)| edge_near(&p, &q))
+        // The island's entries in any order: a grading on the left moves its
+        // footprint's start entry to the end, and taking it back leaves it
+        // there.
+        && by_bucket(&again.faces, |x| x.id).into_iter().map(|x| island_sorted(x, outside)).eq(by_bucket(&before.faces, |x| x.id).into_iter().map(|x| island_sorted(x, outside)))
         && again.elements.len() == before.elements.len()
         && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (p.id == fe || p == q));
     if !(lists_same && face_same) {
@@ -451,7 +483,9 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
             continue;
         }
         let without = kept(&(i..i + block).collect::<Vec<_>>());
+        let Some(without) = move_refs(&without, &before_kept, &Orders::of(&back)) else { continue };
         let placed = again.place_refs(doc, without.clone(), &planned, container, copy, g, [lines[0], lines[1], lines[2]], grading)?;
+        let Some(placed) = move_refs(&placed, &Orders::of(&again), &Orders::of(&before)) else { continue };
         if same(&placed, &refs) {
             found = Some(without);
             break;
@@ -568,6 +602,47 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
     rewrite_object(doc, source.handle, |w| b.write(w), Body { refs, strings })
 }
 
+/// Two doubles within 1e-9 (relative above 1).
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Two edges alike but for their bulges' last digits (see [`near`]).
+fn edge_near(p: &Edge, q: &Edge) -> bool {
+    (p.id, p.flags, &p.lists) == (q.id, q.flags, &q.lists)
+        && p.vertices.len() == q.vertices.len()
+        && p.vertices.iter().zip(&q.vertices).all(|(a, b)| {
+            (a.kind, a.flags, a.node, a.left, a.right) == (b.kind, b.flags, b.node, b.left, b.right)
+                && match (a.bulge, b.bulge) {
+                    (Some(x), Some(y)) => near(x, y),
+                    (x, y) => x == y,
+                }
+        })
+}
+
+/// Whether `v` ends with `suffix`, the doubles starting at `doubles` (in
+/// `suffix`) [`near`] and every other bit the same.
+fn ends_near(v: &[bool], suffix: &[bool], doubles: &[usize]) -> bool {
+    let Some(off) = v.len().checked_sub(suffix.len()) else { return false };
+    let value = |b: &[bool]| f64::from_le_bytes(std::array::from_fn(|k| b[8 * k..8 * k + 8].iter().fold(0u8, |a, x| a << 1 | u8::from(*x))));
+    let mut i = 0;
+    while i < suffix.len() {
+        let full = doubles.contains(&i) && suffix[i..i + 2] == [false, false] && v[off + i..off + i + 2] == [false, false];
+        if full {
+            if !near(value(&suffix[i + 2..i + 66]), value(&v[off + i + 2..off + i + 66])) {
+                return false;
+            }
+            i += 66;
+        } else {
+            if v[off + i] != suffix[i] {
+                return false;
+            }
+            i += 1;
+        }
+    }
+    true
+}
+
 /// `e` with the read marks a written edge takes (see `Container::grade`).
 fn read_marked(e: &Edge) -> Edge {
     let mut e = e.clone();
@@ -575,7 +650,32 @@ fn read_marked(e: &Edge) -> Edge {
     if let Some(last) = e.vertices.last_mut() {
         last.flags &= !8;
     }
+    // A grading's end projection (0x22) takes 0x10 too once a later
+    // grading is written, as its start projection has (0x32); a feature
+    // line touched in the session its points' 0x30 (another grading in it
+    // marks a line it did not grade).
+    let last = e.vertices.len().saturating_sub(1);
+    for v in &mut e.vertices[..last] {
+        v.flags |= 0x30;
+    }
     e
+}
+
+/// Nodes in bucket order, each bucket's by id (see [`hash_bucket`]).
+fn by_bucket<T>(list: &[T], id: impl Fn(&T) -> i32) -> Vec<&T> {
+    let bucket = hash_bucket(list.len());
+    let mut v: Vec<&T> = list.iter().collect();
+    v.sort_by_key(|x| (bucket(id(x)), id(x)));
+    v
+}
+
+/// Face `x` with its loop entries sorted when it is `island`.
+fn island_sorted(x: &Face, island: i32) -> Face {
+    let mut x = x.clone();
+    if x.id == island {
+        x.loops.sort_unstable();
+    }
+    x
 }
 
 /// Adds `grading` to `group`'s members: the inverse of the member delete
@@ -746,6 +846,62 @@ struct Graded {
     inner: Inner,
     length: f64,
     anchor: [f64; 3],
+    /// The keys (with their reference counts), edges and graph faces in
+    /// the container's order before: a list that adds a bucket is ordered
+    /// anew, and its references move with it (see [`move_refs`]).
+    before: Orders,
+}
+
+/// A container's keys (each with its reference count), edges and graph
+/// faces in list order.
+#[derive(Debug, Clone, Default)]
+struct Orders {
+    keys: Vec<(i32, usize)>,
+    edges: Vec<(i32, usize)>,
+    faces: Vec<(i32, usize)>,
+}
+
+impl Orders {
+    fn of(c: &Container) -> Self {
+        Orders {
+            keys: c.keys.iter().map(|k| (k.key, if k.form == 22 { 2 } else { 1 })).collect(),
+            edges: c.edges.iter().map(|e| (e.id, 2)).collect(),
+            faces: c.faces.iter().map(|x| (x.id, 2)).collect(),
+        }
+    }
+
+    /// Without the keys, edges and faces named.
+    fn without(&self, keys: &[i32], edges: &[i32], faces: &[i32]) -> Self {
+        let keep = |l: &[(i32, usize)], gone: &[i32]| l.iter().filter(|x| !gone.contains(&x.0)).copied().collect();
+        Orders { keys: keep(&self.keys, keys), edges: keep(&self.edges, edges), faces: keep(&self.faces, faces) }
+    }
+}
+
+/// The references of a container whose keys, edges and graph faces are
+/// listed in the order `from` gives, moved to the order `to` gives (the
+/// same entries): the keys' from the start, the edges' and faces' at the
+/// end, the elements' between them as they are.
+fn move_refs(refs: &[Ref], from: &Orders, to: &Orders) -> Option<Vec<Ref>> {
+    let count = |l: &[(i32, usize)]| l.iter().map(|x| x.1).sum::<usize>();
+    let tail = count(&from.edges) + count(&from.faces);
+    let elements_end = refs.len().checked_sub(tail)?;
+    let moved = |part: &[Ref], from: &[(i32, usize)], to: &[(i32, usize)]| -> Option<Vec<Ref>> {
+        let mut at = 0;
+        let mut slices = Vec::new();
+        for (id, n) in from {
+            slices.push((*id, part.get(at..at + n)?));
+            at += n;
+        }
+        (at == part.len() && to.len() == from.len()).then_some(())?;
+        to.iter().map(|(id, _)| slices.iter().find(|x| x.0 == *id).map(|x| x.1.to_vec())).collect::<Option<Vec<_>>>().map(|v| v.concat())
+    };
+    let keys_end = count(&from.keys);
+    let edges_end = elements_end + count(&from.edges);
+    let mut out = moved(refs.get(..keys_end)?, &from.keys, &to.keys)?;
+    out.extend_from_slice(refs.get(keys_end..elements_end)?);
+    out.extend(moved(&refs[elements_end..edges_end], &from.edges, &to.edges)?);
+    out.extend(moved(&refs[edges_end..], &from.faces, &to.faces)?);
+    Some(out)
 }
 
 /// A three-point footprint's corner, as its daylight turns it.
@@ -759,11 +915,12 @@ enum Corner {
 }
 
 /// The face element's own graph: its corner's edges (the face's nodes from
-/// 1, edges `(first point's flags, from, to)`, the face's entry).
+/// 1, edges `(first point's flags, from, to, last point's flags)`, the
+/// face's entry).
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Inner {
     nodes: Vec<[f64; 3]>,
-    edges: Vec<(i32, i32, i32)>,
+    edges: Vec<(i32, i32, i32, i32)>,
     entry: Option<(i32, i32)>,
 }
 
@@ -776,8 +933,9 @@ impl Inner {
     /// The graph after the face's solid: the gate, nodes, edges, faces
     /// and the zero before the parent (empty: the stages' straight run).
     /// The solid stream's writer ends on the face's own element list and
-    /// the gate's two code bits: the gate's four bytes start here.
-    fn bits(&self) -> Vec<bool> {
+    /// the gate's two code bits: the gate's four bytes start here. Notes
+    /// in `doubles` where each node's doubles start.
+    fn bits_with(&self, doubles: &mut Vec<usize>) -> Vec<bool> {
         let mut o = Vec::new();
         bl(&mut o, GATE);
         o.drain(..2);
@@ -787,6 +945,7 @@ impl Inner {
         bl(&mut o, i32::from(n > 0));
         for (i, p) in self.nodes.iter().enumerate() {
             for v in p {
+                doubles.push(o.len());
                 bd(&mut o, *v);
             }
             o.extend([false, true, false]);
@@ -794,8 +953,8 @@ impl Inner {
         }
         bl(&mut o, self.edges.len() as i32 + 1);
         bl(&mut o, self.edges.len() as i32);
-        for (i, (flags, from, to)) in self.edges.iter().enumerate() {
-            for x in [0, i as i32 + 1, 0x30, 2, 0, 0, *flags, *from, 1, 1, 2, 0xA, *to, 0, 0, 0, 0, 0, 0] {
+        for (i, (flags, from, to, end)) in self.edges.iter().enumerate() {
+            for x in [0, i as i32 + 1, 0x30, 2, 0, 0, *flags, *from, 1, 1, 2, *end, *to, 0, 0, 0, 0, 0, 0] {
                 bl(&mut o, x);
             }
         }
@@ -815,7 +974,12 @@ impl Graded {
     /// The face element after its solid: its graph, parent, and the
     /// footprint's length.
     fn tail(&self) -> Vec<bool> {
-        let mut o = self.inner.bits();
+        self.tail_with(&mut Vec::new())
+    }
+
+    /// [`Graded::tail`], noting where its graph's doubles start.
+    fn tail_with(&self, doubles: &mut Vec<usize>) -> Vec<bool> {
+        let mut o = self.inner.bits_with(doubles);
         bl(&mut o, self.group_element);
         bl(&mut o, 0);
         bl(&mut o, 0);
@@ -823,6 +987,14 @@ impl Graded {
         bd(&mut o, self.length);
         o
     }
+}
+
+/// The references a face element's own graph takes: two nulls an edge and
+/// a face (see [`Inner::refs`]). `None` when the element does not read.
+fn graph_refs(bits: &[bool]) -> Option<usize> {
+    let data: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << (7 - i))).collect();
+    let (edges, faces) = face_graph_size(&data, 0, bits.len())?;
+    Some(2 * (edges + faces))
 }
 
 /// Which of a node's two edges a face enters by: its rank by direction
@@ -1051,10 +1223,8 @@ impl Container {
             return Err(invalid("the daylight of a footprint of two points has two points"));
         }
         let (a, b) = (points[0], points[count - 1]);
-        let (quads, day, corner, corner_at, inner, anchor) = if count == 2 {
-            let q = [a, b, c, d];
-            let centre = [0, 1, 2].map(|i| (q[0][i] + q[1][i] + q[2][i] + q[3][i]) / 4.0);
-            (vec![q], vec![d, c], None, a, Inner::default(), [centre[0], centre[1], (foot + centre[2]) / 2.0])
+        let (quads, day, corner, corner_at, inner) = if count == 2 {
+            (vec![[a, b, c, d]], vec![d, c], None, a, Inner::default())
         } else {
             let p = points[1];
             let unit = |p: [f64; 3], q: [f64; 3]| {
@@ -1077,12 +1247,6 @@ impl Container {
             let run = |from: [f64; 3], u: [f64; 2], by: f64| [from[0] + by * u[0], from[1] + by * u[1], z];
             let outside = (turn > 0.0) != g.left;
             let (day, corner, inner, q1, q2) = if outside {
-                // ponytail: the stages grade the outside of a left turn on
-                // the right, the daylight above; the mirror and a falling
-                // daylight wait for their own stages.
-                if g.left || z <= foot {
-                    return Err(invalid("the outside of a corner is measured only on the right of a left turn, the daylight above"));
-                }
                 let [_, q1, q2, _] = given[..] else {
                     return Err(invalid("the daylight round the outside of a corner has four points (the arc's ends between)"));
                 };
@@ -1090,7 +1254,13 @@ impl Container {
                 // stores it.
                 let (r1, r2) = ([q1[0] - p[0], q1[1] - p[1]], [q2[0] - p[0], q2[1] - p[1]]);
                 let sweep = (r1[0] * r2[1] - r1[1] * r2[0]).atan2(r1[0] * r2[0] + r1[1] * r2[1]);
-                let inner = Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2), (0x80_0002, 1, 3)], entry: Some((1, entry_rank(p, q1, q2))) };
+                // On the left of a right turn the arc's edge runs back to
+                // the corner, its end marked.
+                let inner = if g.left {
+                    Inner { nodes: vec![q1, p, q2], edges: vec![(0x32, 1, 2, 0xA), (0x82, 3, 2, 0x80_000A)], entry: Some((1, 0)) }
+                } else {
+                    Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entry: Some((1, entry_rank(p, q1, q2))) }
+                };
                 (vec![d, q1, q2, c], Corner::Arc(sweep), inner, q1, q2)
             } else {
                 let [_, m, _] = given[..] else {
@@ -1099,18 +1269,18 @@ impl Container {
                 if along(d, m, u1) <= 0.0 || along(m, c, u2) <= 0.0 {
                     return Err(invalid("the daylight's offsets cross before the corner (the footprint's segments are too short for the distance)"));
                 }
-                let inner = Inner { nodes: vec![m, p], edges: vec![(0x2, 1, 2)], entry: Some((1, 0)) };
+                // From the meeting point on the left, from the corner on
+                // the right.
+                let inner = Inner { nodes: if g.left { vec![m, p] } else { vec![p, m] }, edges: vec![(0x2, 1, 2, 0xA)], entry: Some((1, 0)) };
                 (vec![d, m, c], Corner::Miter, inner, run(d, u1, span(a, p)), run(c, u2, -span(p, b)))
             };
             let quads = vec![[a, p, q1, d], [p, b, c, q2]];
-            // ponytail: the label on the last segment's face, at the
-            // stages' elevations; one 90° stage puts it elsewhere on the
-            // first segment (its rule not found).
-            let q = quads[1];
-            let centre = [0, 1].map(|i| (q[0][i] + q[1][i] + q[2][i] + q[3][i]) / 4.0);
-            let w = if corner == Corner::Miter { 1.0 / 3.0 } else { 3.0 / 7.0 };
-            (quads, day, Some(corner), p, inner, [centre[0], centre[1], foot + (z - foot) * w])
+            (quads, day, Some(corner), p, inner)
         };
+        let anchor = g.anchor;
+        if !anchor.iter().all(|v| v.is_finite()) {
+            return Err(invalid("the grading's anchor must be a finite point"));
+        }
         let graded = Graded {
             keys: [self.next_key, self.next_key + 1],
             group_element: self.next_element,
@@ -1128,6 +1298,7 @@ impl Container {
             inner,
             length,
             anchor,
+            before: Orders::of(self),
         };
         let first_node = self.next_node;
         let day_ids: Vec<i32> = (0..day.len() as i32).map(|i| first_node + i).collect();
@@ -1149,7 +1320,7 @@ impl Container {
             new_keys.push(KeyEntry { key: *key, form: 22, bits: o });
         }
         self.next_key += 2;
-        insert_hashed(&mut self.keys, new_keys, |k| k.key, false)?;
+        insert_hashed(&mut self.keys, new_keys, |k| k.key, true)?;
         // The elements (bits written later; placeholders keep the order).
         let new_elements = vec![
             Element { id: graded.group_element, kind: 2, bits: Vec::new() },
@@ -1174,6 +1345,11 @@ impl Container {
                 e.flags |= READ_EDGE;
                 if let Some(last) = e.vertices.last_mut() {
                     last.flags &= !8;
+                }
+                // A grading's end projection written this session takes
+                // 0x10 too, as its start projection has (0x32).
+                if let Some(first) = e.vertices.first_mut().filter(|v| v.flags == 0x22) {
+                    first.flags |= 0x10;
                 }
             }
             if e.id == edge {
@@ -1215,7 +1391,7 @@ impl Container {
             new_edge(graded.end_edge, vec![(0, 0x22, b_node, None), (2, 0xA, end_node, None)], g.left),
         ];
         self.next_edge += 3;
-        insert_hashed(&mut self.edges, new_edges, |e| e.id, false)?;
+        insert_hashed(&mut self.edges, new_edges, |e| e.id, true)?;
         // The faces: the new one enters at the footprint's end (right) or
         // the daylight's (left) by the end projection; the island's entry
         // at the footprint's start leaves, and the island enters last at
@@ -1228,7 +1404,7 @@ impl Container {
         island.loops.push(if g.left { (a_node, 0) } else { (end_node, 0) });
         let new_faces = vec![Face { id: graded.face, id2: graded.face, flags: 0xE, loops: vec![entry] }];
         self.next_face += 1;
-        insert_hashed(&mut self.faces, new_faces, |x| x.id, false)?;
+        insert_hashed(&mut self.faces, new_faces, |x| x.id, true)?;
         Ok(graded)
     }
 
@@ -1266,6 +1442,9 @@ impl Container {
         let hard = |h: u64| Ref(DwgReferenceType::HardPointer, h);
         let is_new_key = |k: i32| n.keys.contains(&k);
         let is_new_element = |e: i32| e == n.group_element || e == n.face_element;
+        // The old entries' references in the lists' new order.
+        let now = Orders::of(self).without(&n.keys, &[n.daylight, n.start_edge, n.end_edge], &[n.face]);
+        let refs = move_refs(&refs, &n.before, &now).ok_or_else(|| invalid("the container's references do not follow its lists"))?;
         // The old lists' reference counts.
         let mut key_refs = 0;
         for k in self.keys.iter().filter(|k| !is_new_key(k.key)) {
@@ -1295,6 +1474,22 @@ impl Container {
             return Err(invalid("the container's group references do not match its groups"));
         }
         let block_of = |id: i32| old_groups.iter().position(|x| *x == id).map(|i| blocks[i]);
+        // Where each old element's references start: a group's block of
+        // six, a face's four container references and its graph's nulls;
+        // `None` unless they add up to the list and meet the blocks.
+        let old: Vec<&Element> = self.elements.iter().filter(|e| !is_new_element(e.id)).collect();
+        let start_of = |id: i32| -> Option<usize> {
+            let i = old.iter().position(|e| e.id == id)?;
+            // Counted on from the nearest group before it (or the list's
+            // start): faces between take four and their graph's.
+            let from = old[..i].iter().rposition(|e| e.kind == 2 && block_of(e.id).is_some());
+            let mut at = from.map_or(key_refs, |j| block_of(old[j].id).unwrap() + 6);
+            for e in &old[from.map_or(0, |j| j + 1)..i] {
+                (e.kind == 1).then_some(())?;
+                at += 4 + graph_refs(&e.bits)?;
+            }
+            Some(at)
+        };
         // Where a new element's references go: after the group before it,
         // or before the group after it (or the list's ends).
         let order: Vec<i32> = self.elements.iter().map(|e| e.id).collect();
@@ -1316,7 +1511,9 @@ impl Container {
             match order.get(i + 1) {
                 None => Ok(elements_end),
                 Some(&q) if kind(q) == 2 && block_of(q).is_some() => Ok(block_of(q).unwrap()),
-                _ => Err(invalid("a new element's references cannot be placed by its neighbours in the container's list")),
+                // Between faces: where the element after it starts, the
+                // old elements' references counted from the list's start.
+                Some(&q) => start_of(q).ok_or_else(|| invalid("a new element's references cannot be placed by its neighbours in the container's list")),
             }
         };
         let mut inserts: Vec<(usize, usize, Vec<Ref>)> = Vec::new();
@@ -1380,6 +1577,22 @@ fn head(o: &mut Vec<bool>, id: i32, kind: i32, word: i32, words: [i32; 7]) {
     }
 }
 
+/// The bucket of a key in a hashed list of `count` entries: eight
+/// buckets, one more for each eight entries past 64, split linearly.
+fn hash_bucket(count: usize) -> impl Fn(i32) -> i32 {
+    let mut buckets = 8;
+    while count > 8 * buckets {
+        buckets += 1;
+    }
+    let level = 1 << buckets.ilog2();
+    let split = (buckets - level) as i32;
+    let level = level as i32;
+    move |key: i32| {
+        let b = key.rem_euclid(level);
+        if b < split { key.rem_euclid(2 * level) } else { b }
+    }
+}
+
 /// Inserts `new` (ids above every listed one) into a list in the
 /// container's hash order (see the site writer's `hash_order`): each at
 /// the end of its bucket. A count that adds a bucket moves the old ids of
@@ -1388,18 +1601,7 @@ fn head(o: &mut Vec<bool>, id: i32, kind: i32, word: i32, words: [i32; 7]) {
 /// allows it, else (a list whose references follow its order) it is
 /// refused.
 fn insert_hashed<T>(list: &mut Vec<T>, new: Vec<T>, id: impl Fn(&T) -> i32, reorder: bool) -> Result<(), DxfError> {
-    let count = list.len() + new.len();
-    let mut buckets = 8;
-    while count > 8 * buckets {
-        buckets += 1;
-    }
-    let level = 1 << buckets.ilog2();
-    let split = (buckets - level) as i32;
-    let level = level as i32;
-    let bucket = |key: i32| {
-        let b = key.rem_euclid(level);
-        if b < split { key.rem_euclid(2 * level) } else { b }
-    };
+    let bucket = hash_bucket(list.len() + new.len());
     if list.windows(2).any(|w| bucket(id(&w[0])) > bucket(id(&w[1]))) {
         if !reorder {
             return Err(invalid("the container's list would be ordered anew at its new size (not measured)"));
@@ -1439,7 +1641,15 @@ fn face_solid(n: &Graded, g: &GradeToDistance) -> Vec<u8> {
         }
         Some(Corner::Arc(sweep)) => {
             s.quad(lumps[0], next(0), n.quads[last], None);
-            s.cone(lumps[1], next(1), n.at, n.day[1], n.day[2], sweep);
+            // The cone's axis points to the daylight (down when it falls);
+            // an arc turning clockwise about it (the left of a right turn,
+            // or a falling daylight) stands from its end.
+            let up = if n.day[1][2] < n.at[2] { -1.0 } else { 1.0 };
+            if sweep * up < 0.0 {
+                s.cone(lumps[1], next(1), n.at, n.day[2], n.day[1], -sweep * up, up);
+            } else {
+                s.cone(lumps[1], next(1), n.at, n.day[1], n.day[2], sweep * up, up);
+            }
             s.quad(lumps[2], next(2), n.quads[0], None);
         }
     }
@@ -1589,18 +1799,18 @@ impl Solid {
 
     /// An outside corner's cone lump: about the corner `at`, the daylight's
     /// arc from `q1` to `q2` sweeping `sweep` counter-clockwise.
-    fn cone(&mut self, lump: i32, next_lump: i32, at: P3, q1: P3, q2: P3, sweep: f64) {
+    fn cone(&mut self, lump: i32, next_lump: i32, at: P3, q1: P3, q2: P3, sweep: f64, up: f64) {
         let centre = [at[0], at[1], q1[2]];
         let major = sub(q2, centre);
         let r = major[0].hypot(major[1]);
-        let rise = q1[2] - at[2];
+        let rise = (q1[2] - at[2]).abs();
         let slant = r.hypot(rise);
         let (cos, sin) = (r / slant, rise / slant);
         let v = -slant / r;
         let lp = self.lump(lump, next_lump, AsmClass::ConeSurface {
             head: -1,
             apex: centre,
-            axis: [0.0, 0.0, 1.0],
+            axis: [0.0, 0.0, up],
             major_axis: major,
             ratio: 1.0,
             unknown: [false, false],
@@ -1610,16 +1820,20 @@ impl Solid {
             unknown_sense: false,
             v_ranges: [(true, v), (true, 0.0), (true, -sweep), (true, 0.0)],
         }, true);
-        // The cone's line at angle `t` from the major axis, rising.
+        // The cone's line at angle `t` about the axis from the major axis,
+        // towards the daylight.
         let (mx, my) = (major[0] / r, major[1] / r);
-        let generator = |t: f64| [r * cos * t.cos() * mx - r * cos * t.sin() * my, r * cos * t.cos() * my + r * cos * t.sin() * mx, r * sin];
+        let generator = |t: f64| {
+            let (c, s) = (t.cos(), up * t.sin());
+            [r * cos * (c * mx - s * my), r * cos * (c * my + s * mx), up * r * sin]
+        };
         let line = |origin: P3, t: f64| AsmClass::StraightCurve { head: -1, origin, direction: generator(t), parameter_range: Some((v, 0.0)) };
         let [g1, g2, arc] = [self.reserve(), self.reserve(), self.reserve()];
         let [vp, v1, v2] = [self.reserve(), self.reserve(), self.reserve()];
         let co = self.ring(lp, &[g1, g2, arc], &[true, false, true]);
         self.edge(g1, vp, v, v1, 0.0, co[0], line(q1, -sweep));
         self.edge(g2, vp, v, v2, 0.0, co[1], line(q2, 0.0));
-        self.edge(arc, v1, -sweep, v2, 0.0, co[2], AsmClass::EllipseCurve { head: -1, origin: centre, normal: [0.0, 0.0, 1.0], major_axis: major, ratio: 1.0, unknown: [false, false] });
+        self.edge(arc, v1, -sweep, v2, 0.0, co[2], AsmClass::EllipseCurve { head: -1, origin: centre, normal: [0.0, 0.0, up], major_axis: major, ratio: 1.0, unknown: [false, false] });
         self.vertex(vp, g2, false, at);
         self.vertex(v1, arc, false, q1);
         self.vertex(v2, arc, true, q2);
@@ -1751,5 +1965,81 @@ fn bd(o: &mut Vec<bool>, v: f64) {
 fn byte(o: &mut Vec<bool>, b: u8) {
     for i in (0..8).rev() {
         o.push(b >> i & 1 == 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A face element's references are counted from its record: what the
+    /// writer gives a straight grading's face, an inside corner's and an
+    /// outside corner's.
+    #[test]
+    fn a_face_elements_graph_gives_its_reference_count() {
+        let (a, p, b) = ([0.0, 0.0, 10.0], [50.0, 0.0, 10.0], [50.0, 50.0, 10.0]);
+        let quad = [a, p, [50.0, 10.0, 15.0], [0.0, 10.0, 15.0]];
+        let miter = Inner { nodes: vec![[40.0, 10.0, 15.0], p], edges: vec![(0x2, 1, 2, 0xA)], entry: Some((1, 0)) };
+        let (q1, q2) = ([50.0, -10.0, 15.0], [60.0, 0.0, 15.0]);
+        let arc = Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2, 0xA), (0x80_0002, 1, 3, 0xA)], entry: Some((1, 0)) };
+        let forms = [
+            (None, vec![quad], vec![quad[3], quad[2]], Inner::default()),
+            (Some(Corner::Miter), vec![quad, [p, b, [40.0, 50.0, 15.0], [40.0, 0.0, 15.0]]], vec![quad[3], [40.0, 10.0, 15.0], [40.0, 50.0, 15.0]], miter),
+            (Some(Corner::Arc(std::f64::consts::FRAC_PI_2)), vec![[a, p, q1, [0.0, -10.0, 15.0]], [p, b, [60.0, 50.0, 15.0], q2]], vec![[0.0, -10.0, 15.0], q1, q2, [60.0, 50.0, 15.0]], arc),
+        ];
+        let g = GradeToDistance {
+            feature_line: Handle::NULL,
+            group: Handle::NULL,
+            criteria: Handle::NULL,
+            style: Handle::NULL,
+            left: true,
+            distance: 10.0,
+            slope: 0.5,
+            daylight: Vec::new(),
+            layer: String::new(),
+            user: String::new(),
+            now: 1.7e9,
+            utc_offset: 0,
+            product: "acadrust".into(),
+            anchor: [0.0; 3],
+        };
+        for (corner, quads, day, inner) in forms {
+            let expected = inner.refs();
+            let n = Graded {
+                keys: [1, 2],
+                group_element: 1,
+                face_element: 2,
+                daylight: 2,
+                start_edge: 3,
+                end_edge: 4,
+                face: 2,
+                footprint: 1,
+                word: LEFT_WORD,
+                quads,
+                day,
+                corner,
+                at: p,
+                inner,
+                length: 100.0,
+                anchor: [0.0; 3],
+                before: Orders::default(),
+            };
+            let mut c = Container {
+                head: Vec::new(),
+                next_key: 3,
+                keys: Vec::new(),
+                next_element: 3,
+                elements: vec![Element { id: 2, kind: 1, bits: Vec::new() }],
+                next_node: 1,
+                nodes: Vec::new(),
+                next_edge: 1,
+                edges: Vec::new(),
+                next_face: 1,
+                faces: Vec::new(),
+                rest: Vec::new(),
+            };
+            c.write(&n, &g);
+            assert_eq!(graph_refs(&c.elements[0].bits), Some(expected));
+        }
     }
 }
