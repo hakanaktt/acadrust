@@ -170,11 +170,35 @@ fn read_dependency(reader: &mut DwgMergedReader) -> AssocDependency {
     }
 }
 
+/// The fields of a subentity id, as many as its class has. A class with a
+/// code but no fixed count holds a class version, a count and that many ids.
+fn read_subent_values(reader: &mut DwgMergedReader, class_name: &str) -> Vec<i32> {
+    let mut values = Vec::new();
+    let mut left = match AssocPersistentSubentId::field_count_for_class_name(class_name) {
+        Some(count) => count,
+        None if AssocPersistentSubentId::code_for_class_name(class_name).is_some() => {
+            values.extend(reader.try_read_bit_long());
+            let count = reader.try_read_bit_long();
+            values.extend(count);
+            safe_count(count.unwrap_or(0), reader) as usize
+        }
+        None => 0,
+    };
+    while left > 0 {
+        let Some(value) = reader.try_read_bit_long() else {
+            break;
+        };
+        values.push(value);
+        left -= 1;
+    }
+    values
+}
+
 /// Decode the persistent-subentity tail of `ASSOCGEOMDEPENDENCY` without
 /// allowing an omitted optional field to invalidate the complete object.
 ///
-/// AC1024 records use a class name in the text stream and only the compound
-/// flag in the main stream.  AC1027+ records normally use the compact class
+/// AC1024 records use a class name in the text stream, and the class's fields
+/// and the compound flag in the main stream.  AC1027+ records normally use the compact class
 /// code layout.  Both forms occur in files produced by different writers,
 /// and damaged auxiliary records can end after any prefix, so each optional
 /// read is bounded before it is attempted.
@@ -197,16 +221,7 @@ fn read_persistent_subent(
         let class_name = AssocPersistentSubentId::class_name_for_code(class_code)
             .unwrap_or_default()
             .to_string();
-        let mut values = Vec::new();
-        if let Some(count) = AssocPersistentSubentId::field_count_for_class_name(&class_name) {
-            values.reserve(count);
-            for _ in 0..count {
-                let Some(value) = reader.try_read_bit_long() else {
-                    break;
-                };
-                values.push(value);
-            }
-        }
+        let values = read_subent_values(reader, &class_name);
         let dependent_on_compound_object = reader.main_remaining_bits() >= 1 && reader.read_bit();
         AssocPersistentSubentId {
             class_name,
@@ -219,12 +234,13 @@ fn read_persistent_subent(
         let class_name = reader.try_read_variable_text().unwrap_or_default();
         let class_code =
             AssocPersistentSubentId::code_for_class_name(&class_name).unwrap_or_default();
+        let values = read_subent_values(reader, &class_name);
         let dependent_on_compound_object = reader.main_remaining_bits() >= 1 && reader.read_bit();
         AssocPersistentSubentId {
             class_name,
             dependent_on_compound_object,
             class_code,
-            values: Vec::new(),
+            values,
             leading_flag: false,
         }
     }
@@ -1492,8 +1508,15 @@ pub fn read_associative_data(
         }),
         "ASSOCFACEACTIONPARAM" => {
             let single_dependency = read_single_dependency(reader, version, dxf_version);
+            // The flag of the body parameter it derives from (DXF 290, see
+            // ASSOCASMBODYACTIONPARAM below): with a body of its own the
+            // record is kept as read.
+            if reader.read_bit() {
+                return None;
+            }
             AssociativeData::FaceActionParam(AssocFaceActionParam {
                 single_dependency,
+                class_version: reader.read_bit_long(),
                 index: reader.read_bit_long(),
             })
         }
@@ -1623,7 +1646,7 @@ pub fn read_associative_data(
 
 #[cfg(test)]
 mod tests {
-    use super::{read_associative_data, read_surface_action};
+    use super::{read_associative_data, read_persistent_subent, read_surface_action};
     use crate::io::dwg::dwg_reference_type::DwgReferenceType::HardPointer;
     use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
@@ -1778,6 +1801,88 @@ mod tests {
             assert!(reader.main_remaining_bits() < 8);
         }
         data
+    }
+
+    /// The face parameter derives from the body parameter: the bit that says
+    /// whether it keeps a body of its own comes before its class version and
+    /// its index (an AC1032 save of a surface filleted between two others).
+    #[test]
+    fn face_parameter_reads_its_index_after_the_body_flag() {
+        let dwg = DwgVersion::AC24;
+        let dxf = DxfVersion::AC1032;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_bit_short(1); // action parameter
+        writer.write_bit_long(0); // its version
+        writer.write_variable_text("InputFace1");
+        writer.write_bit_long(0); // dependency class version
+        writer.write_handle(HardPointer, 0x33A3);
+        writer.write_bit_long(0); // body parameter class version
+        writer.write_bit(false); // no body of its own
+        writer.write_bit_long(0); // face parameter class version
+        writer.write_bit_long(1); // index
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
+        let data = read_associative_data(&mut reader, "ACDBASSOCFACEACTIONPARAM", dwg, dxf);
+        reader.check_error().expect("face parameter");
+        match data {
+            Some(AssociativeData::FaceActionParam(value)) => {
+                assert_eq!(value.single_dependency.dependency.value(), 0x33A3);
+                assert_eq!(value.index, 1);
+            }
+            other => panic!("not a face parameter: {other:?}"),
+        }
+        // Only the byte padding is left.
+        assert!(reader.main_remaining_bits() < 8);
+    }
+
+    /// The id of a subentity of a surface or solid stores its class version,
+    /// a count and that many ids before the compound flag.
+    #[test]
+    fn asm_based_subentity_id_reads_its_ids() {
+        let dwg = DwgVersion::AC24;
+        let dxf = DxfVersion::AC1032;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_bit(false); // leading flag
+        writer.write_bit_long(5); // AcDbAssocAsmBasedEntityPersSubentId
+        writer.write_bit_short(0); // class version
+        writer.write_bit_long(2); // ids
+        writer.write_bit_long(87);
+        writer.write_bit_long(88);
+        writer.write_bit(false); // not dependent on a compound object
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
+        let subent = read_persistent_subent(&mut reader, dwg, dxf);
+        reader.check_error().expect("subentity id");
+        assert_eq!(subent.class_name, "AcDbAssocAsmBasedEntityPersSubentId");
+        assert_eq!(subent.values, [0, 2, 87, 88]);
+        assert!(!subent.dependent_on_compound_object);
+        // Only the byte padding is left.
+        assert!(reader.main_remaining_bits() < 8);
+    }
+
+    /// Before R2013 the id's class is named in the text stream, and its fields
+    /// (a class version, a type, the id) stand before the compound flag (the
+    /// AC1024 save of a surface filleted between two others).
+    #[test]
+    fn a_named_subentity_id_reads_its_fields() {
+        let dwg = DwgVersion::AC24;
+        let dxf = DxfVersion::AC1024;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_variable_text("AcDbAssocSimplePersSubentId");
+        writer.write_bit_short(0); // class version
+        writer.write_bit_long(-1001); // type
+        writer.write_bit_long(87); // id
+        writer.write_bit(false); // not dependent on a compound object
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
+        let subent = read_persistent_subent(&mut reader, dwg, dxf);
+        reader.check_error().expect("subentity id");
+        assert_eq!(subent.class_name, "AcDbAssocSimplePersSubentId");
+        assert_eq!(subent.values, [0, -1001, 87]);
+        assert!(!subent.dependent_on_compound_object);
     }
 
     /// The parameter's class version is followed by one bit (DXF 290) that
