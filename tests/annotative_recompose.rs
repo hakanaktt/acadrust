@@ -648,3 +648,14 @@ fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
         }));
     }
 }
+
+#[test]
+fn decomposed_text_uses_paper_height_when_default_scale_is_not_one() {
+    let doc = fixture("annotative-mixed-2007.dwg");
+    let EntityType::Text(text) = entity(&doc, 0x2EE) else {
+        panic!("missing recomposed TEXT");
+    };
+    assert_eq!(scales(&doc, entity(&doc, 0x2EE)).len(), 3);
+    // The three model representations measure 50/20, 125/50 and 250/100.
+    assert_eq!(text.height, 2.5);
+}
