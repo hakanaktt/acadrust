@@ -306,19 +306,13 @@ fn read_parameter_body(
     let dependencies = read_handles(reader, count);
     let marker = reader.read_bit_long();
     let value_count = safe_count(reader.read_bit_long(), reader);
-    let (empty_value_marker, dependency) = if value_count == 0 {
-        (reader.read_bit_long(), handle(reader))
-    } else {
-        (0, Handle::NULL)
-    };
     AssocParamBasedActionBody {
         version: body_version,
         minor,
         dependencies,
         marker,
         values: read_value_params(reader, value_count),
-        empty_value_marker,
-        dependency,
+        ..AssocParamBasedActionBody::default()
     }
 }
 
@@ -361,20 +355,10 @@ fn read_surface_action(
 ) -> AssocSurfaceActionBody {
     let action_body = read_action_body(reader);
     let parameter_body = read_parameter_body(reader, version, dxf_version);
-    // An R2004 plane-surface action stores the action and parameter bodies
-    // only. The surface-body dependency handle and the path/class fields are
-    // absent, and reading them walks off the end of the record.
-    let has_surface_tail = reader.main_remaining_bits() >= 8
-        && reader.handle_remaining_bits() >= 8
-        && !reader.has_error();
-    let surface_body = if has_surface_tail {
-        read_surface_body(reader)
-    } else {
-        AssocSurfaceBody::default()
-    };
+    let surface_body = read_surface_body(reader);
     // The offset action body derives from the surface action body itself,
     // not from the path-based one, so it has no path status.
-    let path_status = if has_surface_tail && kind != AssocSurfaceActionKind::Offset {
+    let path_status = if kind != AssocSurfaceActionKind::Offset {
         reader.read_bit_long()
     } else {
         0
@@ -392,8 +376,7 @@ fn read_surface_action(
         | AssocSurfaceActionKind::Patch
         | AssocSurfaceActionKind::EdgeChamfer
         | AssocSurfaceActionKind::EdgeFillet => {}
-        _ if has_surface_tail => value.class_version = reader.read_bit_long(),
-        _ => {}
+        _ => value.class_version = reader.read_bit_long(),
     }
     match kind {
         AssocSurfaceActionKind::Extend => value.option = reader.read_byte(),
@@ -439,9 +422,15 @@ fn read_annotation_base(
             ..AssocAnnotationBase::default()
         }
     } else {
+        let mut parameter_body = read_parameter_body(reader, version, dxf_version);
+        // The annotation's own version and dependency.
+        if parameter_body.values.is_empty() {
+            parameter_body.empty_value_marker = reader.read_bit_long();
+            parameter_body.dependency = handle(reader);
+        }
         AssocAnnotationBase {
             action_body,
-            parameter_body: read_parameter_body(reader, version, dxf_version),
+            parameter_body,
             ..AssocAnnotationBase::default()
         }
     }
