@@ -380,8 +380,12 @@ impl<'a> DwgObjectWriter<'a> {
             ExtendedEntityData::PointCloudEx(_) => {
                 self.class_type_code("POINTCLOUDEX", common::OBJ_POINTCLOUDEX)
             }
+            // Data in DXF format (70 1) is not a class body.
+            ExtendedEntityData::Proxy(data) if data.from_dxf || !data.dxf_data.is_empty() => {
+                common::OBJ_PROXY_ENTITY
+            }
             ExtendedEntityData::Proxy(data) => self
-                .revived_proxy_class(data.class_id, data.dwg_version)
+                .revived_proxy_class(data.class_id, data.dwg_version, true)
                 .unwrap_or(common::OBJ_PROXY_ENTITY),
             ExtendedEntityData::OleFrame(_) => common::OBJ_OLEFRAME,
             ExtendedEntityData::LayoutPrintConfig(_) => {
