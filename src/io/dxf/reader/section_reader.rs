@@ -19859,6 +19859,11 @@ impl<'a> SectionReader<'a> {
         img.insertion_point = insertion_point.get_point().unwrap_or(Vector3::zero());
         img.u_vector = u_vector.get_point().unwrap_or(Vector3::new(1.0, 0.0, 0.0));
         img.v_vector = v_vector.get_point().unwrap_or(Vector3::new(0.0, 1.0, 0.0));
+        // The repeated first corner of a polygon is a DXF's only.
+        let ring = &mut img.clip_boundary.vertices;
+        if ring.len() > 3 && ring.first() == ring.last() {
+            ring.pop();
+        }
 
         Ok(Some(img))
     }

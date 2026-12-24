@@ -11429,12 +11429,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_i16(71, image.clip_boundary.clip_type as i16)?;
 
-        // Number of clip boundary vertices
+        // Clip boundary vertices. A polygon repeats the first at the end, which
+        // a DWG does not: AutoCAD refuses an open one.
+        let vertices = &image.clip_boundary.vertices;
+        let closing = (vertices.len() > 2 && vertices.first() != vertices.last())
+            .then(|| vertices[0]);
         self.writer
-            .write_i32(91, image.clip_boundary.vertices.len() as i32)?;
-
-        // Clip boundary vertices
-        for v in &image.clip_boundary.vertices {
+            .write_i32(91, (vertices.len() + closing.iter().len()) as i32)?;
+        for v in vertices.iter().chain(&closing) {
             self.writer.write_double(14, v.x)?;
             self.writer.write_double(24, v.y)?;
         }
