@@ -1412,11 +1412,12 @@ fn key_texts(a: &crate::classes::ToolsetEntity, keys: Option<&[(u32, super::supe
 /// station (a tangent of no length: WC68) when neither has a curve.
 ///
 /// Only a layout profile of the free-curve form is rewritten: the record
-/// must be a kind-0 design profile without stored stations (a static
-/// copy's are kept), without a surface (a sampled chain is the surface
+/// must be a kind-0 design profile, without a surface (a sampled chain is the surface
 /// walk) and without an offset block, with the seventeen references of a
 /// layout profile (a curb return profile names two offset profiles
-/// more). The curves must fit on the tangents (see
+/// more). A profile that stores its start and end station keeps them as
+/// they are, and its ends must keep their stations.
+/// The curves must fit on the tangents (see
 /// [`add_profile_with_curves`]): a curve needs positive values or a
 /// point it can pass, the grades it joins must differ, and its stations
 /// must reach along its tangents. The record's geometry stamp, feature
@@ -1447,10 +1448,15 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     if header.form() != crate::classes::civil::ProfileForm::Design {
         return Err(invalid("only a layout profile is rewritten"));
     }
-    // A static copy keeps its start and end station with its entities;
-    // rewriting it would drop them.
-    if header.start_station != 0.0 || header.end_station != 0.0 {
-        return Err(invalid("a static copy (its stations are kept in the record) is not rewritten"));
+    // A profile the application drew keeps its start and end station with
+    // its entities: they stand as long as its ends do.
+    let extent = (header.start_station, header.end_station);
+    if extent != (0.0, 0.0) {
+        let before = a.profile_pvis();
+        let ends = |s: f64, e: f64| s == pvis[0].x && e == pvis[pvis.len() - 1].x;
+        if !matches!((before.first(), before.last()), (Some(s), Some(e)) if ends(s.point.x, e.point.x)) {
+            return Err(invalid("a profile that keeps its stations keeps its ends"));
+        }
     }
     let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
     if refs.len() != 17 || refs[13] != 0 {
@@ -1531,7 +1537,7 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     };
     let common = x.common.clone();
     let helpers: [Handle; 7] = std::array::from_fn(|i| Handle::new(refs[i]));
-    write_profile(doc, common, &name, &parts(pvis, curves), &helpers, refs[11], Handle::new(refs[12]), &id, &carry)?;
+    write_profile_of(doc, common, &name, &parts(pvis, curves), &helpers, refs[11], Handle::new(refs[12]), &id, None, None, extent, None, &carry)?;
     Ok(())
 }
 
