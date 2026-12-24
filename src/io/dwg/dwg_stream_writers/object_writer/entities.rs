@@ -4414,9 +4414,20 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ MultiLeader â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The common data with the mark of `saved_by_object_version`.
+    fn marked_as_older(common: &EntityCommon) -> EntityCommon {
+        let mut made = common.clone();
+        let own = common.extended_data.get_record("ACAD");
+        let values = own.map_or(Vec::new(), |record| record.values.clone());
+        made.extended_data
+            .upsert_record(Self::saved_by_object_version(values));
+        made
+    }
+
     fn write_light(&mut self, e: &Light) {
         let type_code = self.class_type_code("LIGHT", common::OBJ_LIGHT);
-        self.entity_preamble(type_code, &e.common);
+        let marked = (!self.version.r2010_plus()).then(|| Self::marked_as_older(&e.common));
+        self.entity_preamble(type_code, marked.as_ref().unwrap_or(&e.common));
         self.writer.write_bit_long(e.class_version);
         self.writer.write_variable_text(&e.name);
         self.writer.write_bit_long(e.light_type);
@@ -5508,7 +5519,11 @@ impl<'a> DwgObjectWriter<'a> {
     fn write_surface(&mut self, e: &Surface) {
         self.pending_has_ds_data = self.needs_acds_section() && e.acis_data.contributes_sab();
         let type_code = self.class_type_code(e.kind.dxf_name(), common::OBJ_SURFACE);
-        self.entity_preamble(type_code, &e.common);
+        // The records of these two kinds changed with R2007.
+        let older = !self.version.r2007_plus()
+            && matches!(e.kind, SurfaceKind::Extruded | SurfaceKind::Swept);
+        let marked = older.then(|| Self::marked_as_older(&e.common));
+        self.entity_preamble(type_code, marked.as_ref().unwrap_or(&e.common));
 
         let acds = self.needs_acds_section();
         let tail_written = if acds {

@@ -787,6 +787,35 @@ impl DwgObjectWriter<'_> {
         Some((app.handle.value(), bytes))
     }
 
+    /// An object whose record changed with a later version says in an older file
+    /// that it is in the older form, by a label and its value in its ACAD data:
+    /// without them AutoCAD refuses the drawing. They update the pair already
+    /// there, or go in as one unit ahead of the object's own values.
+    pub(super) fn saved_by_object_version(
+        mut values: Vec<crate::xdata::XDataValue>,
+    ) -> crate::xdata::ExtendedDataRecord {
+        use crate::xdata::XDataValue;
+        let label = XDataValue::String("AcDbSavedByObjectVersion".to_string());
+        match values.iter().position(|value| *value == label) {
+            Some(index) if matches!(values.get(index + 1), Some(XDataValue::Integer16(_))) => {
+                values[index + 1] = XDataValue::Integer16(0);
+            }
+            _ => {
+                values.splice(0..0, [label, XDataValue::Integer16(0)]);
+            }
+        }
+        let mut acad = crate::xdata::ExtendedDataRecord::new("ACAD");
+        acad.values = values;
+        acad
+    }
+
+    /// The ACAD data of an object marked by `saved_by_object_version`, encoded.
+    pub(super) fn older_object_mark(&self, handle: Handle) -> Vec<(u64, Vec<u8>)> {
+        let own = self.existing_xdata_values(handle, "ACAD");
+        let acad = Self::saved_by_object_version(own.unwrap_or_default());
+        self.encode_xdata_record(&acad).into_iter().collect()
+    }
+
     pub(super) fn existing_xdata_values(
         &self,
         handle: Handle,
