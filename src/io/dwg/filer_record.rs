@@ -716,7 +716,7 @@ impl crate::objects::ObjectType {
                 (*raw_dwg_version)?,
                 false,
             ),
-            other => other.toolset_record().and_then(|(_, object)| object.filer_record()),
+            other => other.toolset_record()?.1.filer_record(),
         }
     }
 

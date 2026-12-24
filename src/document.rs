@@ -4933,7 +4933,10 @@ impl CadDocument {
             ObjectType::ProxyObject(value) => Some(value.owner),
             ObjectType::Unknown { owner, .. } => Some(*owner),
             ObjectType::UnderlayDefinition(_) => None,
-            #[allow(unreachable_patterns)]
+            #[cfg_attr(
+                not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+                expect(unreachable_patterns, reason = "without a toolset feature every variant has its arm")
+            )]
             other => other.toolset_record().map(|(_, value)| value.owner),
         }
     }
