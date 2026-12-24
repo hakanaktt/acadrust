@@ -1433,18 +1433,19 @@ impl<'a> DwgObjectWriter<'a> {
             // Write SEQEND
             self.prev_handle = None;
             self.next_handle = None;
+            let stroke = self.child_stroke(seqend_handle, e.common.handle, common::OBJ_SEQEND);
             self.write_common_entity_data(
                 common::OBJ_SEQEND,
                 seqend_handle,
                 e.common.handle,
                 &e.common.layer,
                 &e.common.color,
-                &LineWeight::ByLayer,
+                &stroke.map_or(LineWeight::ByLayer, |s| s.weight),
                 &crate::types::Transparency::default(),
                 false,
                 1.0,
-                "ByLayer",
-                &None,
+                stroke.map_or("ByLayer", |s| s.linetype.as_str()),
+                &stroke.and_then(|s| s.linetype_handle),
                 &crate::xdata::ExtendedData::default(),
                 &[],
                 &None,
@@ -3001,18 +3002,19 @@ impl<'a> DwgObjectWriter<'a> {
         // Write SEQEND — last in polyline chain
         self.prev_handle = None;
         self.next_handle = None;
+        let stroke = self.child_stroke(seqend_handle, e.common.handle, common::OBJ_SEQEND);
         self.write_common_entity_data(
             common::OBJ_SEQEND,
             seqend_handle,
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &LineWeight::ByLayer,
+            &stroke.map_or(LineWeight::ByLayer, |s| s.weight),
             &crate::types::Transparency::default(),
             false,
             1.0,
-            "ByLayer",
-            &None,
+            stroke.map_or("ByLayer", |s| s.linetype.as_str()),
+            &stroke.and_then(|s| s.linetype_handle),
             &crate::xdata::ExtendedData::default(),
             &[],
             &None,
@@ -3035,6 +3037,21 @@ impl<'a> DwgObjectWriter<'a> {
         self.next_handle = saved_next;
     }
 
+    // These strokes belong to a specific child, never to a sequence index.
+    fn child_stroke(
+        &self,
+        handle: Handle,
+        owner: Handle,
+        kind: i16,
+    ) -> Option<&'a crate::document::SourceChildStroke> {
+        if self.document.dwg_source_version != Some(self.dxf_version) || handle.is_null() {
+            return None;
+        }
+        self.document.source_child_strokes.get(&handle).filter(|s| {
+            s.owner == owner && s.kind == kind
+        })
+    }
+
     fn write_vertex3d(
         &mut self,
         v: &Vertex3DPolyline,
@@ -3043,13 +3060,14 @@ impl<'a> DwgObjectWriter<'a> {
     ) {
         // AUDIT requires a vertex to carry its polyline's linetype.
         let layer = v.layer_for_write(&parent.layer);
+        let stroke = self.child_stroke(vertex_handle, parent.handle, common::OBJ_VERTEX_3D);
         self.write_common_entity_data(
             common::OBJ_VERTEX_3D,
             vertex_handle,
             parent.handle,
             layer,
             &parent.color,
-            &LineWeight::ByLayer,
+            &stroke.map_or(LineWeight::ByLayer, |s| s.weight),
             &crate::types::Transparency::default(),
             false,
             1.0,
