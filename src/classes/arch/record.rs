@@ -34,6 +34,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
+use super::create::register_base_class;
 use super::decode::{open_entity, open_object};
 use super::{ToolsetEntity, ToolsetObject};
 use crate::entities::EntityType;
@@ -43,7 +44,7 @@ use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
 use crate::io::dwg::dwg_stream_writers::object_writer::native_architecture::NewClassBody;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
-use crate::objects::{ProxyObjectReference, ProxyPayload, ProxyReferenceKind};
+use crate::objects::{ObjectType, ProxyObjectReference, ProxyPayload, ProxyReferenceKind};
 use crate::types::{DxfVersion, Handle, Vector2, Vector3};
 use crate::CadDocument;
 
@@ -293,6 +294,50 @@ pub fn set_native_records(
         }
     }
     Ok(())
+}
+
+/// An object to add: the DXF name of its class, its owner and its class body.
+pub struct NewObject {
+    pub dxf_name: &'static str,
+    /// The owner and only reactor. The caller lists the object there.
+    pub owner: Handle,
+    pub record: AecRecord,
+}
+
+/// Adds objects of Architecture classes and returns their handles: all of
+/// them, or none when one does not follow the layout of its class.
+///
+/// For drawings from AC1024 on.
+pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Result<Vec<Handle>, DxfError> {
+    let version = document.version;
+    if version < DxfVersion::AC1024 {
+        return Err(invalid("an object of this class needs a drawing of version AC1024 or later"));
+    }
+    let mut places = Vec::with_capacity(new.len());
+    for object in new {
+        let type_code = register_base_class(document, object.dxf_name, &object.record.class_name)?;
+        places.push((type_code, document.allocate_handle()));
+    }
+    // The writer indexes the whole drawing, so all objects share one.
+    let mut writer = DwgObjectWriter::new(document)?;
+    let mut added = Vec::with_capacity(new.len());
+    for (NewObject { dxf_name, owner, record }, (type_code, handle)) in new.iter().zip(places) {
+        let (raw, bits) = writer.new_architecture_object(type_code, handle, *owner, encode(record, version)?);
+        let mut object = ToolsetObject::new(*dxf_name, handle, *owner);
+        object.cpp_class_name = record.class_name.clone();
+        object.reactors.push(*owner);
+        object.raw_dwg_data = Some(raw);
+        object.raw_dwg_handle_bits = bits;
+        object.raw_dwg_version = Some(version);
+        if object.native_record()? != *record {
+            return Err(invalid("the written record does not read back the same"));
+        }
+        added.push(object);
+    }
+    drop(writer);
+    let handles = added.iter().map(|object| object.handle).collect();
+    document.objects.extend(added.into_iter().map(|object| (object.handle, ObjectType::Arch(object))));
+    Ok(handles)
 }
 
 fn checked_body(

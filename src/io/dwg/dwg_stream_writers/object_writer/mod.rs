@@ -1271,7 +1271,8 @@ impl<'a> DwgObjectWriter<'a> {
                     };
                     let terminator_len = if unicode_text { 2 } else { 1 };
                     if text_cursor + bytes.len() + terminator_len <= area.len() {
-                        shape_number = text_cursor as i16;
+                        // R2007+ counts the offset in UTF-16 code units, earlier versions in bytes
+                        shape_number = (if unicode_text { text_cursor / 2 } else { text_cursor }) as i16;
                         area[text_cursor..text_cursor + bytes.len()].copy_from_slice(&bytes);
                         text_cursor += bytes.len() + terminator_len;
                     } else {
