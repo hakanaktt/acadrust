@@ -295,6 +295,24 @@ impl DwgObjectWriter<'_> {
         // No need to reset writer — we didn't use it
     }
 
+    /// [`Self::register_raw_object`] for an entity of a block. Before R2004
+    /// its record names its neighbours, which may not be the source file's.
+    pub(super) fn register_raw_entity(&mut self, handle: Handle, raw_data: &[u8], handle_bits: i64) {
+        let relinked = if self.version.r2004_plus() {
+            None
+        } else {
+            let link = |link: Option<Handle>| link.map_or(0, |handle| handle.value());
+            super::entity_chain::relinked(
+                raw_data,
+                self.version,
+                self.dxf_version,
+                link(self.prev_handle),
+                link(self.next_handle),
+            )
+        };
+        self.register_raw_object(handle, relinked.as_deref().unwrap_or(raw_data), handle_bits);
+    }
+
     /// The bytes and handle-stream bit count of the record `write` registers
     /// for `handle`, `None` when it registers none.
     pub(crate) fn encode_record(

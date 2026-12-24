@@ -22402,7 +22402,7 @@ impl<'a> SectionReader<'a> {
                 }
                 62 | 63 => {
                     if let (Some(row), Some(v)) = (rows.last_mut(), pair.as_i16()) {
-                        let color = Color::from_index(if v > 256 { v & 0xff } else { v });
+                        let color = Color::from_index(if v > 257 { v & 0xff } else { v });
                         if pair.code == 62 {
                             row.text_color = color;
                         } else {

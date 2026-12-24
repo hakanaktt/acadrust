@@ -92,14 +92,21 @@ fn marker_names(doc: &CadDocument, objects: &DwgObjectReader) -> HashMap<Handle,
         .collect()
 }
 
-// Paper-space and anonymous headers are stored bare; their BLOCK markers keep
-// the numbered name.
+// Paper-space and anonymous headers are stored bare. The BLOCK marker of a
+// paper space keeps its number, that of an anonymous block has the number
+// readers give it: its place in BLOCK_CONTROL.
 fn assert_marker_names(
     doc: &CadDocument,
     objects: &DwgObjectReader,
     names: &HashMap<Handle, String>,
 ) -> HashMap<Handle, String> {
     let markers = marker_names(doc, objects);
+    let listed: Vec<Handle> = doc
+        .block_records
+        .iter()
+        .map(|block| block.handle)
+        .filter(|handle| !["*Model_Space", "*Paper_Space"].contains(&markers[handle].as_str()))
+        .collect();
     for block in doc.block_records.iter() {
         let header = &names[&block.handle];
         let marker = &markers[&block.handle];
@@ -109,7 +116,8 @@ fn assert_marker_names(
                 "{marker}"
             );
         } else if block.flags.anonymous {
-            assert_eq!(marker, &block.name);
+            let place = listed.iter().position(|handle| *handle == block.handle).unwrap();
+            assert_eq!(marker, &format!("{header}{place}"));
         } else {
             assert_eq!(marker, header);
         }

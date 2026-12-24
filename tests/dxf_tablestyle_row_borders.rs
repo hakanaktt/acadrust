@@ -8,6 +8,7 @@
 use std::io::Cursor;
 
 use acadrust::objects::{ObjectType, RowCellStyle, TableBorderType, TableStyle};
+use acadrust::types::Color;
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
 
 fn standard(doc: &CadDocument) -> &TableStyle {
@@ -98,5 +99,25 @@ fn dxf_and_dwg_give_the_same_row_borders() {
     assert_eq!(
         rows(standard(&through_dxf(&doc))),
         rows(standard(&through_dwg(&doc)))
+    );
+}
+
+#[test]
+fn a_row_without_a_fill_has_no_colour_for_it() {
+    let mut doc = drawing();
+    let style = doc.objects.values_mut().find_map(|object| match object {
+        ObjectType::TableStyle(style) => Some(style),
+        _ => None,
+    });
+    let style = style.unwrap();
+    *style = Box::new(TableStyle {
+        handle: style.handle,
+        owner_handle: style.owner_handle,
+        ..TableStyle::new("Standard")
+    });
+    style.data_row_style.fill_color = Color::None;
+    assert_eq!(
+        standard(&through_dxf(&doc)).data_row_style.fill_color,
+        Color::None
     );
 }

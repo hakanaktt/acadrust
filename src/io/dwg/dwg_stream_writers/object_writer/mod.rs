@@ -22,6 +22,7 @@ pub mod common;
 pub mod data_objects;
 pub mod dynamic_block;
 pub mod entities;
+mod entity_chain;
 pub mod field;
 pub(crate) mod native_architecture;
 pub mod objects;
@@ -92,6 +93,15 @@ fn dwg_block_name<'a>(
         }
     }
     &record.name
+}
+
+/// The block records BLOCK_CONTROL lists, in its order: all but the model
+/// space and the active paper space, which it names apart.
+fn control_order(document: &CadDocument, active: Handle) -> impl Iterator<Item = &BlockRecord> {
+    document
+        .block_records
+        .iter()
+        .filter(move |record| !record.name.eq_ignore_ascii_case("*Model_Space") && record.handle != active)
 }
 
 // ── Public struct ───────────────────────────────────────────────────
@@ -171,6 +181,9 @@ pub struct DwgObjectWriter<'a> {
     /// from more than one path): a duplicate handle is a hard DWG integrity
     /// error that strict audits reject, so register_* skips repeats.
     pub(super) registered_handles: HashSet<u64>,
+    /// Each block record's place in BLOCK_CONTROL, which numbers the
+    /// anonymous ones.
+    pub(super) block_ordinals: std::sync::Arc<HashMap<Handle, usize>>,
     /// Records selected for serialization by the raw-all exclusion filter.
     /// Shared with parallel entity writers so their passthrough decisions agree.
     pub(super) raw_excluded_handles: std::sync::Arc<HashSet<u64>>,
@@ -351,6 +364,12 @@ impl<'a> DwgObjectWriter<'a> {
                 paper_space_block_handle(document),
             )),
             live_handles: std::sync::Arc::new(Self::build_live_handles(document)),
+            block_ordinals: std::sync::Arc::new(
+                control_order(document, paper_space_block_handle(document))
+                    .enumerate()
+                    .map(|(ordinal, record)| (record.handle, ordinal))
+                    .collect(),
+            ),
         })
     }
 
@@ -395,8 +414,13 @@ impl<'a> DwgObjectWriter<'a> {
             .copied()
             .filter(|h| self.live_handles.contains(&h.value()))
             .collect();
+        // The stored entries stay as they are (a repeat included); an insert
+        // found in the drawing is added once. A set beside the list keeps the
+        // check linear: a search of the list made the inserts of one block
+        // quadratic to write (#1781).
+        let mut listed: HashSet<Handle> = out.iter().copied().collect();
         for h in self.block_users.get(&record.handle).into_iter().flatten() {
-            if !out.contains(h) {
+            if listed.insert(*h) {
                 out.push(*h);
             }
         }
@@ -754,10 +778,9 @@ impl<'a> DwgObjectWriter<'a> {
         for br in self.document.block_records.iter() {
             if br.name.eq_ignore_ascii_case("*Model_Space") {
                 ms_handle = br.handle;
-            } else if br.handle != ps_handle {
-                regular.push(br.handle);
             }
         }
+        regular.extend(control_order(self.document, ps_handle).map(|br| br.handle));
 
         // Count excludes model/paper space
         self.writer.write_bit_long(regular.len() as i32);
@@ -2294,6 +2317,7 @@ impl<'a> DwgObjectWriter<'a> {
             block_users: std::sync::Arc::clone(&self.block_users),
             entity_modes: std::sync::Arc::clone(&self.entity_modes),
             live_handles: std::sync::Arc::clone(&self.live_handles),
+            block_ordinals: std::sync::Arc::clone(&self.block_ordinals),
             owner_overrides: HashMap::new(),
             linetype_handles: HashMap::new(),
             entity_layer_handles: foldhash::HashMap::default(),
@@ -2591,13 +2615,20 @@ impl<'a> DwgObjectWriter<'a> {
 
         // An anonymous header stores the bare name (`*U`); its marker keeps the
         // number (`*U2`), as AutoCAD writes them, so readers that name a
-        // definition after its marker can tell the definitions apart.
-        let marker_name = if record.flags.anonymous && record.name.starts_with('*') {
-            record.name.as_str()
-        } else {
-            dwg_block_name(self.document, record, self.paper_space_block_handle)
+        // definition after its marker can tell the definitions apart. The
+        // number is the definition's place in BLOCK_CONTROL, which readers
+        // count again: a definition removed before it moves it down.
+        let stored = dwg_block_name(self.document, record, self.paper_space_block_handle);
+        let marker_name = match self.block_ordinals.get(&record.handle) {
+            Some(ordinal) if stored != record.name && stored.len() == 2 => {
+                std::borrow::Cow::Owned(format!("{stored}{ordinal}"))
+            }
+            _ if record.flags.anonymous && record.name.starts_with('*') => {
+                std::borrow::Cow::Borrowed(record.name.as_str())
+            }
+            _ => std::borrow::Cow::Borrowed(stored),
         };
-        self.writer.write_variable_text(marker_name);
+        self.writer.write_variable_text(&marker_name);
 
         self.register_object(common.handle);
     }
