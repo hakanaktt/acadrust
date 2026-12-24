@@ -265,7 +265,12 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         _ => None,
     };
     let topology = c.topology()?;
-    let points = |id: i32| topology.edge_ids.iter().position(|e| *e == id).map(|i| topology.edge_points(i));
+    // The edges' nodes, as the writer takes them: an arc's ends, not its
+    // tessellation.
+    let points = |id: i32| {
+        let i = topology.edge_ids.iter().position(|e| *e == id)?;
+        Some(topology.edges.get(i)?.iter().map(|v| crate::types::Vector3::new(v.point.x, v.point.y, v.z)).collect::<Vec<_>>())
+    };
     let (foot, day) = (points(site.footprint_edge)?, points(site.daylight_edge)?);
     let (a, b, d0) = (foot.first()?, foot.get(1)?, day.first()?);
     let left = (b.x - a.x) * (d0.y - a.y) - (b.y - a.y) * (d0.x - a.x) > 0.0;
@@ -428,14 +433,20 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     };
     let face_bits = |x: &Container| x.elements.iter().find(|e| e.id == fe).map(|e| e.bits.clone()).unwrap_or_default();
     let (was, now) = (face_bits(&before), face_bits(&again));
-    let suffix = planned.tail();
-    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && v.ends_with(&suffix));
+    let mut doubles = Vec::new();
+    let suffix = planned.tail_with(&mut doubles);
+    // The doubles the corner gives (the daylight's corner points, the
+    // arc's bulge) as near as the application's own arithmetic: within
+    // 1e-9; every other bit as written.
+    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && ends_near(v, &suffix, &doubles));
     let lists_same = again.keys == before.keys
-        && again.nodes == before.nodes
+        && again.nodes.len() == before.nodes.len()
+        && again.nodes.iter().zip(&before.nodes).all(|(p, q)| (p.id, p.next) == (q.id, q.next) && near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z))
         // An edge written this session (its last point's 0x8 mark, no read
         // mark) takes the read marks once a later grading is written: a
         // grading taken back after a later one finds its own edges so.
-        && again.edges.iter().map(read_marked).eq(before.edges.iter().map(read_marked))
+        && again.edges.len() == before.edges.len()
+        && again.edges.iter().map(read_marked).zip(before.edges.iter().map(read_marked)).all(|(p, q)| edge_near(&p, &q))
         && again.faces == before.faces
         && again.elements.len() == before.elements.len()
         && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (p.id == fe || p == q));
@@ -566,6 +577,47 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
     }
     strings.insert(2, name);
     rewrite_object(doc, source.handle, |w| b.write(w), Body { refs, strings })
+}
+
+/// Two doubles within 1e-9 (relative above 1).
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Two edges alike but for their bulges' last digits (see [`near`]).
+fn edge_near(p: &Edge, q: &Edge) -> bool {
+    (p.id, p.flags, &p.lists) == (q.id, q.flags, &q.lists)
+        && p.vertices.len() == q.vertices.len()
+        && p.vertices.iter().zip(&q.vertices).all(|(a, b)| {
+            (a.kind, a.flags, a.node, a.left, a.right) == (b.kind, b.flags, b.node, b.left, b.right)
+                && match (a.bulge, b.bulge) {
+                    (Some(x), Some(y)) => near(x, y),
+                    (x, y) => x == y,
+                }
+        })
+}
+
+/// Whether `v` ends with `suffix`, the doubles starting at `doubles` (in
+/// `suffix`) [`near`] and every other bit the same.
+fn ends_near(v: &[bool], suffix: &[bool], doubles: &[usize]) -> bool {
+    let Some(off) = v.len().checked_sub(suffix.len()) else { return false };
+    let value = |b: &[bool]| f64::from_le_bytes(std::array::from_fn(|k| b[8 * k..8 * k + 8].iter().fold(0u8, |a, x| a << 1 | u8::from(*x))));
+    let mut i = 0;
+    while i < suffix.len() {
+        let full = doubles.contains(&i) && suffix[i..i + 2] == [false, false] && v[off + i..off + i + 2] == [false, false];
+        if full {
+            if !near(value(&suffix[i + 2..i + 66]), value(&v[off + i + 2..off + i + 66])) {
+                return false;
+            }
+            i += 66;
+        } else {
+            if v[off + i] != suffix[i] {
+                return false;
+            }
+            i += 1;
+        }
+    }
+    true
 }
 
 /// `e` with the read marks a written edge takes (see `Container::grade`).
@@ -776,8 +828,9 @@ impl Inner {
     /// The graph after the face's solid: the gate, nodes, edges, faces
     /// and the zero before the parent (empty: the stages' straight run).
     /// The solid stream's writer ends on the face's own element list and
-    /// the gate's two code bits: the gate's four bytes start here.
-    fn bits(&self) -> Vec<bool> {
+    /// the gate's two code bits: the gate's four bytes start here. Notes
+    /// in `doubles` where each node's doubles start.
+    fn bits_with(&self, doubles: &mut Vec<usize>) -> Vec<bool> {
         let mut o = Vec::new();
         bl(&mut o, GATE);
         o.drain(..2);
@@ -787,6 +840,7 @@ impl Inner {
         bl(&mut o, i32::from(n > 0));
         for (i, p) in self.nodes.iter().enumerate() {
             for v in p {
+                doubles.push(o.len());
                 bd(&mut o, *v);
             }
             o.extend([false, true, false]);
@@ -815,7 +869,12 @@ impl Graded {
     /// The face element after its solid: its graph, parent, and the
     /// footprint's length.
     fn tail(&self) -> Vec<bool> {
-        let mut o = self.inner.bits();
+        self.tail_with(&mut Vec::new())
+    }
+
+    /// [`Graded::tail`], noting where its graph's doubles start.
+    fn tail_with(&self, doubles: &mut Vec<usize>) -> Vec<bool> {
+        let mut o = self.inner.bits_with(doubles);
         bl(&mut o, self.group_element);
         bl(&mut o, 0);
         bl(&mut o, 0);
