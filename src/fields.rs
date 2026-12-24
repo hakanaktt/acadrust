@@ -311,7 +311,7 @@ fn eval_acexpr_value(
         // Cell formulas of the host table keep the plain numeric text.
         _ if p.used_cells => num_str(v.real()),
         Num::Int(n) => n.to_string(),
-        Num::Real(x) => format!("{:.6}", x),
+        Num::Real(x) => six_decimals(x),
     };
     Some((shown, Some(v.real())))
 }
@@ -1525,9 +1525,9 @@ fn length(e: &EntityType) -> Option<f64> {
 fn format_propval(doc: &CadDocument, val: PropVal, pic: &str) -> String {
     let empty = pic.trim().is_empty();
     match val {
-        PropVal::Num(n) | PropVal::Angle(n) if empty => format!("{n:.6}"),
+        PropVal::Num(n) | PropVal::Angle(n) if empty => six_decimals(n),
         PropVal::Num(n) | PropVal::Angle(n) => format_number(doc, n, pic),
-        PropVal::Point(p) if empty => p.map(|v| format!("{v:.6}")).join(", "),
+        PropVal::Point(p) if empty => p.map(six_decimals).join(", "),
         PropVal::Point(p) => format_point(doc, p, pic),
         PropVal::Text(s) => text_case(s, pic),
         PropVal::Lineweight(w) if !pic.contains("%lw") => w.to_string(),
@@ -1711,7 +1711,7 @@ fn eval_acvar(
                     (false, [_, _] | [_, _, _]) if fmt.is_empty() => {
                         let mut p = [0.0; 3];
                         p[..nums.len()].copy_from_slice(&nums);
-                        p.map(|c| format!("{c:.6}")).join(", ")
+                        p.map(six_decimals).join(", ")
                     }
                     _ => v,
                 })
@@ -2034,8 +2034,23 @@ fn format_point(doc: &CadDocument, pt: [f64; 3], pic: &str) -> String {
     p.wrap(&parts.join(&sep))
 }
 
+/// `text`, a number written without its sign, with the sign: one that rounds
+/// to zero has none.
+fn signed(negative: bool, text: String) -> String {
+    let rounds_to_zero = text.contains('0') && !text.contains(|c| matches!(c, '1'..='9'));
+    if negative && !rounds_to_zero {
+        format!("-{text}")
+    } else {
+        text
+    }
+}
+
+/// A number without a format: six decimals.
+fn six_decimals(v: f64) -> String {
+    signed(v < 0.0, format!("{:.6}", v.abs()))
+}
+
 fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char>) -> String {
-    let sign = if v < 0.0 { "-" } else { "" };
     let a = v.abs();
     let decimal = |x: f64, p: usize| {
         let m = 10f64.powi(p as i32);
@@ -2076,7 +2091,7 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
         }
         (whole, num, den)
     };
-    match mode {
+    let text = match mode {
         1 => {
             // The mantissa rounds half away from zero (1234.5 → 1.235E+03 at
             // three decimals), on the value scaled by an exact power of ten.
@@ -2100,7 +2115,7 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
                 0 => digits,
                 _ => format!("{}{ds}{}", &digits[..1], &digits[1..]),
             };
-            format!("{sign}{m}E{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+            format!("{m}E{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
         }
         3 => {
             let m = 10f64.powi(prec as i32);
@@ -2108,11 +2123,11 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
             let feet = (total / 12.0).trunc();
             let inches = total - feet * 12.0;
             if z.feet && feet == 0.0 {
-                format!("{sign}{}\"", decimal(inches, prec))
+                format!("{}\"", decimal(inches, prec))
             } else if z.inches && inches == 0.0 {
-                format!("{sign}{feet}'")
+                format!("{feet}'")
             } else {
-                format!("{sign}{feet}'-{}\"", decimal(inches, prec))
+                format!("{feet}'-{}\"", decimal(inches, prec))
             }
         }
         4 => {
@@ -2129,37 +2144,46 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
                 (i, true) => i.to_string(),
             };
             if z.feet && feet == 0 {
-                format!("{sign}{}\"", inch_text(true))
+                format!("{}\"", inch_text(true))
             } else if z.inches && inch == 0 && num == 0 {
-                format!("{sign}{feet}'")
+                format!("{feet}'")
             } else {
-                format!("{sign}{feet}'-{}\"", inch_text(false))
+                format!("{feet}'-{}\"", inch_text(false))
             }
         }
         5 => {
             let (whole, num, den) = fraction(a);
             match (whole, num) {
-                (w, 0) => format!("{sign}{w}"),
-                (0, n) => format!("{sign}{n}/{den}"),
-                (w, n) => format!("{sign}{w} {n}/{den}"),
+                (w, 0) => format!("{w}"),
+                (0, n) => format!("{n}/{den}"),
+                (w, n) => format!("{w} {n}/{den}"),
             }
         }
-        _ => format!("{sign}{}", decimal(a, prec)),
-    }
+        _ => decimal(a, prec),
+    };
+    signed(v < 0.0, text)
 }
 
+/// An angle in the units `mode`: brought to one turn with `normalize`, else
+/// with its sign and its turns.
 fn angle_text(rad: f64, mode: i64, prec: usize, z: Zeros, normalize: bool) -> String {
     use std::f64::consts::TAU;
-    let a = if normalize { rad.rem_euclid(TAU) } else { rad };
+    // The letters of a bearing say its side: it has no sign.
+    let has_sign = !normalize && mode != 4;
+    let a = if normalize {
+        rad.rem_euclid(TAU)
+    } else if has_sign {
+        rad.abs()
+    } else {
+        rad
+    };
     let fixed = |x: f64| {
         let mut s = format!("{x:.prec$}");
         if z.trailing && s.contains('.') {
             s = s.trim_end_matches('0').trim_end_matches('.').to_string();
         }
-        if z.leading {
-            if let Some(i) = s.find("0.").filter(|&i| s.bytes().take(i).all(|b| b == b'-')) {
-                s.remove(i);
-            }
+        if z.leading && s.starts_with("0.") {
+            s.remove(0);
         }
         s
     };
@@ -2178,8 +2202,16 @@ fn angle_text(rad: f64, mode: i64, prec: usize, z: Zeros, normalize: bool) -> St
             format!("{}d{}'{:.k$}\"", whole / 3600, whole % 3600 / 60, sec)
         }
     };
-    match mode {
-        1 => dms(a.to_degrees()),
+    // An angle within one turn that rounds to 360 degrees is none.
+    let turned = |text: String, none: String| {
+        if normalize && text.starts_with("360") {
+            none
+        } else {
+            text
+        }
+    };
+    let text = match mode {
+        1 => turned(dms(a.to_degrees()), dms(0.0)),
         2 => format!("{}g", fixed(a * 200.0 / std::f64::consts::PI)),
         3 => format!("{}r", fixed(a)),
         4 => {
@@ -2193,16 +2225,18 @@ fn angle_text(rad: f64, mode: i64, prec: usize, z: Zeros, normalize: bool) -> St
             } else {
                 ('S', deg - 270.0, 'E')
             };
-            if prec > 0 && (bearing - 90.0).abs() < 1e-9 {
+            let text = dms(bearing);
+            if prec > 0 && text == dms(90.0) {
                 ew.to_string()
-            } else if prec > 0 && bearing.abs() < 1e-9 {
+            } else if prec > 0 && text == dms(0.0) {
                 ns.to_string()
             } else {
-                format!("{ns} {} {ew}", dms(bearing))
+                format!("{ns} {text} {ew}")
             }
         }
-        _ => fixed(a.to_degrees()),
-    }
+        _ => turned(fixed(a.to_degrees()), fixed(0.0)),
+    };
+    signed(has_sign && rad < 0.0, text)
 }
 
 fn picture_number(pic: &str, key: &str) -> Option<u32> {
@@ -2485,7 +2519,7 @@ fn num_str(x: f64) -> String {
 
 /// `$(rtos,value[,mode,prec])` — decimal with `prec` fractional digits (4).
 fn rtos(val: f64, prec: Option<usize>) -> String {
-    format!("{:.*}", prec.unwrap_or(4), val)
+    signed(val < 0.0, format!("{:.*}", prec.unwrap_or(4), val.abs()))
 }
 
 /// `$(angtos,value[,mode,prec])` — `value` in radians; mode 3 = radians, else degrees.
