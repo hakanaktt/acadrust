@@ -241,8 +241,7 @@ pub fn set_native_records(
     let mut edits = Vec::new();
     // The writer indexes the whole drawing, so all records share one.
     let mut writer = DwgObjectWriter::new(document)?;
-    for (handle, record) in records {
-        let handle = *handle;
+    for &(handle, ref record) in records {
         let differs = || invalid("the written record does not read back the same");
         if let Some(EntityType::Extended(entity)) = document.get_entity(handle) {
             let Some((_, data)) = entity.data.toolset_record() else {
