@@ -73,7 +73,10 @@ impl DwgWriter {
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
-        prepare_database_references(&mut prepared);
+        prepare_references(
+            &mut prepared,
+            document.dwg_source_version == Some(document.version),
+        );
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
@@ -176,7 +179,10 @@ impl DwgWriter {
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
-        prepare_database_references(&mut prepared);
+        prepare_references(
+            &mut prepared,
+            document.dwg_source_version == Some(document.version),
+        );
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
@@ -693,6 +699,10 @@ fn prepare_book_colors(document: &mut std::borrow::Cow<'_, CadDocument>) -> Resu
 /// The caller's document stays unchanged; corrections exist only in the output
 /// copy.
 pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    prepare_references(document, false);
+}
+
+fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_version_dwg: bool) {
     use crate::entities::EntityType;
     use crate::objects::ObjectType;
     use std::collections::{HashMap, HashSet};
@@ -714,7 +724,19 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
                     .iter()
                     .flat_map(|path| path.boundary_handles.iter().copied())
                     .collect();
-                if boundaries.is_empty()
+                // A normal save need not repair a pre-existing one-way link.
+                // Keep the repair for new links and deleted boundaries.
+                let source = document
+                    .source_hatch_links
+                    .get(&hatch.common.handle)
+                    .filter(|links| {
+                        same_version_dwg
+                            && links
+                                .paths
+                                .iter()
+                                .eq(hatch.paths.iter().map(|p| &p.boundary_handles))
+                    });
+                if (boundaries.is_empty() && source.is_none())
                     || boundaries
                         .iter()
                         .any(|handle| document.get_entity(*handle).is_none())
@@ -723,6 +745,9 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
                     continue;
                 }
                 for boundary_handle in boundaries {
+                    if source.is_some_and(|links| links.missing.contains(&boundary_handle)) {
+                        continue;
+                    }
                     if document
                         .get_entity(boundary_handle)
                         .is_some_and(|boundary| {
@@ -3653,6 +3678,73 @@ mod tests {
         assert!(by_name("ACDBASSOCCOMPOUNDACTIONPARAM").was_zombie);
         assert!(by_name("ACDBASSOCOSNAPPOINTREFACTIONPARAM").was_zombie);
         assert!(by_name("ACDBDICTIONARYWDFLT").instance_count > 0);
+    }
+
+    #[test]
+    fn imported_hatch_links_survive_unrelated_edits() {
+        use crate::entities::{BoundaryPath, Circle, EntityType, Hatch, Line};
+        use crate::DwgReader;
+        let mut d = CadDocument::with_version(DxfVersion::AC1015);
+        let edge = d.add_entity(EntityType::Circle(Circle::new())).unwrap();
+        let mut add = |source: Option<Handle>| {
+            let mut hatch = Hatch::solid();
+            hatch.is_associative = true;
+            let mut path = BoundaryPath::new();
+            path.boundary_handles.extend(source);
+            hatch.paths.push(path);
+            d.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap()
+        };
+        let empty = add(None);
+        let linked = add(Some(edge));
+        // Encode the source state without the public writer's repair pass.
+        let mut out = Cursor::new(Vec::new());
+        write_ac15(&mut out, &d, d.version).unwrap();
+        let mut read = DwgReader::from_stream(Cursor::new(out.into_inner()))
+            .read()
+            .unwrap();
+        let check = |doc: &CadDocument| {
+            let Some(EntityType::Hatch(h)) = doc.get_entity(empty) else {
+                panic!("missing hatch")
+            };
+            let Some(EntityType::Hatch(other)) = doc.get_entity(linked) else {
+                panic!("missing hatch")
+            };
+            assert_eq!(other.paths[0].boundary_handles, [edge]);
+            assert_eq!(
+                (
+                    h.is_associative,
+                    doc.get_entity(edge).unwrap().common().reactors.clone()
+                ),
+                (true, vec![])
+            );
+        };
+        check(&read);
+        read.add_entity(EntityType::Line(Line::from_coords(
+            0., 0., 0., 100., 0., 0.,
+        )))
+        .unwrap();
+        let bytes = DwgWriter::write_to_vec(&read).unwrap();
+        check(&DwgReader::from_stream(Cursor::new(bytes)).read().unwrap());
+
+        // A changed source list is a new association, and a removed
+        // boundary must not leave a dangling link.
+        if let Some(EntityType::Hatch(h)) = read.get_entity_mut(empty) {
+            h.paths[0].boundary_handles.push(edge);
+        }
+        let mut prepared = std::borrow::Cow::Borrowed(&read);
+        prepare_references(&mut prepared, true);
+        assert_eq!(
+            prepared.get_entity(edge).unwrap().common().reactors,
+            [empty]
+        );
+        read.remove_entity(edge).unwrap();
+        let mut prepared = std::borrow::Cow::Borrowed(&read);
+        prepare_references(&mut prepared, true);
+        let Some(EntityType::Hatch(h)) = prepared.get_entity(linked) else {
+            panic!("missing hatch")
+        };
+        assert!(!h.is_associative);
+        assert!(h.paths[0].boundary_handles.is_empty());
     }
 
     #[test]

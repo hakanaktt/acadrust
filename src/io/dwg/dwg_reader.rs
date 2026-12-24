@@ -1958,6 +1958,41 @@ impl<R: Read + Seek> DwgReader<R> {
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
+        document.source_hatch_links = document
+            .entities()
+            .filter_map(|e| {
+                let crate::entities::EntityType::Hatch(hatch) = e else {
+                    return None;
+                };
+                if !hatch.is_associative {
+                    return None;
+                }
+                let id = hatch.common.handle;
+                let mut missing = std::collections::HashSet::new();
+                let mut any = false;
+                for handle in hatch.paths.iter().flat_map(|p| &p.boundary_handles) {
+                    let boundary = document.get_entity(*handle)?;
+                    any = true;
+                    if !boundary.common().reactors.contains(&id) {
+                        missing.insert(*handle);
+                    }
+                }
+                if any && missing.is_empty() {
+                    return None;
+                }
+                Some((
+                    id,
+                    crate::document::SourceHatchLinks {
+                        paths: hatch
+                            .paths
+                            .iter()
+                            .map(|p| p.boundary_handles.clone())
+                            .collect(),
+                        missing,
+                    },
+                ))
+            })
+            .collect();
 
         // Transfer reader notifications to the document so callers can
         // inspect them via `document.notifications`.
