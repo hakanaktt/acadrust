@@ -8,7 +8,9 @@
 //! (`AECIDBEMBEDDEDRASTERIMAGEDEF`) stores an IMAGEDEF body and then the
 //! embedded image's name. The pixels live in an `AECIDBEMBEDDEDIMAGEDATA`
 //! object, kept as stored; its text stream names the file the image was
-//! embedded from and that file's format.
+//! embedded from and that file's format, and its data ends with the
+//! picture as CCITT Group 4 coded rows
+//! ([`CadDocument::embedded_image_picture`]).
 
 use super::toolset::{open_entity, open_object};
 use super::{ToolsetEntity, ToolsetObject};
@@ -17,7 +19,9 @@ use crate::io::dwg::dwg_stream_readers::object_reader::entities::read_raster_ima
 use crate::io::dwg::dwg_stream_readers::object_reader::objects::read_image_definition;
 use crate::io::dwg::DwgVersion;
 use crate::objects::{ImageDefinition, ResolutionUnit};
+use crate::objects::ObjectType;
 use crate::types::DxfVersion;
+use crate::CadDocument;
 
 /// DXF class name of an embedded raster image entity.
 pub const EMBEDDED_IMAGE: &str = "AECIDBEMBEDDEDRASTERIMAGE";
@@ -33,6 +37,20 @@ pub const EMBEDDED_IMAGE_DATA: &str = "AECIDBEMBEDDEDIMAGEDATA";
 pub struct EmbeddedImageDefinition {
     pub definition: ImageDefinition,
     pub name: String,
+}
+
+/// Named-objects dictionary entry listing the embedded images' pixel
+/// objects by the name their definitions give the embedded copy.
+pub const EMBEDDED_IMAGE_DATA_DICTIONARY: &str = "AECI_EMBED_IMAGE_DATA_DICT";
+
+/// A bilevel picture an embedded image stores: `height` rows of `width`
+/// pixels coded as CCITT Group 4 (T.6), most significant bit first, a 0
+/// pixel white.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmbeddedBilevelPicture {
+    pub width: u32,
+    pub height: u32,
+    pub group4: Vec<u8>,
 }
 
 /// Where an embedded image came from: the file it was embedded from and
@@ -100,6 +118,54 @@ impl ToolsetObject {
         Some(EmbeddedImageDefinition { definition, name })
     }
 
+    /// The picture of a pixel object whose definition gives the image
+    /// `size` pixels.
+    ///
+    /// The record's head before the picture's fields is not decoded. The
+    /// fields are read where the known records hold them (after that head:
+    /// RL -1, RL 1, RD 1, five more RD, 33 bits, then RL width, RL height,
+    /// three more RL and the coded rows to the end of the data) and taken
+    /// only when the fixed values hold and the width and height are the
+    /// definition's. A record laid out otherwise gives `None`.
+    pub fn embedded_image_picture(&self, size: (u32, u32)) -> Option<EmbeddedBilevelPicture> {
+        const HEAD_BITS: i64 = 312;
+        const GAP_BITS: i64 = 33;
+        if self.dxf_name != EMBEDDED_IMAGE_DATA {
+            return None;
+        }
+        let mut reader = open_object(self).ok()?;
+        let start = reader.position_in_bits();
+        if reader.main_remaining_bits() < HEAD_BITS + 64 * 7 + GAP_BITS + 32 * 5 {
+            return None;
+        }
+        reader.set_position_in_bits(start + HEAD_BITS);
+        if reader.read_raw_long() != -1 || reader.read_raw_long() != 1 {
+            return None;
+        }
+        if reader.read_raw_double() != 1.0 {
+            return None;
+        }
+        for _ in 0..5 {
+            reader.read_raw_double();
+        }
+        reader.set_position_in_bits(reader.position_in_bits() + GAP_BITS);
+        let width = u32::try_from(reader.read_raw_long()).ok()?;
+        let height = u32::try_from(reader.read_raw_long()).ok()?;
+        if (width, height) != size || width == 0 || height == 0 {
+            return None;
+        }
+        for _ in 0..3 {
+            reader.read_raw_long();
+        }
+        let left = reader.main_remaining_bits();
+        if left <= 0 || left % 8 != 0 {
+            return None;
+        }
+        let group4 = reader.read_bytes((left / 8) as usize);
+        reader.check_error().ok()?;
+        Some(EmbeddedBilevelPicture { width, height, group4 })
+    }
+
     /// The file an embedded image's pixels came from and its format. The two
     /// names are the whole text stream of the pixel object, which records
     /// from 2007 on keep apart from its data; `None` for older records and
@@ -116,5 +182,34 @@ impl ToolsetObject {
         let format = reader.try_read_variable_text()?;
         reader.check_error().ok()?;
         Some(EmbeddedImageSource { path, format })
+    }
+}
+
+impl CadDocument {
+    /// The picture an embedded raster image draws: its definition gives
+    /// the embedded copy's name and size, and the named-objects dictionary's
+    /// embedded-image list gives the pixel object under that name. `None`
+    /// for any other image and when a link is missing or the pixel object
+    /// does not read (see [`ToolsetObject::embedded_image_picture`]).
+    pub fn embedded_image_picture(&self, image: &RasterImage) -> Option<EmbeddedBilevelPicture> {
+        image.stored_class.as_ref()?;
+        let ObjectType::Raster(definition) = self.objects.get(&image.definition_handle?)? else {
+            return None;
+        };
+        let definition = definition.embedded_image_definition()?;
+        let list = self
+            .named_objects_dictionary()?
+            .entries
+            .iter()
+            .find(|(name, _)| name == EMBEDDED_IMAGE_DATA_DICTIONARY)?
+            .1;
+        let ObjectType::Dictionary(list) = self.objects.get(&list)? else {
+            return None;
+        };
+        let data = list.entries.iter().find(|(name, _)| *name == definition.name)?.1;
+        let ObjectType::Raster(data) = self.objects.get(&data)? else {
+            return None;
+        };
+        data.embedded_image_picture(definition.definition.size_in_pixels)
     }
 }
