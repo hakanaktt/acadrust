@@ -157,7 +157,7 @@ pub(crate) fn runs_on_segments(points: &[Vector3], runs: &[Run]) -> Vec<SegmentP
     }
     let mut origin = 0.0;
     let mut cursor = 0usize;
-    for pair in points.windows(2) {
+    for (step, pair) in points.windows(2).enumerate() {
         let start = pair[0];
         let end = pair[1];
         let delta = end - start;
@@ -190,9 +190,12 @@ pub(crate) fn runs_on_segments(points: &[Vector3], runs: &[Run]) -> Vec<SegmentP
                     let from = a.max(origin);
                     let to = b.min(seg_end);
                     if to - from > 1e-9 {
+                        let along = ((from - origin) / length, (to - origin) / length);
                         pieces.push(SegmentPiece::Dash {
-                            start: point_at(start, delta, (from - origin) / length),
-                            end: point_at(start, delta, (to - origin) / length),
+                            start: point_at(start, delta, along.0),
+                            end: point_at(start, delta, along.1),
+                            step,
+                            along,
                         });
                     }
                 }
@@ -212,7 +215,14 @@ pub(crate) fn runs_on_segments(points: &[Vector3], runs: &[Run]) -> Vec<SegmentP
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum SegmentPiece {
-    Dash { start: Vector3, end: Vector3 },
+    Dash {
+        start: Vector3,
+        end: Vector3,
+        /// Which of `points.windows(2)` the piece lies on.
+        step: usize,
+        /// Where on that step it starts and ends, from 0 to 1.
+        along: (f64, f64),
+    },
     Dot(Vector3),
 }
 
