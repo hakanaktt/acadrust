@@ -88,12 +88,13 @@ fn field(doc: &mut CadDocument, owner: Handle) -> Handle {
         code: "\\AcExpr (1+1)".into(),
         ..Default::default()
     };
-    doc.objects.insert(handle, ObjectType::Field(Box::new(field)));
+    doc.objects
+        .insert(handle, ObjectType::Field(Box::new(field)));
     handle
 }
 
-#[test]
-fn a_cells_field_in_the_content_stays_the_contents_own() {
+/// A table with a formula, its field and the content's own copy of it.
+fn with_field() -> (CadDocument, Handle, Handle) {
     let mut doc = with_content();
     let (table, (content_handle, _)) = (table_handle(&doc), content(&doc));
     let shown = field(&mut doc, table);
@@ -106,10 +107,39 @@ fn a_cells_field_in_the_content_stays_the_contents_own() {
         panic!("the content");
     };
     inner.rows[1].cells[0].contents[0].field_handle = Some(copy);
+    inner.field_handles = vec![copy];
+    (doc, shown, copy)
+}
 
+#[test]
+fn a_cells_field_in_the_content_stays_the_contents_own() {
+    let (doc, shown, copy) = with_field();
     let back = through_dxf(&doc);
     let named = content(&back).1.rows[1].cells[0].contents[0].field_handle;
     assert_eq!(named, Some(copy), "the table's own is {shown:?}");
+}
+
+/// Groups 92 and 360 of its section AcDbLinkedTableData.
+#[test]
+fn the_content_lists_the_fields_it_owns() {
+    let (doc, _, copy) = with_field();
+    let back = through_dxf(&doc);
+    assert_eq!(content(&back).1.field_handles, [copy]);
+}
+
+/// A field taken out of the table goes from the list.
+#[test]
+fn a_field_the_table_no_longer_has_is_not_listed() {
+    let (mut doc, _, _) = with_field();
+    let handle = table_handle(&doc);
+    let Some(EntityType::Table(table)) = doc.get_entity_mut(handle) else {
+        panic!("the table");
+    };
+    table.set_cell_text(1, 0, "plain");
+    let back = through_dxf(&doc);
+    let inner = content(&back).1;
+    assert_eq!(inner.rows[1].cells[0].contents[0].field_handle, None);
+    assert!(inner.field_handles.is_empty());
 }
 
 /// The first part of a broken table: the table has 3 rows, its content 5.
