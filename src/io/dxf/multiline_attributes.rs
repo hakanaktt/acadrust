@@ -6,12 +6,14 @@
 //! with an `ACAD_MLATT` XRECORD (type, the other lines, the real tag and the
 //! MTEXT) and an `ACAD_XREC_ROUNDTRIP` XRECORD (`ACAD_MATT_HEIGHT`).
 
-use crate::document::CadDocument;
+use std::borrow::Cow;
+
+use crate::document::{objects_owned_by, CadDocument};
 use crate::entities::attribute_definition::MTextFlag;
 use crate::entities::attribute_entity::multiline_attribute_placement;
 use crate::entities::mtext::{AttachmentPoint, DrawingDirection};
 use crate::entities::{
-    AttributeDefinition, AttributeEntity, EntityType, HorizontalAlignment, MText,
+    AttributeDefinition, AttributeEntity, EntityCommon, EntityType, HorizontalAlignment, MText,
     VerticalAlignment,
 };
 use crate::objects::{
@@ -423,6 +425,72 @@ pub(crate) fn split(doc: &mut CadDocument) {
                 record.entity_handles.insert(at, handle);
             }
             after = handle;
+        }
+    }
+}
+
+/// Write side, R2018 on: the later lines' dictionaries [`merge`] kept are of no use to the file, so they go, with what they
+/// own. Call it on the writer's copy: a later save before R2018 needs the caller's.
+pub(crate) fn drop_line_dictionaries(document: &mut Cow<'_, CadDocument>) {
+    let is_line = |key: &str| key.starts_with(LINE_DICTIONARY);
+    let holders: Vec<Handle> = document
+        .objects
+        .iter()
+        .filter(|(_, o)| matches!(o, ObjectType::Dictionary(d) if d.entries.iter().any(|(k, _)| is_line(k))))
+        .map(|(h, _)| *h)
+        .collect();
+    if holders.is_empty() {
+        return;
+    }
+    let doc = document.to_mut();
+    let mut lines = Vec::new();
+    let mut empty = Vec::new();
+    for holder in holders {
+        if let Some(ObjectType::Dictionary(d)) = doc.objects.get_mut(&holder) {
+            lines.extend(
+                d.entries
+                    .iter()
+                    .filter(|(k, _)| is_line(k))
+                    .map(|(_, h)| *h),
+            );
+            d.entries.retain(|(k, _)| !is_line(k));
+            // As `merge`: a dictionary with nothing left in it is not kept.
+            if d.entries.is_empty() {
+                empty.push(holder);
+            }
+        }
+    }
+    let mut doomed = objects_owned_by(doc, |owner| lines.contains(&owner));
+    doomed.extend(lines);
+    doomed.extend(&empty);
+    // Any object goes this way, and a field also leaves the FIELDLIST.
+    doc.remove_fields(&doomed);
+    let emptied = |common: &EntityCommon| {
+        common
+            .xdictionary_handle
+            .is_some_and(|h| empty.contains(&h))
+    };
+    let holding: Vec<Handle> = doc
+        .entities()
+        .filter(|e| match e {
+            EntityType::Insert(i) => i.attributes.iter().any(|a| emptied(&a.common)),
+            e => emptied(e.common()),
+        })
+        .map(|e| e.common().handle)
+        .collect();
+    for handle in holding {
+        let Some(entity) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        if let EntityType::Insert(i) = entity {
+            for a in i.attributes.iter_mut().filter(|a| emptied(&a.common)) {
+                a.common.xdictionary_handle = None;
+                a.common.raw_record = None;
+            }
+            i.common.raw_record = None;
+        } else {
+            entity.common_mut().xdictionary_handle = None;
+            entity.common_mut().raw_record = None;
         }
     }
 }

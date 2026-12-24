@@ -1070,11 +1070,12 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
 
 /// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
 /// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
-/// those back (#1525), so the writer must split them again.
+/// those back (#1525), so the writer must split them again. From R2018 on,
+/// what was kept for that split is left out.
 fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
-    if document.version < DxfVersion::AC1032
-        && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
-    {
+    if document.version >= DxfVersion::AC1032 {
+        crate::io::dxf::multiline_attributes::drop_line_dictionaries(document);
+    } else if crate::io::dxf::multiline_attributes::has_multiline_attributes(document) {
         crate::io::dxf::multiline_attributes::split(document.to_mut());
     }
 }
