@@ -1642,6 +1642,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn solid_hatch_placement_does_not_create_pattern_parameters() {
+        let mut solid = Hatch::solid();
+        solid.seed_points.push(Vector2::new(2.0, 4.0));
+        let angle = solid.pattern_angle;
+        let scale = solid.pattern_scale;
+        let mut patterned = solid.clone();
+        patterned.is_solid = false;
+        let resize = Transform::from_scale(0.5);
+        transform_hatch(&mut solid, &resize);
+        transform_hatch(&mut patterned, &resize);
+        assert_eq!(solid.seed_points, [Vector2::new(1.0, 2.0)]);
+        assert_eq!(patterned.pattern_scale, scale * 0.5);
+        assert_eq!(solid.pattern_scale, scale);
+        let rotate = Transform::from_rotation(Vector3::UNIT_Z, std::f64::consts::FRAC_PI_2);
+        transform_hatch(&mut solid, &rotate);
+        transform_hatch(&mut patterned, &rotate);
+        assert_eq!(solid.pattern_angle, angle);
+        assert_ne!(patterned.pattern_angle, angle);
+    }
+
+    #[test]
     fn test_transform_line() {
         let mut line = Line::from_points(Vector3::new(1.0, 0.0, 0.0), Vector3::new(2.0, 0.0, 0.0));
         let t = Transform::from_scale(2.0);
