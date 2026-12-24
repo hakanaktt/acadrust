@@ -182,54 +182,62 @@ pub struct DxfOmission {
     pub reason: String,
 }
 
-/// Arch records this writer will leave out of a DXF that is not R12.
+/// Toolset records this writer will leave out of a DXF that is not R12.
 ///
 /// Records with proxy graphics or a DWG body a proxy can carry are written
-/// as `ACAD_PROXY_ENTITY` or `ACAD_PROXY_OBJECT` and are not listed. Records
-/// with a stored DXF class body are written as that class. R12 has no proxy entity, so an R12 save still fails
-/// while any Arch record remains.
+/// as `ACAD_PROXY_ENTITY` or `ACAD_PROXY_OBJECT` and are not listed, unless
+/// that body refers to a record the DXF leaves out. Records with a stored DXF
+/// class body are written as that class. R12 has no proxy entity, so an R12
+/// save still fails while any toolset record remains.
 pub(crate) fn architecture_omissions(
     document: &CadDocument,
     target: crate::types::DxfVersion,
 ) -> Vec<DxfOmission> {
+    let mut sink = ClassCountWriter::default();
+    let mut section = SectionWriter::new(&mut sink, 0, 0);
+    section.set_version(target);
+    section.build_valid_handles(document);
+    let kept = section.valid_handles();
+    let target = SectionWriter::<ClassCountWriter>::writable_version(target);
+    let reason = |unreadable: bool| {
+        if unreadable {
+            "no DXF body, proxy graphics, or readable DWG body"
+        } else {
+            "its DWG body refers to a record the DXF leaves out"
+        }
+        .to_string()
+    };
     let mut omitted = Vec::new();
     for entity in document.entities() {
-        if !dxf_skips_arch_entity(entity, target) {
-            continue;
-        }
-        if let EntityType::RasterImage(image) = entity {
-            if let Some(class) = image.stored_class.as_deref() {
-                omitted.push(DxfOmission {
-                    handle: image.common.handle,
-                    name: class.dxf_name.clone(),
-                    reason: "no DXF body and no proxy graphics".to_string(),
-                });
-            }
-            continue;
-        }
-        let EntityType::Extended(entity) = entity else {
+        let handle = entity.common().handle;
+        let name = match entity {
+            EntityType::RasterImage(image) => image.stored_class.as_deref().map(|class| class.dxf_name.clone()),
+            EntityType::Extended(entity) => entity.data.toolset_record().map(|(_, data)| data.dxf_name.clone()),
+            _ => None,
+        };
+        let Some(name) = name else {
             continue;
         };
-        let Some((_, data)) = entity.data.toolset_record() else {
+        if kept.contains(&handle) {
             continue;
-        };
+        }
         omitted.push(DxfOmission {
-            handle: entity.common.handle,
-            name: data.dxf_name.clone(),
-            reason: "no DXF body, proxy graphics, or readable DWG body".to_string(),
+            handle,
+            name,
+            reason: reason(dxf_skips_arch_entity(entity, target)),
         });
     }
-    for (_, object) in crate::document::in_key_order(&document.objects) {
+    for (handle, object) in crate::document::in_key_order(&document.objects) {
         let Some((_, object)) = object.toolset_record() else {
             continue;
         };
-        if !dxf_skips_toolset_object(object, target) {
+        if kept.contains(handle) {
             continue;
         }
         omitted.push(DxfOmission {
-            handle: object.handle,
+            handle: *handle,
             name: object.dxf_name.clone(),
-            reason: "no DXF body or readable DWG body".to_string(),
+            reason: reason(dxf_skips_toolset_object(object, target)),
         });
     }
     omitted
