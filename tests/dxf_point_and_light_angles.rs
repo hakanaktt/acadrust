@@ -101,13 +101,18 @@ fn a_lights_cone_is_written_in_degrees() {
 fn a_dxf_in_degrees_becomes_a_dwg_in_radians() {
     let (doc, handle) = turned_point();
     let text = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
-    let start = text.find("AcDbPoint").expect("the point's section");
-    let turn = start + text[start..].find(" 50").expect("group 50");
-    let value = turn + text[turn..].find('\n').unwrap() + 1;
-    let end = value + text[value..].find(['\r', '\n']).unwrap();
-    let autocad = format!("{}30.0{}", &text[..value], &text[end..]);
+    let mut lines: Vec<&str> = text.lines().collect();
+    let point = lines
+        .iter()
+        .position(|l| *l == "AcDbPoint")
+        .expect("the point's section");
+    let turn = lines[point..]
+        .iter()
+        .position(|l| l.trim() == "50")
+        .expect("group 50");
+    lines[point + turn + 1] = "30.0";
 
-    let read_back = read(autocad.into_bytes());
+    let read_back = read(lines.join("\n").into_bytes());
     let angle = point_angle(&read_back, handle);
     assert!(near(angle, 30f64.to_radians()), "read {angle} radians");
 
