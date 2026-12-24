@@ -1,9 +1,10 @@
 //! DXF class definitions (CLASSES section)
 //!
-//! [`arch`] is the ACAD Arch (AEC) class catalog and the geometry
+//! `arch` is the ACAD Arch (AEC) class catalog and the geometry
 //! model used to read, write, build, and modify those entities and objects.
-//! [`civil`] names the Civil 3D classes and decodes their stored geometry.
-//! [`map3d`] names the Map 3D display-management objects.
+//! `civil` names the civil toolset classes and decodes their stored geometry.
+//! `map3d` names the map toolset display-management objects.
+//! `raster` reads and writes embedded raster images.
 //! [`toolset`] names the toolset of a registered class; each toolset module
 //! sits behind a cargo feature of the same name.
 
@@ -20,6 +21,8 @@ pub mod civil;
 #[cfg(feature = "map")]
 pub mod map3d;
 pub mod toolset;
+#[cfg(feature = "raster")]
+pub mod raster;
 
 pub use toolset::{toolset_of, Toolset, ToolsetEntity, ToolsetObject};
 

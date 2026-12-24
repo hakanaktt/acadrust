@@ -7,6 +7,7 @@
 //! body's references. Callers do not need a per-class layout to read those.
 
 use super::{ToolsetEntity, ArchKind, ToolsetObject};
+pub(crate) use crate::classes::toolset::{open_entity, open_object};
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use crate::types::{DxfVersion, Vector3};
@@ -122,18 +123,6 @@ fn finish(decoded: &mut DecodedAec, mut reader: DwgMergedReader, entity: bool) {
     }
 }
 
-pub(crate) fn open_entity(data: &ToolsetEntity) -> crate::error::Result<DwgMergedReader> {
-    let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
-        crate::error::DxfError::Parse("architecture entity has no DWG body".into())
-    })?;
-    let version = data.dwg_source_version.unwrap_or(DxfVersion::AC1032);
-    let objects = DwgObjectReader::new(Vec::new(), version, Default::default())?;
-    let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits)?;
-    let common = objects.read_common_entity_data(&mut reader, type_code);
-    reader.set_ref_handle(common.common.handle);
-    reader.check_error()?;
-    Ok(reader)
-}
 
 /// Raw bytes of an entity's graphic-image section (the `B`-flagged,
 /// bit-long-long-sized byte block of its common preamble the common
@@ -151,18 +140,6 @@ pub(crate) fn entity_graphic_data(data: &ToolsetEntity) -> Option<Vec<u8>> {
 
 
 
-pub(crate) fn open_object(object: &ToolsetObject) -> crate::error::Result<DwgMergedReader> {
-    let raw = object.raw_dwg_data.as_deref().ok_or_else(|| {
-        crate::error::DxfError::Parse("architecture object has no DWG body".into())
-    })?;
-    let version = object.raw_dwg_version.unwrap_or(DxfVersion::AC1032);
-    let objects = DwgObjectReader::new(Vec::new(), version, Default::default())?;
-    let (type_code, mut reader) = objects.read_raw_record(raw, object.raw_dwg_handle_bits)?;
-    reader.set_ref_handle(object.handle.value());
-    objects.read_common_non_entity_data(&mut reader, type_code);
-    reader.check_error()?;
-    Ok(reader)
-}
 
 fn read_strings(reader: &DwgMergedReader) -> Vec<String> {
     let mut reader = reader.clone();

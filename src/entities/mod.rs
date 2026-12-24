@@ -129,7 +129,7 @@ pub use proxy_graphics::{
 };
 pub use raster_image::{
     ClipBoundary, ClipMode, ClipType, ImageDefinition, ImageDisplayFlags, ImageDisplayQuality,
-    RasterImage, RasterImageBuilder, ResolutionUnit,
+    ImageStoredClass, RasterImage, RasterImageBuilder, ResolutionUnit,
 };
 pub use ray::Ray;
 pub use section_symbol::{SectionSymbol, SectionSymbolPoint, SectionViewStyle};

@@ -295,6 +295,27 @@ pub struct RasterImage {
 
     /// Image file path (stored in ImageDefinition, cached here for convenience).
     pub file_path: String,
+
+    /// The class the image was read from when it is not IMAGE, such as an
+    /// embedded raster image of the raster toolset. A DWG save writes it
+    /// back under that class.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub stored_class: Option<Box<ImageStoredClass>>,
+}
+
+/// An image class that stores the IMAGE body and adds data of its own.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ImageStoredClass {
+    pub dxf_name: String,
+    pub cpp_class_name: String,
+    /// The class number the record was read under.
+    pub type_code: i16,
+    /// The forms of the definition and reactor references.
+    pub reference_forms: [Option<crate::io::dwg::dwg_reference_type::HandleRefForm>; 2],
+    /// The bits the class writes after the IMAGE body, as stored. Their
+    /// layout is not known, so they are written back unchanged.
+    pub tail: Vec<bool>,
 }
 
 impl RasterImage {
@@ -323,6 +344,7 @@ impl RasterImage {
             definition_handle: None,
             definition_reactor_handle: None,
             file_path: file_path.to_string(),
+            stored_class: None,
         }
     }
 

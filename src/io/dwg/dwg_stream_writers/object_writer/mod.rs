@@ -23,7 +23,7 @@ pub mod data_objects;
 pub mod dynamic_block;
 pub mod entities;
 pub mod field;
-mod native_architecture;
+pub(crate) mod native_architecture;
 pub mod objects;
 
 use std::collections::{HashMap, HashSet, VecDeque};
