@@ -38,11 +38,11 @@ fn a_set_of_every_type_comes_back_with_its_values() {
         ];
         let definition =
             add_property_set_definition(&mut doc, "Parts", "Bought parts", &["AcDbLine"], &properties).unwrap();
-        assert!(add_property_set_definition(&mut doc, "parts", "", &["AcDbLine"], &[]).is_err());
+        add_property_set_definition(&mut doc, "parts", "", &["AcDbLine"], &[]).unwrap_err();
         let set = attach_property_sets(&mut doc, definition, &[(object, vec![(1, PropertyValue::Real(2.5))])]).unwrap()[0];
-        assert!(attach_property_sets(&mut doc, definition, &[(object, vec![])]).is_err());
+        attach_property_sets(&mut doc, definition, &[(object, vec![])]).unwrap_err();
         set_property_values(&mut doc, &[set], 0, &PropertyValue::Text("Çelik".into())).unwrap();
-        assert!(set_property_values(&mut doc, &[set], 0, &PropertyValue::Integer(4)).is_err());
+        set_property_values(&mut doc, &[set], 0, &PropertyValue::Integer(4)).unwrap_err();
 
         let back = saved(&doc);
         let definitions = property_set_definitions(&back);
@@ -71,7 +71,7 @@ fn a_changed_definition_reaches_its_sets() {
     let definition = add_property_set_definition(&mut doc, "A", "", &["AcDbLine"], &[text("One"), text("Two")]).unwrap();
     let set = attach_property_sets(&mut doc, definition, &[(first, vec![]), (second, vec![])]).unwrap()[0];
     remove_property(&mut doc, definition, 0).unwrap();
-    assert!(add_properties(&mut doc, definition, &[text("two")]).is_err());
+    add_properties(&mut doc, definition, &[text("two")]).unwrap_err();
     add_properties(&mut doc, definition, &[new("Three", PropertyKind::Real, PropertyValue::Real(3.0))]).unwrap();
     apply_definition_to(&mut doc, definition, "AcDbCircle").unwrap();
     detach_property_set(&mut doc, set).unwrap();
