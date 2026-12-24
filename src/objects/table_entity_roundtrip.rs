@@ -381,7 +381,16 @@ fn merge_contents(table: &mut Table, content: &Table) {
                     )
                 })
             {
+                // The content's field is a copy: the cell keeps its own.
+                let own = cell.contents.first().and_then(|item| item.field_handle);
                 cell.contents.clone_from(&source.contents);
+                if let Some(item) = cell
+                    .contents
+                    .iter_mut()
+                    .find(|item| item.field_handle.is_some())
+                {
+                    item.field_handle = own.or(item.field_handle);
+                }
                 cell.cell_type = if cell.contents[0].content_type == TableCellContentType::Block {
                     CellType::Block
                 } else {
