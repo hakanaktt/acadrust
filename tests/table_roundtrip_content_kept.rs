@@ -142,6 +142,48 @@ fn a_field_the_table_no_longer_has_is_not_listed() {
     assert!(inner.field_handles.is_empty());
 }
 
+/// The table of a DWG has no content record: the one a DXF gets has a copy of
+/// the field, with a copy of the field in it, as AutoCAD's.
+#[test]
+fn a_new_content_gets_its_own_copy_of_a_field() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let mut table = Table::new(Vector3::ZERO, 3, 2);
+    table.set_cell_text(1, 0, "2");
+    let handle = doc.add_entity(EntityType::Table(Box::new(table))).unwrap();
+    let shown = field(&mut doc, handle);
+    let inside = field(&mut doc, shown);
+    if let Some(ObjectType::Field(outer)) = doc.objects.get_mut(&shown) {
+        outer.evaluator_id = "_text".into();
+        outer.code = "%<\\_FldIdx 0>%".into();
+        outer.child_fields = vec![inside];
+    }
+    let Some(EntityType::Table(entity)) = doc.get_entity_mut(handle) else {
+        panic!("the table");
+    };
+    entity.rows[1].cells[0].contents[0].field_handle = Some(shown);
+
+    let back = through_dxf(&doc);
+    let (content_handle, inner) = content(&back);
+    let copy = inner.rows[1].cells[0].contents[0]
+        .field_handle
+        .expect("the content's cell has a field");
+    assert_ne!(copy, shown, "it is the table's own");
+    assert_eq!(inner.field_handles, [copy]);
+    let get = |handle: Handle| match back.objects.get(&handle) {
+        Some(ObjectType::Field(field)) => field,
+        other => panic!("no field, but {other:?}"),
+    };
+    assert_eq!(get(copy).owner, content_handle);
+    assert_eq!(get(copy).code, "%<\\_FldIdx 0>%");
+    let [child] = get(copy).child_fields[..] else {
+        panic!("the copy has no field in it");
+    };
+    assert_ne!(child, inside);
+    assert_eq!(get(child).owner, copy);
+    assert_eq!(get(child).evaluator_id, "AcExpr");
+    assert_eq!(get(shown).owner, handle, "the table's stays its own");
+}
+
 /// The first part of a broken table: the table has 3 rows, its content 5.
 fn broken() -> CadDocument {
     let mut doc = with_content();
