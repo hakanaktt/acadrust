@@ -376,12 +376,21 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let first = fp.vertices.first().ok_or_else(|| invalid("the footprint's edge has no points"))?;
     let daylight = before.edges.iter().find(|e| e.id == site.daylight_edge).ok_or_else(|| invalid("the daylight edge is gone"))?;
     let (face, mut outside) = if g.left { (first.left, first.right) } else { (first.right, first.left) };
-    // Round a closed footprint: the face inside it (its new id) on the
-    // footprint's left or the daylight's, the island beyond the other.
+    // Round a closed footprint: the face inside it (its new id) beyond the
+    // daylight when graded inward, else behind the footprint; the island
+    // the other.
+    let point_of = |id: i32| before.nodes.iter().find(|n| n.id == id).map(|n| [n.x, n.y, n.z]).ok_or_else(|| invalid("a footprint node is missing"));
+    let ring_ids: Vec<i32> = fp.vertices.iter().map(|v| v.node).collect();
+    let ring_points = ring_ids.iter().map(|id| point_of(*id)).collect::<Result<Vec<_>, _>>()?;
+    let n = ring_points.len();
+    let ccw = (0..n).map(|j| ring_points[j][0] * ring_points[(j + 1) % n][1] - ring_points[(j + 1) % n][0] * ring_points[j][1]).sum::<f64>() > 0.0;
+    let inward = closed && g.left == ccw;
     let mut inside = 0;
     if closed {
         let day_first = daylight.vertices.first().ok_or_else(|| invalid("the daylight edge has no points"))?;
-        (inside, outside) = if g.left { (day_first.left, first.right) } else { (first.left, day_first.right) };
+        let behind = if g.left { first.right } else { first.left };
+        let beyond = if g.left { day_first.left } else { day_first.right };
+        (inside, outside) = if inward { (beyond, behind) } else { (behind, beyond) };
     }
     let day_nodes: Vec<i32> = daylight.vertices.iter().map(|v| v.node).collect();
     if day_nodes.len() < 2 || day_nodes.windows(2).any(|w| w[1] != w[0] + 1) {
@@ -409,16 +418,18 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     // and its grading's section only).
     // ponytail: the application's own take-back of a closed footprint's
     // grading is not measured; it may keep another id.
-    let point_of = |id: i32| before.nodes.iter().find(|n| n.id == id).map(|n| [n.x, n.y, n.z]).ok_or_else(|| invalid("a footprint node is missing"));
-    let ring_ids: Vec<i32> = fp.vertices.iter().map(|v| v.node).collect();
+    // A loop entering the ring's start with the face on the ring's left
+    // comes in by its last segment, on its right by its first.
+    let start_entry = |on_left: bool| if on_left { entry_rank(ring_points[0], ring_points[n - 1], ring_points[1]) } else { entry_rank(ring_points[0], ring_points[1], ring_points[n - 1]) };
     let restored = if closed {
         let id = (2..inside).find(|id| before.faces.iter().all(|x| x.id != *id)).ok_or_else(|| invalid("the container has no free face id below its inside face's"))?;
         let at = back.faces.iter().position(|x| x.id == inside).ok_or_else(|| invalid("the footprint's inside face is gone"))?;
         back.faces[at].id = id;
         back.faces[at].id2 = id;
-        if g.left {
-            let n = ring_ids.len();
-            back.faces[at].loops = vec![(ring_ids[0], entry_rank(point_of(ring_ids[0])?, point_of(ring_ids[n - 1])?, point_of(ring_ids[1])?))];
+        // The inside's loop as a ring's own: at its start drawn
+        // counter-clockwise, at its last point clockwise (measured).
+        if inward {
+            back.faces[at].loops = vec![if ccw { (ring_ids[0], start_entry(true)) } else { (ring_ids[n - 1], entry_rank(ring_points[n - 1], ring_points[0], ring_points[n - 2])) }];
         }
         id
     } else {
@@ -434,6 +445,8 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     back.edges.sort_by_key(|e| bucket(e.id));
     let bucket = hash_bucket(back.faces.len());
     back.faces.sort_by_key(|x| bucket(x.id));
+    let bucket = hash_bucket(back.elements.len());
+    back.elements.sort_by_key(|e| bucket(e.id));
     let node_ids: Vec<i32> = back.nodes.iter().map(|n| n.id).collect();
     for (i, n) in back.nodes.iter_mut().enumerate() {
         n.next = node_ids.get(i + 1).copied().unwrap_or(0);
@@ -442,18 +455,20 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     for e in &mut back.edges {
         if e.id == edge {
             let ring = e.vertices.len() - usize::from(!closed);
+            // A closed ring's inside on its left drawn counter-clockwise,
+            // on its right clockwise.
+            let (l, r) = if !closed { (outside, outside) } else if ccw { (restored, outside) } else { (outside, restored) };
             for v in &mut e.vertices[..ring] {
-                v.left = if closed { restored } else { outside };
-                v.right = outside;
-                v.flags &= !0x30;
+                (v.left, v.right) = (l, r);
+                v.flags &= !0x70;
             }
             e.lists = Default::default();
         }
     }
     if let Some(island) = back.faces.iter_mut().find(|x| x.id == outside) {
-        let left_by = if g.left { a } else if closed { start_node } else { end_node };
+        let left_by = if inward || !closed && g.left { a } else if closed { start_node } else { end_node };
         if let Some(l) = island.loops.iter_mut().find(|l| l.0 == left_by) {
-            *l = (a, 0);
+            *l = (a, if closed { start_entry(!ccw) } else { 0 });
         }
     }
     (back.next_key, back.next_element, back.next_node, back.next_edge, back.next_face) = (k0, ge, start_node, site.daylight_edge, if closed { inside } else { face });
@@ -499,7 +514,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     if lines.len() != removed.len() {
         return Err(invalid("the container does not reference the grading's feature lines"));
     }
-    let mut before_kept = Orders::of(&before).without(&[k0, k1], &removed, &[face]);
+    let mut before_kept = Orders::of(&before).without(&[k0, k1], &[ge, ge + 1], &removed, &[face]);
     before_kept.faces.iter_mut().filter(|x| closed && x.0 == inside).for_each(|x| x.0 = restored);
     // The grading the inside face holds (its graph face's second reference).
     let held = before.faces.iter().position(|x| closed && x.id == inside).map(|i| Handle::new(refs[elements_end + 2 * before.edges.len() + 2 * i + 1].1)).filter(|h| *h != Handle::NULL);
@@ -956,11 +971,13 @@ struct Graded {
     before: Orders,
 }
 
-/// A container's keys (each with its reference count), edges and graph
-/// faces in list order.
+/// A container's keys, elements, edges and graph faces in list order,
+/// each with its reference count (an element's: a group's six, a face's
+/// four and its graph's).
 #[derive(Debug, Clone, Default)]
 struct Orders {
     keys: Vec<(i32, usize)>,
+    elements: Vec<(i32, usize)>,
     edges: Vec<(i32, usize)>,
     faces: Vec<(i32, usize)>,
 }
@@ -969,22 +986,23 @@ impl Orders {
     fn of(c: &Container) -> Self {
         Orders {
             keys: c.keys.iter().map(|k| (k.key, if k.form == 22 { 2 } else { 1 })).collect(),
+            elements: c.elements.iter().map(|e| (e.id, if e.kind == 2 { 6 } else { 4 + graph_refs(&e.bits).unwrap_or(0) })).collect(),
             edges: c.edges.iter().map(|e| (e.id, 2)).collect(),
             faces: c.faces.iter().map(|x| (x.id, 2)).collect(),
         }
     }
 
-    /// Without the keys, edges and faces named.
-    fn without(&self, keys: &[i32], edges: &[i32], faces: &[i32]) -> Self {
+    /// Without the keys, elements, edges and faces named.
+    fn without(&self, keys: &[i32], elements: &[i32], edges: &[i32], faces: &[i32]) -> Self {
         let keep = |l: &[(i32, usize)], gone: &[i32]| l.iter().filter(|x| !gone.contains(&x.0)).copied().collect();
-        Orders { keys: keep(&self.keys, keys), edges: keep(&self.edges, edges), faces: keep(&self.faces, faces) }
+        Orders { keys: keep(&self.keys, keys), elements: keep(&self.elements, elements), edges: keep(&self.edges, edges), faces: keep(&self.faces, faces) }
     }
 }
 
 /// The references of a container whose keys, edges and graph faces are
 /// listed in the order `from` gives, moved to the order `to` gives (the
 /// same entries): the keys' from the start, the edges' and faces' at the
-/// end, the elements' between them as they are.
+/// end, the elements' between them (moved only when their order changes).
 fn move_refs(refs: &[Ref], from: &Orders, to: &Orders) -> Option<Vec<Ref>> {
     let count = |l: &[(i32, usize)]| l.iter().map(|x| x.1).sum::<usize>();
     let tail = count(&from.edges) + count(&from.faces);
@@ -1002,7 +1020,12 @@ fn move_refs(refs: &[Ref], from: &Orders, to: &Orders) -> Option<Vec<Ref>> {
     let keys_end = count(&from.keys);
     let edges_end = elements_end + count(&from.edges);
     let mut out = moved(refs.get(..keys_end)?, &from.keys, &to.keys)?;
-    out.extend_from_slice(refs.get(keys_end..elements_end)?);
+    let elements = refs.get(keys_end..elements_end)?;
+    if from.elements.iter().map(|x| x.0).eq(to.elements.iter().map(|x| x.0)) {
+        out.extend_from_slice(elements);
+    } else {
+        out.extend(moved(elements, &from.elements, &to.elements)?);
+    }
     out.extend(moved(&refs[elements_end..edges_end], &from.edges, &to.edges)?);
     out.extend(moved(&refs[edges_end..], &from.faces, &to.faces)?);
     Some(out)
@@ -1321,7 +1344,7 @@ impl Container {
         // A closed footprint (a ring, no end point) parts the face inside it
         // (on its left) from the one outside; an open one lies in one face.
         let closed = fp.flags & 1 != 0;
-        let (inside, outside) = v.first().map_or((0, 0), |x| (x.left, x.right));
+        let (mut inside, mut outside) = v.first().map_or((0, 0), |x| (x.left, x.right));
         let ring = if closed { count } else { count.saturating_sub(1) };
         let lone = count >= 2 + usize::from(closed)
             && v[0].kind == 0
@@ -1347,9 +1370,10 @@ impl Container {
             let n = self.nodes.iter().find(|n| n.id == *id).ok_or_else(|| invalid("a footprint node is missing"))?;
             points.push([n.x, n.y, n.z]);
         }
-        let foot = points[0][2];
-        if points.iter().any(|p| p[2] != foot) {
-            return Err(invalid("the footprint is not level (the stages grade a level feature line)"));
+        // A closed footprint may slope (its daylight rising with it); an
+        // open one is graded level (the stages' forms).
+        if !closed && points.iter().any(|p| p[2] != points[0][2]) {
+            return Err(invalid("the footprint is not level (the stages grade a level open feature line)"));
         }
         // The segments: point j to the next, round to the start when closed.
         let segs = ring;
@@ -1389,20 +1413,27 @@ impl Container {
             return Err(invalid("the daylight of a footprint of two points has two points"));
         }
         let z = d[2];
-        if (closed || count > 2) && given.iter().any(|q| q[2] != z) {
+        if !closed && count > 2 && given.iter().any(|q| q[2] != z) {
             return Err(invalid("the daylight's points are not at one elevation"));
         }
         let along = |from: [f64; 3], to: [f64; 3], u: [f64; 2]| (to[0] - from[0]) * u[0] + (to[1] - from[1]) * u[1];
-        let run = |from: [f64; 3], u: [f64; 2], by: f64| [from[0] + by * u[0], from[1] + by * u[1], z];
+        // Along segment j, rising as it does.
+        let run = |from: [f64; 3], j: usize, by: f64| {
+            let (u, rise) = (dir(j), (pt(j + 1)[2] - pt(j)[2]) / span(pt(j), pt(j + 1)));
+            [from[0] + by * u[0], from[1] + by * u[1], from[2] + by * rise]
+        };
         let outside_at = |i: usize| (turn(i) > 0.0) != g.left;
-        // A closed footprint as measured: drawn counter-clockwise, its start
-        // a left turn (the outside on its right, the inside on its left).
-        if closed {
-            let area: f64 = (0..segs).map(|j| pt(j)[0] * pt(j + 1)[1] - pt(j + 1)[0] * pt(j)[1]).sum();
-            if area <= 0.0 || turn(0) <= 0.0 {
-                return Err(invalid("a closed footprint drawn clockwise, or starting at a turn to the right, is not a form the stages measured"));
-            }
+        // A closed footprint drawn clockwise has the face inside it on its
+        // right; a grading round it goes inward on the side that face is.
+        let area: f64 = if closed { (0..segs).map(|j| pt(j)[0] * pt(j + 1)[1] - pt(j + 1)[0] * pt(j)[1]).sum() } else { 1.0 };
+        if area == 0.0 {
+            return Err(invalid("a closed footprint encloses no area"));
         }
+        let ccw = area > 0.0;
+        if !ccw {
+            (inside, outside) = (outside, inside);
+        }
+        let inward = closed && g.left == ccw;
         // Each corner takes the daylight's points across from it: the
         // offsets' meeting point on its inside, the arc's two ends on its
         // outside. A closed footprint's start corner takes the first (and,
@@ -1453,34 +1484,40 @@ impl Container {
             return Err(mismatch());
         }
         // The face's own graph: the corners' one after another. A closed
-        // footprint's start corner, outside, opens it with its start
-        // projection (run back to the corner) and closes it with its end
-        // projection; inside, its line (from the corner) follows the first
-        // corner's.
+        // footprint's start corner opens it (after the first corner's on
+        // the left of a counter-clockwise ring): outside, its start
+        // projection (on the left from the corner, on the right back to
+        // it), the end projection closing the graph; inside, its line (on
+        // the left from the corner, on the right to it).
         let mut inner = Inner::default();
         let a = pt(0);
+        let after_first = g.left && ccw;
+        let mut graphs = graphs.into_iter();
+        if closed && after_first {
+            graphs.next().into_iter().for_each(|x| inner.push(x));
+        }
         if closed && outside_at(0) {
             let (q1, q2) = (c, d);
-            inner.push(Inner { nodes: vec![q2, a], edges: vec![(0x2, 1, 2, 0xA)], entries: vec![(1, 0)] });
-            graphs.into_iter().for_each(|x| inner.push(x));
+            let a_at = inner.nodes.len() as i32 + if g.left { 1 } else { 2 };
+            inner.push(Inner { nodes: if g.left { vec![a, q2] } else { vec![q2, a] }, edges: vec![(0x2, 1, 2, 0xA)], entries: vec![(1, 0)] });
+            graphs.for_each(|x| inner.push(x));
             if let Some(last) = inner.edges.last_mut() {
                 last.0 |= 0x30;
             }
             inner.nodes.push(q1);
-            inner.edges.push((0x80_0002, 2, inner.nodes.len() as i32, 0xA));
+            let q1_at = inner.nodes.len() as i32;
+            inner.edges.push(if g.left { (0x82, q1_at, a_at, 0x80_000A) } else { (0x80_0002, a_at, q1_at, 0xA) });
             corners.push(Corner::Arc { at: a, q1, q2, sweep: sweep_of(a, q1, q2) });
         } else if closed {
             let m = d;
             if along(c, m, dir(segs - 1)) <= 0.0 || along(m, given.get(1).copied().unwrap_or(m), dir(0)) <= 0.0 {
                 return Err(invalid("the daylight's offsets cross before a corner (the footprint's segments are too short for the distance)"));
             }
-            let mut graphs = graphs.into_iter();
-            graphs.next().into_iter().for_each(|x| inner.push(x));
-            inner.push(Inner { nodes: vec![a, m], edges: vec![(0x2, 1, 2, 0xA)], entries: vec![(1, 0)] });
+            inner.push(Inner { nodes: if g.left { vec![a, m] } else { vec![m, a] }, edges: vec![(0x2, 1, 2, 0xA)], entries: vec![(1, 0)] });
             graphs.for_each(|x| inner.push(x));
             corners.push(Corner::Miter(m));
         } else {
-            graphs.into_iter().for_each(|x| inner.push(x));
+            graphs.for_each(|x| inner.push(x));
         }
         // Each segment's face before the corners trim it ends where its
         // daylight, run on along the segment, is across from the corner
@@ -1503,11 +1540,11 @@ impl Container {
             };
             let (from, to) = match (from, to, corner_before(j)) {
                 (Some(f), Some(t), _) => (f, t),
-                (Some(f), None, _) => (f, run(f, u, span(p, q))),
-                (None, Some(t), _) => (run(t, u, -span(p, q)), t),
+                (Some(f), None, _) => (f, run(f, j, span(p, q))),
+                (None, Some(t), _) => (run(t, j, -span(p, q)), t),
                 (None, None, Some(Corner::Miter(m))) => {
-                    let f = run(*m, u, along(*m, p, u));
-                    (f, run(f, u, span(p, q)))
+                    let f = run(*m, j, along(*m, p, u));
+                    (f, run(f, j, span(p, q)))
                 }
                 (None, None, _) => return Err(mismatch()),
             };
@@ -1574,7 +1611,7 @@ impl Container {
             Element { id: graded.face_element, kind: 1, bits: Vec::new() },
         ];
         self.next_element += 2;
-        insert_hashed(&mut self.elements, new_elements, |e| e.id, false)?;
+        insert_hashed(&mut self.elements, new_elements, |e| e.id, true)?;
         // The nodes: the daylight's points.
         let new_nodes = day.iter().zip(&day_ids).map(|(p, id)| Node { id: *id, x: p[0], y: p[1], z: p[2], next: 0 }).collect();
         self.next_node += day.len() as i32;
@@ -1589,8 +1626,8 @@ impl Container {
         // new face and the outside.
         let f = graded.face;
         let inside_new = renamed.map_or(outside, |x| x.1);
-        let behind = if g.left || !closed { outside } else { inside_new };
-        let beyond = if g.left && closed { inside_new } else { outside };
+        let behind = if inward || !closed { outside } else { inside_new };
+        let beyond = if inward { inside_new } else { outside };
         let sides = |into_face_on_left: bool| if into_face_on_left { (f, outside) } else { (outside, f) };
         let footprint_sides = if g.left { (f, behind) } else { (behind, f) };
         let daylight_sides = if g.left { (beyond, f) } else { (f, beyond) };
@@ -1601,9 +1638,9 @@ impl Container {
                 e.flags |= READ_EDGE;
                 if let Some(last) = e.vertices.last_mut() {
                     last.flags &= !8;
-                    // A closed daylight's arc back to its start, written
-                    // this session, takes 0x10 too.
-                    if e.flags & 1 != 0 && last.flags == 0x10F_0022 {
+                    // A closed daylight's last point (its arc or line back
+                    // to its start), written this session, takes 0x10 too.
+                    if e.flags & 1 != 0 && (last.flags == 0x10F_0022 || last.flags == 0x22) {
                         last.flags |= 0x10;
                     }
                 }
@@ -1619,6 +1656,11 @@ impl Container {
                     x.left = l;
                     x.right = r;
                     x.flags |= 0x30;
+                }
+                // Round a clockwise footprint graded outward, its last
+                // point takes 0x40 (measured).
+                if closed && !inward && !ccw {
+                    e.vertices[ring - 1].flags |= 0x40;
                 }
                 e.lists[0] = graded.keys.to_vec();
                 e.lists[1] = vec![graded.group_element];
@@ -1645,13 +1687,15 @@ impl Container {
                 }
             }
         }
+        // A closed daylight's last point: the arc back to its start, or the
+        // line, both without 0x10; graded inward, the inside's side marked
+        // (0x80 on the left, 0x40 on the right).
+        let inner_mark = if !inward { 0 } else if g.left { 0x80 } else { 0x40 };
         match corners.last().filter(|_| closed) {
-            // A closed daylight's last point: the arc back to its start, or
-            // the line (both without 0x10, the line's 0x80).
-            Some(Corner::Arc { sweep, .. }) => daylight.push((1, 0x10F_0022, end_node, Some((sweep / 4.0).tan()))),
+            Some(Corner::Arc { sweep, .. }) => daylight.push((1, 0x10F_0022 | inner_mark, end_node, Some((sweep / 4.0).tan()))),
             Some(Corner::Miter(_)) => {
                 if let Some(last) = daylight.last_mut().filter(|x| x.0 == 0) {
-                    last.1 = 0xA2;
+                    last.1 = 0x22 | inner_mark;
                 }
             }
             None => daylight.push((2, 0xA, end_node, None)),
@@ -1672,24 +1716,33 @@ impl Container {
         // enters last at the daylight's end (right) or the footprint's start
         // (left).
         let island = self.faces.iter().position(|x| x.id == outside).ok_or_else(|| invalid("the footprint's face is missing"))?;
-        let entry_at = self.faces[island].loops.iter().position(|l| *l == (a_node, 0)).ok_or_else(|| invalid("the footprint's face does not enter at its start (the stages' island form)"))?;
+        let entry_at = self.faces[island].loops.iter().position(|l| *l == (a_node, 0) || closed && l.0 == a_node).ok_or_else(|| invalid("the footprint's face does not enter at its start (the stages' island form)"))?;
         self.faces[island].loops.remove(entry_at);
         let mut new_faces = Vec::new();
         if closed {
             // Along the footprint and the daylight from their starts, and
             // back: the daylight runs back from its start by its arc (its
             // line from the start), and from its end back to its start.
+            // Each loop enters a node by the edge leaving it with the face
+            // on its right: forward along the footprint or the daylight when
+            // the face is on their right, back when on their left.
             let back_of_day = if outside_at(0) { [d[0] - dir(0)[0], d[1] - dir(0)[1], z] } else { c };
-            let rank_on = |at: [f64; 3], by: [f64; 3], other: [f64; 3]| entry_rank(at, by, other);
-            let (a_back, a_on) = ((a_node, rank_on(a, pt(segs - 1), pt(1))), (a_node, rank_on(a, pt(1), pt(segs - 1))));
-            let (d_back, d_on) = ((start_node, rank_on(d, back_of_day, day[1])), (start_node, rank_on(d, day[1], back_of_day)));
+            let on_to_start = if outside_at(0) { [c[0] + dir(segs - 1)[0], c[1] + dir(segs - 1)[1], z] } else { d };
+            let back_of_end = if day.len() > 1 { day[day.len() - 2] } else { d };
+            let enter = |face: i32, (_, r): (i32, i32), id: i32, at: [f64; 3], on: [f64; 3], back: [f64; 3]| (id, if face == r { entry_rank(at, on, back) } else { entry_rank(at, back, on) });
+            let at_a = |face: i32| enter(face, footprint_sides, a_node, a, pt(1), pt(segs - 1));
+            let at_b = |face: i32| enter(face, footprint_sides, b_node, pt(segs - 1), a, pt(segs - 2));
+            let at_d = |face: i32| enter(face, daylight_sides, start_node, d, day[1], back_of_day);
+            let at_c = |face: i32| enter(face, daylight_sides, end_node, c, on_to_start, back_of_end);
             let old = self.faces.iter().position(|x| x.id == inside).ok_or_else(|| invalid("the footprint's inside face is missing"))?;
             let old = self.faces.remove(old);
-            let (inner_loops, grading_loops, island_entry) = if g.left {
-                let back_of_end = if day.len() > 1 { day[day.len() - 2] } else { d };
-                (vec![d_back], vec![a_back, (end_node, rank_on(c, d, back_of_end))], a_on)
-            } else {
-                (old.loops.clone(), vec![d_back, a_on], d_on)
+            // Where each face's loop enters (measured): the inside's new
+            // face, the grading's face, the island.
+            let (inner_loops, grading_loops, island_entry) = match (inward, ccw) {
+                (true, true) => (vec![at_d(inside_new)], vec![at_a(f), at_c(f)], at_a(outside)),
+                (true, false) => (vec![at_c(inside_new)], vec![at_b(f), at_d(f)], at_a(outside)),
+                (false, true) => (old.loops.clone(), vec![at_d(f), at_a(f)], at_d(outside)),
+                (false, false) => (old.loops.clone(), vec![at_c(f), at_a(f)], at_d(outside)),
             };
             let island = self.faces.iter_mut().find(|x| x.id == outside).ok_or_else(|| invalid("the footprint's face is missing"))?;
             island.loops.push(island_entry);
@@ -1746,7 +1799,7 @@ impl Container {
         // The old entries' references in the lists' new order (a renamed
         // face's with it).
         let new_edges = n.new_edges();
-        let now = Orders::of(self).without(&n.keys, &new_edges, &[n.face]);
+        let now = Orders::of(self).without(&n.keys, &[n.group_element, n.face_element], &new_edges, &[n.face]);
         let refs = move_refs(&refs, &n.before, &now).ok_or_else(|| invalid("the container's references do not follow its lists"))?;
         // The old lists' reference counts.
         let mut key_refs = 0;
