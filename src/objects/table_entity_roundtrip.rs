@@ -329,9 +329,11 @@ fn merge_contents(table: &mut Table, content: &Table) {
     table.description.clone_from(&content.description);
     table.field_handles.clone_from(&content.field_handles);
     table.base_style.clone_from(&content.base_style);
+    table.empty_base_style_type = content.empty_base_style_type;
     for (column, source) in table.columns.iter_mut().zip(&content.columns) {
         column.name.clone_from(&source.name);
         column.style.clone_from(&source.style);
+        column.empty_style_type = source.empty_style_type;
         column.style_id = source.style_id;
         column.custom_data = source.custom_data;
         column
@@ -340,12 +342,14 @@ fn merge_contents(table: &mut Table, content: &Table) {
     }
     for (row, source_row) in table.rows.iter_mut().zip(&content.rows) {
         row.style.clone_from(&source_row.style);
+        row.empty_style_type = source_row.empty_style_type;
         row.style_id = source_row.style_id;
         row.custom_data = source_row.custom_data;
         row.custom_data_items
             .clone_from(&source_row.custom_data_items);
         for (cell, source) in row.cells.iter_mut().zip(&source_row.cells) {
             cell.style_id = source.style_id;
+            cell.empty_style_type = source.empty_style_type;
             cell.tooltip.clone_from(&source.tooltip);
             cell.state |= source.state;
             cell.custom_data = source.custom_data;

@@ -3637,9 +3637,9 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(border.double_spacing);
     }
 
-    fn write_table_cell_style(&mut self, style: Option<&CellStyle>) {
+    fn write_table_cell_style(&mut self, style: Option<&CellStyle>, empty_type: Option<i32>) {
         let Some(style) = style else {
-            self.writer.write_bit_long(0);
+            self.writer.write_bit_long(empty_type.unwrap_or_default());
             self.writer.write_bit_short(0);
             return;
         };
@@ -3770,7 +3770,7 @@ impl<'a> DwgObjectWriter<'a> {
         for content in &cell.contents {
             self.write_table_cell_content(content);
         }
-        self.write_table_cell_style(cell.style.as_ref());
+        self.write_table_cell_style(cell.style.as_ref(), cell.empty_style_type);
         self.writer.write_bit_long(cell.style_id);
         let geometries: Vec<CellContentGeometry> = if !cell.geometries.is_empty() {
             cell.geometries.clone()
@@ -3822,7 +3822,7 @@ impl<'a> DwgObjectWriter<'a> {
             for data in &col.custom_data_items {
                 self.write_table_custom_data(data);
             }
-            self.write_table_cell_style(col.style.as_ref());
+            self.write_table_cell_style(col.style.as_ref(), col.empty_style_type);
             self.writer.write_bit_long(col.style_id);
             self.writer.write_bit_double(col.width);
         }
@@ -3853,7 +3853,7 @@ impl<'a> DwgObjectWriter<'a> {
             for data in &row.custom_data_items {
                 self.write_table_custom_data(data);
             }
-            self.write_table_cell_style(row.style.as_ref());
+            self.write_table_cell_style(row.style.as_ref(), row.empty_style_type);
             self.writer.write_bit_long(style_id);
             self.writer.write_bit_double(row.height);
         }
@@ -3862,7 +3862,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, handle.value());
         }
-        self.write_table_cell_style(e.base_style.as_ref());
+        self.write_table_cell_style(e.base_style.as_ref(), e.empty_base_style_type);
         self.writer.write_bit_long(e.merged_ranges.len() as i32);
         for range in &e.merged_ranges {
             self.writer.write_bit_long(range.top_row as i32);
@@ -6922,4 +6922,96 @@ fn photometric_lighting_units(document: &crate::document::CadDocument) -> bool {
         }),
         _ => false,
     })
+}
+
+#[cfg(test)]
+mod empty_table_format_tests {
+    use super::*;
+    use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
+    use crate::io::dwg::dwg_stream_readers::object_reader::entities::read_table_content;
+    use crate::io::dwg::DwgVersion;
+    use crate::types::DxfVersion;
+    use crate::CadDocument;
+
+    // A TABLECONTENT body with one column, one row and one empty cell.
+    // Each format has an independent BL type and a BS zero data flag.
+    fn source(version: DxfVersion, types: [i32; 4]) -> DwgMergedWriter {
+        let mut w = DwgMergedWriter::new(DwgVersion::from_dxf_version(version).unwrap(), version);
+        w.write_variable_text("schedule");
+        w.write_variable_text("");
+        w.write_bit_long(1); // columns
+        w.write_variable_text("A");
+        w.write_bit_long(0); // custom data
+        w.write_bit_long(0); // custom items
+        w.write_bit_long(types[0]);
+        w.write_bit_short(0);
+        w.write_bit_long(0); // style id
+        w.write_bit_double(10.);
+        w.write_bit_long(1); // rows
+        w.write_bit_long(1); // cells
+        w.write_bit_long(0); // state
+        w.write_variable_text("");
+        w.write_bit_long(0); // custom data
+        w.write_bit_long(0); // custom items
+        w.write_bit_long(0); // links
+        w.write_bit_long(0); // contents
+        w.write_bit_long(types[1]);
+        w.write_bit_short(0);
+        w.write_bit_long(0); // style id
+        w.write_bit_long(0); // geometry
+        w.write_bit_long(0); // row custom data
+        w.write_bit_long(0); // custom items
+        w.write_bit_long(types[2]);
+        w.write_bit_short(0);
+        w.write_bit_long(2); // row style id
+        w.write_bit_double(5.);
+        w.write_bit_long(0); // fields
+        w.write_bit_long(types[3]);
+        w.write_bit_short(0);
+        w.write_bit_long(0); // merged ranges
+        w.write_handle(DwgReferenceType::HardPointer, 0);
+        w
+    }
+
+    #[test]
+    fn empty_table_formats_retain_their_individual_types() {
+        for version in [
+            DxfVersion::AC1021,
+            DxfVersion::AC1024,
+            DxfVersion::AC1027,
+            DxfVersion::AC1032,
+        ] {
+            for types in [
+                [0; 4],
+                [3, 1, 2, 4],
+                [0, 0, 2, 0],
+                [3, 0, 0, 5],
+                [257, 0, -1, 0],
+            ] {
+                let mut input = source(version, types);
+                let bytes = input.merge();
+                let mut r = DwgMergedReader::new(bytes.clone(), version, input.handle_start_bits());
+                r.setup_text_and_handle(input.handle_start_bits());
+                let mut table = Table::new(Vector3::ZERO, 0, 0);
+                (
+                    table.name,
+                    table.description,
+                    table.columns,
+                    table.rows,
+                    table.field_handles,
+                    (table.base_style, table.empty_base_style_type),
+                    table.merged_ranges,
+                    _,
+                ) = read_table_content(&mut r, DwgVersion::from_dxf_version(version).unwrap());
+                assert!(table.columns[0].style.is_none());
+                assert!(table.rows[0].style.is_none());
+                assert!(table.rows[0].cells[0].style.is_none());
+                assert!(table.base_style.is_none());
+                let doc = CadDocument::with_version(version);
+                let mut output = DwgObjectWriter::new(&doc).unwrap();
+                output.write_table_content(&table);
+                assert_eq!(output.writer.merge(), bytes, "{version:?} {types:?}");
+            }
+        }
+    }
 }
