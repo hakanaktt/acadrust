@@ -2893,16 +2893,18 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
     // grading to a surface) bounds its faces too.
     let kept = |s: &(i32, (i32, [f64; 3]), (i32, [f64; 3]), (i32, i32))| own.contains(&s.0) || (faces.contains(&s.3 .0) && faces.contains(&s.3 .1));
     for f in faces.iter().copied().filter(|f| segments.iter().filter(|s| on(*f, s)).all(kept)) {
-        let mut left: Vec<_> = segments.iter().filter(|s| on(f, s)).map(|s| (s.1, s.2)).collect();
+        // Each segment run with the face on its same side, so a node many
+        // segments meet at (a zero length projection's) is left the right
+        // way.
+        let mut left: Vec<_> = segments.iter().filter(|s| on(f, s)).map(|s| if s.3 .0 == f { (s.1, s.2) } else { (s.2, s.1) }).collect();
         while let Some((a, b)) = left.pop() {
             let mut ring = vec![a.1, b.1];
             let (start, mut end) = (a.0, b.0);
             while end != start {
-                let Some(i) = left.iter().position(|(p, q)| p.0 == end || q.0 == end) else { break };
-                let (p, q) = left.swap_remove(i);
-                let next = if p.0 == end { q } else { p };
-                ring.push(next.1);
-                end = next.0;
+                let Some(i) = left.iter().position(|(p, _)| p.0 == end) else { break };
+                let (_, q) = left.swap_remove(i);
+                ring.push(q.1);
+                end = q.0;
             }
             rings.push(ring);
         }
