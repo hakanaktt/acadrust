@@ -903,8 +903,27 @@ pub struct AssocAnnotationActionBody {
 pub struct AssocPersSubentManager {
     pub class_version: i32,
     pub markers: [i32; 3],
+    /// The last id the steps have given.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub last_id: i32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub steps: Vec<AssocPersSubentStep>,
+    /// The integers after the steps.
     pub values: Vec<i32>,
     pub final_flag: bool,
+}
+
+/// A modelling step the persistent subentity manager keeps. Each list is
+/// stored after its count.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocPersSubentStep {
+    pub kind: i32,
+    pub status: i32,
+    pub ids: Vec<i32>,
+    pub integers: Vec<i32>,
+    /// A trim (kind 8) has two; the other kinds seen have none.
+    pub reals: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

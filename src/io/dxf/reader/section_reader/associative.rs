@@ -176,6 +176,16 @@ impl<'a> AssocCursor<'a> {
         self.entries.len().saturating_sub(self.position)
     }
 
+    /// A count read from the file, capped by the groups left.
+    fn count(&mut self, code: i32) -> usize {
+        (self.i32(code).max(0) as usize).min(self.remaining())
+    }
+
+    /// A count and that many integers.
+    fn i32_list(&mut self, code: i32) -> Vec<i32> {
+        (0..self.count(code)).map(|_| self.i32(code)).collect()
+    }
+
     fn consecutive_handles(&mut self, code: i32) -> Vec<Handle> {
         let mut values = Vec::new();
         while self.peek_code() == Some(code) {
@@ -1360,20 +1370,30 @@ impl SectionReader<'_> {
                 }))
             }
             "ASSOCPERSSUBENTMANAGER" => {
-                let values = record.values("AcDbAssocPersSubentManager", 90);
-                let mut parsed = values
-                    .iter()
-                    .map(|value| value.parse::<i32>().unwrap_or_default());
-                let class_version = parsed.next().unwrap_or_default();
-                let markers = [
-                    parsed.next().unwrap_or_default(),
-                    parsed.next().unwrap_or_default(),
-                    parsed.next().unwrap_or_default(),
-                ];
+                let mut cursor = AssocCursor::new(&record, "AcDbAssocPersSubentManager");
+                let class_version = cursor.i32(90);
+                let markers = [cursor.i32(90), cursor.i32(90), cursor.i32(90)];
+                let last_id = cursor.i32(90);
+                let step_count = cursor.count(90);
+                let steps = (0..step_count)
+                    .map(|_| AssocPersSubentStep {
+                        kind: cursor.i32(90),
+                        status: cursor.i32(90),
+                        ids: cursor.i32_list(90),
+                        integers: cursor.i32_list(90),
+                        reals: (0..cursor.count(90)).map(|_| cursor.f64(40)).collect(),
+                    })
+                    .collect();
+                let mut values = Vec::new();
+                while cursor.peek_code() == Some(90) {
+                    values.push(cursor.i32(90));
+                }
                 AssociativeData::PersSubentManager(AssocPersSubentManager {
                     class_version,
                     markers,
-                    values: parsed.collect(),
+                    last_id,
+                    steps,
+                    values,
                     final_flag: record.bool("AcDbAssocPersSubentManager", 290, 0),
                 })
             }

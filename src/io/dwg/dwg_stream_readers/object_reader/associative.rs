@@ -768,6 +768,25 @@ fn read_dimension_association(reader: &mut DwgMergedReader) -> AssocDimensionAss
     }
 }
 
+fn read_pers_subent_step(reader: &mut DwgMergedReader) -> AssocPersSubentStep {
+    let integers = |reader: &mut DwgMergedReader| -> Vec<i32> {
+        let count = safe_count(reader.read_bit_long(), reader);
+        (0..count).map(|_| reader.read_bit_long()).collect()
+    };
+    let kind = reader.read_bit_long();
+    let status = reader.read_bit_long();
+    let ids = integers(reader);
+    let values = integers(reader);
+    let real_count = safe_count(reader.read_bit_long(), reader);
+    AssocPersSubentStep {
+        kind,
+        status,
+        ids,
+        integers: values,
+        reals: (0..real_count).map(|_| reader.read_bit_double()).collect(),
+    }
+}
+
 fn read_static_pers_subent_manager(reader: &mut DwgMergedReader) -> PersSubentManager {
     let class_version = reader.read_bit_long();
     let marker_zero = reader.read_bit_long();
@@ -1209,6 +1228,11 @@ pub fn read_associative_data(
                 reader.read_bit_long(),
                 reader.read_bit_long(),
             ];
+            let last_id = reader.read_bit_long();
+            let step_count = safe_count(reader.read_bit_long(), reader);
+            let steps = (0..step_count)
+                .map(|_| read_pers_subent_step(reader))
+                .collect();
             // The integers run up to the closing flag; their count is not
             // stored, so the record end bounds them.
             let mut values = Vec::new();
@@ -1218,6 +1242,8 @@ pub fn read_associative_data(
             AssociativeData::PersSubentManager(AssocPersSubentManager {
                 class_version,
                 markers,
+                last_id,
+                steps,
                 values,
                 final_flag: reader.read_bit(),
             })

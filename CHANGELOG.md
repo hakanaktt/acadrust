@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Associative surfaces: the persistent subentity manager keeps the reals of a trim** - the steps of an `AssocPersSubentManager` are read as they are stored (`steps`: kind, status, counted ids, integers and reals; `last_id` before them). Their reals were read as integers, and written as such to a DXF; read from a DXF they were dropped. `values` now holds only the integers after the steps (#1803).
 - **DWG: an application's records in a DXF are saved as its own again** - a binary proxy (`70 0`) of a class another application registered, whose data was filed by the version being saved, is written to a DWG under its class number, as AutoCAD writes it, and no longer as a proxy record its application does not recognise. A proxy filed by another version, with data in DXF format or of a class of the CAD program stays a proxy. (#1150)
 - **DXF: an application's objects read from a DWG are kept** - an object only its application can read was left out of a DXF. It is now an `ACAD_PROXY_OBJECT` carrying its class body, as such an entity already was, unless it refers to a record the DXF leaves out; `DxfWriter::omitted_opaque_objects()` lists what is still left out.
 - **DWG before R2004: an entity kept as its stored bytes joins the block's entity chain** - such a record kept the neighbours of the source file, so readers that walk the chain missed entities added beside it.

@@ -921,6 +921,22 @@ impl<'a> DwgObjectWriter<'a> {
                 for marker in value.markers {
                     self.writer.write_bit_long(marker);
                 }
+                self.writer.write_bit_long(value.last_id);
+                self.writer.write_bit_long(value.steps.len() as i32);
+                for step in &value.steps {
+                    self.writer.write_bit_long(step.kind);
+                    self.writer.write_bit_long(step.status);
+                    for list in [&step.ids, &step.integers] {
+                        self.writer.write_bit_long(list.len() as i32);
+                        for item in list {
+                            self.writer.write_bit_long(*item);
+                        }
+                    }
+                    self.writer.write_bit_long(step.reals.len() as i32);
+                    for item in &step.reals {
+                        self.writer.write_bit_double(*item);
+                    }
+                }
                 for item in &value.values {
                     self.writer.write_bit_long(*item);
                 }
