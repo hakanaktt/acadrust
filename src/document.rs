@@ -7790,7 +7790,10 @@ fn valid_symbol_table_name(name: &str) -> bool {
 }
 
 /// Non-graphical objects whose owner chain reaches a handle `is_root` accepts.
-pub(crate) fn objects_owned_by(document: &CadDocument, is_root: impl Fn(Handle) -> bool) -> Vec<Handle> {
+pub(crate) fn objects_owned_by(
+    document: &CadDocument,
+    is_root: impl Fn(Handle) -> bool,
+) -> Vec<Handle> {
     document
         .objects
         .keys()

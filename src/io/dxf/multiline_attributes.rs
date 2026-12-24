@@ -429,8 +429,9 @@ pub(crate) fn split(doc: &mut CadDocument) {
     }
 }
 
-/// Write side, R2018 on: the later lines' dictionaries [`merge`] kept are of no use to the file, so they go, with what they
-/// own. Call it on the writer's copy: a later save before R2018 needs the caller's.
+/// Write side, after any [`split`]: the later lines' dictionaries [`merge`] kept that no line took back (a save as R2018, an
+/// attribute that is one line now) are of no use to the file, so they go, with what they own. Call it on the writer's copy: a
+/// later save before R2018 needs the caller's.
 pub(crate) fn drop_line_dictionaries(document: &mut Cow<'_, CadDocument>) {
     let is_line = |key: &str| key.starts_with(LINE_DICTIONARY);
     let holders: Vec<Handle> = document

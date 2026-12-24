@@ -566,9 +566,7 @@ impl<'a> DxfWriter<'a> {
         {
             super::multiline_attributes::split(prepared.to_mut());
         }
-        if output_version >= crate::types::DxfVersion::AC1032 {
-            super::multiline_attributes::drop_line_dictionaries(&mut prepared);
-        }
+        super::multiline_attributes::drop_line_dictionaries(&mut prepared);
         self.write_prepared_dxf(writer, prepared.as_ref(), output_version)
     }
 
