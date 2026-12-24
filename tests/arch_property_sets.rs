@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use acadrust::classes::arch::property_set::{
     add_properties, add_property_set_definition, apply_definition_to, attach_property_set, detach_property_set,
-    property_set_definitions, property_sets, remove_property, set_property_set_object, set_property_value,
+    property_set_definitions, property_sets, remove_property, set_property_set_objects, set_property_value,
     NewProperty, PropertyKind, PropertyValue,
 };
 use acadrust::entities::Line;
@@ -87,6 +87,7 @@ fn a_changed_definition_reaches_its_sets() {
 
     let mut doc = back;
     let set = property_sets(&doc, second)[0].handle;
-    set_property_set_object(&mut doc, set, first).unwrap();
-    assert_eq!(property_sets(&doc, second)[0].values.len(), 2);
+    assert_eq!(property_sets(&doc, second)[0].object, second);
+    set_property_set_objects(&mut doc, &[(set, first)]).unwrap();
+    assert_eq!(property_sets(&doc, second)[0].object, first);
 }

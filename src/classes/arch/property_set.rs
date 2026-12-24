@@ -126,6 +126,8 @@ pub struct PropertySetDefinition {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PropertySet {
     pub handle: Handle,
+    /// The object the set names as its own.
+    pub object: Handle,
     pub definition: Handle,
     /// Each stored value with the index of its property.
     pub values: Vec<(i32, PropertyValue)>,
@@ -140,6 +142,13 @@ pub fn property_set_definitions(document: &CadDocument) -> Vec<PropertySetDefini
         .collect();
     list.sort_by(|a, b| a.name.cmp(&b.name));
     list
+}
+
+/// One definition of the drawing.
+pub fn property_set_definition(document: &CadDocument, definition: Handle) -> Option<PropertySetDefinition> {
+    let entries = &named_dictionary(document, DEFINITIONS)?.entries;
+    let (name, _) = entries.iter().find(|(_, handle)| *handle == definition)?;
+    read_definition(document, name, definition)
 }
 
 fn read_definition(document: &CadDocument, name: &str, handle: Handle) -> Option<PropertySetDefinition> {
@@ -184,7 +193,12 @@ fn read_set(document: &CadDocument, handle: Handle) -> Option<PropertySet> {
     let record = record_of(document, handle, "AecDbPropertySet")?;
     let body = record.body()?;
     let values = body.items("properties").filter_map(|item| Some((item.integer("index")?, value_of(item)?)));
-    Some(PropertySet { handle, definition: body.reference("definition")?, values: values.collect() })
+    Some(PropertySet {
+        handle,
+        object: body.reference("object").unwrap_or(Handle::NULL),
+        definition: body.reference("definition")?,
+        values: values.collect(),
+    })
 }
 
 /// Adds a definition named `name`. `applies_to` holds the C++ class names of
@@ -365,13 +379,18 @@ pub fn set_property_value(
     set_native_records(document, &[(set, record)])
 }
 
-/// Makes a copied set name the object it now lies on.
-pub fn set_property_set_object(document: &mut CadDocument, set: Handle, object: Handle) -> Result<(), DxfError> {
-    let mut record = editable(document, set, "AecDbPropertySet")?;
-    if !record.body_mut().ok_or_else(unreadable)?.set("object", AecValue::Reference(object, 5)) {
-        return Err(unreadable());
+/// Makes each set name the object it is given with: a copied set still names
+/// the object it was copied from. All of them, or none.
+pub fn set_property_set_objects(document: &mut CadDocument, sets: &[(Handle, Handle)]) -> Result<(), DxfError> {
+    let mut edits = Vec::new();
+    for &(set, object) in sets {
+        let mut record = editable(document, set, "AecDbPropertySet")?;
+        if !record.body_mut().ok_or_else(unreadable)?.set("object", AecValue::Reference(object, 5)) {
+            return Err(unreadable());
+        }
+        edits.push((set, record));
     }
-    set_native_records(document, &[(set, record)])
+    set_native_records(document, &edits)
 }
 
 // ---------------------------------------------------------------------------
@@ -584,10 +603,9 @@ fn named_dictionary<'a>(document: &'a CadDocument, name: &str) -> Option<&'a Dic
 fn sets_dictionary(document: &CadDocument, object: Handle) -> Option<Handle> {
     let extension = match document.get_entity(object) {
         Some(entity) => entity.common().xdictionary_handle,
-        None => document.objects.get(&object).and_then(toolset).and_then(|object| object.xdictionary_handle),
+        None => document.extension_dictionary_handle(object),
     };
-    let extension = extension.or_else(|| document.extension_dictionary_handle(object))?;
-    entry(dictionary(document, extension)?, SETS).filter(|handle| dictionary(document, *handle).is_some())
+    entry(dictionary(document, extension?)?, SETS).filter(|handle| dictionary(document, *handle).is_some())
 }
 
 fn add_dictionary(document: &mut CadDocument, owner: Handle, hard_owner: bool) -> Handle {
