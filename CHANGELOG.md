@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Solid history: the node of a face's colour is decoded** - `ACSH_SUBENT_COLOR_CLASS` (`SolidHistoryOperation::SubentColor`) is read and written. A DXF left it out, and a DXF that has one could not be saved as a DWG (#1809).
 - **Tables: a table's own flow direction is kept from an R2010+ DWG** - such a DWG has it in the table's base cell style, where `Table::rows_flow_up()` and the drawing did not look, so a table turned "Up" flowed down, and lost the direction in a DXF (group 70) and in a DWG before R2010. `Table::own_flow_direction()` gives it from either place (#1798).
 - **DWG: an application's records in a DXF are saved as its own again** - a binary proxy (`70 0`) of a class another application registered, whose data was filed by the version being saved, is written to a DWG under its class number, as AutoCAD writes it, and no longer as a proxy record its application does not recognise. A proxy filed by another version, with data in DXF format or of a class of the CAD program stays a proxy. (#1150)
 - **DXF: an application's objects read from a DWG are kept** - an object only its application can read was left out of a DXF. It is now an `ACAD_PROXY_OBJECT` carrying its class body, as such an entity already was, unless it refers to a record the DXF leaves out; `DxfWriter::omitted_opaque_objects()` lists what is still left out.

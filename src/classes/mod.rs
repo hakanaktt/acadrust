@@ -609,6 +609,7 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("ACSH_PYRAMID_CLASS", "AcDbShPyramid", 0, "ObjectDBX Classes", false),
         ("ACSH_REVOLVE_CLASS", "AcDbShRevolve", 0, "ObjectDBX Classes", false),
         ("ACSH_SPHERE_CLASS", "AcDbShSphere", 0, "ObjectDBX Classes", false),
+        ("ACSH_SUBENT_COLOR_CLASS", "AcDbShSubentColor", 0, "ObjectDBX Classes", false),
         ("ACSH_SWEEP_CLASS", "AcDbShSweep", 0, "ObjectDBX Classes", false),
         ("ACSH_TORUS_CLASS", "AcDbShTorus", 0, "ObjectDBX Classes", false),
         ("ACSH_WEDGE_CLASS", "AcDbShWedge", 0, "ObjectDBX Classes", false),
