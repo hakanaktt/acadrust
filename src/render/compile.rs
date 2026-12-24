@@ -2666,11 +2666,7 @@ impl Compiler<'_> {
         &self,
         table: &crate::entities::Table,
     ) -> Option<crate::entities::Table> {
-        if table
-            .legacy_style_override
-            .as_ref()
-            .is_some_and(|o| o.flow_direction.is_some())
-        {
+        if table.own_flow_direction().is_some() {
             return None;
         }
         match self.doc.objects.get(&table.table_style_handle?)? {

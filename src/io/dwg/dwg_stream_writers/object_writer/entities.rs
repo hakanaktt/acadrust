@@ -4231,8 +4231,9 @@ impl<'a> DwgObjectWriter<'a> {
                     }
                 }
             }
-            self.writer.write_bit(e.legacy_style_override.is_some());
-            if let Some(value) = &e.legacy_style_override {
+            let style_override = e.older_style_override();
+            self.writer.write_bit(style_override.is_some());
+            if let Some(value) = &style_override {
                 self.write_legacy_table_style_override(value);
             }
             self.writer.write_bit(e.legacy_border_colors.is_some());
