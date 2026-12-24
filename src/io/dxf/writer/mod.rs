@@ -27,6 +27,10 @@ pub(crate) struct ToolsetStreams {
     pub payload: crate::objects::ProxyPayload,
     pub text_payload: crate::objects::ProxyPayload,
     pub object_ids: Vec<crate::objects::ProxyObjectReference>,
+    /// Reactors and extension dictionary in the record's own header (of an
+    /// object; empty for an entity, whose common data holds them).
+    pub reactors: Vec<crate::types::Handle>,
+    pub xdictionary_handle: Option<crate::types::Handle>,
 }
 
 /// The streams of a toolset record's DWG body after its common data. `None`
@@ -49,10 +53,14 @@ pub(crate) fn toolset_streams(
     }
     let objects = DwgObjectReader::new(Vec::new(), source, std::collections::HashMap::new()).ok()?;
     let (type_code, mut reader) = objects.read_raw_record(raw, handle_bits).ok()?;
+    let (mut reactors, mut xdictionary_handle) = (Vec::new(), None);
     let read = if entity {
         objects.read_common_entity_data(&mut reader, type_code).common.handle
     } else {
-        objects.read_common_non_entity_data(&mut reader, type_code).common.handle
+        let header = objects.read_common_non_entity_data(&mut reader, type_code);
+        reactors = header.reactors.iter().copied().map(crate::types::Handle::from).collect();
+        xdictionary_handle = header.xdictionary_handle.map(crate::types::Handle::from);
+        header.common.handle
     };
     reader.check_error().ok()?;
     if type_code <= 0 || read != handle.value() {
@@ -64,7 +72,33 @@ pub(crate) fn toolset_streams(
     if target < DxfVersion::AC1021 && text_payload.bit_count != 0 {
         return None;
     }
-    Some(ToolsetStreams { type_code, source, payload, text_payload, object_ids })
+    Some(ToolsetStreams { type_code, source, payload, text_payload, object_ids, reactors, xdictionary_handle })
+}
+
+/// The streams of an object only its application can read, kept as its DWG
+/// record: what an `ACAD_PROXY_OBJECT` carries of it. `None` for any other
+/// object, and for one of the CAD program's own classes.
+pub(crate) fn application_object_streams(
+    document: &CadDocument,
+    object: &ObjectType,
+    target: crate::types::DxfVersion,
+) -> Option<ToolsetStreams> {
+    let ObjectType::Unknown {
+        type_name,
+        handle,
+        raw_dxf_codes: None,
+        raw_dwg_data,
+        raw_dwg_handle_bits,
+        raw_dwg_version,
+        ..
+    } = object
+    else {
+        return None;
+    };
+    if !document.classes.get_by_name(type_name)?.is_from_application() {
+        return None;
+    }
+    toolset_streams(raw_dwg_data.as_deref(), *raw_dwg_handle_bits, *raw_dwg_version, *handle, false, target)
 }
 
 /// A toolset entity with no DXF class body, no cached proxy graphics, and no
@@ -334,6 +368,30 @@ impl<'a> DxfWriter<'a> {
             self.document,
             SectionWriter::<ClassCountWriter>::writable_version(self.version.unwrap_or(self.document.version)),
         )
+    }
+
+    /// Objects kept only as their DWG record that this writer leaves out: a
+    /// class of the CAD program that is not decoded, and an application's
+    /// object whose record does not read or refers to a record the DXF leaves
+    /// out. An application's other objects are written as `ACAD_PROXY_OBJECT`.
+    pub fn omitted_opaque_objects(&self) -> Vec<DxfOmission> {
+        let mut sink = ClassCountWriter::default();
+        let mut section = SectionWriter::new(&mut sink, 0, 0);
+        section.set_version(self.version.unwrap_or(self.document.version));
+        section.build_valid_handles(self.document);
+        let kept = section.valid_handles();
+        crate::document::in_key_order(&self.document.objects)
+            .into_iter()
+            .filter(|(handle, _)| !kept.contains(handle))
+            .filter_map(|(handle, object)| match object {
+                ObjectType::Unknown { type_name, raw_dxf_codes: None, .. } => Some(DxfOmission {
+                    handle: *handle,
+                    name: type_name.clone(),
+                    reason: "no DXF body, and no DWG record a proxy object can carry".to_string(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Proxy objects read from DXF whose stored data cannot be decoded back

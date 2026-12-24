@@ -1346,17 +1346,22 @@ impl DwgObjectWriter<'_> {
     /// **always** use their DXF class number (500+) as the DWG type
     /// code — regardless of version.  Only fixed types (0–82 in the
     /// ODA spec) use literal type codes.
-    /// The class a proxy read from DXF stands for, when that is a toolset
-    /// class and the proxy's streams were filed by the version being
-    /// written: the record is then written as that class, as the toolset
-    /// stored it. `None` otherwise, and the record stays a proxy.
-    pub fn revived_proxy_class(&self, class_id: i32, dwg_version: i32) -> Option<i16> {
+    /// The class a binary proxy stands for, when that is a toolset class or
+    /// one another application registered, and the proxy's streams were filed
+    /// by the version being written: the record is then written under that
+    /// class number, as its application stored it, so that the application
+    /// finds its own record again. `None` otherwise, and the record stays a
+    /// proxy.
+    pub fn revived_proxy_class(&self, class_id: i32, dwg_version: i32, entity: bool) -> Option<i16> {
         let class = self
             .document
             .classes
             .iter()
             .find(|class| i32::from(class.class_number) == class_id)?;
-        crate::classes::toolset::toolset_of(&class.dxf_name, &class.cpp_class_name, &class.application_name)?;
+        let toolset = crate::classes::toolset::toolset_of(&class.dxf_name, &class.cpp_class_name, &class.application_name);
+        if toolset.is_none() && !(class.is_from_application() && class.is_an_entity == entity) {
+            return None;
+        }
         let filed = i32::from(crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_internal_version(self.dxf_version));
         (class_id >= 500 && dwg_version == filed).then_some(class.class_number)
     }

@@ -119,6 +119,18 @@ pub struct DxfClass {
 }
 
 impl DxfClass {
+    /// Whether an application other than the CAD program itself registered
+    /// the class. Its records are opaque here, and a drawing holds them under
+    /// the class number (DWG) or as binary proxies (DXF).
+    pub(crate) fn is_from_application(&self) -> bool {
+        let application = self.application_name.trim_start_matches(['"', '\\', ' ']);
+        !application.is_empty()
+            && !application
+                .get(..17)
+                .is_some_and(|start| start.eq_ignore_ascii_case("ObjectDBX Classes"))
+            && !self.dxf_name.to_ascii_uppercase().starts_with("ACAD_PROXY_")
+    }
+
     /// Create a new DXF class definition
     pub fn new(dxf_name: impl Into<String>, cpp_class_name: impl Into<String>) -> Self {
         Self {

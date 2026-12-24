@@ -832,7 +832,10 @@ impl DwgObjectWriter<'_> {
     }
 
     fn write_proxy_object(&mut self, value: &ProxyObject) {
-        let revived = self.revived_proxy_class(value.class_id, value.dwg_version);
+        // Data in DXF format (70 1) is not a class body.
+        let revived = (!value.from_dxf && value.dxf_data.is_empty())
+            .then(|| self.revived_proxy_class(value.class_id, value.dwg_version, false))
+            .flatten();
         self.write_common_non_entity_data(
             revived.unwrap_or(common::OBJ_PROXY_OBJECT),
             value.handle,
