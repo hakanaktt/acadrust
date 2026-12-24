@@ -6,7 +6,7 @@ use acadrust::{
 };
 use std::io::Cursor;
 
-fn source(valid: bool) -> (CadDocument, Handle, Handle) {
+fn source(valid: bool, null: bool) -> (CadDocument, Handle, Handle) {
     use XDataValue::{Integer16 as s, Integer32 as n, Point3D as p, Real as r};
     let mut d = CadDocument::with_version(DxfVersion::AC1018);
     let mut block = BlockRecord::new("*X1");
@@ -15,7 +15,9 @@ fn source(valid: bool) -> (CadDocument, Handle, Handle) {
     let boundary = d.add_entity(EntityType::Circle(Circle::new())).unwrap();
     let mut ins = Insert::new("*X1", Vector3::ZERO);
     let mut record = ExtendedDataRecord::new("ACAD");
-    let link = if valid {
+    let link = if null {
+        XDataValue::Handle(Handle::NULL)
+    } else if valid {
         XDataValue::Handle(boundary)
     } else {
         s(1)
@@ -56,7 +58,7 @@ fn cycle(d: &CadDocument) -> CadDocument {
 }
 #[test]
 fn preserve_loop_source_on_conversion_and_rewrite() {
-    let (d, h, b) = source(true);
+    let (d, h, b) = source(true, false);
     for doc in [&d, &cycle(&d)] {
         let Some(EntityType::Hatch(hatch)) = doc.get_entity(h) else {
             panic!("expected hatch")
@@ -67,6 +69,15 @@ fn preserve_loop_source_on_conversion_and_rewrite() {
 }
 #[test]
 fn leave_an_unrecognised_reference_on_the_insert() {
-    let (d, h, _) = source(false);
+    let (d, h, _) = source(false, false);
     assert!(matches!(d.get_entity(h), Some(EntityType::Insert(_))));
+}
+#[test]
+fn explicit_null_source_is_not_a_live_association() {
+    let (d, h, _) = source(true, true);
+    let Some(EntityType::Hatch(hatch)) = d.get_entity(h) else {
+        panic!("expected hatch")
+    };
+    assert!(!hatch.is_associative);
+    assert!(hatch.paths[0].boundary_handles.is_empty());
 }
