@@ -435,7 +435,7 @@ AecImpOpeningBase < AecImpGeo = v width:D height:D rise:D
 AecImpOpeningEndcapStyle 674 < AecImpDictRecord = v H H H H
 AecImpPolygon 89 < AecImpCellLayoutTool = v profile:*AecGeProfile style:H
 AecImpPolygonStyle 90 < AecImpDictRecord = v edge_width:D C ?v>=60{ B }
-AecImpProfileDef 91 < AecImpDictRecord = v * Q C
+AecImpProfileDef 91 < AecImpDictRecord = v profile:* Q C
 AecImpPropertySet 1001 < AecImpDictRecord = v object:H definition:H properties:&AecImpArray
 AecImpPropertySetDef 1002 < AecImpDictRecord = v L &AecImpArray a:S [a T ] S B ?v>=50{ *AecClassificationArray C }{ ?v>=40{ b:L [b c:H ] d:L [d e:H ] } }
 AecImpRail 570 < AecImpObj = v H L S D D S S H
@@ -447,14 +447,14 @@ AecImpScheduleTableStyle 1501 < AecImpDictRecord = v T B T H ?v<50{ B T H H L } 
 AecImpSlabEdgeStyle 551 < AecImpDictRecord = v H H C D D D D D D H H
 AecImpSlabStyle 550 < AecImpDictRecord = v &AecImpArray ?v>=40,v<50{ H } H H D D D D C ?v>=50{ H }
 AecImpSpaceStyle 542 < AecImpDictRecord = v T L L D D D D D D D D D D D ?v>=40{ H H ?v>=50{ D H D } }
-AecImpStair 566 < AecImpGeo = v * * H D D B B S L &AecImpArray S S S D S D D D ?v>=40{ H a:L [a b:D ] S S D &AecImpArray D ?v>=50{ &AecImpArray &AecImpArray * * * } }
-AecImpStairCalculatorData 576 < AecImpObj = v D D D D D D D D D D D D D D D D D D D L L * B B D D D ?v>=50{ D }
+AecImpStair 566 < AecImpGeo = v calculator:* * style:H D D B B S L components:&AecImpArray ends_on_tread:S S S D S D D D ?v>=40{ H a:L [a turn:D ] S S D &AecImpArray D ?v>=50{ &AecImpArray &AecImpArray * * * } }
+AecImpStairCalculatorData 576 < AecImpObj = v height:D D run:D riser:D tread:D D D D D D D D D D D D D D D L L * B B D D D ?v>=50{ D }
 AecImpStairCalculatorLimits 577 < AecImpObj = v D D D D D D D D D D D D D D D D D D
 AecImpStairComponent < AecImpObj = v * * ?v>=50{ * * }
-AecImpStairFlight < AecImpStairComponent = v D D D D D D
-AecImpStairFlightLinear 639 < AecImpStairFlight = v Q Q
+AecImpStairFlight < AecImpStairComponent = v start_left:D start_right:D end_left:D end_right:D D D
+AecImpStairFlightLinear 639 < AecImpStairFlight = v from:Q to:Q
 AecImpStairStyle 543 < AecImpDictRecord = v D &AecImpArray L D D D D D D B D D D D D D D D D D D S H H H
-AecImpStairTurn 641 < AecImpStairComponent = v S D D a:L [a b:Q ] ?v>=40{ Q D D }
+AecImpStairTurn 641 < AecImpStairComponent = v turn_type:S left:D right:D a:L [a corner:Q ] ?v>=40{ Q D D }
 AecImpStdSizeOpeningList 545 < AecImpDictRecord = v &AecImpArray
 AecImpTree < AecImpObj = v C &AecImpArray
 AecImpWall < AecImpGeo = v style:H cleanup_group:H height:D baseline:D width:D D * * &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray S ?v>=60{ &AecImpArray }
