@@ -392,6 +392,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
     }
 
+    /// The handles of the records this writer emits, once
+    /// [`Self::build_valid_handles`] has run.
+    pub(crate) fn valid_handles(&self) -> &HashSet<Handle> {
+        &self.valid_handles
+    }
+
     /// Set the target DXF version
     pub fn set_version(&mut self, version: DxfVersion) {
         self.dxf_version = Self::writable_version(version);
