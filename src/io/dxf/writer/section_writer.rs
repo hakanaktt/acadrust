@@ -2645,6 +2645,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             EntityType::MultiLeader(e) => self.write_multileader(e, owner),
             EntityType::MLine(e) => self.write_mline(e, owner),
             EntityType::Mesh(e) => self.write_mesh(e, owner),
+            EntityType::RasterImage(e) if e.stored_class.is_some() => {
+                self.write_stored_class_image(e, owner)
+            }
             EntityType::RasterImage(e) => self.write_raster_image(e, owner),
             EntityType::Solid3D(e) => self.write_solid3d(e, owner),
             EntityType::Region(e) => self.write_region(e, owner),
@@ -2665,6 +2668,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             EntityType::Extended(e) => self.write_extended_entity(e, owner),
             EntityType::Unknown(e) => self.write_unknown_entity(e, owner),
         }
+    }
+
+    /// An image of a toolset class has no DXF body: like the other toolset
+    /// entities it goes out as a proxy entity with its cached graphics, and
+    /// is left out without them (see `dxf_skips_arch_entity`).
+    fn write_stored_class_image(&mut self, e: &RasterImage, owner: Handle) -> Result<()> {
+        let Some(class) = e.stored_class.as_deref() else {
+            return Ok(());
+        };
+        if e.common.graphic_data.as_deref().is_none_or(|g| g.is_empty()) {
+            return Ok(());
+        }
+        let mut unknown = UnknownEntity::new(class.dxf_name.clone());
+        unknown.common = e.common.clone();
+        unknown.dwg_type_code = class.type_code;
+        self.write_unknown_entity(&unknown, owner)
     }
 
     fn write_extended_entity(&mut self, e: &ExtendedEntity, owner: Handle) -> Result<()> {

@@ -5706,40 +5706,7 @@ impl DwgDocumentBuilder {
                 // ── Raster image / Wipeout ─────────────────────────
                 OBJ_IMAGE => {
                     let data = entities::read_raster_image(&mut reader, self.obj_reader.version());
-                    let mut e =
-                        RasterImage::new("", data.insertion_point, data.size.x, data.size.y);
-                    e.common = entity_common;
-                    e.class_version = data.class_version;
-                    e.u_vector = data.u_vector;
-                    e.v_vector = data.v_vector;
-                    e.flags = ImageDisplayFlags::from_bits_truncate(data.flags);
-                    e.clipping_enabled = data.clipping_enabled;
-                    e.brightness = data.brightness;
-                    e.contrast = data.contrast;
-                    e.fade = data.fade;
-                    // Propagate clip boundary the same way Wipeout does — the
-                    // parser used to discard the vertices, leaving the default
-                    // boundary on the entity. Without this, clip regions
-                    // shrink/expand by orders of magnitude on render.
-                    e.clip_boundary = ClipBoundary {
-                        clip_type: if data.clip_type == 1 {
-                            ClipType::Rectangular
-                        } else {
-                            ClipType::Polygonal
-                        },
-                        clip_mode: if data.clip_inverted {
-                            ClipMode::Inside
-                        } else {
-                            ClipMode::Outside
-                        },
-                        vertices: data.clip_boundary_vertices,
-                    };
-                    if data.definition_handle != 0 {
-                        e.definition_handle = Some(Handle::from(data.definition_handle));
-                    }
-                    if data.reactor_handle != 0 {
-                        e.definition_reactor_handle = Some(Handle::from(data.reactor_handle));
-                    }
+                    let e = data.into_image(entity_common);
                     document.push_entity(EntityType::RasterImage(e));
                 }
                 OBJ_WIPEOUT => {
@@ -6204,13 +6171,35 @@ impl DwgDocumentBuilder {
                                 data.dwg_source_version = Some(document.version);
                                 #[cfg(feature = "arch")]
                                 data.decode_fields();
-                                if let Ok(data) = ExtendedEntityData::from_toolset(toolset, data) {
-                                    document.push_entity(EntityType::Extended(Box::new(
-                                        ExtendedEntity {
-                                            common: entity_common,
-                                            data,
-                                        },
-                                    )));
+                                #[cfg(feature = "raster")]
+                                let image =
+                                    crate::classes::raster::embedded_image(&data, &entity_common);
+                                #[cfg(not(feature = "raster"))]
+                                let image: Option<RasterImage> = None;
+                                if let Some(image) = image {
+                                    document.push_entity(EntityType::RasterImage(image));
+                                } else {
+                                    match ExtendedEntityData::from_toolset(toolset, data) {
+                                        Ok(data) => {
+                                            document.push_entity(EntityType::Extended(Box::new(
+                                                ExtendedEntity {
+                                                    common: entity_common,
+                                                    data,
+                                                },
+                                            )));
+                                        }
+                                        // The toolset's feature is off: keep the
+                                        // record as an unknown entity.
+                                        Err(data) => {
+                                            let mut e = UnknownEntity::new(data.dxf_name);
+                                            e.common = entity_common;
+                                            e.dwg_type_code = data.dwg_type_code;
+                                            e.dwg_handle_bits = data.dwg_handle_bits;
+                                            e.raw_dwg_data = data.raw_dwg_data;
+                                            e.dwg_source_version = data.dwg_source_version;
+                                            document.push_entity(EntityType::Unknown(e));
+                                        }
+                                    }
                                 }
                             } else {
                                 let mut e = UnknownEntity::new(name);

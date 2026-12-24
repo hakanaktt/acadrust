@@ -10,6 +10,7 @@
 use crate::entities::multileader::LeaderLineBreakInfo;
 use crate::entities::*;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
 use crate::types::{Color, Handle, LineWeight, Vector2, Vector3};
 
 use super::common;
@@ -4243,64 +4244,25 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_raster_image(&mut self, e: &RasterImage) {
         // UNLISTED entity type — always use DXF class number (500+)
-        let type_code = self.class_type_code("IMAGE", common::OBJ_IMAGE);
+        // An image read under another class (an embedded raster image)
+        // goes back under it while the drawing still registers the class.
+        let stored = e
+            .stored_class
+            .as_deref()
+            .filter(|class| self.document.classes.get_by_name(&class.dxf_name).is_some());
+        let type_code = match stored {
+            Some(class) => self.source_class_type_code(&class.dxf_name, class.type_code),
+            None => self.class_type_code("IMAGE", common::OBJ_IMAGE),
+        };
         self.entity_preamble(type_code, &e.common);
-
-        self.writer.write_bit_long(e.class_version);
-        self.writer.write_3bit_double(e.insertion_point);
-        self.writer.write_3bit_double(e.u_vector);
-        self.writer.write_3bit_double(e.v_vector);
-        self.writer.write_2raw_double(e.size);
-        self.writer.write_bit_short(e.flags.bits());
-        self.writer.write_bit(e.clipping_enabled);
-        self.writer.write_byte(e.brightness);
-        self.writer.write_byte(e.contrast);
-        self.writer.write_byte(e.fade);
-
-        if self.version.r2010_plus() {
-            self.writer.write_bit(false); // clip is inverted
+        let forms = stored.map_or([None, None], |class| class.reference_forms);
+        write_raster_image_body(&mut self.writer, self.version.r2010_plus(), e, forms);
+        for &bit in stored.map_or(&[][..], |class| &class.tail[..]) {
+            self.writer.write_bit(bit);
         }
-
-        // Clip boundary
-        self.write_clip_boundary(&e.clip_boundary);
-
-        // Image def handle
-        let def = e.definition_handle.unwrap_or(Handle::NULL);
-        self.writer
-            .write_handle(DwgReferenceType::HardPointer, def.value());
-
-        // Image def reactor handle
-        let reactor = e.definition_reactor_handle.unwrap_or(Handle::NULL);
-        self.writer
-            .write_handle(DwgReferenceType::HardPointer, reactor.value());
-
         self.register_object(e.common.handle);
     }
 
-    fn write_clip_boundary(&mut self, clip: &ClipBoundary) {
-        self.writer.write_bit_short(clip.clip_type as i16);
-
-        match clip.clip_type {
-            ClipType::Rectangular => {
-                // Rectangular clips: exactly 2 vertices, no count written
-                if clip.vertices.len() >= 2 {
-                    self.writer.write_2raw_double(clip.vertices[0]);
-                    self.writer.write_2raw_double(clip.vertices[1]);
-                } else {
-                    // Default to origin
-                    self.writer.write_2raw_double(Vector2::ZERO);
-                    self.writer.write_2raw_double(Vector2::ZERO);
-                }
-            }
-            ClipType::Polygonal => {
-                // Polygonal clips: count + vertices
-                self.writer.write_bit_long(clip.vertices.len() as i32);
-                for v in &clip.vertices {
-                    self.writer.write_2raw_double(*v);
-                }
-            }
-        }
-    }
 
     // â”€â”€ Wipeout â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -6097,6 +6059,70 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit(wire.has_rotation);
             self.writer.write_bit(wire.has_reflection);
             self.writer.write_bit(wire.has_shear);
+        }
+    }
+}
+
+/// The class body of an IMAGE record, after the common entity data. An
+/// embedded raster image of the raster toolset writes the same body.
+/// `forms` are the forms the definition and reactor references take, the
+/// writer's own choice where `None`.
+pub(crate) fn write_raster_image_body(
+    writer: &mut DwgMergedWriter,
+    r2010_plus: bool,
+    e: &RasterImage,
+    forms: [Option<crate::io::dwg::dwg_reference_type::HandleRefForm>; 2],
+) {
+    writer.write_bit_long(e.class_version);
+    writer.write_3bit_double(e.insertion_point);
+    writer.write_3bit_double(e.u_vector);
+    writer.write_3bit_double(e.v_vector);
+    writer.write_2raw_double(e.size);
+    writer.write_bit_short(e.flags.bits());
+    writer.write_bit(e.clipping_enabled);
+    writer.write_byte(e.brightness);
+    writer.write_byte(e.contrast);
+    writer.write_byte(e.fade);
+    if r2010_plus {
+        writer.write_bit(e.clip_boundary.clip_mode == ClipMode::Inside);
+    }
+    write_clip_boundary(writer, &e.clip_boundary);
+    let def = e.definition_handle.unwrap_or(Handle::NULL);
+    let reactor = e.definition_reactor_handle.unwrap_or(Handle::NULL);
+    for (handle, form) in [def, reactor].into_iter().zip(forms) {
+        match form {
+            Some(form) => writer.write_handle_with_form(
+                DwgReferenceType::HardPointer,
+                e.common.handle.value(),
+                handle.value(),
+                form,
+            ),
+            None => writer.write_handle(DwgReferenceType::HardPointer, handle.value()),
+        }
+    }
+}
+
+fn write_clip_boundary(writer: &mut DwgMergedWriter, clip: &ClipBoundary) {
+    writer.write_bit_short(clip.clip_type as i16);
+
+    match clip.clip_type {
+        ClipType::Rectangular => {
+            // Rectangular clips: exactly 2 vertices, no count written
+            if clip.vertices.len() >= 2 {
+                writer.write_2raw_double(clip.vertices[0]);
+                writer.write_2raw_double(clip.vertices[1]);
+            } else {
+                // Default to origin
+                writer.write_2raw_double(Vector2::ZERO);
+                writer.write_2raw_double(Vector2::ZERO);
+            }
+        }
+        ClipType::Polygonal => {
+            // Polygonal clips: count + vertices
+            writer.write_bit_long(clip.vertices.len() as i32);
+            for v in &clip.vertices {
+                writer.write_2raw_double(*v);
+            }
         }
     }
 }

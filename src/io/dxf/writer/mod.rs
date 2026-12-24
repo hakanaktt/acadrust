@@ -22,6 +22,10 @@ use std::path::Path;
 /// An Arch entity with neither a DXF class body nor cached proxy graphics.
 /// The DXF writer leaves it out and continues with the rest of the drawing.
 pub(crate) fn dxf_skips_arch_entity(entity: &EntityType) -> bool {
+    if let EntityType::RasterImage(image) = entity {
+        return image.stored_class.is_some()
+            && image.common.graphic_data.as_deref().is_none_or(|g| g.is_empty());
+    }
     let EntityType::Extended(entity) = entity else {
         return false;
     };
@@ -115,6 +119,16 @@ pub(crate) fn architecture_omissions(document: &CadDocument) -> Vec<DxfOmission>
     let mut omitted = Vec::new();
     for entity in document.entities() {
         if !dxf_skips_arch_entity(entity) {
+            continue;
+        }
+        if let EntityType::RasterImage(image) = entity {
+            if let Some(class) = image.stored_class.as_deref() {
+                omitted.push(DxfOmission {
+                    handle: image.common.handle,
+                    name: class.dxf_name.clone(),
+                    reason: "no DXF body and no proxy graphics".to_string(),
+                });
+            }
             continue;
         }
         let EntityType::Extended(entity) = entity else {

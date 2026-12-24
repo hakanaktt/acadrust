@@ -4315,6 +4315,47 @@ pub fn read_table(
     }
 }
 
+impl RasterImageData {
+    /// The IMAGE entity this body describes, under `common`.
+    pub(crate) fn into_image(self, common: crate::entities::EntityCommon) -> crate::entities::RasterImage {
+        use crate::entities::{ClipBoundary, ClipMode, ClipType, ImageDisplayFlags, RasterImage};
+        let mut e = RasterImage::new("", self.insertion_point, self.size.x, self.size.y);
+        e.common = common;
+        e.class_version = self.class_version;
+        e.u_vector = self.u_vector;
+        e.v_vector = self.v_vector;
+        e.flags = ImageDisplayFlags::from_bits_truncate(self.flags);
+        e.clipping_enabled = self.clipping_enabled;
+        e.brightness = self.brightness;
+        e.contrast = self.contrast;
+        e.fade = self.fade;
+        // Propagate clip boundary the same way Wipeout does — the
+        // parser used to discard the vertices, leaving the default
+        // boundary on the entity. Without this, clip regions
+        // shrink/expand by orders of magnitude on render.
+        e.clip_boundary = ClipBoundary {
+            clip_type: if self.clip_type == 1 {
+                ClipType::Rectangular
+            } else {
+                ClipType::Polygonal
+            },
+            clip_mode: if self.clip_inverted {
+                ClipMode::Inside
+            } else {
+                ClipMode::Outside
+            },
+            vertices: self.clip_boundary_vertices,
+        };
+        if self.definition_handle != 0 {
+            e.definition_handle = Some(Handle::from(self.definition_handle));
+        }
+        if self.reactor_handle != 0 {
+            e.definition_reactor_handle = Some(Handle::from(self.reactor_handle));
+        }
+        e
+    }
+}
+
 pub fn read_raster_image(reader: &mut DwgMergedReader, version: DwgVersion) -> RasterImageData {
     let class_version = reader.read_bit_long();
     let insertion_point = reader.read_3bit_double();

@@ -192,9 +192,14 @@
 //! [`entities::ExtendedEntityData`] / [`objects::ObjectType`] variant;
 //! `toolset_record` reaches the stored record of any of them.
 //!
+//! With the `raster` feature, `classes::raster` reads an embedded raster
+//! image as a [`RasterImage`](entities::RasterImage) and writes an edited one
+//! back into its record, and reads its definition and the source of its
+//! pixels.
+//!
 //! ## ACAD Arch
 //!
-//! With the `arch` feature, [`classes::arch`] recognizes AEC and structural classes.
+//! With the `arch` feature, `classes::arch` recognizes AEC and structural classes.
 //! A same-version DWG save preserves the native class body. `wall`, `door`,
 //! and `window` build an AC1032 drawing from parameters. `decode` reads any
 //! Arch class, and supported setters update native parameters together with
