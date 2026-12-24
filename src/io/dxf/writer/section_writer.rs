@@ -11839,6 +11839,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     fn write_acis_data(&mut self, acis: &AcisData) -> Result<()> {
+        let older = acis.for_version(self.dxf_version).ok().flatten();
+        let acis = older.as_ref().unwrap_or(acis);
         let converted;
         let data: &str = if acis.sat_data.is_empty() && !acis.sab_data.is_empty() {
             // SAB binary only — convert via SabReader.

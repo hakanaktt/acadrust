@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Modeler data is written in the release of the drawing's version** - release 215 for R2010, 212 for R2007 and 208 for R2004, in a DWG and a DXF. AutoCAD left a solid with later data out of an R2010 DXF. Spline geometry is converted for R2010 only; `AcisData::for_version` says what cannot be (#1852).
 - **DWG: a damaged object map is reported** - zeros written over `AcDb:Handles` ended the map early without a word, so a drawing could open empty and look whole. The read now has an error (`handles-damaged`) and counts as recovered.
 - **Property sets are read and written** - `classes::arch::property_set` reads the property set definitions of a drawing and the values on an object (`property_set_definitions`, `property_sets`), changes values, attaches and detaches sets, and adds, extends or cuts a definition, with its sets following. `add_native_objects` adds objects of Architecture classes from `AecRecord`s, for drawings from AC1024 on.
 - **DWG: a toolset object made in an R2010 or older drawing keeps its class** - the class list written for those versions is cut to the classes in use, and toolset objects were not counted, so the object came back as unknown.

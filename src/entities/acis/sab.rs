@@ -226,6 +226,7 @@ impl SabWriter {
         // carry); measured: 21800 bodies are rejected with 0/1/4/8 and
         // restored with 12, 22300 bodies restore with 12 too.
         let mut history: u32 = if header.has_history { 1 } else { 0 };
+        history |= super::release::header_bits(header);
         if Self::is_asm(header) {
             history |= 12;
         }
