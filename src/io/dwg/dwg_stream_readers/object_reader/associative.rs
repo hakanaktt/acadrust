@@ -1710,7 +1710,9 @@ mod tests {
         writer.write_bit(false); // no body of its own
         writer.write_bit_long(0); // face parameter class version
         writer.write_bit_long(1); // index
-        let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
         let data = read_associative_data(&mut reader, "ACDBASSOCFACEACTIONPARAM", dwg, dxf);
         reader.check_error().expect("face parameter");
         match data {
@@ -1738,7 +1740,9 @@ mod tests {
         writer.write_bit_long(87);
         writer.write_bit_long(88);
         writer.write_bit(false); // not dependent on a compound object
-        let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
         let subent = read_persistent_subent(&mut reader, dwg, dxf);
         reader.check_error().expect("subentity id");
         assert_eq!(subent.class_name, "AcDbAssocAsmBasedEntityPersSubentId");
