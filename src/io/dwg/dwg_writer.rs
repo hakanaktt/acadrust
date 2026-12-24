@@ -1367,6 +1367,22 @@ fn objects_in_handle_order(document: &CadDocument) -> Vec<(Handle, &crate::objec
 /// class, and readers refuse the proxy (ODA: "No ClassId").
 fn prepare_legacy_classes(document: &mut CadDocument) {
     let proxies = proxy_classes(document);
+    // The classes of toolset records can share a DXF name.
+    let entities = document.entities().filter_map(|entity| match entity {
+        crate::entities::EntityType::Extended(entity) => {
+            entity.data.toolset_record().map(|(_, data)| (&data.dxf_name, &data.cpp_class_name))
+        }
+        _ => None,
+    });
+    let objects = objects_in_handle_order(document)
+        .into_iter()
+        .filter_map(|(_, object)| object.toolset_record().map(|(_, data)| (&data.dxf_name, &data.cpp_class_name)));
+    let mut named = std::collections::HashSet::new();
+    let toolsets: Vec<_> = entities
+        .chain(objects)
+        .filter(|names| named.insert(*names))
+        .filter_map(|(dxf_name, cpp_class_name)| document.classes.get_exact(dxf_name, cpp_class_name).cloned())
+        .collect();
     let entity_classes = document.entities().map(entity_class_name);
     let object_classes = objects_in_handle_order(document)
         .into_iter()
@@ -1400,6 +1416,7 @@ fn prepare_legacy_classes(document: &mut CadDocument) {
             document.classes.add_or_update(class);
         }
     }
+    toolsets.into_iter().for_each(|class| document.classes.add_exact(class));
 
     for (proxy, class) in proxies {
         let Some(number) = document

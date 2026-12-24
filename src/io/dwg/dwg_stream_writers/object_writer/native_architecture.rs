@@ -82,6 +82,25 @@ pub(crate) fn record_final_pad(
     }
 }
 
+/// A class body of the version `from` in the version `to`, without knowing its
+/// fields; `None` when they could be stored another way there.
+///
+/// References always are in a stream of their own. Since AC1021 texts are
+/// too, and what is left is stored alike in all versions, but for colours,
+/// which AC1018 changed.
+#[cfg(feature = "arch")]
+fn carried(
+    from: DxfVersion,
+    to: DxfVersion,
+    payload: ProxyPayload,
+    text: ProxyPayload,
+    references: Vec<ProxyObjectReference>,
+) -> Option<NewClassBody> {
+    let form = |version| (version >= DxfVersion::AC1018, version >= DxfVersion::AC1021);
+    let textless = form(from).1 && text.bit_count == 0;
+    (form(from) == form(to) || (textless && form(to).0)).then_some(NewClassBody { payload, text, references })
+}
+
 impl DwgObjectWriter<'_> {
     fn architecture_object_body(
         object: &ToolsetObject,
@@ -135,7 +154,7 @@ impl DwgObjectWriter<'_> {
     pub(super) fn write_architecture_object(&mut self, object: &ToolsetObject) {
         let body = Self::architecture_object_body(object, self.dxf_version)
             .expect("Arch object record was validated before writing");
-        let type_code = self.source_class_type_code(&object.dxf_name, body.type_code);
+        let type_code = self.toolset_type_code(&object.dxf_name, &object.cpp_class_name, body.type_code);
         // A record whose header and class number are still the ones its bytes
         // store, with no XDATA of the document's own, is written as stored.
         let header = (
@@ -186,6 +205,7 @@ impl DwgObjectWriter<'_> {
 
     /// An Arch entity record with its class body replaced; the header, the
     /// extension data and the cached graphics stay as the record stores them.
+    /// The record may be stored in another version than the one written.
     #[cfg(feature = "arch")]
     pub(crate) fn replace_entity_body(
         &mut self,
@@ -193,24 +213,45 @@ impl DwgObjectWriter<'_> {
         data: &crate::classes::ToolsetEntity,
         new: NewClassBody,
     ) -> crate::error::Result<(Vec<u8>, i64)> {
-        let body = Self::architecture_record_body(data, self.dxf_version)?;
-        let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
-        self.pending_has_ds_data = body.has_ds_data;
-        self.pending_stored_header = Some(body.stored_header);
-        self.entity_preamble(type_code, common);
-        self.write_new_class_body(new, body.reference_forms, common.handle, body.final_pad);
+        let stored = data.dwg_source_version.unwrap_or(self.dxf_version);
+        let body = Self::architecture_record_body(data, stored)?;
+        let type_code = self.toolset_type_code(&data.dxf_name, &data.cpp_class_name, body.type_code);
+        if stored == self.dxf_version {
+            self.pending_has_ds_data = body.has_ds_data;
+            self.pending_stored_header = Some(body.stored_header);
+            self.entity_preamble(type_code, common);
+            self.write_new_class_body(new, body.reference_forms, common.handle, body.final_pad);
+        } else {
+            self.entity_preamble(type_code, common);
+            self.write_new_class_body(new, Vec::new(), common.handle, None);
+        }
         Ok(self.finish_architecture_record())
     }
 
-    /// An Arch object record with its class body replaced.
+    /// An Arch object record with its class body replaced. The record may be
+    /// stored in another version than the one written.
     #[cfg(feature = "arch")]
     pub(crate) fn replace_object_body(
         &mut self,
         object: &ToolsetObject,
         new: NewClassBody,
     ) -> crate::error::Result<(Vec<u8>, i64)> {
-        let body = Self::architecture_object_body(object, self.dxf_version)?;
-        let type_code = self.source_class_type_code(&object.dxf_name, body.type_code);
+        let stored = object.raw_dwg_version.unwrap_or(self.dxf_version);
+        let mut body = Self::architecture_object_body(object, stored)?;
+        if stored != self.dxf_version {
+            body.has_ds_data = false;
+            body.owner_form = None;
+            body.reference_forms = Vec::new();
+            body.final_pad = None;
+            // Texts in extended data are stored another way before AC1021.
+            if (stored >= DxfVersion::AC1021) != (self.dxf_version >= DxfVersion::AC1021) {
+                body.eed = std::mem::take(&mut body.eed)
+                    .into_iter()
+                    .filter_map(|(app, bytes)| self.recoded_xdata(app, &bytes, stored >= DxfVersion::AC1021))
+                    .collect();
+            }
+        }
+        let type_code = self.toolset_type_code(&object.dxf_name, &object.cpp_class_name, body.type_code);
         self.write_complete_non_entity_data(
             type_code,
             object.handle,
@@ -223,6 +264,36 @@ impl DwgObjectWriter<'_> {
         );
         self.write_new_class_body(new, body.reference_forms, object.handle, body.final_pad);
         Ok(self.finish_architecture_record())
+    }
+
+    /// The class body of an entity record stored in another version, as this
+    /// version holds it. See [`carried`].
+    #[cfg(feature = "arch")]
+    pub(crate) fn carried_entity_body(&self, data: &crate::classes::ToolsetEntity) -> Option<NewClassBody> {
+        let stored = data.dwg_source_version?;
+        let body = Self::architecture_record_body(data, stored).ok()?;
+        carried(stored, self.dxf_version, body.payload, body.text, body.references)
+    }
+
+    /// As [`Self::carried_entity_body`], of an object record.
+    #[cfg(feature = "arch")]
+    pub(crate) fn carried_object_body(&self, object: &ToolsetObject) -> Option<NewClassBody> {
+        let stored = object.raw_dwg_version?;
+        let body = Self::architecture_object_body(object, stored).ok()?;
+        carried(stored, self.dxf_version, body.payload, body.text, body.references)
+    }
+
+    /// An extended data block of the application `app`, `wide` when its texts
+    /// are UTF-16, as this version stores it.
+    #[cfg(feature = "arch")]
+    fn recoded_xdata(&self, app: u64, bytes: &[u8], wide: bool) -> Option<(u64, Vec<u8>)> {
+        let layer = |handle: u64| {
+            self.document.layers.iter().find(|layer| layer.handle.value() == handle).map(|layer| layer.name.clone())
+        };
+        let name = &self.document.app_ids.iter().find(|entry| entry.handle.value() == app)?.name;
+        let mut record = crate::xdata::ExtendedDataRecord::new(name);
+        record.values = crate::io::dwg::eed_codec::decode_values(bytes, wide, layer)?;
+        self.encode_xdata_record(&record)
     }
 
     /// The record of a new Arch object that `owner` lists.
@@ -350,7 +421,7 @@ impl DwgObjectWriter<'_> {
         if body.reference_forms.len() != body.references.len() {
             body.reference_forms.clear();
         }
-        let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
+        let type_code = self.toolset_type_code(&data.dxf_name, &data.cpp_class_name, body.type_code);
         self.pending_has_ds_data = body.has_ds_data;
         self.write_common_entity_data(
             type_code,

@@ -185,6 +185,7 @@ impl DxfClassCollection {
         if let Some(&idx) = self.name_index.get(&key) {
             self.entries[idx].instance_count = class.instance_count;
         } else {
+            self.name_index.insert(key, self.entries.len());
             // A new entry is numbered by its position, whatever number it
             // brings: a class copied from another document (a block imported
             // with its graph) carries that document's number, which here may
@@ -203,9 +204,31 @@ impl DxfClassCollection {
             } else {
                 positional
             };
-            let idx = self.entries.len();
-            self.name_index.insert(key, idx);
             self.entries.push(class);
+        }
+    }
+
+    /// The class of this DXF name and this C++ name. Two classes of a
+    /// drawing may share the DXF name.
+    pub fn get_exact(&self, dxf_name: &str, cpp_class_name: &str) -> Option<&DxfClass> {
+        self.entries
+            .iter()
+            .find(|class| class.dxf_name.eq_ignore_ascii_case(dxf_name) && class.cpp_class_name == cpp_class_name)
+    }
+
+    /// Adds `class` unless the same class, by both its names, is there.
+    /// Unlike [`Self::add_or_update`] it stands beside another class of the
+    /// same DXF name.
+    pub fn add_exact(&mut self, class: DxfClass) {
+        if self.get_exact(&class.dxf_name, &class.cpp_class_name).is_some() {
+            return;
+        }
+        // The first class of a name keeps it.
+        let first = self.name_index.remove(&class.dxf_name.to_uppercase());
+        let key = class.dxf_name.to_uppercase();
+        self.add_or_update(class);
+        if let Some(first) = first {
+            self.name_index.insert(key, first);
         }
     }
 

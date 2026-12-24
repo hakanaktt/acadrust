@@ -1391,6 +1391,22 @@ impl DwgObjectWriter<'_> {
         }
     }
 
+    /// Type code of a toolset record that stores `source`: that of its class
+    /// by both names, else as [`Self::source_class_type_code`] finds it.
+    pub(super) fn toolset_type_code(&self, dxf_name: &str, cpp_class_name: &str, source: i16) -> i16 {
+        let number = |class: &crate::classes::DxfClass| class.class_number;
+        let is_exact = |class: &crate::classes::DxfClass| {
+            class.dxf_name.eq_ignore_ascii_case(dxf_name) && class.cpp_class_name == cpp_class_name
+        };
+        let classes = &self.document.classes;
+        if classes.iter().any(|class| class.class_number == source && is_exact(class)) {
+            return source;
+        }
+        classes
+            .get_exact(dxf_name, cpp_class_name)
+            .map_or_else(|| self.source_class_type_code(dxf_name, source), number)
+    }
+
     // ── entity-mode helper ──────────────────────────────────────────
     /// Returns the 2-bit entity-mode value (per ODA spec §19.4.4):
     /// - 0 = owned (owner handle present) — VERTEX, ATTRIB, SEQEND,
