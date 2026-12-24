@@ -1671,16 +1671,31 @@ impl ToolsetEntity {
     pub fn profile_vertical_curves(&self) -> Option<Vec<VerticalCurve>> {
         use crate::classes::civil::StoredProfileDefinition as D;
         let stored = self.profile_stored_entities()?;
-        // The record lists the tangents first, then a curve per inner PVI
-        // that has one (its links name the tangents it joins).
-        let (tangents, curves): (Vec<_>, Vec<_>) = stored.into_iter().partition(|e| matches!(e.definition, D::Tangent { .. }));
-        (curves.len() < tangents.len()).then_some(())?;
-        let mut out: Vec<VerticalCurve> = vec![VerticalCurve::None; tangents.len().saturating_sub(1)];
-        for c in curves {
-            // The curve for inner PVI `j` (the (j + 1)st of the inner PVIs)
-            // names tangent id j + 1 before it.
-            let j = c.previous.checked_sub(1).filter(|j| *j >= 0 && (*j as usize) < out.len())? as usize;
-            let at = match c.definition {
+        // The entities are linked along the profile, whatever their ids and
+        // their order in the record: a tangent, the curve at the PVI after
+        // it if that has one, the next tangent.
+        let mut out: Vec<VerticalCurve> = Vec::new();
+        let mut next = stored.iter().find(|e| e.previous == 0);
+        let mut walked = 0;
+        let mut after_tangent = false;
+        while let Some(entity) = next {
+            walked += 1;
+            (walked <= stored.len()).then_some(())?;
+            next = match entity.next {
+                0 => None,
+                id => Some(stored.iter().find(|e| e.id == id)?),
+            };
+            if matches!(entity.definition, D::Tangent { .. }) {
+                if after_tangent {
+                    out.push(VerticalCurve::None);
+                }
+                after_tangent = true;
+                continue;
+            }
+            // A curve joins two tangents.
+            (after_tangent && next.is_some()).then_some(())?;
+            after_tangent = false;
+            let curve = match entity.definition {
                 D::ParabolaLength(v) => VerticalCurve::Parabola(v),
                 D::ParabolaK(v) => VerticalCurve::ParabolaK(v),
                 D::ParabolaRadius(v) => VerticalCurve::ParabolaRadius(v),
@@ -1691,11 +1706,9 @@ impl ToolsetEntity {
                 D::Asymmetric { before, after } => VerticalCurve::Asymmetric { before, after },
                 _ => return None,
             };
-            // One curve per inner PVI: two at one would not read back.
-            (out[j] == VerticalCurve::None).then_some(())?;
-            out[j] = at;
+            out.push(curve);
         }
-        Some(out)
+        (walked == stored.len()).then_some(out)
     }
 
     /// The alignment a profile belongs to.
@@ -1764,15 +1777,16 @@ impl ToolsetEntity {
             .or_else(|| strings.get(3).filter(|s| !s.is_empty()).cloned())
     }
 
-    /// The profile's name: the string after its label point names, which
-    /// end with `PVI`.
+    /// The profile's name: the string after the record's three header texts
+    /// and those of its class keys (its label point names among them, in the
+    /// language of the program that made it).
     pub fn profile_name(&self) -> Option<String> {
         if self.civil_kind() != Some(CivilKind::Profile) {
             return None;
         }
-        let strings = self.decode().strings;
-        let at = strings.iter().position(|s| s == "PVI")?;
-        strings.get(at + 1).cloned()
+        let (data, start, end) = self.main_stream()?;
+        let texts = profile::keys_with_values(data, start, end)?.iter().filter(|(key, _)| key >> 24 == 0x04).count();
+        self.decode().strings.get(3 + texts).cloned()
     }
 
     /// The design criteria file and its Minimum K Table, when a profile uses
