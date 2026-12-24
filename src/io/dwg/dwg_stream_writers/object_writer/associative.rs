@@ -243,6 +243,15 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(value.class_version);
     }
 
+    fn write_assoc_asm_body(&mut self, value: &AssocAsmBodyActionParam) {
+        self.write_assoc_single_dependency(&value.single_dependency);
+        // Whether the parameter keeps a body of its own.
+        self.writer.write_bit(value.acis_data.has_data());
+        if value.acis_data.has_data() {
+            self.write_inline_acis_data(&value.acis_data);
+        }
+    }
+
     fn write_assoc_compound(&mut self, value: &AssocCompoundActionParam) {
         self.write_assoc_action_param(&value.action_param);
         self.writer.write_bit_short(value.class_version);
@@ -1088,24 +1097,24 @@ impl<'a> DwgObjectWriter<'a> {
                 self.write_assoc_single_dependency(&value.single_dependency);
                 self.writer.write_3bit_double(value.point);
             }
-            AssociativeData::AsmBodyActionParam(value) => {
-                self.write_assoc_single_dependency(&value.single_dependency);
-                // Whether the parameter keeps a body of its own. Without one
-                // the record ends after this bit.
-                let has_body =
-                    !value.acis_data.sat_data.is_empty() || !value.acis_data.sab_data.is_empty();
-                self.writer.write_bit(has_body);
-                if has_body {
-                    self.write_acis_data(
-                        value.point_of_reference,
-                        &value.acis_data,
-                        &value.wires,
-                        &value.silhouettes,
-                    );
-                    if value.acis_data.is_binary {
-                        self.write_assoc_handle(DwgReferenceType::SoftPointer, value.history);
-                    }
-                }
+            AssociativeData::AsmBodyActionParam(value) => self.write_assoc_asm_body(value),
+            AssociativeData::TrimmingPathActionParam(value) => {
+                self.write_assoc_compound(&value.path.compound);
+                self.writer.write_bit_long(value.path.version);
+                self.writer.write_bit_long(value.class_version);
+                self.writer.write_3bit_double(value.direction);
+                self.writer.write_byte(value.option);
+            }
+            AssociativeData::TrimmingBodyActionParam(value) => {
+                self.write_assoc_asm_body(&value.body);
+                self.writer.write_bit_long(value.face_class_version);
+                self.writer.write_bit_long(value.index);
+                self.writer.write_bit_long(value.class_version);
+                self.writer.write_byte(value.option);
+            }
+            AssociativeData::ImpliedSurfaceActionBody(value) => {
+                self.write_assoc_action_body(&value.action_body);
+                self.writer.write_bit_long(value.class_version);
             }
             AssociativeData::ArrayParameters(value) => self.write_assoc_array_parameters(value),
             AssociativeData::ArrayActionBody(value) => {

@@ -78,10 +78,13 @@ pub enum AssociativeData {
     PointRefActionParam(AssocCompoundActionParam),
     ObjectActionParam(AssocSingleDependencyActionParam),
     PathActionParam(AssocPathActionParam),
+    TrimmingPathActionParam(AssocTrimmingPathActionParam),
     DimDependencyBody(AssocDimDependencyBody),
     FaceActionParam(AssocFaceActionParam),
     VertexActionParam(AssocVertexActionParam),
     AsmBodyActionParam(Box<AssocAsmBodyActionParam>),
+    TrimmingBodyActionParam(Box<AssocTrimmingBodyActionParam>),
+    ImpliedSurfaceActionBody(AssocImpliedSurfaceActionBody),
     ArrayParameters(AssocArrayParameters),
     ArrayActionBody(Box<AssocArrayActionBody>),
     ArrayModifyActionBody(Box<AssocArrayModifyActionBody>),
@@ -213,6 +216,12 @@ impl AssociativeData {
             | Self::PointRefActionParam(value)
             | Self::PathActionParam(AssocPathActionParam {
                 compound: value, ..
+            })
+            | Self::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound: value, ..
+                },
+                ..
             }) => compound_references(value, target),
             Self::OsnapPointRefActionParam(value) => compound_references(&value.compound, target),
             Self::ObjectActionParam(value)
@@ -228,6 +237,10 @@ impl AssociativeData {
                 single_dependency_references(&value.single_dependency, target)
                     || value.history == target
             }
+            Self::TrimmingBodyActionParam(value) => {
+                single_dependency_references(&value.body.single_dependency, target)
+            }
+            Self::ImpliedSurfaceActionBody(_) => false,
             Self::ArrayParameters(value) => array_items_reference(&value.items, target),
             Self::ArrayActionBody(value) => {
                 parameter_body_references(&value.parameter_body, target)
@@ -389,6 +402,12 @@ impl AssociativeData {
             | Self::PointRefActionParam(value)
             | Self::PathActionParam(AssocPathActionParam {
                 compound: value, ..
+            })
+            | Self::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound: value, ..
+                },
+                ..
             }) => visit_compound(value, visit),
             Self::OsnapPointRefActionParam(value) => {
                 visit_compound(&mut value.compound, visit);
@@ -406,6 +425,10 @@ impl AssociativeData {
             Self::AsmBodyActionParam(param) => {
                 visit_single_dependency(&mut param.single_dependency, visit)
             }
+            Self::TrimmingBodyActionParam(param) => {
+                visit_single_dependency(&mut param.body.single_dependency, visit)
+            }
+            Self::ImpliedSurfaceActionBody(_) => {}
             Self::ArrayParameters(value) => {
                 visit_array_items(&mut value.items, visit);
             }
@@ -1382,6 +1405,38 @@ pub struct AssocAsmBodyActionParam {
     pub history: Handle,
 }
 
+/// The path a surface is trimmed by.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocTrimmingPathActionParam {
+    pub path: AssocPathActionParam,
+    pub class_version: i32,
+    /// The direction the path is projected in.
+    pub direction: Vector3,
+    /// DXF 90, the last one; a byte in a DWG.
+    pub option: u8,
+}
+
+/// The body a surface is trimmed by: a face parameter that keeps a body.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocTrimmingBodyActionParam {
+    pub body: AssocAsmBodyActionParam,
+    pub face_class_version: i32,
+    pub index: i32,
+    pub class_version: i32,
+    /// DXF 280.
+    pub option: u8,
+}
+
+/// The action of a surface or solid that stands for one an action made.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocImpliedSurfaceActionBody {
+    pub action_body: AssocActionBody,
+    pub class_version: i32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocArrayItem {
@@ -1610,6 +1665,9 @@ pub fn is_associative_object_name(name: &str) -> bool {
             | "ASSOCFACEACTIONPARAM"
             | "ASSOCVERTEXACTIONPARAM"
             | "ASSOCASMBODYACTIONPARAM"
+            | "ASSOCTRIMMINGPATHACTIONPARAM"
+            | "ASSOCTRIMMINGBODYACTIONPARAM"
+            | "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY"
             | "ASSOCARRAYMODIFYPARAMETERS"
             | "ASSOCARRAYPATHPARAMETERS"
             | "ASSOCARRAYPOLARPARAMETERS"
@@ -1672,6 +1730,9 @@ pub fn associative_cpp_class_name(name: &str) -> Option<&'static str> {
         "ASSOCFACEACTIONPARAM" => "AcDbAssocFaceActionParam",
         "ASSOCVERTEXACTIONPARAM" => "AcDbAssocVertexActionParam",
         "ASSOCASMBODYACTIONPARAM" => "AcDbAssocAsmBodyActionParam",
+        "ASSOCTRIMMINGPATHACTIONPARAM" => "AcDbAssocTrimmingPathActionParam",
+        "ASSOCTRIMMINGBODYACTIONPARAM" => "AcDbAssocTrimmingBodyActionParam",
+        "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY" => "AcDbAssocImpliedSurfaceOrSolidActionBody",
         "ASSOCARRAYMODIFYPARAMETERS" => "AcDbAssocArrayModifyParameters",
         "ASSOCARRAYPATHPARAMETERS" => "AcDbAssocArrayPathParameters",
         "ASSOCARRAYPOLARPARAMETERS" => "AcDbAssocArrayPolarParameters",

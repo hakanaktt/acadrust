@@ -219,7 +219,7 @@ fn read_history_node_base(reader: &mut DwgMergedReader) -> SolidHistoryNodeBase 
     }
 }
 
-fn read_inline_history_modeler(
+pub(super) fn read_inline_history_modeler(
     reader: &mut DwgMergedReader,
 ) -> Option<crate::entities::solid3d::AcisData> {
     let start = reader.position_in_bits();

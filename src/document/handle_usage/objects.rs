@@ -705,6 +705,15 @@ pub(super) fn visit(key: Handle, o: &ObjectType, u: &mut HandleUsage) -> Result<
                 AssociativeData::AsmBodyActionParam(_) => {
                     return Err(u.unsupported("associative.AsmBodyActionParam"))
                 }
+                AssociativeData::TrimmingPathActionParam(_) => {
+                    return Err(u.unsupported("associative.TrimmingPathActionParam"))
+                }
+                AssociativeData::TrimmingBodyActionParam(_) => {
+                    return Err(u.unsupported("associative.TrimmingBodyActionParam"))
+                }
+                AssociativeData::ImpliedSurfaceActionBody(_) => {
+                    return Err(u.unsupported("associative.ImpliedSurfaceActionBody"))
+                }
                 AssociativeData::ArrayParameters(_) => {
                     return Err(u.unsupported("associative.ArrayParameters"))
                 }

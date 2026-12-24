@@ -651,6 +651,19 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         Ok(())
     }
 
+    fn write_assoc_asm_body(&mut self, value: &AssocAsmBodyActionParam) -> Result<()> {
+        self.write_assoc_single_dependency(
+            &value.single_dependency,
+            "AcDbAssocAsmBodyActionParam",
+        )?;
+        self.writer.write_bool(290, value.acis_data.has_data())?;
+        if value.acis_data.has_data() {
+            self.writer.write_i16(70, 1)?; // modeler format version
+            self.write_acis_data(&value.acis_data)?;
+        }
+        Ok(())
+    }
+
     fn write_assoc_compound(&mut self, value: &AssocCompoundActionParam) -> Result<()> {
         self.write_assoc_action_param(&value.action_param)?;
         self.writer.write_subclass("AcDbAssocCompoundActionParam")?;
@@ -1029,18 +1042,32 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 )?;
                 self.writer.write_point3d(10, value.point)?;
             }
-            AssociativeData::AsmBodyActionParam(value) => {
-                self.write_assoc_single_dependency(
-                    &value.single_dependency,
-                    "AcDbAssocAsmBodyActionParam",
-                )?;
-                let has_body =
-                    !value.acis_data.sat_data.is_empty() || !value.acis_data.sab_data.is_empty();
-                self.writer.write_bool(290, has_body)?;
-                if has_body {
-                    self.writer.write_subclass("AcDbModelerGeometry")?;
-                    self.write_acis_data(&value.acis_data)?;
-                }
+            AssociativeData::AsmBodyActionParam(value) => self.write_assoc_asm_body(value)?,
+            AssociativeData::TrimmingPathActionParam(value) => {
+                self.write_assoc_compound(&value.path.compound)?;
+                self.writer.write_subclass("AcDbAssocPathActionParam")?;
+                self.writer.write_i32(90, value.path.version)?;
+                self.writer
+                    .write_subclass("AcDbAssocTrimmingPathActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
+                self.writer.write_point3d(10, value.direction)?;
+                self.writer.write_i32(90, i32::from(value.option))?;
+            }
+            AssociativeData::TrimmingBodyActionParam(value) => {
+                self.write_assoc_asm_body(&value.body)?;
+                self.writer.write_subclass("AcDbAssocFaceActionParam")?;
+                self.writer.write_i32(90, value.face_class_version)?;
+                self.writer.write_i32(90, value.index)?;
+                self.writer
+                    .write_subclass("AcDbAssocTrimmingBodyActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
+                self.writer.write_byte(280, value.option)?;
+            }
+            AssociativeData::ImpliedSurfaceActionBody(value) => {
+                self.write_assoc_action_body(&value.action_body)?;
+                self.writer
+                    .write_subclass("AcDbAssocImpliedSurfaceOrSolidActionBody")?;
+                self.writer.write_i32(90, value.class_version)?;
             }
             AssociativeData::ArrayParameters(value) => {
                 self.write_assoc_array_parameters(value)?;
