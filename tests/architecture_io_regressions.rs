@@ -274,8 +274,15 @@ fn cloned_aec_object_rewrites_its_handle_and_relative_class_references() {
 }
 
 #[test]
-fn dxf_export_omits_an_arch_entity_without_graphics_and_keeps_the_rest() {
+fn dxf_export_omits_an_arch_entity_without_graphics_or_body_and_keeps_the_rest() {
     let (mut doc, wall) = drawing();
+    let EntityType::Extended(entity) = doc.get_entity_mut(wall).unwrap() else {
+        panic!()
+    };
+    let ExtendedEntityData::Arch(data) = &mut entity.data else {
+        panic!()
+    };
+    data.raw_dwg_data = None;
     let line = doc
         .add_entity(EntityType::Line(
             acadrust::entities::Line::from_points(
@@ -307,6 +314,42 @@ fn dxf_export_omits_an_arch_entity_without_graphics_and_keeps_the_rest() {
         .unwrap_err();
     assert!(error.to_string().contains("Arch entity AEC_WALL"));
     assert!(output.is_empty());
+}
+
+#[test]
+fn dxf_export_carries_an_arch_body_that_dwg_writes_back_as_its_class() {
+    let (doc, wall) = drawing();
+    let EntityType::Extended(entity) = doc.get_entity(wall).unwrap() else {
+        panic!()
+    };
+    let ExtendedEntityData::Arch(source) = &entity.data else {
+        panic!()
+    };
+    let writer = DxfWriter::new(&doc);
+    assert!(writer.omitted_architecture_records().is_empty());
+    let text = String::from_utf8(writer.write_to_vec().unwrap()).unwrap();
+    assert!(text.contains("ACAD_PROXY_ENTITY"));
+    let saved = DxfReader::from_reader(Cursor::new(text.into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    let Some(EntityType::Extended(proxy)) = saved.get_entity(wall) else {
+        panic!("the wall is in the DXF")
+    };
+    assert!(matches!(proxy.data, ExtendedEntityData::Proxy(_)));
+    let back = roundtrip(&saved);
+    let Some(EntityType::Extended(entity)) = back.get_entity(wall) else {
+        panic!("the wall is in the DWG")
+    };
+    let ExtendedEntityData::Arch(data) = &entity.data else {
+        panic!("the proxy is written back as its class")
+    };
+    assert_eq!(data.dxf_name, "AEC_WALL");
+    assert_eq!(data.decode().strings, source.decode().strings);
+    // A proxy names a relative-form reference as a soft pointer; the targets
+    // are the same.
+    let targets = |handles: Vec<(u64, u8)>| handles.into_iter().map(|(target, _)| target).collect::<Vec<_>>();
+    assert_eq!(targets(data.typed_handles()), targets(source.typed_handles()));
 }
 
 #[test]
