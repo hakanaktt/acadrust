@@ -1,4 +1,4 @@
-//! Complete reading and writing of Arch class bodies.
+//! Complete reading and writing of Arch and MEP class bodies.
 //!
 //! [`ToolsetEntity::native_record`] and [`ToolsetObject::native_record`] read
 //! a class body into an [`AecRecord`]: every value of every class level, in
@@ -30,12 +30,17 @@
 //! The order and types of the fields were cross-checked with LibreDWG's
 //! published description of these classes and then against real records: a
 //! class is listed once records of it were read to their last bit.
+//!
+//! A run of unnamed `B` at the end of a level is a part whose bits are the same
+//! in every record seen, so that its fields cannot be told apart. A record that
+//! differs there does not read, and stays as stored.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
-use super::decode::{open_entity, open_object};
+use super::decode::{open_entity, open_entity_encoded, open_object, open_object_encoded};
 use super::{ToolsetEntity, ToolsetObject};
+use crate::classes::Toolset;
 use crate::entities::EntityType;
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
@@ -43,8 +48,9 @@ use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
 use crate::io::dwg::dwg_stream_writers::object_writer::native_architecture::NewClassBody;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dxf::code_page::{dwg_code_page_index, encoding_from_dwg_code_page, LegacyEncoding};
 use crate::objects::{ProxyObjectReference, ProxyPayload, ProxyReferenceKind};
-use crate::types::{DxfVersion, Handle, Vector2, Vector3};
+use crate::types::{Color, DxfVersion, Handle, Vector2, Vector3};
 use crate::CadDocument;
 
 /// A stored object: its class and its values in stored order.
@@ -203,12 +209,24 @@ impl ToolsetEntity {
     pub fn native_record(&self) -> Result<AecRecord, DxfError> {
         read_record(&mut open_entity(self)?, &self.cpp_class_name)
     }
+
+    /// [`Self::native_record`] of a record in a drawing of the given code
+    /// page (`header.code_page`), which texts before AC1021 are stored in.
+    pub fn native_record_in(&self, code_page: &str) -> Result<AecRecord, DxfError> {
+        read_record(&mut open_entity_encoded(self, encoding(code_page))?, &self.cpp_class_name)
+    }
 }
 
 impl ToolsetObject {
     /// Every value of the class body. See the [module](self) description.
     pub fn native_record(&self) -> Result<AecRecord, DxfError> {
         read_record(&mut open_object(self)?, &self.cpp_class_name)
+    }
+
+    /// [`Self::native_record`] of a record in a drawing of the given code
+    /// page (`header.code_page`), which texts before AC1021 are stored in.
+    pub fn native_record_in(&self, code_page: &str) -> Result<AecRecord, DxfError> {
+        read_record(&mut open_object_encoded(self, encoding(code_page))?, &self.cpp_class_name)
     }
 }
 
@@ -227,55 +245,155 @@ pub fn set_native_record(
 ///
 /// The common data of the records (owner, layer, extended data, cached
 /// graphics) is kept. A record cannot be written when its values do not
-/// follow the layout of the class, or when the drawing was saved in another
-/// version than the document's.
+/// follow the layout of the class. One that is stored in another version than
+/// the document's is stored in the document's from then on; its values have to
+/// be read with [`ToolsetEntity::native_record_in`] or
+/// [`ToolsetObject::native_record_in`], and texts and colours that the version
+/// cannot hold take the nearest form it has.
 pub fn set_native_records(
     document: &mut CadDocument,
     records: &[(Handle, AecRecord)],
 ) -> Result<(), DxfError> {
-    enum Edited {
-        Entity(Box<ToolsetEntity>),
-        Object(Box<ToolsetObject>),
-    }
-    let version = document.version;
-    let mut edits = Vec::new();
     // The writer indexes the whole drawing, so all records share one.
     let mut writer = DwgObjectWriter::new(document)?;
-    for &(handle, ref record) in records {
-        let differs = || invalid("the written record does not read back the same");
-        if let Some(EntityType::Extended(entity)) = document.get_entity(handle) {
-            let Some((_, data)) = entity.data.toolset_record() else {
-                return Err(invalid("the entity is not a toolset record"));
-            };
-            let body = checked_body(record, &data.cpp_class_name, data.dwg_source_version, version)?;
+    let edits = records
+        .iter()
+        .map(|(handle, record)| edited(&mut writer, document, *handle, record.clone()))
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(writer);
+    store(document, edits);
+    Ok(())
+}
+
+/// Stores every toolset record that was saved in another DWG version in the
+/// version of the document. Returns how many of them had to stay as they are;
+/// the writer refuses those.
+///
+/// The records keep the class versions they have: what changes is how a DWG of
+/// the version holds texts, colours and references. A record that the layouts
+/// do not cover is taken over whole where those are stored alike. Civil
+/// records stay: their layouts depend on the version of the drawing.
+pub fn convert_native_records(document: &mut CadDocument) -> Result<usize, DxfError> {
+    let version = document.version;
+    let other = |toolset: Toolset, stored: Option<DxfVersion>| {
+        toolset != Toolset::Civil && stored.is_some_and(|stored| stored != version)
+    };
+    let code_page = &document.header.code_page;
+    let mut writer = DwgObjectWriter::new(document)?;
+    let mut left = 0;
+    let mut edits = Vec::new();
+    for entity in document.entities() {
+        let EntityType::Extended(entity) = entity else { continue };
+        let Some((_, data)) = entity.data.toolset_record().filter(|(toolset, data)| other(*toolset, data.dwg_source_version))
+        else {
+            continue;
+        };
+        let handle = entity.common.handle;
+        let known = data.native_record_in(code_page).and_then(|record| edited(&mut writer, document, handle, record));
+        let carried = |_| {
+            let body = writer.carried_entity_body(data).ok_or_else(|| invalid("no layout"))?;
             let (raw, bits) = writer.replace_entity_body(&entity.common, data, body)?;
-            let mut edited = data.clone();
-            edited.raw_dwg_data = Some(raw);
-            if version >= DxfVersion::AC1024 {
-                edited.dwg_handle_bits = bits;
-            }
-            if edited.native_record()? != *record {
-                return Err(differs());
-            }
-            edited.decode_fields();
-            edits.push((handle, Edited::Entity(Box::new(edited))));
-        } else if let Some((_, data)) = document.objects.get(&handle).and_then(|object| object.toolset_record()) {
-            let body = checked_body(record, &data.cpp_class_name, data.raw_dwg_version, version)?;
+            Ok::<_, DxfError>((handle, Edited::Entity(Box::new(with_entity_body(data, version, raw, bits)))))
+        };
+        match known.or_else(carried) {
+            Ok(edit) => edits.push(edit),
+            Err(_) => left += 1,
+        }
+    }
+    for (&handle, object) in &document.objects {
+        let Some((_, data)) = object.toolset_record().filter(|(toolset, data)| other(*toolset, data.raw_dwg_version))
+        else {
+            continue;
+        };
+        let known = data.native_record_in(code_page).and_then(|record| edited(&mut writer, document, handle, record));
+        let carried = |_| {
+            let body = writer.carried_object_body(data).ok_or_else(|| invalid("no layout"))?;
             let (raw, bits) = writer.replace_object_body(data, body)?;
-            let mut edited = data.clone();
-            edited.raw_dwg_data = Some(raw);
-            if version >= DxfVersion::AC1024 {
-                edited.raw_dwg_handle_bits = bits;
-            }
-            if edited.native_record()? != *record {
-                return Err(differs());
-            }
-            edits.push((handle, Edited::Object(Box::new(edited))));
-        } else {
-            return Err(invalid("no toolset record has this handle"));
+            Ok::<_, DxfError>((handle, Edited::Object(Box::new(with_object_body(data, version, raw, bits)))))
+        };
+        match known.or_else(carried) {
+            Ok(edit) => edits.push(edit),
+            Err(_) => left += 1,
         }
     }
     drop(writer);
+    store(document, edits);
+    Ok(left)
+}
+
+/// `data` with the record bytes `raw` of `version`.
+fn with_entity_body(data: &ToolsetEntity, version: DxfVersion, raw: Vec<u8>, bits: i64) -> ToolsetEntity {
+    let mut edited = data.clone();
+    edited.raw_dwg_data = Some(raw);
+    // Before AC1024 the record does not say where its references start.
+    if version >= DxfVersion::AC1024 {
+        edited.dwg_handle_bits = bits;
+    }
+    edited.dwg_source_version = Some(version);
+    edited
+}
+
+/// As [`with_entity_body`], of an object.
+fn with_object_body(data: &ToolsetObject, version: DxfVersion, raw: Vec<u8>, bits: i64) -> ToolsetObject {
+    let mut edited = data.clone();
+    edited.raw_dwg_data = Some(raw);
+    if version >= DxfVersion::AC1024 {
+        edited.raw_dwg_handle_bits = bits;
+    }
+    edited.raw_dwg_version = Some(version);
+    edited
+}
+
+enum Edited {
+    Entity(Box<ToolsetEntity>),
+    Object(Box<ToolsetObject>),
+}
+
+/// The entity or object `handle` with `record` as its class body.
+fn edited(
+    writer: &mut DwgObjectWriter<'_>,
+    document: &CadDocument,
+    handle: Handle,
+    mut record: AecRecord,
+) -> Result<(Handle, Edited), DxfError> {
+    let version = document.version;
+    let differs = || invalid("the written record does not read back the same");
+    // The bytes of texts that stay in their version are kept, whatever the
+    // code page makes of them.
+    let encoding_of = |stored: Option<DxfVersion>| {
+        let same = stored == Some(version);
+        encoding(if same { "ANSI_1252" } else { &document.header.code_page })
+    };
+    if let Some(EntityType::Extended(entity)) = document.get_entity(handle) {
+        let Some((_, data)) = entity.data.toolset_record() else {
+            return Err(invalid("the entity is not a toolset record"));
+        };
+        let encoding = encoding_of(data.dwg_source_version);
+        convert_colors(&mut record, data.dwg_source_version, version);
+        let body = checked_body(&record, &data.cpp_class_name, version, encoding)?;
+        let (raw, bits) = writer.replace_entity_body(&entity.common, data, body)?;
+        let mut edited = with_entity_body(data, version, raw, bits);
+        if read_record(&mut open_entity_encoded(&edited, encoding)?, &edited.cpp_class_name)? != record {
+            return Err(differs());
+        }
+        edited.decode_fields();
+        Ok((handle, Edited::Entity(Box::new(edited))))
+    } else if let Some((_, data)) = document.objects.get(&handle).and_then(|object| object.toolset_record()) {
+        let encoding = encoding_of(data.raw_dwg_version);
+        convert_colors(&mut record, data.raw_dwg_version, version);
+        let body = checked_body(&record, &data.cpp_class_name, version, encoding)?;
+        let (raw, bits) = writer.replace_object_body(data, body)?;
+        let edited = with_object_body(data, version, raw, bits);
+        if read_record(&mut open_object_encoded(&edited, encoding)?, &edited.cpp_class_name)? != record {
+            return Err(differs());
+        }
+        Ok((handle, Edited::Object(Box::new(edited))))
+    } else {
+        Err(invalid("no toolset record has this handle"))
+    }
+}
+
+fn store(document: &mut CadDocument, edits: Vec<(Handle, Edited)>) {
     for (handle, edited) in edits {
         match edited {
             Edited::Entity(edited) => {
@@ -292,28 +410,61 @@ pub fn set_native_records(
             }
         }
     }
-    Ok(())
+}
+
+fn encoding(code_page: &str) -> LegacyEncoding {
+    encoding_from_dwg_code_page(dwg_code_page_index(code_page))
+}
+
+/// Gives the colours of a record stored in the version `stored` the form they
+/// have in `version`: before AC1018 a colour is its index alone.
+fn convert_colors(record: &mut AecRecord, stored: Option<DxfVersion>, version: DxfVersion) {
+    let index_only = |version| version < DxfVersion::AC1018;
+    let Some(stored) = stored.filter(|stored| index_only(*stored) != index_only(version)) else {
+        return;
+    };
+    for field in &mut record.fields {
+        match &mut field.value {
+            AecValue::Object(object) | AecValue::Optional(Some(object)) => {
+                convert_colors(object, Some(stored), version);
+            }
+            AecValue::Color(index, value, flags, names) => {
+                let [kind, r, g, b] = value.to_be_bytes();
+                if index_only(version) {
+                    if kind == 0xC2 {
+                        *index = Color::from_rgb(r, g, b).approximate_index();
+                    }
+                    (*value, *flags) = (0, 0);
+                    names.clear();
+                } else {
+                    *value = match *index {
+                        0 => i32::from_be_bytes([0xC1, 0, 0, 0]),
+                        256 => i32::from_be_bytes([0xC0, 0, 0, 0]),
+                        index => i32::from_be_bytes([0xC3, 0, 0, 0]) | i32::from(index),
+                    };
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn checked_body(
     record: &AecRecord,
     class_name: &str,
-    stored: Option<DxfVersion>,
     version: DxfVersion,
+    encoding: LegacyEncoding,
 ) -> Result<NewClassBody, DxfError> {
     if record.class_name != class_name {
         return Err(invalid(format!("a {class_name} record cannot hold {}", record.class_name)));
     }
-    if stored != Some(version) {
-        return Err(invalid("the record is stored in another version than the document's"));
-    }
-    encode(record, version)
+    encode(record, version, encoding)
 }
 
 /// The class body of `record` in the streams of a DWG version.
-fn encode(record: &AecRecord, version: DxfVersion) -> Result<NewClassBody, DxfError> {
+fn encode(record: &AecRecord, version: DxfVersion, encoding: LegacyEncoding) -> Result<NewClassBody, DxfError> {
     let dwg = crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(version)?;
-    let mut writer = DwgMergedWriter::new(dwg, version);
+    let mut writer = DwgMergedWriter::with_encoding(dwg, version, encoding);
     let mut references = Vec::new();
     write_record(&mut writer, &mut references, record)?;
     let stream = |bits: &DwgBitWriter| {

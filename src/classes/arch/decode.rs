@@ -7,7 +7,7 @@
 //! body's references. Callers do not need a per-class layout to read those.
 
 use super::{ToolsetEntity, ArchKind, ToolsetObject};
-pub(crate) use crate::classes::toolset::{open_entity, open_object};
+pub(crate) use crate::classes::toolset::{open_entity, open_entity_encoded, open_object, open_object_encoded};
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use crate::types::{DxfVersion, Vector3};

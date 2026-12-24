@@ -333,7 +333,10 @@ pub(crate) fn object_class_names(object: &ObjectType) -> Vec<std::borrow::Cow<'_
                 Cow::Owned(format!("ACDB{canonical}")),
             ];
         }
-        _ => return Vec::new(),
+        other => match other.toolset_record() {
+            Some((_, value)) => &value.dxf_name,
+            None => return Vec::new(),
+        },
     };
     vec![Cow::Borrowed(name)]
 }

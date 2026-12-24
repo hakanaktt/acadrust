@@ -114,6 +114,10 @@ if let Some(door) = record.body_mut() {
 set_native_record(&mut document, handle, &record)?;
 ```
 
+`convert_native_records` stores the records that came from another DWG version
+in the version of the document, which the writer asks for: set
+`document.version`, convert, write. It returns how many it had to leave.
+
 The layouts of the classes are in `records.txt`, described in the
 [`record`](crate::classes::arch::record) module.
 
