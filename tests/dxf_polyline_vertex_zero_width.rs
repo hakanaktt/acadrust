@@ -58,6 +58,22 @@ fn also_when_the_polyline_came_from_a_dwg() {
     assert_eq!(widths(&back, handle), WIDTHS);
 }
 
+/// The R12 writer is a separate one. AutoCAD's own R12 file has `40 0.0`, `41 0.0` for the third vertex.
+#[test]
+fn also_in_an_r12_dxf() {
+    let (doc, _) = tapered(1.0, 3.0);
+    let bytes = DxfWriter::new(&doc)
+        .with_version(DxfVersion::AC1009)
+        .write_to_vec()
+        .unwrap();
+    let back = read(bytes);
+    let polyline = back
+        .entities()
+        .find(|e| matches!(e, EntityType::Polyline2D(_)))
+        .expect("the polyline");
+    assert_eq!(widths(&back, polyline.common().handle), WIDTHS);
+}
+
 #[test]
 fn a_polyline_without_a_width_is_unchanged() {
     let (doc, handle) = tapered(0.0, 0.0);
