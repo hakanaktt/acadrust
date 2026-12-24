@@ -5871,6 +5871,12 @@ impl<'a> DwgObjectWriter<'a> {
             self.write_acis_data(Vector3::ZERO, acis, &[], &[]);
             return;
         }
+        self.write_inline_acis_data(acis);
+    }
+
+    /// Modeler data stored inline as a SAB that ends itself, with no wires or
+    /// materials after it.
+    pub(super) fn write_inline_acis_data(&mut self, acis: &AcisData) {
         let converted;
         let acis = if acis.is_binary && !acis.sab_data.is_empty() {
             acis

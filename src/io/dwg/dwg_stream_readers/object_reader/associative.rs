@@ -3,6 +3,7 @@ use crate::io::dwg::dwg_version::DwgVersion;
 use crate::objects::*;
 use crate::types::{DxfVersion, Handle};
 
+use super::dynamic_block::read_inline_history_modeler;
 use super::safe_count;
 
 fn read_edge_curve(
@@ -511,6 +512,26 @@ fn read_single_dependency(
         dependency: handle(reader),
         class_version: reader.read_bit_long(),
     }
+}
+
+/// A body parameter after its dependency: whether it keeps a body of its own
+/// (B, DXF 290) and, if so, the modeler data, stored inline as a solid
+/// history profile's. `None` when that data is of a form not known, so the
+/// record is kept as read.
+fn read_asm_body(
+    reader: &mut DwgMergedReader,
+    single_dependency: AssocSingleDependencyActionParam,
+) -> Option<AssocAsmBodyActionParam> {
+    let acis_data = if reader.read_bit() {
+        read_inline_history_modeler(reader)?
+    } else {
+        Default::default()
+    };
+    Some(AssocAsmBodyActionParam {
+        single_dependency,
+        acis_data,
+        ..AssocAsmBodyActionParam::default()
+    })
 }
 
 fn read_compound(
@@ -1518,17 +1539,38 @@ pub fn read_associative_data(
         }
         "ASSOCASMBODYACTIONPARAM" => {
             let single_dependency = read_single_dependency(reader, version, dxf_version);
-            // B (DXF 290): whether the parameter keeps a body of its own. A
-            // parameter whose body comes from its dependency ends here. A
-            // stored body has not been seen in a saved file, so its layout is
-            // not decoded and the record is kept as read.
-            if reader.read_bit() {
-                return None;
-            }
-            AssociativeData::AsmBodyActionParam(Box::new(AssocAsmBodyActionParam {
+            AssociativeData::AsmBodyActionParam(Box::new(read_asm_body(
+                reader,
                 single_dependency,
-                ..AssocAsmBodyActionParam::default()
+            )?))
+        }
+        "ASSOCTRIMMINGPATHACTIONPARAM" => {
+            let compound = read_compound(reader, version, dxf_version, false);
+            AssociativeData::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound,
+                    version: reader.read_bit_long(),
+                },
+                class_version: reader.read_bit_long(),
+                direction: reader.read_3bit_double(),
+                option: reader.read_byte(),
+            })
+        }
+        "ASSOCTRIMMINGBODYACTIONPARAM" => {
+            let single_dependency = read_single_dependency(reader, version, dxf_version);
+            AssociativeData::TrimmingBodyActionParam(Box::new(AssocTrimmingBodyActionParam {
+                body: read_asm_body(reader, single_dependency)?,
+                face_class_version: reader.read_bit_long(),
+                index: reader.read_bit_long(),
+                class_version: reader.read_bit_long(),
+                option: reader.read_byte(),
             }))
+        }
+        "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY" => {
+            AssociativeData::ImpliedSurfaceActionBody(AssocImpliedSurfaceActionBody {
+                action_body: read_action_body(reader),
+                class_version: reader.read_bit_long(),
+            })
         }
         "ASSOCARRAYMODIFYPARAMETERS"
         | "ASSOCARRAYPATHPARAMETERS"
