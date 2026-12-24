@@ -6919,3 +6919,7 @@ fn photometric_lighting_units(document: &crate::document::CadDocument) -> bool {
         _ => false,
     })
 }
+
+#[cfg(test)]
+#[path = "child_graphics_tests.rs"]
+mod child_graphics_tests;
