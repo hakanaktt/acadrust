@@ -29,7 +29,7 @@ use crate::io::dwg::dwg_version::DwgVersion;
 use crate::io::dwg::mesh_budget::MeshFaceBudget;
 use crate::types::{Color, DxfVersion, Transparency};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::handle_reader::HandleMap;
 
@@ -147,8 +147,10 @@ pub struct DwgObjectReader {
     handle_map: HandleMap,
     /// Document code page used by pre-R2007 object strings.
     encoding: crate::io::dxf::code_page::LegacyEncoding,
-    /// Faces and face-corner indices retained from one MESH record.
-    mesh_budget: MeshFaceBudget,
+    /// Faces and face-corner indices retained from one MESH record. Sampled
+    /// from the system when first asked for: readers are also made for one
+    /// record at a time, and the sample is far slower than most records.
+    mesh_budget: OnceLock<MeshFaceBudget>,
 }
 
 /// Entity visibility in the DWG common-entity bit-short.
@@ -204,7 +206,7 @@ impl DwgObjectReader {
             dxf_version,
             handle_map,
             encoding: encoding.into(),
-            mesh_budget: MeshFaceBudget::from_system(),
+            mesh_budget: OnceLock::new(),
         })
     }
 
@@ -213,12 +215,12 @@ impl DwgObjectReader {
     /// [`DwgReader`](crate::DwgReader) sets this from [`DwgReadOptions`](crate::DwgReadOptions).
     /// [`Self::new`] otherwise keeps [`MeshFaceBudget::from_system`].
     pub fn set_mesh_budget(&mut self, budget: MeshFaceBudget) {
-        self.mesh_budget = budget;
+        self.mesh_budget = budget.into();
     }
 
     /// Faces and face-corner indices retained from one MESH record.
     pub fn mesh_budget(&self) -> MeshFaceBudget {
-        self.mesh_budget
+        *(self.mesh_budget).get_or_init(MeshFaceBudget::from_system)
     }
 
     /// Read only the type prefix of an object record.

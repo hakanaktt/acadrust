@@ -1417,11 +1417,12 @@ fn key_texts(a: &crate::classes::ToolsetEntity, keys: Option<&[(u32, super::supe
 /// station (a tangent of no length: WC68) when neither has a curve.
 ///
 /// Only a layout profile of the free-curve form is rewritten: the record
-/// must be a kind-0 design profile without stored stations (a static
-/// copy's are kept), without a surface (a sampled chain is the surface
+/// must be a kind-0 design profile, without a surface (a sampled chain is the surface
 /// walk) and without an offset block, with the seventeen references of a
 /// layout profile (a curb return profile names two offset profiles
-/// more). The curves must fit on the tangents (see
+/// more). A profile that stores its start and end station keeps them as
+/// they are, and its ends must keep their stations.
+/// The curves must fit on the tangents (see
 /// [`add_profile_with_curves`]): a curve needs positive values or a
 /// point it can pass, the grades it joins must differ, and its stations
 /// must reach along its tangents. The record's geometry stamp, feature
@@ -1452,10 +1453,15 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     if header.form() != crate::classes::civil::ProfileForm::Design {
         return Err(invalid("only a layout profile is rewritten"));
     }
-    // A static copy keeps its start and end station with its entities;
-    // rewriting it would drop them.
-    if header.start_station != 0.0 || header.end_station != 0.0 {
-        return Err(invalid("a static copy (its stations are kept in the record) is not rewritten"));
+    // A profile the application drew keeps its start and end station with
+    // its entities: they stand as long as its ends do.
+    let extent = (header.start_station, header.end_station);
+    if extent != (0.0, 0.0) {
+        let before = a.profile_pvis();
+        let ends = |s: f64, e: f64| s == pvis[0].x && e == pvis[pvis.len() - 1].x;
+        if !matches!((before.first(), before.last()), (Some(s), Some(e)) if ends(s.point.x, e.point.x)) {
+            return Err(invalid("a profile that keeps its stations keeps its ends"));
+        }
     }
     let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
     if refs.len() != 17 || refs[13] != 0 {
@@ -1529,7 +1535,7 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     };
     let common = x.common.clone();
     let helpers: [Handle; 7] = std::array::from_fn(|i| Handle::new(refs[i]));
-    write_profile(doc, common, &name, &parts(pvis, curves), &helpers, refs[11], Handle::new(refs[12]), &id, &carry)?;
+    write_profile_of(doc, common, &name, &parts(pvis, curves), &helpers, refs[11], Handle::new(refs[12]), &id, None, None, extent, None, &carry)?;
     Ok(())
 }
 
@@ -2025,6 +2031,54 @@ mod tests {
         let tangent = &free[1].1;
         assert!((tangent[0].x - 22.102416604041473).abs() < 1e-9 && (tangent[tangent.len() - 1].x - 134.74121986472957).abs() < 1e-9);
     }
+/// A profile laid out by its PVIs that stores `extent` as its stations.
+fn with_stored_stations(extent: (f64, f64)) -> (CadDocument, Handle) {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], None).unwrap();
+    let laid = parts(&[v(5.0, 10.0), v(100.0, 20.0), v(200.0, 12.0)], &[VerticalCurve::Parabola(40.0)]);
+    let p = write_entity_profile(&mut doc, al, "FG", &laid, None, extent).unwrap();
+    (doc, p)
+}
+
+/// A profile that stores its start and end station keeps them as they are
+/// when its PVIs move, come or go, where they are not its ends too.
+#[test]
+fn an_update_keeps_the_stored_stations() {
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let curve = VerticalCurve::Parabola(40.0);
+    let edits = [
+        (vec![v(5.0, 11.0), v(120.0, 25.0), v(200.0, 13.0)], vec![curve]),
+        (vec![v(5.0, 10.0), v(60.0, 14.0), v(120.0, 25.0), v(200.0, 12.0)], vec![VerticalCurve::None, curve]),
+        (vec![v(5.0, 10.0), v(200.0, 12.0)], vec![]),
+    ];
+    for extent in [(5.0, 200.0), (0.0, 300.0)] {
+        for (pvis, curves) in &edits {
+            let (mut doc, p) = with_stored_stations(extent);
+            set_profile_pvis(&mut doc, p, pvis, curves).unwrap();
+            let back = DwgReader::from_stream(std::io::Cursor::new(DwgWriter::write_to_vec(&doc).unwrap())).read().unwrap();
+            for doc in [&doc, &back] {
+                let a = arch(doc, p);
+                assert_eq!(&a.profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), pvis);
+                assert_eq!(&a.profile_vertical_curves().unwrap(), curves);
+                let header = a.profile_header().unwrap();
+                assert_eq!((header.start_station, header.end_station), extent);
+            }
+        }
+    }
+}
+
+/// The stored stations would no longer fit a profile whose ends moved.
+#[test]
+fn an_update_refuses_to_move_the_ends_of_stored_stations() {
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let (mut doc, p) = with_stored_stations((5.0, 200.0));
+    for (start, end) in [(0.0, 200.0), (5.0, 210.0)] {
+        let moved = set_profile_pvis(&mut doc, p, &[v(start, 10.0), v(100.0, 20.0), v(end, 12.0)], &[VerticalCurve::Parabola(40.0)]);
+        assert!(moved.unwrap_err().to_string().contains("keeps its ends"));
+    }
+}
+
 /// An update rewrites the record: the PVIs and curves read back as
 /// given, after a file roundtrip too.
 #[test]
