@@ -414,9 +414,8 @@ impl<'a> DwgObjectWriter<'a> {
             .copied()
             .filter(|h| self.live_handles.contains(&h.value()))
             .collect();
-        let mut listed: HashSet<Handle> = out.iter().copied().collect();
         for h in self.block_users.get(&record.handle).into_iter().flatten() {
-            if listed.insert(*h) {
+            if !out.contains(h) {
                 out.push(*h);
             }
         }

@@ -2,7 +2,6 @@
 
 ### Unreleased
 
-- **DWG: writing many inserts of one block takes time in proportion to their number** - each insert was looked for in the list of all inserts before it, so 200,000 inserts of one block took about 10 s to write.
 - **DWG before R2004: an entity kept as its stored bytes joins the block's entity chain** - such a record kept the neighbours of the source file, so readers that walk the chain missed entities added beside it.
 - **DWG: the BLOCK marker of an anonymous definition carries the number readers give it** - after a definition was removed (an R14 hatch block, say), the later markers kept their old numbers while BLOCK_CONTROL counted them one lower.
 - **DWG: an older associative array saved as R2013 or later opens in AutoCAD** - an action parameter (`AcDbAssocActionParam`) read from a file before R2013 kept its leading word at 0 in an R2013 or R2018 DWG, and AutoCAD refused the whole drawing. The word is now 1 from R2013 on, for every kind of action parameter; earlier versions still hold 0.
