@@ -1533,6 +1533,9 @@ impl<R: Read + Seek> DwgReader<R> {
         let mut document = crate::document::CadDocument::with_version(dxf_version);
         document.maintenance_version = info.acad_maintenance_version;
         document.dwg_source_version = Some(dxf_version);
+        // Drop only the fresh document's optional defaults, before importing
+        // any source registrations (which may be unused or own dictionaries).
+        document.remove_default_writer_apps();
 
         // 2. Read Classes (AcDb:Classes)
         match self.get_section_buffer("AcDb:Classes", &info) {
