@@ -1832,6 +1832,7 @@ impl DwgDocumentBuilder {
         }
         let eed_is_wide = self.obj_reader.version().r2007_plus();
         let mut cleared_default_vports = false;
+        let mut imported_linetypes = HashSet::new();
         if parsed_entries
             .iter()
             .any(|entry| matches!(entry, ParsedEntry::Layer(..)))
@@ -2037,7 +2038,13 @@ impl DwgDocumentBuilder {
                             }
                         })
                         .collect();
-                    document.line_types.add_last(lt);
+                    // Replace the generated default once. Subsequent records
+                    // with the same name still have their own DWG handles.
+                    if imported_linetypes.insert(crate::tables::normalize_name(&lt.name)) {
+                        document.line_types.add_last(lt);
+                    } else {
+                        document.line_types.add_allow_duplicate(lt);
+                    }
                 }
                 ParsedEntry::DimStyle(h, data) => {
                     let mut ds = crate::tables::DimStyle::new(&data.name);
