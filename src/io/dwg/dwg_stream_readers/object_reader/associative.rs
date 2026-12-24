@@ -372,9 +372,7 @@ fn read_surface_action(
     } else {
         AssocSurfaceBody::default()
     };
-    // The offset action body derives from the surface action body itself,
-    // not from the path-based one, so it has no path status.
-    let path_status = if has_surface_tail && kind != AssocSurfaceActionKind::Offset {
+    let path_status = if has_surface_tail && kind.is_path_based() {
         reader.read_bit_long()
     } else {
         0

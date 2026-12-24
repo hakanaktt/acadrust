@@ -807,6 +807,15 @@ pub enum AssocSurfaceActionKind {
     EdgeFillet,
 }
 
+impl AssocSurfaceActionKind {
+    /// Whether the action body derives from the path-based one, which adds a
+    /// path status. The offset and the fillet derive from the surface action
+    /// body itself.
+    pub fn is_path_based(self) -> bool {
+        !matches!(self, Self::Offset | Self::Fillet)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocSurfaceActionBody {

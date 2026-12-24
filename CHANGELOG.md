@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG: the action of an associative fillet surface is read** - `ACDBASSOCFILLETSURFACEACTIONBODY` derives from the surface action body itself, as the offset's action does, but a path status was read before its class version, so the read ran off the end of the record and the object was kept as raw bytes, or left out of a DXF. A DXF no longer gets an `AcDbAssocPathBasedSurfaceActionBody` section for it. `AssocSurfaceActionKind::is_path_based()` tells which actions have the status (#1796).
 - **DWG: an application's records in a DXF are saved as its own again** - a binary proxy (`70 0`) of a class another application registered, whose data was filed by the version being saved, is written to a DWG under its class number, as AutoCAD writes it, and no longer as a proxy record its application does not recognise. A proxy filed by another version, with data in DXF format or of a class of the CAD program stays a proxy. (#1150)
 - **DXF: an application's objects read from a DWG are kept** - an object only its application can read was left out of a DXF. It is now an `ACAD_PROXY_OBJECT` carrying its class body, as such an entity already was, unless it refers to a record the DXF leaves out; `DxfWriter::omitted_opaque_objects()` lists what is still left out.
 - **DWG before R2004: an entity kept as its stored bytes joins the block's entity chain** - such a record kept the neighbours of the source file, so readers that walk the chain missed entities added beside it.
