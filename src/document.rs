@@ -1588,6 +1588,13 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) civil_session_edges: HashSet<(u64, i32)>,
 
+    /// The site container edges (container handle, edge id) the grading
+    /// writer added in this session: a later grading in the same session
+    /// marks them as the application does within one, not as edges read
+    /// with the file.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_graded: HashSet<(u64, i32)>,
+
     /// The site container edges the file came with that a change in this
     /// session split (0x80): they keep the mark through later changes,
     /// while one read with it loses it at the first change not splitting
@@ -1787,6 +1794,7 @@ impl CadDocument {
             raw_acds_fingerprint: Vec::new(),
             dwg_data_store_handles: HashSet::new(),
             civil_session_edges: HashSet::new(),
+            civil_session_graded: HashSet::new(),
             civil_session_crossed: HashSet::new(),
             section_view_style: None,
             view_rep_refs: HashMap::new(),

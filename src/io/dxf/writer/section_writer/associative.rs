@@ -520,8 +520,7 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         self.writer
             .write_bool(290, value.surface_body.is_semi_override)?;
         self.writer.write_i16(70, value.surface_body.grip_status)?;
-        // The offset action body has no path-based subclass.
-        if value.kind != AssocSurfaceActionKind::Offset {
+        if value.kind.is_path_based() {
             self.writer
                 .write_subclass("AcDbAssocPathBasedSurfaceActionBody")?;
             self.writer.write_i32(90, value.path_status)?;

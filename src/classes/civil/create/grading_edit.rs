@@ -607,10 +607,11 @@ pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfE
     }
     // The delete is proven for the short form only: main data 203 bits
     // counting the 18-bit version word (185 after it) while a member
-    // remains, byte 12 the 0x48 marker and byte 13 the count word. The
+    // remains, byte 12 the 0x48 marker with the count word's high bits
+    // and byte 13 its low byte (`49 06` → `48 fe` measured). The
     // long layout (the target-surface groups) stores its count
     // elsewhere.
-    if main_len != 203 - 18 || data.len() < 15 || raw[12] != 0x48 {
+    if main_len != 203 - 18 || data.len() < 15 || raw[12] & 0xF8 != 0x48 {
         return Err(invalid(&format!(
             "the group's record is a layout the captured deletes do not show (main data {main_len} bits, byte 12 = {:02x}; the delete is proven for the 203-bit short form)",
             raw.get(12).copied().unwrap_or(0)
@@ -622,7 +623,7 @@ pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfE
     if members == 0 {
         return Err(invalid("the group lists no grading among its references (nothing to remove)"));
     }
-    let count = raw[13];
+    let count = u16::from(raw[12] & 7) << 8 | u16::from(raw[13]);
     if members == 1 {
         // The last member: the count moves into byte 12 and must fit.
         if count > 0xB7 {
@@ -657,10 +658,10 @@ pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfE
     let mut out = raw;
     out.drain(chunk..chunk + 3);
     if members == 1 {
-        out[12] = 0x48 + count;
+        out[12] = 0x48 + count as u8;
         out.remove(13);
     } else {
-        out[13] = count - 8;
+        out[12..14].copy_from_slice(&(0x4800 | (count - 8)).to_be_bytes());
     }
     let Some(ObjectType::Civil(g)) = doc.objects.get_mut(&group) else {
         return Err(invalid("the group's record left the drawing while it was rewritten"));

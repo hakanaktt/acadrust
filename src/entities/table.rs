@@ -1820,6 +1820,11 @@ pub struct LegacyTableStyleOverride {
     pub row_heights: Vec<f64>,
 }
 
+impl LegacyTableStyleOverride {
+    /// The bit of `flags` that says the record has a flow direction.
+    pub const FLOW_DIRECTION: i32 = 0x0004;
+}
+
 /// Pre-R2010 border overrides. Values follow set-bit order from bit 0 through 17.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -2347,16 +2352,44 @@ impl Table {
         self.rows.iter().map(|r| r.height).sum()
     }
 
+    /// The table's own flow direction (DXF 70: 0 down, 1 up), which goes
+    /// before its table style's: that of the older override record, else that
+    /// of the base cell style, where an R2010+ DWG keeps it. `None` when the
+    /// table has none of its own.
+    pub fn own_flow_direction(&self) -> Option<i16> {
+        let up = CellStylePropertyFlags::FLOW_DIRECTION_BOTTOM_TO_TOP;
+        self.legacy_style_override
+            .as_ref()
+            .and_then(|style| style.flow_direction)
+            .or_else(|| {
+                self.base_style
+                    .as_ref()
+                    .filter(|style| style.override_flags & up.bits() as i32 != 0)
+                    .map(|style| style.property_flags.contains(up) as i16)
+            })
+    }
+
+    /// The override record a DXF or a DWG before R2010 holds: the table's own,
+    /// with the flow direction of the base cell style when only that has one.
+    pub(crate) fn older_style_override(&self) -> Option<LegacyTableStyleOverride> {
+        let mut style = self.legacy_style_override.clone();
+        if style.as_ref().and_then(|s| s.flow_direction).is_none() {
+            if let Some(direction) = self.own_flow_direction() {
+                let style = style.get_or_insert_with(Default::default);
+                style.flow_direction = Some(direction);
+                style.flags |= LegacyTableStyleOverride::FLOW_DIRECTION;
+            }
+        }
+        style
+    }
+
     /// Whether the rows flow bottom to top (flow direction `Up`, DXF 70 = 1),
     /// as the table's own override says: the insertion point is then the
     /// bottom-left corner and the rows go up. Without an override the rows
     /// flow down from the top-left corner, the default; the table style's
     /// direction is resolved by the caller that has the document.
     pub fn rows_flow_up(&self) -> bool {
-        self.legacy_style_override
-            .as_ref()
-            .and_then(|o| o.flow_direction)
-            == Some(1)
+        self.own_flow_direction() == Some(1)
     }
 
     /// Adds a new row at the end.

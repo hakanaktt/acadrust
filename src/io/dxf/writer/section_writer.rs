@@ -12261,11 +12261,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn legacy_table_override_flags(table: &table::Table) -> (i32, i32, i32, i32) {
+    fn legacy_table_override_flags(
+        table: &table::Table,
+        style: Option<&LegacyTableStyleOverride>,
+    ) -> (i32, i32, i32, i32) {
         (
-            table
-                .legacy_style_override
-                .as_ref()
+            style
                 .map(|value| value.flags)
                 .unwrap_or(table.override_flag as i32),
             table
@@ -12289,13 +12290,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn write_legacy_table_override_values_dxf(
         &mut self,
         table: &table::Table,
+        style: Option<&LegacyTableStyleOverride>,
         flags: (i32, i32, i32, i32),
     ) -> Result<()> {
         let default_style = LegacyTableStyleOverride::default();
-        let style = table
-            .legacy_style_override
-            .as_ref()
-            .unwrap_or(&default_style);
+        let style = style.unwrap_or(&default_style);
         let style_flags = flags.0;
         if style_flags & 0x0001 != 0 {
             self.writer
@@ -12490,12 +12489,18 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Number of columns
         self.writer.write_i32(92, table.columns.len() as i32)?;
 
-        let override_flags = Self::legacy_table_override_flags(table);
+        let style_override = table.older_style_override();
+        let override_flags =
+            Self::legacy_table_override_flags(table, style_override.as_ref());
         self.writer.write_i32(93, override_flags.0)?;
         self.writer.write_i32(94, override_flags.1)?;
         self.writer.write_i32(95, override_flags.2)?;
         self.writer.write_i32(96, override_flags.3)?;
-        self.write_legacy_table_override_values_dxf(table, override_flags)?;
+        self.write_legacy_table_override_values_dxf(
+            table,
+            style_override.as_ref(),
+            override_flags,
+        )?;
 
         // Row heights
         for row in &table.rows {

@@ -388,9 +388,7 @@ fn read_surface_action(
     } else {
         AssocSurfaceBody::default()
     };
-    // The offset action body derives from the surface action body itself,
-    // not from the path-based one, so it has no path status.
-    let path_status = if has_surface_tail && kind != AssocSurfaceActionKind::Offset {
+    let path_status = if has_surface_tail && kind.is_path_based() {
         reader.read_bit_long()
     } else {
         0
@@ -1628,7 +1626,7 @@ mod tests {
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
     use crate::io::dwg::dwg_version::DwgVersion;
     use crate::objects::{AssocSurfaceActionKind, AssociativeData};
-    use crate::types::DxfVersion;
+    use crate::types::{DxfVersion, Vector2};
 
     /// The surface-body fields every surface action stores after the action
     /// (and, before R2013, the parameter) body.
@@ -1670,6 +1668,36 @@ mod tests {
         assert_eq!(action.path_status, 0);
         assert_eq!(action.class_version, 0);
         assert!(action.flags[0]);
+        // Only the byte padding is left.
+        assert!(reader.main_remaining_bits() < 8);
+    }
+
+    /// The fillet action body derives from the surface action body too: its
+    /// class version, status and two points follow the surface body, with no
+    /// path status (an AC1032 save of a fillet surface between two others,
+    /// whose DXF has no AcDbAssocPathBasedSurfaceActionBody section either).
+    #[test]
+    fn fillet_surface_action_has_no_path_status() {
+        let dwg = DwgVersion::AC24;
+        let dxf = DxfVersion::AC1032;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_bit_long(2); // action body version
+        write_surface_body(&mut writer, 89);
+        writer.write_bit_long(0); // fillet class version
+        writer.write_bit_short(3); // status
+        writer.write_2raw_double(Vector2::new(-5.656854202095937, -5.656854296841686));
+        writer.write_2raw_double(Vector2::new(10.00000000003326, 15.99999999996685));
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
+        let action = read_surface_action(&mut reader, dwg, dxf, AssocSurfaceActionKind::Fillet);
+        reader.check_error().expect("fillet action");
+        assert_eq!(action.surface_body.marker, 89);
+        assert_eq!(action.path_status, 0);
+        assert_eq!(action.class_version, 0);
+        assert_eq!(action.status, 3);
+        assert_eq!(action.first_point.x, -5.656854202095937);
+        assert_eq!(action.second_point.y, 15.99999999996685);
         // Only the byte padding is left.
         assert!(reader.main_remaining_bits() < 8);
     }
