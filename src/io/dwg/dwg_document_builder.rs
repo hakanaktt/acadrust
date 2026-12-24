@@ -3994,6 +3994,13 @@ impl DwgDocumentBuilder {
         {
             document.header.current_dimstyle_name = ds.name.clone();
         }
+        // So is the current multiline style, an object rather than a table entry.
+        if let Some(crate::objects::ObjectType::MLineStyle(style)) = document
+            .objects
+            .get(&document.header.current_multiline_style_handle)
+        {
+            document.header.multiline_style = style.name.clone();
+        }
 
         // The dimension text style and linetypes are handles in the DWG header too.
         if let Some(style) = document
