@@ -1003,8 +1003,11 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
             AssociativeData::FaceActionParam(value) => {
                 self.write_assoc_single_dependency(
                     &value.single_dependency,
-                    "AcDbAssocFaceActionParam",
+                    "AcDbAssocAsmBodyActionParam",
                 )?;
+                self.writer.write_bool(290, false)?; // no body of its own
+                self.writer.write_subclass("AcDbAssocFaceActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
                 self.writer.write_i32(90, value.index)?;
             }
             AssociativeData::VertexActionParam(value) => {

@@ -1061,6 +1061,8 @@ impl<'a> DwgObjectWriter<'a> {
             }
             AssociativeData::FaceActionParam(value) => {
                 self.write_assoc_single_dependency(&value.single_dependency);
+                self.writer.write_bit(false); // no body of its own
+                self.writer.write_bit_long(value.class_version);
                 self.writer.write_bit_long(value.index);
             }
             AssociativeData::VertexActionParam(value) => {

@@ -170,6 +170,9 @@ fn read_dependency(reader: &mut DwgMergedReader) -> AssocDependency {
     }
 }
 
+/// The class code of `AcDbAssocAsmBasedEntityPersSubentId`.
+const ASM_BASED_SUBENT: i32 = 5;
+
 /// Decode the persistent-subentity tail of `ASSOCGEOMDEPENDENCY` without
 /// allowing an omitted optional field to invalidate the complete object.
 ///
@@ -205,6 +208,18 @@ fn read_persistent_subent(
                     break;
                 };
                 values.push(value);
+            }
+        } else if class_code == ASM_BASED_SUBENT {
+            // Class version, count, ids.
+            let version = reader.try_read_bit_long();
+            let count = reader.try_read_bit_long();
+            values.extend(version);
+            values.extend(count);
+            for _ in 0..safe_count(count.unwrap_or(0), reader) {
+                let Some(id) = reader.try_read_bit_long() else {
+                    break;
+                };
+                values.push(id);
             }
         }
         let dependent_on_compound_object = reader.main_remaining_bits() >= 1 && reader.read_bit();
@@ -1468,8 +1483,15 @@ pub fn read_associative_data(
         }),
         "ASSOCFACEACTIONPARAM" => {
             let single_dependency = read_single_dependency(reader, version, dxf_version);
+            // The flag of the body parameter it derives from (DXF 290, see
+            // ASSOCASMBODYACTIONPARAM below): with a body of its own the
+            // record is kept as read.
+            if reader.read_bit() {
+                return None;
+            }
             AssociativeData::FaceActionParam(AssocFaceActionParam {
                 single_dependency,
+                class_version: reader.read_bit_long(),
                 index: reader.read_bit_long(),
             })
         }

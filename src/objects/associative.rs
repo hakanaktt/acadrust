@@ -632,7 +632,8 @@ pub struct AssocPersistentSubentId {
 
 /// Subentity id classes: R2013+ DWG class code, class name and the number of
 /// class fields (a BS class version, then BL indexes; DXF writes each as a
-/// 90). `None` marks classes whose fields are not known.
+/// 90). `None` marks the class whose record counts them itself: a class
+/// version, a count, and that many ids.
 const PERS_SUBENT_CLASSES: [(i32, &str, Option<usize>); 3] = [
     (1, "AcDbAssocSingleEdgePersSubentId", Some(0)),
     (3, "AcDbAssocEdgePersSubentId", Some(3)),
@@ -1296,7 +1297,11 @@ pub struct AssocDimDependencyBody {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocFaceActionParam {
+    /// Its class version is the body parameter's (`AcDbAssocAsmBodyActionParam`),
+    /// which the face parameter derives from.
     pub single_dependency: AssocSingleDependencyActionParam,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub class_version: i32,
     pub index: i32,
 }
 

@@ -1586,7 +1586,8 @@ impl SectionReader<'_> {
             | "ASSOCVERTEXACTIONPARAM"
             | "ASSOCASMBODYACTIONPARAM" => {
                 let (section, class_code) = match canonical.as_str() {
-                    "ASSOCFACEACTIONPARAM" => ("AcDbAssocFaceActionParam", 90),
+                    // the class version of the body parameter it derives from
+                    "ASSOCFACEACTIONPARAM" => ("AcDbAssocAsmBodyActionParam", 90),
                     "ASSOCVERTEXACTIONPARAM" => ("AcDbAssocVertexActionParam", 90),
                     "ASSOCASMBODYACTIONPARAM" => ("AcDbAssocAsmBodyActionParam", 90),
                     _ => ("AcDbAssocObjectActionParam", 90),
@@ -1605,7 +1606,8 @@ impl SectionReader<'_> {
                     "ASSOCFACEACTIONPARAM" => {
                         AssociativeData::FaceActionParam(AssocFaceActionParam {
                             single_dependency: single,
-                            index: record.i32(section, 90, 1),
+                            class_version: record.i32("AcDbAssocFaceActionParam", 90, 0),
+                            index: record.i32("AcDbAssocFaceActionParam", 90, 1),
                         })
                     }
                     "ASSOCVERTEXACTIONPARAM" => {
