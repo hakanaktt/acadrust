@@ -201,7 +201,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         ));
         let mut set = HashSet::new();
         // Object handles — but EXCLUDE unsupported objects read from DWG that
-        // have no DXF representation (Unknown with no raw_dxf_codes):
+        // have no DXF representation (Unknown with no raw_dxf_codes, unless
+        // a proxy object can carry the application's record):
         // write_unknown_object skips those, so any reference to them would
         // dangle and must be filtered out, or strict CAD readers reject the
         // file on audit.
@@ -209,7 +210,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for (h, obj) in document.objects.iter() {
             match obj {
                 ObjectType::Unknown { raw_dxf_codes, .. } => {
-                    if raw_dxf_codes.is_none() {
+                    if raw_dxf_codes.is_none()
+                        && super::application_object_streams(document, obj, self.dxf_version).is_none()
+                    {
                         continue;
                     }
                 }
@@ -6655,6 +6658,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     raw_dxf_codes,
                     ..
                 } => {
+                    if let Some(streams) = super::application_object_streams(document, object, self.dxf_version) {
+                        self.write_proxied_object(*handle, *owner, streams)?;
+                    }
                     self.write_unknown_object(
                         type_name,
                         *handle,
@@ -10426,7 +10432,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     /// Write an unknown object, preserving raw group codes if available.
-    /// Leaves out of `set` every toolset record that only a proxy's DWG body
+    /// Leaves out of `set` every toolset or application record that only a proxy's DWG body
     /// carries (an object, or an entity without graphics) when that body
     /// refers to a record outside `set`, until no such reference remains.
     fn prune_toolset_proxies(&self, document: &CadDocument, set: &mut HashSet<Handle>) {
@@ -10439,6 +10445,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         let mut carried: Vec<(Handle, Vec<Handle>)> = Vec::new();
         for (handle, object) in crate::document::in_key_order(&document.objects) {
             let Some((_, object)) = object.toolset_record() else {
+                if set.contains(handle) && matches!(object, ObjectType::Unknown { raw_dxf_codes: None, .. }) {
+                    carried.push((*handle, references(super::application_object_streams(document, object, target))));
+                }
                 continue;
             };
             if object.raw_dxf_codes.is_some() || !set.contains(handle) {
@@ -10541,6 +10550,17 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         ) else {
             return Ok(());
         };
+        let streams = super::ToolsetStreams {
+            reactors: object.reactors.clone(),
+            xdictionary_handle: object.xdictionary_handle,
+            ..streams
+        };
+        self.write_proxied_object(object.handle, object.owner, streams)
+    }
+
+    /// A proxy object carrying the class-body streams of a DWG record; one
+    /// whose body refers to records this DXF leaves out is omitted.
+    fn write_proxied_object(&mut self, handle: Handle, owner: Handle, streams: super::ToolsetStreams) -> Result<()> {
         if self.any_missing(&streams.object_ids) {
             return Ok(());
         }
@@ -10552,10 +10572,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             .filter(|(version, _)| *version == streams.source)
             .map_or(0, |(_, maintenance)| i32::from(maintenance));
         let proxy = crate::objects::ProxyObject {
-            handle: object.handle,
-            owner: object.owner,
-            reactors: object.reactors.clone(),
-            xdictionary_handle: object.xdictionary_handle,
+            handle,
+            owner,
+            reactors: streams.reactors,
+            xdictionary_handle: streams.xdictionary_handle,
             proxy_id: 499,
             class_id: i32::from(streams.type_code),
             dxf_subclass: String::new(),
