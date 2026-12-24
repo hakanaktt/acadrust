@@ -631,7 +631,9 @@ fn extract_text_strings(
     for seg in segments.iter_mut() {
         // DWG convention: bit 0x02 = text element (0x04 = shape)
         if seg.dwg_flags & 0x02 != 0 {
-            let start = (seg.shape_number as usize).min(cap.saturating_sub(1));
+            // R2007+ counts the offset in UTF-16 code units, earlier versions in bytes
+            let unit = if unicode { 2 } else { 1 };
+            let start = (seg.shape_number.max(0) as usize).saturating_mul(unit).min(cap.saturating_sub(1));
             if unicode {
                 // UTF-16LE: read 2-byte code units until the [0x00, 0x00] null.
                 let mut code_units: Vec<u16> = Vec::new();
@@ -1718,5 +1720,17 @@ mod tests {
 
         let app = read_appid(&mut reader, dwg);
         assert_eq!(app.name, "ACAD");
+    }
+
+    /// R2007+ counts a linetype text's offset in UTF-16 code units, as BricsCAD writes it: "/" at 0, "F" at 2 (byte 4).
+    #[test]
+    fn a_linetype_text_offset_is_in_code_units_from_2007() {
+        let mut area = [0u8; 512];
+        area[0] = b'/';
+        area[4] = b'F';
+        let seg = |shape_number| LinetypeSegment { length: 0.0, shape_number, offset_x: 0.0, offset_y: 0.0, scale: 1.0, rotation: 0.0, dwg_flags: 2, text: String::new() };
+        let mut segments = vec![seg(0), seg(2)];
+        extract_text_strings(&mut segments, &area, true, |_| String::new());
+        assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["/", "F"]);
     }
 }
