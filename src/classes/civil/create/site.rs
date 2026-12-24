@@ -2833,15 +2833,20 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
         .zip(runs)
         .filter(|(_, [g, _, _])| *g != 0)
         .filter_map(|(group, [g, cut, fill])| {
-            let face = heads.iter().find(|h| h.kind == 1 && h.parent == group.id)?;
+            // A grading split into faces (cut and fill, measured on a
+            // grading to a surface) keeps its start projection on its first
+            // face, its end projection on its last.
+            let faces: Vec<_> = heads.iter().filter(|h| h.kind == 1 && h.parent == group.id).collect();
+            let face = faces.first()?;
+            let word = |i: usize| faces.iter().map(|f| f.words[i]).find(|w| *w != 0).unwrap_or(0);
             Some(SiteGrading {
                 grading: Handle::new(g),
                 cut_style: Handle::new(cut),
                 fill_style: Handle::new(fill),
                 daylight_edge: face.words[2],
                 footprint_edge: face.words[3],
-                start_edge: face.words[4],
-                end_edge: face.words[5],
+                start_edge: word(4),
+                end_edge: word(5),
             })
         })
         .collect()
