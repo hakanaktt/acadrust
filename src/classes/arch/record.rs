@@ -300,6 +300,7 @@ pub fn convert_native_records(document: &mut CadDocument) -> Result<usize, DxfEr
             Err(_) => left += 1,
         }
     }
+    #[expect(clippy::iter_over_hash_type, reason = "each object is stored on its own")]
     for (&handle, object) in &document.objects {
         let Some((_, data)) = object.toolset_record().filter(|(toolset, data)| other(*toolset, data.raw_dwg_version))
         else {
@@ -440,7 +441,7 @@ fn convert_colors(record: &mut AecRecord, stored: Option<DxfVersion>, version: D
                     *value = match *index {
                         0 => i32::from_be_bytes([0xC1, 0, 0, 0]),
                         256 => i32::from_be_bytes([0xC0, 0, 0, 0]),
-                        index => i32::from_be_bytes([0xC3, 0, 0, 0]) | i32::from(index),
+                        own => i32::from_be_bytes([0xC3, 0, 0, 0]) | i32::from(own),
                     };
                 }
             }
