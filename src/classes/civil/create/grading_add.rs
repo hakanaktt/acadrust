@@ -107,6 +107,42 @@ pub struct GradeToDistance {
     pub utc_offset: i32,
     /// The application name the face's solid stream names.
     pub product: String,
+    /// Where the grading's center marker and label stand; `None` places
+    /// them by [`grade_to_distance_anchor`]. A grading read back keeps the
+    /// one its record holds.
+    pub anchor: Option<[f64; 3]>,
+}
+
+/// Where the center marker and label of a grading by Grade to Distance
+/// stand, from its footprint's points and the daylight's (as
+/// [`GradeToDistance::daylight`] gives them): a straight grading's at its
+/// face's middle, a corner's on the last segment's face, at the stages'
+/// elevations. `None` for other forms.
+// ponytail: four of the six corner stages; a 90° outside corner and a
+// sharp inside one put it elsewhere (their rule not found).
+pub fn grade_to_distance_anchor(footprint: &[[f64; 3]], daylight: &[[f64; 3]]) -> Option<[f64; 3]> {
+    let foot = footprint.first()?[2];
+    let mean = |q: [[f64; 3]; 4], i: usize| (q[0][i] + q[1][i] + q[2][i] + q[3][i]) / 4.0;
+    match (footprint, daylight) {
+        ([a, b], [d, c]) => {
+            let q = [*a, *b, *c, *d];
+            Some([mean(q, 0), mean(q, 1), (foot + mean(q, 2)) / 2.0])
+        }
+        ([_, p, b], [_, rest @ .., c]) => {
+            let length = (b[0] - p[0]).hypot(b[1] - p[1]);
+            let (q2, w) = match rest {
+                // The inside: the last face runs back from the daylight's
+                // end by the segment's length.
+                [_] => ([c[0] - (b[0] - p[0]), c[1] - (b[1] - p[1]), c[2]], 1.0 / 3.0),
+                [_, q2] => (*q2, 3.0 / 7.0),
+                _ => return None,
+            };
+            (length > 0.0).then_some(())?;
+            let q = [*p, *b, *c, q2];
+            Some([mean(q, 0), mean(q, 1), foot + (c[2] - foot) * w])
+        }
+        _ => None,
+    }
 }
 
 /// The side's bit in a group, face and elevation-key word (`0x301` left,
@@ -288,6 +324,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         now: 0.0,
         utc_offset: 0,
         product: String::new(),
+        anchor: super::grading_entity::grading_anchor(doc, grading),
     })
 }
 
@@ -1142,10 +1179,8 @@ impl Container {
             return Err(invalid("the daylight of a footprint of two points has two points"));
         }
         let (a, b) = (points[0], points[count - 1]);
-        let (quads, day, corner, corner_at, inner, anchor) = if count == 2 {
-            let q = [a, b, c, d];
-            let centre = [0, 1, 2].map(|i| (q[0][i] + q[1][i] + q[2][i] + q[3][i]) / 4.0);
-            (vec![q], vec![d, c], None, a, Inner::default(), [centre[0], centre[1], (foot + centre[2]) / 2.0])
+        let (quads, day, corner, corner_at, inner) = if count == 2 {
+            (vec![[a, b, c, d]], vec![d, c], None, a, Inner::default())
         } else {
             let p = points[1];
             let unit = |p: [f64; 3], q: [f64; 3]| {
@@ -1194,13 +1229,11 @@ impl Container {
                 (vec![d, m, c], Corner::Miter, inner, run(d, u1, span(a, p)), run(c, u2, -span(p, b)))
             };
             let quads = vec![[a, p, q1, d], [p, b, c, q2]];
-            // ponytail: the label on the last segment's face, at the
-            // stages' elevations; one 90° stage puts it elsewhere on the
-            // first segment (its rule not found).
-            let q = quads[1];
-            let centre = [0, 1].map(|i| (q[0][i] + q[1][i] + q[2][i] + q[3][i]) / 4.0);
-            let w = if corner == Corner::Miter { 1.0 / 3.0 } else { 3.0 / 7.0 };
-            (quads, day, Some(corner), p, inner, [centre[0], centre[1], foot + (z - foot) * w])
+            (quads, day, Some(corner), p, inner)
+        };
+        let anchor = match g.anchor {
+            Some(kept) => kept,
+            None => grade_to_distance_anchor(&points, given).ok_or_else(|| invalid("the grading's label cannot be placed"))?,
         };
         let graded = Graded {
             keys: [self.next_key, self.next_key + 1],
