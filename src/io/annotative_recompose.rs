@@ -307,8 +307,13 @@ fn recompose(
     }
     let annotative_app = document.app_ids.get(ANNOTATIVE_APP).map(|app| app.handle.value());
     let acad_app = document.app_ids.get("ACAD").map(|app| app.handle.value());
+    // Only a representation inside a decomposition block contributes
+    // copy-specific overrides. A dimension stored in place owns its DSTYLE
+    // pairs even when they match the scale or current style defaults.
     let style = match &object {
-        EntityType::Dimension(dimension) => document.dim_styles.get(&dimension.base().style_name),
+        EntityType::Dimension(dimension) if block.is_some() => {
+            document.dim_styles.get(&dimension.base().style_name)
+        }
         _ => None,
     }
     .cloned();

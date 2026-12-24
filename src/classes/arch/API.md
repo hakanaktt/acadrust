@@ -17,9 +17,14 @@ properties, including handle, layer, color, and visibility. Cloning an entity
 assigns its new identity while preserving the targets of relative references.
 Writing an opaque class body into a different DWG version is unsupported.
 
-DXF export requires native DXF codes for every Arch entity and object.
-DWG-only AEC payloads produce an error before output is written. This prevents
-an apparently successful export that silently loses Arch geometry.
+A DXF export writes an Arch record with stored DXF codes as that class.
+One read from DWG goes out as a standard proxy (`ACAD_PROXY_ENTITY` or
+`ACAD_PROXY_OBJECT`) carrying its cached graphics and its class-body data,
+strings, and references. Reading that DXF and saving it to DWG in the version
+the proxy was filed by writes each such proxy back as its own class, with the
+same class body. A record with neither graphics nor a readable body, or whose
+body refers to a record the DXF leaves out, is omitted and reported by
+`DxfWriter::omitted_architecture_records`.
 `ToolsetObject::new` provides class identity only; a native body is required to
 write that object to DWG.
 

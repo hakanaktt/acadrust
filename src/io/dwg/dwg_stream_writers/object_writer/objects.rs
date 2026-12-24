@@ -832,21 +832,24 @@ impl DwgObjectWriter<'_> {
     }
 
     fn write_proxy_object(&mut self, value: &ProxyObject) {
+        let revived = self.revived_proxy_class(value.class_id, value.dwg_version);
         self.write_common_non_entity_data(
-            common::OBJ_PROXY_OBJECT,
+            revived.unwrap_or(common::OBJ_PROXY_OBJECT),
             value.handle,
             value.owner,
             &value.reactors,
             &value.xdictionary_handle,
         );
-        self.write_proxy_fields(
-            common::OBJ_PROXY_OBJECT,
-            value.class_id,
-            &value.dxf_subclass,
-            value.dwg_version,
-            value.maintenance_version,
-            value.from_dxf,
-        );
+        if revived.is_none() {
+            self.write_proxy_fields(
+                common::OBJ_PROXY_OBJECT,
+                value.class_id,
+                &value.dxf_subclass,
+                value.dwg_version,
+                value.maintenance_version,
+                value.from_dxf,
+            );
+        }
         let payload = value.payload.data();
         for bit_index in 0..value.payload.bit_count as usize {
             let byte = payload.get(bit_index / 8).copied().unwrap_or(0);

@@ -19,9 +19,58 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-/// An Arch entity with neither a DXF class body nor cached proxy graphics.
-/// The DXF writer leaves it out and continues with the rest of the drawing.
-pub(crate) fn dxf_skips_arch_entity(entity: &EntityType) -> bool {
+/// The class-body streams of a toolset record read from DWG, as a DXF proxy
+/// carries them.
+pub(crate) struct ToolsetStreams {
+    pub type_code: i16,
+    pub source: crate::types::DxfVersion,
+    pub payload: crate::objects::ProxyPayload,
+    pub text_payload: crate::objects::ProxyPayload,
+    pub object_ids: Vec<crate::objects::ProxyObjectReference>,
+}
+
+/// The streams of a toolset record's DWG body after its common data. `None`
+/// for a record without a DWG body, one that does not read or names another
+/// handle, and one with a string stream when `target` is a DXF before 2007,
+/// which cannot frame it.
+pub(crate) fn toolset_streams(
+    raw: Option<&[u8]>,
+    handle_bits: i64,
+    source: Option<crate::types::DxfVersion>,
+    handle: crate::types::Handle,
+    entity: bool,
+    target: crate::types::DxfVersion,
+) -> Option<ToolsetStreams> {
+    use crate::io::dwg::dwg_stream_readers::object_reader::{entities::read_proxy_payload, DwgObjectReader};
+    use crate::types::DxfVersion;
+    let (raw, source) = (raw?, source?);
+    if source < DxfVersion::AC1012 {
+        return None;
+    }
+    let objects = DwgObjectReader::new(Vec::new(), source, std::collections::HashMap::new()).ok()?;
+    let (type_code, mut reader) = objects.read_raw_record(raw, handle_bits).ok()?;
+    let read = if entity {
+        objects.read_common_entity_data(&mut reader, type_code).common.handle
+    } else {
+        objects.read_common_non_entity_data(&mut reader, type_code).common.handle
+    };
+    reader.check_error().ok()?;
+    if type_code <= 0 || read != handle.value() {
+        return None;
+    }
+    reader.set_ref_handle(read);
+    let (payload, text_payload, object_ids) = read_proxy_payload(&mut reader, read);
+    reader.check_error().ok()?;
+    if target < DxfVersion::AC1021 && text_payload.bit_count != 0 {
+        return None;
+    }
+    Some(ToolsetStreams { type_code, source, payload, text_payload, object_ids })
+}
+
+/// A toolset entity with no DXF class body, no cached proxy graphics, and no
+/// DWG body a proxy entity can carry to `target`. The DXF writer leaves it
+/// out and continues with the rest of the drawing.
+pub(crate) fn dxf_skips_arch_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
     if let EntityType::RasterImage(image) = entity {
         return image.stored_class.is_some()
             && image.common.graphic_data.as_deref().is_none_or(|g| g.is_empty());
@@ -38,6 +87,30 @@ pub(crate) fn dxf_skips_arch_entity(entity: &EntityType) -> bool {
             .graphic_data
             .as_deref()
             .is_none_or(|graphics| graphics.is_empty())
+        && toolset_streams(
+            data.raw_dwg_data.as_deref(),
+            data.dwg_handle_bits,
+            data.dwg_source_version,
+            entity.common.handle,
+            true,
+            target,
+        )
+        .is_none()
+}
+
+/// A toolset object with no DXF class body and no DWG body a proxy object
+/// can carry to `target`.
+pub(crate) fn dxf_skips_toolset_object(object: &crate::classes::ToolsetObject, target: crate::types::DxfVersion) -> bool {
+    object.raw_dxf_codes.is_none()
+        && toolset_streams(
+            object.raw_dwg_data.as_deref(),
+            object.raw_dwg_handle_bits,
+            object.raw_dwg_version,
+            object.handle,
+            false,
+            target,
+        )
+        .is_none()
 }
 
 /// Discards the output and counts the records (group 0) written in the
@@ -109,51 +182,62 @@ pub struct DxfOmission {
     pub reason: String,
 }
 
-/// Arch records this writer will leave out of a DXF that is not R12.
+/// Toolset records this writer will leave out of a DXF that is not R12.
 ///
-/// Entities that still have proxy graphics are written as `ACAD_PROXY_ENTITY`
-/// and are not listed. Objects and entities with a stored DXF class body are
-/// written as that class. R12 has no proxy entity, so an R12 save still fails
-/// while any Arch record remains.
-pub(crate) fn architecture_omissions(document: &CadDocument) -> Vec<DxfOmission> {
+/// Records with proxy graphics or a DWG body a proxy can carry are written
+/// as `ACAD_PROXY_ENTITY` or `ACAD_PROXY_OBJECT` and are not listed, unless
+/// that body refers to a record the DXF leaves out. Records with a stored DXF
+/// class body are written as that class. R12 has no proxy entity, so an R12
+/// save still fails while any toolset record remains.
+pub(crate) fn architecture_omissions(
+    document: &CadDocument,
+    target: crate::types::DxfVersion,
+) -> Vec<DxfOmission> {
+    let mut sink = ClassCountWriter::default();
+    let mut section = SectionWriter::new(&mut sink, 0, 0);
+    section.set_version(target);
+    section.build_valid_handles(document);
+    let kept = section.valid_handles();
+    let target = SectionWriter::<ClassCountWriter>::writable_version(target);
+    let reason = |unreadable: bool| {
+        if unreadable {
+            "no DXF body, proxy graphics, or readable DWG body"
+        } else {
+            "its DWG body refers to a record the DXF leaves out"
+        }
+        .to_string()
+    };
     let mut omitted = Vec::new();
     for entity in document.entities() {
-        if !dxf_skips_arch_entity(entity) {
-            continue;
-        }
-        if let EntityType::RasterImage(image) = entity {
-            if let Some(class) = image.stored_class.as_deref() {
-                omitted.push(DxfOmission {
-                    handle: image.common.handle,
-                    name: class.dxf_name.clone(),
-                    reason: "no DXF body and no proxy graphics".to_string(),
-                });
-            }
-            continue;
-        }
-        let EntityType::Extended(entity) = entity else {
+        let handle = entity.common().handle;
+        let name = match entity {
+            EntityType::RasterImage(image) => image.stored_class.as_deref().map(|class| class.dxf_name.clone()),
+            EntityType::Extended(entity) => entity.data.toolset_record().map(|(_, data)| data.dxf_name.clone()),
+            _ => None,
+        };
+        let Some(name) = name else {
             continue;
         };
-        let Some((_, data)) = entity.data.toolset_record() else {
+        if kept.contains(&handle) {
             continue;
-        };
+        }
         omitted.push(DxfOmission {
-            handle: entity.common.handle,
-            name: data.dxf_name.clone(),
-            reason: "no DXF body and no proxy graphics".to_string(),
+            handle,
+            name,
+            reason: reason(dxf_skips_arch_entity(entity, target)),
         });
     }
-    for (_, object) in crate::document::in_key_order(&document.objects) {
+    for (handle, object) in crate::document::in_key_order(&document.objects) {
         let Some((_, object)) = object.toolset_record() else {
             continue;
         };
-        if object.raw_dxf_codes.is_some() {
+        if kept.contains(handle) {
             continue;
         }
         omitted.push(DxfOmission {
-            handle: object.handle,
+            handle: *handle,
             name: object.dxf_name.clone(),
-            reason: "no DXF body".to_string(),
+            reason: reason(dxf_skips_toolset_object(object, target)),
         });
     }
     omitted
@@ -246,7 +330,10 @@ impl<'a> DxfWriter<'a> {
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return Vec::new();
         }
-        architecture_omissions(self.document)
+        architecture_omissions(
+            self.document,
+            SectionWriter::<ClassCountWriter>::writable_version(self.version.unwrap_or(self.document.version)),
+        )
     }
 
     /// Proxy objects read from DXF whose stored data cannot be decoded back

@@ -604,3 +604,47 @@ fn an_unrelated_scale_layer_survives_recomposition() {
         check(&shard);
     }
 }
+
+#[test]
+fn an_in_place_dimension_keeps_its_own_dstyle_overrides() {
+    use XDataValue::{ControlString, Integer16, Real, String as Text};
+    let doc = fixture("annotative-single-2007.dwg");
+    let expected = [
+        Text("DSTYLE".into()),
+        ControlString("{".into()),
+        Integer16(40),
+        Real(20.0),
+        Integer16(279),
+        Integer16(0),
+        Integer16(289),
+        Integer16(3),
+        Integer16(174),
+        Integer16(0),
+        Integer16(175),
+        Integer16(0),
+        Integer16(172),
+        Integer16(1),
+        ControlString("}".into()),
+    ];
+    for drawing in [&doc, &dwg_round_trip(&doc)] {
+        let dim = entity(drawing, 0x2DE);
+        assert_eq!(dim.common().layer, "DIM");
+        assert_eq!(scales(drawing, dim), [("1:20".to_owned(), true)]);
+        assert_eq!(
+            dim.common().extended_data.get_record("ACAD").map(|r| r.values.as_slice()),
+            Some(expected.as_slice())
+        );
+    }
+}
+
+#[test]
+fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
+    let doc = fixture("annotative-mixed-2007.dwg");
+    let dim = entity(&doc, 0x2F3);
+    assert_eq!(scales(&doc, dim).len(), 3);
+    if let Some(acad) = dim.common().extended_data.get_record("ACAD") {
+        assert!(!acad.values.windows(2).any(|pair| {
+            matches!(pair, [XDataValue::Integer16(40), XDataValue::Real(v)] if *v == 20.0)
+        }));
+    }
+}
