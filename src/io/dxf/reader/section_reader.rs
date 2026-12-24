@@ -12795,7 +12795,7 @@ impl<'a> SectionReader<'a> {
                 }
                 50 => {
                     if let Some(a) = pair.as_double() {
-                        point.x_axis_angle = a;
+                        point.x_axis_angle = a.to_radians();
                     }
                 }
                 210 | 220 | 230 => {
@@ -19993,10 +19993,14 @@ impl<'a> SectionReader<'a> {
                         pair.as_double().unwrap_or(light.attenuation_end_limit)
                 }
                 50 if !in_photometric => {
-                    light.hotspot_angle = pair.as_double().unwrap_or(light.hotspot_angle)
+                    if let Some(angle) = pair.as_double() {
+                        light.hotspot_angle = angle.to_radians();
+                    }
                 }
                 51 if !in_photometric => {
-                    light.falloff_angle = pair.as_double().unwrap_or(light.falloff_angle)
+                    if let Some(angle) = pair.as_double() {
+                        light.falloff_angle = angle.to_radians();
+                    }
                 }
                 293 => light.cast_shadows = pair.as_i16().unwrap_or(0) != 0,
                 73 if !in_photometric => {
