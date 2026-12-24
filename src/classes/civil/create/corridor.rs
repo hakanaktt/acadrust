@@ -42,7 +42,7 @@ const END: &str = "101010101010010000001010100001011111000000100";
 /// The lists of a target entry (one per subassembly with targets).
 const TARGET_LISTS: usize = 10;
 
-fn arch(doc: &CadDocument, h: Handle) -> Option<&ToolsetEntity> {
+pub(super) fn arch(doc: &CadDocument, h: Handle) -> Option<&ToolsetEntity> {
     match doc.get_entity(h)? {
         EntityType::Extended(x) => match &x.data {
             ExtendedEntityData::Civil(a) => Some(a),
@@ -53,16 +53,20 @@ fn arch(doc: &CadDocument, h: Handle) -> Option<&ToolsetEntity> {
 }
 
 /// What a corridor takes from its assembly.
-struct Assembly {
-    identifier: [u8; 16],
+pub(super) struct Assembly {
+    pub identifier: [u8; 16],
+    /// The bit its group block starts at in its record.
+    at: usize,
+    /// The index of its first group's name in its record's texts.
+    first_text: usize,
     /// The group block: `BL 0, BL 0, BL group count, BL 1`, then the
     /// groups (nested object heads and nodes), as the assembly stores it.
     groups: Vec<u8>,
     /// Name and node count of each group.
     group_names: Vec<(String, usize)>,
-    name: String,
+    pub name: String,
     /// `(subassembly, the subassembly it hangs from or 0)` per node.
-    subassemblies: Vec<(u64, u64)>,
+    pub subassemblies: Vec<(u64, u64)>,
     code_set: u64,
 }
 
@@ -70,15 +74,17 @@ struct Assembly {
 ///
 /// ```text
 /// BL 80, 0, 80, 80, 0, BL 0x10025F04, BL, 4 bits, RC n keys, keys
-/// 120 zero bits, 3BD location, 18 bits, identifier (GUID)
+/// 120 zero bits (131 bits after a date key), 3BD location, 18 bits,
+/// identifier (GUID)
 /// group block (BL 0, BL 0, BL n groups, per group BL k and k nodes of
 /// 108 bits, BL point, BL, BL), 36 bits
 /// references: soft 0, hard owner 0, style (hard), per node {subassembly,
 ///   the subassembly it hangs from or 0} (soft), code set style (hard)
-/// texts: "AeccImpAssembly", "", name, "", "", "", per group {name, "",
+/// texts: "AeccImpAssembly", "", name, "", a text per text key, "", "",
+///   per group {name, "",
 ///   then "", "" per node}
 /// ```
-fn read_assembly(a: &ToolsetEntity) -> Option<Assembly> {
+pub(super) fn read_assembly(a: &ToolsetEntity) -> Option<Assembly> {
     (a.dxf_name == "AECC_ASSEMBLY").then_some(())?;
     let (data, start, end) = a.main_stream()?;
     let mut b = Bits::new(data, start, end);
@@ -88,37 +94,47 @@ fn read_assembly(a: &ToolsetEntity) -> Option<Assembly> {
     b.bit_long()?;
     b.bit_long()?;
     b.skip(4)?;
+    let mut text_keys = 0;
     for _ in 0..b.bits_value(8)? {
-        super::super::alignment::key(&mut b)?;
+        let (key, _) = super::super::alignment::read_key(&mut b)?;
+        text_keys += usize::from(key >> 24 == 0x04);
     }
-    b.skip(120)?;
-    for _ in 0..3 {
-        b.bit_double()?;
-    }
-    b.skip(18)?;
-    let mut identifier = [0u8; 16];
-    for byte in &mut identifier {
-        *byte = b.bits_value(8)?;
-    }
-    let from = b.pos;
-    b.bit_long()?;
-    b.bit_long()?;
-    let group_count = b.bit_long()?;
-    let mut sizes = Vec::new();
-    for _ in 0..group_count {
-        let k = usize::try_from(b.bit_long()?).ok()?;
-        for _ in 0..k {
-            b.skip(108)?;
-            for _ in 0..3 {
-                b.bit_long()?;
-            }
+    let after_keys = b.pos;
+    // The run before the location is longer in records whose keys hold the
+    // date they were modified.
+    let (identifier, from, sizes) = [120, 131].into_iter().find_map(|run| {
+        let mut b = Bits::new(data, after_keys, end);
+        b.skip(run)?;
+        for _ in 0..3 {
+            b.bit_double()?;
         }
-        sizes.push(k);
-    }
+        b.skip(18)?;
+        let mut identifier = [0u8; 16];
+        for byte in &mut identifier {
+            *byte = b.bits_value(8)?;
+        }
+        let from = b.pos;
+        b.bit_long()?;
+        b.bit_long()?;
+        let group_count = b.bit_long()?;
+        let mut sizes = Vec::new();
+        for _ in 0..group_count {
+            let k = usize::try_from(b.bit_long()?).ok()?;
+            for _ in 0..k {
+                b.skip(108)?;
+                for _ in 0..3 {
+                    b.bit_long()?;
+                }
+            }
+            sizes.push(k);
+        }
+        (b.bit_long()? == 0 && b.remaining() == 36).then_some((identifier, from, sizes))
+    })?;
     let to = end.checked_sub(36).filter(|t| *t > from)?;
     let groups = (from..to).map(|i| data[i / 8] >> (7 - i % 8) & 1).collect();
     let strings = a.decode().strings;
-    let mut at = 6;
+    let first_text = 6 + text_keys;
+    let mut at = first_text;
     let mut group_names = Vec::new();
     for k in sizes {
         group_names.push((strings.get(at)?.clone(), k));
@@ -127,7 +143,13 @@ fn read_assembly(a: &ToolsetEntity) -> Option<Assembly> {
     let refs = a.typed_handles();
     (refs.len() >= 4 && refs.len() % 2 == 0).then_some(())?;
     let subassemblies = refs[3..refs.len() - 1].chunks(2).map(|p| (p[0].0, p[1].0)).collect();
-    Some(Assembly { identifier, groups, group_names, name: strings.get(2)?.clone(), subassemblies, code_set: refs[refs.len() - 1].0 })
+    Some(Assembly { identifier, at: from, first_text, groups, group_names, name: strings.get(2)?.clone(), subassemblies, code_set: refs[refs.len() - 1].0 })
+}
+
+/// The node groups of an assembly as a corridor's record holds them.
+pub(super) fn assembly_nodes(a: &ToolsetEntity) -> Option<super::corridor_record::Groups> {
+    let own = read_assembly(a)?;
+    super::corridor_record::stored_groups(a, own.at, own.first_text, 3)
 }
 
 /// Writes `bits` (0/1 values).
@@ -149,7 +171,7 @@ fn object_head(w: &mut DwgMergedWriter) {
 }
 
 /// A region's flags and target flags (see the reader's `region`).
-fn region_flags(f: &RegionFrequency) -> (i32, i32) {
+pub(super) fn region_flags(f: &RegionFrequency) -> (i32, i32) {
     let mut flags = match f.curves {
         CurveStations::AtIncrement => 0x1000,
         CurveStations::ByCurvature => 0x400,
@@ -242,7 +264,7 @@ fn write_region(w: &mut DwgMergedWriter, r: &CorridorRegion, asm: &Assembly, ent
 
 /// A region's targets per subassembly of its assembly (in node order), each
 /// in its kind's list.
-fn target_entries<'a>(r: &'a CorridorRegion, asm: &Assembly) -> Result<Vec<Vec<Vec<&'a super::super::corridor::RegionTarget>>>, DxfError> {
+pub(super) fn target_entries<'a>(r: &'a CorridorRegion, asm: &Assembly) -> Result<Vec<Vec<Vec<&'a super::super::corridor::RegionTarget>>>, DxfError> {
     for t in &r.targets {
         if !asm.subassemblies.iter().any(|(s, _)| *s == t.subassembly) {
             return Err(invalid("a target's subassembly is not one of its region's assembly"));
@@ -303,10 +325,10 @@ fn write_keys(w: &mut DwgMergedWriter, regions: &[&CorridorRegion], targets: boo
 
 /// The styles a corridor record refers to.
 #[derive(Clone, Copy)]
-struct Styles {
+pub(super) struct Styles {
     corridor: u64,
-    surface: u64,
-    material: u64,
+    pub surface: u64,
+    pub material: u64,
     /// The code set style of a corridor without regions (the drawing's
     /// default).
     code_set: u64,
@@ -314,7 +336,7 @@ struct Styles {
 
 /// The boundaries grouped per surface, in surface order (a list per
 /// surface that has any).
-fn boundary_lists(def: &CorridorDefinition) -> Vec<Vec<&CorridorBoundary>> {
+pub(super) fn boundary_lists(def: &CorridorDefinition) -> Vec<Vec<&CorridorBoundary>> {
     def.surfaces.iter().map(|s| def.boundaries.iter().filter(|b| b.surface == s.name).collect::<Vec<_>>()).filter(|l| !l.is_empty()).collect()
 }
 
@@ -541,7 +563,9 @@ pub fn add_corridor_with_style(doc: &mut CadDocument, def: &CorridorDefinition, 
     corridor_with(doc, def, Some(style), layer)
 }
 
-fn corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
+/// Whether the drawing has what `def` names and this crate writes it: the
+/// assemblies of its regions.
+pub(super) fn check_definition(doc: &CadDocument, def: &CorridorDefinition) -> Result<Vec<Vec<Assembly>>, DxfError> {
     if def.name.is_empty() || def.baselines.len() > 31 || (def.baselines.is_empty() && (!def.surfaces.is_empty() || !def.boundaries.is_empty() || def.geometry_lock)) {
         return Err(invalid("a corridor needs a name and up to 31 baselines (surfaces and a geometry lock only with baselines)"));
     }
@@ -580,19 +604,31 @@ fn corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, style: Option<
         }
         asms.push(list);
     }
-    ensure_corridor_styles(doc)?;
-    let corridor = match style { Some(s) => s, None => default_style_of(doc, KEY_CORRIDOR_STYLES).ok_or_else(|| invalid("drawing has no corridor styles"))? };
-    let mut surface = 0;
-    if !def.surfaces.is_empty() {
-        if super::tin::default_style(doc).is_none() {
-            ensure_surface_tree(doc)?;
-        }
-        surface = super::tin::default_style(doc).ok_or_else(|| invalid("drawing has no surface styles"))?;
-    }
+    Ok(asms)
+}
+
+/// The styles of a new surface of a corridor.
+pub(super) fn record_styles(doc: &CadDocument, surfaces: bool) -> Result<Styles, DxfError> {
+    let surface = match super::tin::default_style(doc) {
+        Some(style) => style,
+        None if surfaces => return Err(invalid("drawing has no surface styles")),
+        None => 0,
+    };
     let material = match doc.objects.get(&doc.header.acad_material_dict_handle) {
         Some(crate::objects::ObjectType::Dictionary(d)) => d.entries.iter().find(|e| e.0.eq_ignore_ascii_case("ByLayer")).map_or(0, |e| e.1.value()),
         _ => 0,
     };
+    Ok(Styles { corridor: 0, surface, material, code_set: 0 })
+}
+
+fn corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let asms = check_definition(doc, def)?;
+    ensure_corridor_styles(doc)?;
+    let corridor = match style { Some(s) => s, None => default_style_of(doc, KEY_CORRIDOR_STYLES).ok_or_else(|| invalid("drawing has no corridor styles"))? };
+    if !def.surfaces.is_empty() && super::tin::default_style(doc).is_none() {
+        ensure_surface_tree(doc)?;
+    }
+    let Styles { surface, material, .. } = record_styles(doc, !def.surfaces.is_empty())?;
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let mut def = def.clone();

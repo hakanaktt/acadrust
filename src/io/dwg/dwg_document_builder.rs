@@ -4652,6 +4652,7 @@ impl DwgDocumentBuilder {
                     e.description = data.description;
                     e.field_handles = data.field_handles;
                     e.base_style = data.base_style;
+                    e.empty_base_style_type = data.empty_base_style_type;
                     e.merged_ranges = data.merged_ranges;
                     e.sync_cells_from_merged_ranges();
                     e.break_options = BreakOptionFlags::from_bits_retain(data.break_options as u32);
@@ -7073,7 +7074,7 @@ impl DwgDocumentBuilder {
                     obj.columns = columns;
                     obj.rows = rows;
                     obj.field_handles = field_handles;
-                    obj.base_style = base_style;
+                    (obj.base_style, obj.empty_base_style_type) = base_style;
                     obj.merged_ranges = merged_ranges;
                     obj.sync_cells_from_merged_ranges();
                     obj.table_style_handle = (style_handle != 0)

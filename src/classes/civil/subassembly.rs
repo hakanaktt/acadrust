@@ -318,11 +318,17 @@ pub(super) fn find(data: &[u8], start: usize, end: usize, strings: &[String]) ->
 /// Input parameters a subassembly stores after its shape, texts taken after
 /// the shape's codes.
 pub(super) fn parameters(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<Vec<super::parameters::Parameter>> {
+    let (after, first) = parameters_at(data, start, end, strings)?;
+    let mut texts = strings.get(first..)?.iter();
+    super::parameters::read(&mut Bits::new(data, after, end), &mut texts)
+}
+
+/// The bit and the text a subassembly's input parameters start at.
+pub(super) fn parameters_at(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<(usize, usize)> {
     let first = codes_at(data, start, end, strings)?;
     let (_, points, links, areas, after) = body_at(data, shape_at(data, start, end)?, end)?;
     let codes: usize = points.iter().chain(&links).chain(&areas).sum();
-    let mut texts = strings.get(first + codes..)?.iter();
-    super::parameters::read(&mut Bits::new(data, after, end), &mut texts)
+    Some((after, first + codes))
 }
 
 /// Where a subassembly sits in its assembly.
