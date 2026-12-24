@@ -474,7 +474,7 @@ pub(crate) fn drop_line_dictionaries(document: &mut Cow<'_, CadDocument>) {
         .entities()
         .filter(|e| match e {
             EntityType::Insert(i) => i.attributes.iter().any(|a| emptied(&a.common)),
-            e => emptied(e.common()),
+            _ => emptied(e.common()),
         })
         .map(|e| e.common().handle)
         .collect();
