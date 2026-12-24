@@ -107,3 +107,46 @@ fn a_face_dependency_keeps_its_ids() {
     assert_eq!(subent(&through_dwg(&doc)), subent(&doc));
     assert_eq!(subent(&through_dxf(&doc).1), subent(&doc));
 }
+
+/// A DWG before R2013 names the class; its values follow. A face's id has
+/// another class there, which AutoCAD changes when it saves another version.
+#[test]
+fn a_dependency_keeps_its_values_in_an_older_dwg() {
+    let simple = ("AcDbAssocSimplePersSubentId", vec![0, -1001, 87]);
+    let based = ("AcDbAssocAsmBasedEntityPersSubentId", vec![0, 1, 87]);
+    let edge = ("AcDbAssocEdgePersSubentId", vec![0, 16, 17]);
+    let (old, new) = (DxfVersion::AC1024, DxfVersion::AC1032);
+    let mut wrong = Vec::new();
+    for (from, given, to, wanted) in [
+        (old, &simple, old, &simple),
+        (old, &edge, old, &edge),
+        (new, &based, old, &simple),
+        (old, &simple, new, &based),
+        (new, &edge, old, &edge),
+    ] {
+        let mut doc = CadDocument::with_version(from);
+        let handle = dependency(&mut doc);
+        if let Some(ObjectType::Associative(object)) = doc.objects.get_mut(&handle) {
+            if let AssociativeData::GeomDependency(value) = &mut object.data {
+                value.persistent_subent = AssocPersistentSubentId {
+                    class_name: given.0.to_string(),
+                    values: given.1.clone(),
+                    ..Default::default()
+                };
+            }
+        }
+        doc.version = to;
+        for (kind, back) in [("DWG", through_dwg(&doc)), ("DXF", through_dxf(&doc).1)] {
+            let AssociativeData::GeomDependency(value) = data(&back, handle) else {
+                panic!("not a dependency");
+            };
+            let subent = &value.persistent_subent;
+            if (subent.class_name.as_str(), &subent.values) != (wanted.0, &wanted.1)
+                || subent.dependent_on_compound_object
+            {
+                wrong.push(format!("{kind} {to:?} of {given:?}: {subent:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

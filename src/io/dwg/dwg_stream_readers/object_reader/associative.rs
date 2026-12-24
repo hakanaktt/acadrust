@@ -1752,6 +1752,29 @@ mod tests {
         assert!(reader.main_remaining_bits() < 8);
     }
 
+    /// Before R2013 the id's class is named in the text stream, and its fields
+    /// (a class version, a type, the id) stand before the compound flag (the
+    /// AC1024 save of a surface filleted between two others).
+    #[test]
+    fn a_named_subentity_id_reads_its_fields() {
+        let dwg = DwgVersion::AC24;
+        let dxf = DxfVersion::AC1024;
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_variable_text("AcDbAssocSimplePersSubentId");
+        writer.write_bit_short(0); // class version
+        writer.write_bit_long(-1001); // type
+        writer.write_bit_long(87); // id
+        writer.write_bit(false); // not dependent on a compound object
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
+        let subent = read_persistent_subent(&mut reader, dwg, dxf);
+        reader.check_error().expect("subentity id");
+        assert_eq!(subent.class_name, "AcDbAssocSimplePersSubentId");
+        assert_eq!(subent.values, [0, -1001, 87]);
+        assert!(!subent.dependent_on_compound_object);
+    }
+
     /// The parameter's class version is followed by one bit (DXF 290) that
     /// says whether it keeps a body of its own; without one the record ends
     /// there. A kept body has not been seen in a saved file and is not read.
