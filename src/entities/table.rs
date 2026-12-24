@@ -1254,8 +1254,10 @@ impl TableCell {
         let style = (!legacy)
             .then(|| self.legacy_override_style(cell_type, inherited))
             .flatten();
+        let (rotation, block_scale, auto_fit) = self.legacy_placement();
         if cell_type == self.cell_type
             && value_handle == self.value_handle
+            && (rotation, block_scale, auto_fit) == (self.rotation, self.block_scale, self.auto_fit)
             && (legacy || (style.is_none() && self.style.is_none()))
         {
             return std::borrow::Cow::Borrowed(self);
@@ -1263,10 +1265,25 @@ impl TableCell {
         let mut cell = self.clone();
         cell.cell_type = cell_type;
         cell.value_handle = value_handle;
+        (cell.rotation, cell.block_scale, cell.auto_fit) = (rotation, block_scale, auto_fit);
         if !legacy {
             cell.style = style;
         }
         std::borrow::Cow::Owned(cell)
+    }
+
+    /// The rotation, block scale and automatic fit of the cell, which an
+    /// R2010+ DWG has in the first content.
+    fn legacy_placement(&self) -> (f64, f64, bool) {
+        use CellStylePropertyFlags as P;
+        let own = |property: P| self.contents.first().filter(|c| c.sets(property));
+        (
+            own(P::ROTATION).map_or(self.rotation, |c| c.rotation),
+            own(P::BLOCK_SCALE).map_or(self.block_scale, |c| c.scale),
+            own(P::AUTO_SCALE).map_or(self.auto_fit, |c| {
+                P::from_bits_truncate(c.format_property_flags as u32).contains(P::AUTO_SCALE)
+            }),
+        )
     }
 
     /// The legacy cell type and value handle, from the contents.
@@ -1823,6 +1840,12 @@ pub struct LegacyTableStyleOverride {
 impl LegacyTableStyleOverride {
     /// The bit of `flags` that says the record has a flow direction.
     pub const FLOW_DIRECTION: i32 = 0x0004;
+    const TITLE_SUPPRESSED: i32 = 0x0001;
+    const HEADER_SUPPRESSED: i32 = 0x0002;
+    const HORIZONTAL_MARGIN: i32 = 0x0008;
+    const VERTICAL_MARGIN: i32 = 0x0010;
+    /// Of the title, header and data rows.
+    const TEXT_HEIGHTS: [i32; 3] = [0x10_0000, 0x20_0000, 0x40_0000];
 }
 
 /// Pre-R2010 border overrides. Values follow set-bit order from bit 0 through 17.
@@ -2370,17 +2393,54 @@ impl Table {
     }
 
     /// The override record a DXF or a DWG before R2010 holds: the table's own,
-    /// with the flow direction of the base cell style when only that has one.
+    /// and what it does not say from where an R2010+ DWG has it: the flow
+    /// direction and the margins in the base cell style, the missing title and
+    /// header in the kinds of the rows, their text heights in the row styles.
     pub(crate) fn older_style_override(&self) -> Option<LegacyTableStyleOverride> {
-        let mut style = self.legacy_style_override.clone();
-        if style.as_ref().and_then(|s| s.flow_direction).is_none() {
+        use CellStylePropertyFlags as P;
+        use LegacyTableStyleOverride as Older;
+        // The style numbers of a title, a header and a data row.
+        const KINDS: [i32; 3] = [1, 2, 3];
+        let mut style = self.legacy_style_override.clone().unwrap_or_default();
+        if style.flow_direction.is_none() {
             if let Some(direction) = self.own_flow_direction() {
-                let style = style.get_or_insert_with(Default::default);
                 style.flow_direction = Some(direction);
-                style.flags |= LegacyTableStyleOverride::FLOW_DIRECTION;
+                style.flags |= Older::FLOW_DIRECTION;
             }
         }
-        style
+        if let Some(base) = &self.base_style {
+            if style.horizontal_cell_margin.is_none() && base.sets(P::MARGIN_LEFT) {
+                style.horizontal_cell_margin = Some(base.margin_left);
+                style.flags |= Older::HORIZONTAL_MARGIN;
+            }
+            if style.vertical_cell_margin.is_none() && base.sets(P::MARGIN_TOP) {
+                style.vertical_cell_margin = Some(base.margin_top);
+                style.flags |= Older::VERTICAL_MARGIN;
+            }
+        }
+        let row_of = |kind: i32| self.rows.iter().find(|row| row.style_id == kind);
+        if KINDS.iter().any(|kind| row_of(*kind).is_some()) {
+            if style.title_suppressed.is_none() && row_of(KINDS[0]).is_none() {
+                style.title_suppressed = Some(true);
+                style.flags |= Older::TITLE_SUPPRESSED;
+            }
+            if style.header_suppressed.is_none() && row_of(KINDS[1]).is_none() {
+                style.header_suppressed = Some(true);
+                style.flags |= Older::HEADER_SUPPRESSED;
+            }
+        }
+        if style.row_heights.is_empty() {
+            for (kind, bit) in KINDS.into_iter().zip(Older::TEXT_HEIGHTS) {
+                let own = row_of(kind)
+                    .and_then(|row| row.style.as_ref())
+                    .filter(|own| !own.legacy_override_bits && own.sets(P::TEXT_HEIGHT));
+                if let Some(own) = own {
+                    style.row_heights.push(own.text_height);
+                    style.flags |= bit;
+                }
+            }
+        }
+        (style.flags != 0 || self.legacy_style_override.is_some()).then_some(style)
     }
 
     /// Whether the rows flow bottom to top (flow direction `Up`, DXF 70 = 1),
