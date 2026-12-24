@@ -829,14 +829,9 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 self.writer.write_subclass("AcDbAssocGeomDependency")?;
                 self.writer.write_i16(90, value.class_version)?;
                 self.writer.write_bool(290, value.enabled)?;
-                let subent = &value.persistent_subent;
-                let class_name = if subent.class_name.is_empty() {
-                    AssocPersistentSubentId::class_name_for_code(subent.class_code)
-                        .unwrap_or_default()
-                } else {
-                    subent.class_name.as_str()
-                };
-                self.writer.write_string(1, class_name)?;
+                let r2013_plus = self.dxf_version >= crate::types::DxfVersion::AC1027;
+                let subent = value.persistent_subent.for_version(r2013_plus);
+                self.writer.write_string(1, subent.resolved_class_name())?;
                 for item in &subent.values {
                     self.writer.write_i32(90, *item)?;
                 }

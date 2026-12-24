@@ -170,14 +170,35 @@ fn read_dependency(reader: &mut DwgMergedReader) -> AssocDependency {
     }
 }
 
-/// The class code of `AcDbAssocAsmBasedEntityPersSubentId`.
-const ASM_BASED_SUBENT: i32 = 5;
+/// The fields of a subentity id, as many as its class has. A class with a
+/// code but no fixed count holds a class version, a count and that many ids.
+fn read_subent_values(reader: &mut DwgMergedReader, class_name: &str) -> Vec<i32> {
+    let mut values = Vec::new();
+    let mut left = match AssocPersistentSubentId::field_count_for_class_name(class_name) {
+        Some(count) => count,
+        None if AssocPersistentSubentId::code_for_class_name(class_name).is_some() => {
+            values.extend(reader.try_read_bit_long());
+            let count = reader.try_read_bit_long();
+            values.extend(count);
+            safe_count(count.unwrap_or(0), reader) as usize
+        }
+        None => 0,
+    };
+    while left > 0 {
+        let Some(value) = reader.try_read_bit_long() else {
+            break;
+        };
+        values.push(value);
+        left -= 1;
+    }
+    values
+}
 
 /// Decode the persistent-subentity tail of `ASSOCGEOMDEPENDENCY` without
 /// allowing an omitted optional field to invalidate the complete object.
 ///
-/// AC1024 records use a class name in the text stream and only the compound
-/// flag in the main stream.  AC1027+ records normally use the compact class
+/// AC1024 records use a class name in the text stream, and the class's fields
+/// and the compound flag in the main stream.  AC1027+ records normally use the compact class
 /// code layout.  Both forms occur in files produced by different writers,
 /// and damaged auxiliary records can end after any prefix, so each optional
 /// read is bounded before it is attempted.
@@ -200,28 +221,7 @@ fn read_persistent_subent(
         let class_name = AssocPersistentSubentId::class_name_for_code(class_code)
             .unwrap_or_default()
             .to_string();
-        let mut values = Vec::new();
-        if let Some(count) = AssocPersistentSubentId::field_count_for_class_name(&class_name) {
-            values.reserve(count);
-            for _ in 0..count {
-                let Some(value) = reader.try_read_bit_long() else {
-                    break;
-                };
-                values.push(value);
-            }
-        } else if class_code == ASM_BASED_SUBENT {
-            // Class version, count, ids.
-            let version = reader.try_read_bit_long();
-            let count = reader.try_read_bit_long();
-            values.extend(version);
-            values.extend(count);
-            for _ in 0..safe_count(count.unwrap_or(0), reader) {
-                let Some(id) = reader.try_read_bit_long() else {
-                    break;
-                };
-                values.push(id);
-            }
-        }
+        let values = read_subent_values(reader, &class_name);
         let dependent_on_compound_object = reader.main_remaining_bits() >= 1 && reader.read_bit();
         AssocPersistentSubentId {
             class_name,
@@ -234,12 +234,13 @@ fn read_persistent_subent(
         let class_name = reader.try_read_variable_text().unwrap_or_default();
         let class_code =
             AssocPersistentSubentId::code_for_class_name(&class_name).unwrap_or_default();
+        let values = read_subent_values(reader, &class_name);
         let dependent_on_compound_object = reader.main_remaining_bits() >= 1 && reader.read_bit();
         AssocPersistentSubentId {
             class_name,
             dependent_on_compound_object,
             class_code,
-            values: Vec::new(),
+            values,
             leading_flag: false,
         }
     }

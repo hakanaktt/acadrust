@@ -637,8 +637,17 @@ pub struct AssocPersistentSubentId {
 const PERS_SUBENT_CLASSES: [(i32, &str, Option<usize>); 3] = [
     (1, "AcDbAssocSingleEdgePersSubentId", Some(0)),
     (3, "AcDbAssocEdgePersSubentId", Some(3)),
-    (5, "AcDbAssocAsmBasedEntityPersSubentId", None),
+    (5, ASM_BASED_SUBENT, None),
 ];
+
+const ASM_BASED_SUBENT: &str = "AcDbAssocAsmBasedEntityPersSubentId";
+
+/// The class of a face's id before R2013, with three fields; it has no class
+/// code of its own here, as later files do not hold it.
+const SIMPLE_SUBENT: &str = "AcDbAssocSimplePersSubentId";
+
+/// The type field of a face's id of that class.
+const FACE_SUBENT: i32 = -1001;
 
 impl AssocPersistentSubentId {
     pub fn class_name_for_code(code: i32) -> Option<&'static str> {
@@ -657,10 +666,32 @@ impl AssocPersistentSubentId {
 
     /// Number of fields the named class stores, if its layout is known.
     pub fn field_count_for_class_name(name: &str) -> Option<usize> {
+        if name.eq_ignore_ascii_case(SIMPLE_SUBENT) {
+            return Some(3);
+        }
         PERS_SUBENT_CLASSES
             .iter()
             .find(|(_, value, _)| value.eq_ignore_ascii_case(name))
             .and_then(|(.., count)| *count)
+    }
+
+    /// The id as a file of the version holds it. A face of a surface or solid
+    /// is an `AcDbAssocSimplePersSubentId` (class version, type -1001, id)
+    /// before R2013 and an `AcDbAssocAsmBasedEntityPersSubentId` (class
+    /// version, count, ids) from then on. An id of several faces has not been
+    /// seen in an older file and stays as it is.
+    pub(crate) fn for_version(&self, r2013_plus: bool) -> std::borrow::Cow<'_, Self> {
+        let (class_name, middle) = match (self.resolved_class_name(), &self.values[..]) {
+            (SIMPLE_SUBENT, [_, FACE_SUBENT, _]) if r2013_plus => (ASM_BASED_SUBENT, 1),
+            (ASM_BASED_SUBENT, [_, 1, _]) if !r2013_plus => (SIMPLE_SUBENT, FACE_SUBENT),
+            _ => return std::borrow::Cow::Borrowed(self),
+        };
+        std::borrow::Cow::Owned(Self {
+            class_name: class_name.to_string(),
+            class_code: Self::code_for_class_name(class_name).unwrap_or_default(),
+            values: vec![self.values[0], middle, self.values[2]],
+            ..self.clone()
+        })
     }
 
     /// The class name, falling back to the name registered for the code.
