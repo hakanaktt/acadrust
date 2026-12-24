@@ -2819,8 +2819,17 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
         .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && (w[3] == 0 || grading(w[3])))
         .map(|w| [w[3], w[0], w[1]])
         .collect();
-    let groups = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100);
+    let groups: Vec<_> = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100).collect();
+    // An erased grading's block keeps a group of its own, or (measured: the
+    // first grading of a site erased, s0) a `0x100` group: there the block
+    // has no group in the list above, and pairing it would give each later
+    // grading the group of the one before it.
+    let runs: Vec<[u64; 3]> = match groups.len() == runs.len() {
+        true => runs,
+        false => runs.into_iter().filter(|[g, _, _]| *g != 0).collect(),
+    };
     groups
+        .into_iter()
         .zip(runs)
         .filter(|(_, [g, _, _])| *g != 0)
         .filter_map(|(group, [g, cut, fill])| {
@@ -2836,6 +2845,69 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
             })
         })
         .collect()
+}
+
+/// The faces a site grading keeps in its container, each as the rings
+/// of 3D points bounding it: of the faces beside its daylight line, the
+/// ones whose every boundary segment lies on the grading's own edges (its
+/// daylight line, footprint and end projections; see [`SiteGrading`]) or
+/// between two such faces.
+/// Read from the container's
+/// topology, so it holds for any form a grading takes, the ones
+/// [`super::grade_to_distance_of`] does not read too. `None` when the
+/// record is no site's grading or its container's topology cannot be
+/// read.
+// ponytail: an arc segment is its chord, and a face beside the daylight
+// line that also meets another record's edge (a closed footprint holding
+// a grading inside it) is left out; tessellate by the bulge and walk the
+// face elements if those faces need to reach a surface.
+pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<[f64; 3]>>> {
+    let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
+        site_gradings(doc, *h).into_iter().find(|x| x.grading == grading).map(|x| (*h, x))
+    })?;
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return None };
+    let t = o.topology()?;
+    let own: Vec<i32> = [site.daylight_edge, site.footprint_edge, site.start_edge, site.end_edge].into_iter().filter(|e| *e != 0).collect();
+    // Every segment: its edge, its end nodes and points, its two faces.
+    let mut segments = Vec::new();
+    for (k, edge) in t.edges.iter().enumerate() {
+        let id = t.edge_ids.get(k).copied().unwrap_or(0);
+        for w in edge.windows(2) {
+            let point = |v: &crate::classes::civil::TopologyVertex| [v.point.x, v.point.y, v.z];
+            segments.push((id, (w[0].node, point(&w[0])), (w[1].node, point(&w[1])), w[0].faces));
+        }
+    }
+    let on = |f: i32, s: &(i32, (i32, [f64; 3]), (i32, [f64; 3]), (i32, i32))| f != 0 && (s.3 .0 == f || s.3 .1 == f);
+    // The faces beside its daylight line (a grading whose daylight line
+    // collapsed keeps none: beside its end projections).
+    let seeds: Vec<i32> = match site.daylight_edge {
+        0 => [site.start_edge, site.end_edge].into_iter().filter(|e| *e != 0).collect(),
+        d => vec![d],
+    };
+    let mut faces: Vec<i32> = segments.iter().filter(|s| seeds.contains(&s.0)).flat_map(|s| [s.3 .0, s.3 .1]).filter(|f| *f > 1).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let mut rings = Vec::new();
+    // A segment between two faces beside the daylight line (the zero
+    // length projection splitting a face into cut and fill, measured on a
+    // grading to a surface) bounds its faces too.
+    let kept = |s: &(i32, (i32, [f64; 3]), (i32, [f64; 3]), (i32, i32))| own.contains(&s.0) || (faces.contains(&s.3 .0) && faces.contains(&s.3 .1));
+    for f in faces.iter().copied().filter(|f| segments.iter().filter(|s| on(*f, s)).all(kept)) {
+        let mut left: Vec<_> = segments.iter().filter(|s| on(f, s)).map(|s| (s.1, s.2)).collect();
+        while let Some((a, b)) = left.pop() {
+            let mut ring = vec![a.1, b.1];
+            let (start, mut end) = (a.0, b.0);
+            while end != start {
+                let Some(i) = left.iter().position(|(p, q)| p.0 == end || q.0 == end) else { break };
+                let (p, q) = left.swap_remove(i);
+                let next = if p.0 == end { q } else { p };
+                ring.push(next.1);
+                end = next.0;
+            }
+            rings.push(ring);
+        }
+    }
+    Some(rings)
 }
 
 /// The vertices of a Civil 3D feature line: the points of its edge in
