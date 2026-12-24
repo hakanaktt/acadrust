@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Associative actions are written in the form of the version** - before R2013 an action's body holds and owns its parameters and values, from then on the action does. Only an array's was converted, so AutoCAD refused an R2010 or older DWG with a surface's or centre mark's action of a later drawing. A DXF is converted too (#1846).
 - **DWG: a damaged object map is reported** - zeros written over `AcDb:Handles` ended the map early without a word, so a drawing could open empty and look whole. The read now has an error (`handles-damaged`) and counts as recovered.
 - **Property sets are read and written** - `classes::arch::property_set` reads the property set definitions of a drawing and the values on an object (`property_set_definitions`, `property_sets`), changes values, attaches and detaches sets, and adds, extends or cuts a definition, with its sets following. `add_native_objects` adds objects of Architecture classes from `AecRecord`s, for drawings from AC1024 on.
 - **DWG: a toolset object made in an R2010 or older drawing keeps its class** - the class list written for those versions is cut to the classes in use, and toolset objects were not counted, so the object came back as unknown.
