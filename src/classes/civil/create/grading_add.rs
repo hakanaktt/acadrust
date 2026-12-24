@@ -190,14 +190,20 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
         Some((old, id)) => {
             let i = faces_before.iter().position(|x| *x == old).ok_or_else(|| invalid("the footprint's inside face is missing"))?;
             let at = refs.len().checked_sub(2 * (faces_before.len() - i) - 1).ok_or_else(|| invalid("the container's references are fewer than its lists take"))?;
-            Some((Handle::new(refs[at].1), old, id)).filter(|x| x.0 != Handle::NULL)
+            match Handle::new(refs[at].1) {
+                Handle::NULL => lone_holder(doc, site, &refs).map(|h| (h, None, id)),
+                h => Some((h, Some(old), id)),
+            }
         }
-        None => None,
+        _ => None,
     };
+    // An erased grading lets go of the inside's holder (the face's
+    // reference cleared, measured); grading the footprint again takes it
+    // back.
     // A grading on the inside of a closed footprint leaves the inside face
     // the daylight's ring: its own grading takes the ring's shape.
     let inner_shape = match renumber {
-        Some(_) if g.left => {
+        Some(_) if new.inward => {
             let e = s.edges.iter().find(|e| e.id == new.daylight).ok_or_else(|| invalid("the daylight edge is missing"))?;
             let mut ring = Vec::new();
             for v in &e.vertices {
@@ -208,7 +214,12 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
         }
         _ => None,
     };
-    let refs = s.place_refs(doc, refs, &new, container, copy, g, &lines, grading)?;
+    let mut refs = s.place_refs(doc, refs, &new, container, copy, g, &lines, grading)?;
+    if let Some((held, None, id)) = renumber {
+        let i = s.faces.iter().position(|x| x.id == id).ok_or_else(|| invalid("the footprint's inside face is missing"))?;
+        let at = refs.len() + 1 - 2 * (s.faces.len() - i);
+        refs[at].1 = held.value();
+    }
     let strings = c.decode().strings;
     let bits = s.write(&new, g);
     // The criteria copy and its criteria.
@@ -293,11 +304,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         if k.key == k0 {
             break;
         }
-        at += match k.form {
-            22 => 2,
-            24 => 1,
-            _ => return None,
-        };
+        at += key_refs(k.form)?;
     }
     let copy = object(doc, Handle::new(refs.get(at + 1)?.1)).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA")?;
     let (d, s0, e0) = fields_of(copy)?;
@@ -366,7 +373,9 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     }
     let c = object(doc, container).ok_or_else(|| invalid("the site container is gone"))?.clone();
     let (data, start, end) = fields_of(&c).ok_or_else(|| invalid("the container's record is not one this crate reads"))?;
-    let before = Container::parse(data, start, end).ok_or_else(|| invalid("the container's lists do not read"))?;
+    let mut before = Container::parse(data, start, end).ok_or_else(|| invalid("the container's lists do not read"))?;
+    // An erased grading's vacant entries go (none is referenced).
+    before.drop_vacant();
     let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
     let fp = before.edges.iter().find(|e| e.id == edge).cloned().ok_or_else(|| invalid("the footprint's edge is gone"))?;
     let closed = fp.flags & 1 != 0;
@@ -399,8 +408,21 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let (start_node, end_node) = (day_nodes[0], day_nodes[day_nodes.len() - 1]);
     let lines_made = if closed { 1 } else { 3 };
     let projections = if closed { site.start_edge == 0 && site.end_edge == 0 && inside == face - 1 } else { site.start_edge == site.daylight_edge + 1 && site.end_edge == site.daylight_edge + 2 };
+    // The grading's ids the last of those still listed: an erased
+    // grading's may follow them (its keys, elements, nodes and edges gone,
+    // the inside of its closed footprint kept under its new id).
+    let last_edge = site.daylight_edge + lines_made - 1;
+    let after = before.keys.iter().any(|k| k.key > k1)
+        || before.elements.iter().any(|e| e.id > ge + 1)
+        || before.nodes.iter().any(|n| n.id > end_node)
+        || before.edges.iter().any(|e| e.id > last_edge);
     let ids = (k1 == k0 + 1 && projections)
-        && (before.next_key, before.next_element, before.next_node, before.next_edge, before.next_face) == (k0 + 2, ge + 2, end_node + 1, site.daylight_edge + lines_made, face + 1);
+        && !after
+        && before.next_key >= k0 + 2
+        && before.next_element >= ge + 2
+        && before.next_node > end_node
+        && before.next_edge > last_edge
+        && before.next_face > face;
     if !ids {
         return Err(invalid("the grading's ids are not the last the container gave (something was added after it)"));
     }
@@ -478,11 +500,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let mut key_at = 0;
     let mut key_refs = Vec::new();
     for k in &before.keys {
-        let n = match k.form {
-            22 => 2,
-            24 => 1,
-            _ => return Err(invalid("the container keeps an elevation key form whose references are not measured")),
-        };
+        let n = self::key_refs(k.form).ok_or_else(|| invalid("the container keeps an elevation key form whose references are not measured"))?;
         if k.key == k0 || k.key == k1 {
             key_refs.extend([key_at, key_at + 1]);
         }
@@ -535,11 +553,13 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let face_bits = |x: &Container| x.elements.iter().find(|e| e.id == fe).map(|e| e.bits.clone()).unwrap_or_default();
     let (was, now) = (face_bits(&before), face_bits(&again));
     let mut doubles = Vec::new();
-    let suffix = planned.tail_with(&mut doubles);
+    let suffix = planned.tail_with(&mut doubles, 0);
+    let read = [1, 2].map(|r| planned.tail_with(&mut Vec::new(), r));
     // The doubles the corner gives (the daylight's corner points, the
     // arc's bulge) as near as the application's own arithmetic: within
-    // 1e-9; every other bit as written.
-    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && ends_near(v, &suffix, &doubles));
+    // 1e-9; every other bit as written (the face as read may have been
+    // rewritten in a later session).
+    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && [&suffix, &read[0], &read[1]].iter().any(|s| ends_near(v, s, &doubles)));
     // The lists bucket by bucket, in any order within one: a bucket a later
     // grading split and taking it back merged keeps its ids, not their
     // order before the split (the references compare in the same order).
@@ -560,6 +580,10 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     if !(lists_same && face_same) {
         return Err(invalid("the container is not the form this writer grades (graded again, its lists differ)"));
     }
+    // Past a face an erased grading kept.
+    // ponytail: graded again, such a footprint takes face ids past it, not
+    // the ones it had.
+    back.next_face = back.next_face.max(back.faces.iter().map(|x| x.id + 1).max().unwrap_or(0));
     // The face's four references and its graph's nulls: where grading
     // again puts them.
     let block = 4 + planned.inner.refs();
@@ -619,7 +643,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
             }
             false => None,
         };
-        super::grading_entity::refit_face_grading(doc, held, inside, restored, shape.as_ref())?;
+        super::grading_entity::refit_face_grading(doc, held, Some(inside), restored, shape.as_ref())?;
     }
     Ok(())
 }
@@ -765,8 +789,13 @@ fn ends_near(v: &[bool], suffix: &[bool], doubles: &[usize]) -> bool {
 fn read_marked(e: &Edge) -> Edge {
     let mut e = e.clone();
     e.flags |= READ_EDGE;
+    let closed = e.flags & 1 != 0;
     if let Some(last) = e.vertices.last_mut() {
         last.flags &= !8;
+        // A closed daylight's last point, as a later grading marks it.
+        if closed && (last.flags == 0x22 || last.flags == 0x10F_0022) {
+            last.flags |= 0x10;
+        }
     }
     // A grading's end projection (0x22) takes 0x10 too once a later
     // grading is written, as its start projection has (0x32); a feature
@@ -936,6 +965,9 @@ struct Container {
     nodes: Vec<Node>,
     next_edge: i32,
     edges: Vec<Edge>,
+    /// The edge list's vacant slots (a member that left keeps its slot as
+    /// a lone 2), by their place among all slots.
+    vacant: Vec<usize>,
     next_face: i32,
     faces: Vec<Face>,
     rest: Vec<bool>,
@@ -952,6 +984,8 @@ struct Graded {
     face: i32,
     /// A closed footprint's inside face, and the new id it takes.
     renamed: Option<(i32, i32)>,
+    /// Graded on the side of a closed footprint's inside.
+    inward: bool,
     footprint: i32,
     word: i32,
     /// Per footprint segment, its face before the corners trim it:
@@ -985,8 +1019,8 @@ struct Orders {
 impl Orders {
     fn of(c: &Container) -> Self {
         Orders {
-            keys: c.keys.iter().map(|k| (k.key, if k.form == 22 { 2 } else { 1 })).collect(),
-            elements: c.elements.iter().map(|e| (e.id, if e.kind == 2 { 6 } else { 4 + graph_refs(&e.bits).unwrap_or(0) })).collect(),
+            keys: c.keys.iter().map(|k| (k.key, key_refs(k.form).unwrap_or(1))).collect(),
+            elements: c.elements.iter().map(|e| (e.id, element_refs(e).unwrap_or(4))).collect(),
             edges: c.edges.iter().map(|e| (e.id, 2)).collect(),
             faces: c.faces.iter().map(|x| (x.id, 2)).collect(),
         }
@@ -1029,6 +1063,44 @@ fn move_refs(refs: &[Ref], from: &Orders, to: &Orders) -> Option<Vec<Ref>> {
     out.extend(moved(&refs[elements_end..edges_end], &from.edges, &to.edges)?);
     out.extend(moved(&refs[edges_end..], &from.faces, &to.faces)?);
     Some(out)
+}
+
+/// A site's face grading no graph face of its container holds, if it is
+/// the only one (the holder an erased grading let go of).
+// ponytail: with two or more let go of, which face each held is not
+// measured; none is taken back.
+fn lone_holder(doc: &CadDocument, site: Handle, refs: &[Ref]) -> Option<Handle> {
+    let mut found = doc.entities().filter_map(|e| match e {
+        EntityType::Extended(x) => match &x.data {
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" && a.typed_handles().iter().map(|r| r.0).eq([0, site.value(), 0, 0].into_iter().chain(a.typed_handles().get(4).map(|r| r.0))) && a.typed_handles().len() == 5 => Some(x.common.handle),
+            _ => None,
+        },
+        _ => None,
+    }).filter(|h| refs.iter().all(|r| r.1 != h.value()));
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
+
+/// The references an elevation key takes, by its form: none for a vacant
+/// one (an erased grading's, form 25).
+fn key_refs(form: i32) -> Option<usize> {
+    match form {
+        22 => Some(2),
+        24 => Some(1),
+        25 => Some(0),
+        _ => None,
+    }
+}
+
+/// The references an element takes: a group's six, a face's four and its
+/// graph's, none for a vacant one (an erased grading's, kind 4).
+fn element_refs(e: &Element) -> Option<usize> {
+    match e.kind {
+        2 => Some(6),
+        1 => Some(4 + graph_refs(&e.bits)?),
+        4 => Some(0),
+        _ => None,
+    }
 }
 
 /// A footprint's corner, as its daylight turns it.
@@ -1138,12 +1210,29 @@ impl Graded {
     /// The face element after its solid: its graph, parent, and the
     /// footprint's length.
     fn tail(&self) -> Vec<bool> {
-        self.tail_with(&mut Vec::new())
+        self.tail_with(&mut Vec::new(), 0)
     }
 
-    /// [`Graded::tail`], noting where its graph's doubles start.
-    fn tail_with(&self, doubles: &mut Vec<usize>) -> Vec<bool> {
-        let mut o = self.inner.bits_with(doubles);
+    /// [`Graded::tail`], noting where its graph's doubles start; `read`
+    /// above 0, as a later session rewrites it: its graph's edges without
+    /// their session mark (0x8 on their end flags), and at 2 its entries
+    /// ranked first too, every edge from a node entered past its first
+    /// marked 0x80 (seen on an L footprint graded inward, after another
+    /// grading's erase).
+    fn tail_with(&self, doubles: &mut Vec<usize>, read: u8) -> Vec<bool> {
+        let mut inner = self.inner.clone();
+        if read > 0 {
+            inner.edges.iter_mut().for_each(|e| e.3 &= !8);
+        }
+        if read > 1 {
+            for (node, k) in &mut inner.entries {
+                if *k != 0 {
+                    *k = 0;
+                    inner.edges.iter_mut().filter(|e| e.1 == *node).for_each(|e| e.0 |= 0x80);
+                }
+            }
+        }
+        let mut o = inner.bits_with(doubles);
         bl(&mut o, self.group_element);
         bl(&mut o, 0);
         bl(&mut o, 0);
@@ -1173,6 +1262,15 @@ fn take(data: &[u8], from: usize, to: usize) -> Vec<bool> {
 }
 
 impl Container {
+    /// Without the vacant keys, elements and edge slots an erased grading
+    /// leaves (none of them referenced): the application drops them when
+    /// it next writes the container, its ids going on from where they were.
+    fn drop_vacant(&mut self) {
+        self.keys.retain(|k| k.form != 25);
+        self.elements.retain(|e| e.kind != 4);
+        self.vacant.clear();
+    }
+
     fn parse(data: &[u8], start: usize, end: usize) -> Option<Self> {
         let mut b = Bits::new(data, start, end);
         b.bit_long()?;
@@ -1227,9 +1325,16 @@ impl Container {
         }
         let next_edge = b.bit_long()?;
         let mut edges = Vec::new();
-        for _ in 0..b.bit_long()? {
-            // A vacant slot's references are not measured.
-            (b.bit_long()? == 0).then_some(())?;
+        let mut vacant = Vec::new();
+        for slot in 0..b.bit_long()? {
+            match b.bit_long()? {
+                2 => {
+                    vacant.push(slot as usize);
+                    continue;
+                }
+                0 => {}
+                _ => return None,
+            }
             let id = b.bit_long()?;
             let flags = b.bit_long()?;
             let n = b.bit_long()?;
@@ -1266,7 +1371,7 @@ impl Container {
         }
         pos = b.pos;
         let rest = take(data, pos, end);
-        let s = Container { head, next_key, keys, next_element, elements, next_node, nodes, next_edge, edges, next_face, faces, rest };
+        let s = Container { head, next_key, keys, next_element, elements, next_node, nodes, next_edge, edges, vacant, next_face, faces, rest };
         // The all-or-nothing qualifier: the read lists write back to the
         // record's own bits.
         (s.emit() == take(data, start, end)).then_some(s)
@@ -1296,8 +1401,14 @@ impl Container {
             bl(&mut o, n.next);
         }
         bl(&mut o, self.next_edge);
-        bl(&mut o, self.edges.len() as i32);
+        bl(&mut o, (self.edges.len() + self.vacant.len()) as i32);
+        let mut slot = 0;
         for e in &self.edges {
+            while self.vacant.contains(&slot) {
+                bl(&mut o, 2);
+                slot += 1;
+            }
+            slot += 1;
             bl(&mut o, 0);
             bl(&mut o, e.id);
             bl(&mut o, e.flags);
@@ -1319,6 +1430,9 @@ impl Container {
                 }
             }
         }
+        for _ in slot..self.edges.len() + self.vacant.len() {
+            bl(&mut o, 2);
+        }
         bl(&mut o, self.next_face);
         bl(&mut o, self.faces.len() as i32);
         for f in &self.faces {
@@ -1337,6 +1451,7 @@ impl Container {
     /// Plans the grading of `edge` and applies it to the lists, all but the
     /// new elements' bits (written by [`Container::write`]).
     fn grade(&mut self, edge: i32, g: &GradeToDistance, session: bool) -> Result<Graded, DxfError> {
+        self.drop_vacant();
         let at = self.edges.iter().position(|e| e.id == edge).ok_or_else(|| invalid("the container keeps no edge of the feature line"))?;
         let fp = self.edges[at].clone();
         let v = &fp.vertices;
@@ -1349,7 +1464,8 @@ impl Container {
         let lone = count >= 2 + usize::from(closed)
             && v[0].kind == 0
             && (closed || v[count - 1].kind == 2)
-            && v[1..ring].iter().all(|x| x.kind == 0 && x.flags & !0x30 == 0x2)
+            // 0xC0 on its last point: a grading round it was erased.
+            && v[1..ring].iter().all(|x| x.kind == 0 && x.flags & !0x30 == 0x2 || closed && x.flags & !0xF0 == 0x2 && x.node == v[count - 1].node)
             && v[..ring].iter().all(|x| x.left == inside && x.right == outside)
             && (closed || inside == outside)
             && fp.flags & !READ_EDGE == FEATURE_LINE_EDGE | i32::from(closed)
@@ -1571,6 +1687,7 @@ impl Container {
             end_edge: if closed { 0 } else { self.next_edge + 2 },
             face,
             renamed,
+            inward,
             footprint: edge,
             word: if g.left { LEFT_WORD } else { RIGHT_WORD },
             quads,
@@ -1656,6 +1773,10 @@ impl Container {
                     x.left = l;
                     x.right = r;
                     x.flags |= 0x30;
+                }
+                // An erased grading's marks on the last point go.
+                if closed {
+                    e.vertices[ring - 1].flags &= !0xC0;
                 }
                 // Round a clockwise footprint graded outward, its last
                 // point takes 0x40 (measured).
@@ -1746,7 +1867,8 @@ impl Container {
             };
             let island = self.faces.iter_mut().find(|x| x.id == outside).ok_or_else(|| invalid("the footprint's face is missing"))?;
             island.loops.push(island_entry);
-            new_faces.push(Face { id: inside_new, id2: inside_new, flags: old.flags, loops: inner_loops });
+            // An inside an erased grading left (0x6) is marked again.
+            new_faces.push(Face { id: inside_new, id2: inside_new, flags: old.flags | 0x8, loops: inner_loops });
             new_faces.push(Face { id: f, id2: f, flags: 0xE, loops: grading_loops });
             self.next_face += 2;
         } else {
@@ -1804,11 +1926,7 @@ impl Container {
         // The old lists' reference counts.
         let mut key_refs = 0;
         for k in self.keys.iter().filter(|k| !is_new_key(k.key)) {
-            key_refs += match k.form {
-                22 => 2,
-                24 => 1,
-                _ => return Err(invalid("the container keeps an elevation key form whose references are not measured")),
-            };
+            key_refs += self::key_refs(k.form).ok_or_else(|| invalid("the container keeps an elevation key form whose references are not measured"))?;
         }
         let old_edges = self.edges.len() - new_edges.len();
         let old_faces = self.faces.len() - 1;
@@ -1879,7 +1997,7 @@ impl Container {
             if is_new_key(k.key) {
                 inserts.push((at, i, vec![hard(0), hard(copy.value())]));
             } else {
-                at += if k.form == 22 { 2 } else { 1 };
+                at += self::key_refs(k.form).unwrap_or(1);
             }
         }
         let group_at = place(n.group_element, &[])?;
@@ -2390,6 +2508,7 @@ mod tests {
                 end_edge: 4,
                 face: 2,
                 renamed: None,
+                inward: false,
                 footprint: 1,
                 word: LEFT_WORD,
                 quads,
@@ -2410,6 +2529,7 @@ mod tests {
                 nodes: Vec::new(),
                 next_edge: 1,
                 edges: Vec::new(),
+                vacant: Vec::new(),
                 next_face: 1,
                 faces: Vec::new(),
                 rest: Vec::new(),

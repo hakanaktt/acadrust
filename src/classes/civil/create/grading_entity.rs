@@ -249,8 +249,10 @@ pub(super) struct FaceShape {
 /// face's label point, and in its head, as raw doubles, a point at the
 /// face's lower left extent plus 0.1 each way (byte 24) and a five-point
 /// ring round the face's extents (after a count of 5, byte 188).
-pub(super) fn refit_face_grading(doc: &mut CadDocument, grading: Handle, from: i32, to: i32, shape: Option<&FaceShape>) -> Result<(), DxfError> {
-    let (Ok(from), Ok(to)) = (u8::try_from(from), u8::try_from(to)) else {
+/// `from` names the section that holds the face; `None`, the record's
+/// one section (a holder an erased grading let go of keeps a stale id).
+pub(super) fn refit_face_grading(doc: &mut CadDocument, grading: Handle, from: Option<i32>, to: i32, shape: Option<&FaceShape>) -> Result<(), DxfError> {
+    let (Ok(from), Ok(to)) = (from.map(u8::try_from).transpose(), u8::try_from(to)) else {
         return Err(invalid("a graph face id past 255 would change the width of the grading that holds the face"));
     };
     let unread = || invalid("the grading that holds the footprint's inside face is not one this crate reads");
@@ -266,7 +268,7 @@ pub(super) fn refit_face_grading(doc: &mut CadDocument, grading: Handle, from: i
             let at = b.pos;
             let v = b.bit_short().ok_or_else(unread)?;
             // The one-byte form: '01' and the byte.
-            if v == i16::from(from) && super::super::bits::Bits::new(data, at, end).bits(2) == Some(0b01) {
+            if (from.is_none() && k == 1 || from.is_some_and(|f| v == i16::from(f))) && super::super::bits::Bits::new(data, at, end).bits(2) == Some(0b01) {
                 found = Some(at + 2);
             }
             if i + 1 < k {
