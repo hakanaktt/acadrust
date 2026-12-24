@@ -4185,7 +4185,14 @@ impl DwgDocumentBuilder {
         document.original_objects = document
             .objects
             .iter()
-            .filter(|(handle, _)| document.raw_records.contains_key(&handle.value()))
+            .filter(|(handle, object)| {
+                // An owner absent from the input map was not deleted by this edit.
+                // Snapshot only the orphan XRECORDs whose sole reactor was that owner.
+                document.raw_records.contains_key(&handle.value())
+                    || matches!(object, crate::objects::ObjectType::XRecord(x)
+                        if !x.owner.is_null() && x.reactors == [x.owner]
+                            && handles.binary_search(&x.owner.value()).is_err())
+            })
             .map(|(handle, object)| (*handle, object.clone()))
             .collect();
         if perf {
