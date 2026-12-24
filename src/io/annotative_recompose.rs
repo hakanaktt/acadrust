@@ -290,6 +290,17 @@ fn recompose(
     let mut object =
         mtext_pieces::whole(document, document.get_entity(first.handle)?, &first.pieces).into_owned();
     let factor = scale_factor(document, first.scale);
+    // A decomposed TEXT block holds drawing-unit copies. The rebuilt
+    // object needs the paper height, or the default context scales it twice.
+    // In-place text already owns its own height.
+    if let (Some(_), EntityType::Text(text)) = (&block, &mut object) {
+        let units = factor.filter(|f| f.is_finite() && *f > 0.0)?;
+        let height = text.height / units;
+        if !height.is_finite() || height <= 0.0 {
+            return None;
+        }
+        text.height = height;
+    }
     {
         let common = object.common_mut();
         common.handle = handle;
