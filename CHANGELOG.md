@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG: a damaged object map is reported** - zeros written over `AcDb:Handles` ended the map early without a word, so a drawing could open empty and look whole. The read now has an error (`handles-damaged`) and counts as recovered.
 - **Property sets are read and written** - `classes::arch::property_set` reads the property set definitions of a drawing and the values on an object (`property_set_definitions`, `property_sets`), changes values, attaches and detaches sets, and adds, extends or cuts a definition, with its sets following. `add_native_objects` adds objects of Architecture classes from `AecRecord`s, for drawings from AC1024 on.
 - **DWG: a toolset object made in an R2010 or older drawing keeps its class** - the class list written for those versions is cut to the classes in use, and toolset objects were not counted, so the object came back as unknown.
 - **Associative surfaces: the face parameter and the face's dependency keep their values** - `AssocFaceActionParam` derives from the body parameter: its body flag and its own class version (`class_version`, new) come before the index, which was read at the flag (32 for 1), and a DXF has the `AcDbAssocAsmBodyActionParam` section. The ids of an `AcDbAssocAsmBasedEntityPersSubentId` (class version, count, ids) are read into `AssocPersistentSubentId::values`; they were passed over, and lost in a DWG and a DXF. In a DWG before R2013 the values of every such id are read and written after its class name, and a face's id has the class of the version written, as AutoCAD writes it (#1797).
