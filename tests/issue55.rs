@@ -134,7 +134,7 @@ fn gbk_codepage_text_roundtrip() {
     let doc = text_document("ANSI_936", "中文文本");
     let rt = read_dwg(DwgWriter::write_to_vec(&doc).unwrap());
     assert_eq!(first_text_value(&rt), "中文文本");
-    assert_eq!(rt.header.code_page, "GB2312");
+    assert_eq!(rt.header.code_page, "ANSI_936");
 }
 
 #[test]
@@ -221,5 +221,31 @@ fn gbk_layer_names_roundtrip() {
         if let EntityType::Text(t) = entity {
             assert_eq!(t.common.layer, "图层一", "entity layer assignment lost");
         }
+    }
+}
+
+#[test]
+fn simplified_chinese_header_identifiers_stay_distinct() {
+    for (name, index) in [("GB2312", 31_u16), ("ANSI_936", 39)] {
+        let mut doc = text_document(name, "中文文本");
+        doc.version = DxfVersion::AC1018;
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        assert_eq!(bytes[0x13..0x15], index.to_le_bytes());
+        let back = read_dwg(bytes);
+        assert_eq!(back.header.code_page, name);
+        assert_eq!(first_text_value(&back), "中文文本");
+    }
+}
+
+#[test]
+fn ac1021_keeps_the_declared_code_page_even_with_unicode_text() {
+    for (name, index) in [("ANSI_1251", 29_u16), ("ANSI_936", 39), ("ANSI_1252", 30)] {
+        let mut doc = text_document(name, "中文文本");
+        doc.version = DxfVersion::AC1021;
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        assert_eq!(bytes[0x13..0x15], index.to_le_bytes());
+        let back = read_dwg(bytes);
+        assert_eq!(back.header.code_page, name);
+        assert_eq!(first_text_value(&back), "中文文本");
     }
 }
