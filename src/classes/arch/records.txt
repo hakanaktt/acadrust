@@ -27,7 +27,11 @@ AecDbCurtainWallUnitStyle < AecDbGridAssemblyStyle = v
 AecDbDictRecord < AecDbObject = v
 AecDbDimensionStyle < AecDbDictRecord = v
 AecDbDispProps < AecDbDictRecord = v
-AecDbDispProps2dSection < AecDbDispProps = v &AecImpArray &AecImpArray &AecImpArray S
+AecDbDispProps2dSection < AecDbDispProps = v &AecImpArray &AecImpArray ?v>=40{ &AecImpArray S }
+AecDbDispPropsArea < AecDbDispPropsProfileBased = v
+AecDbDispPropsAreaDecomposed < AecDbDispPropsProfileBased = v T T B H H D D
+AecDbDispPropsAreaGroup < AecDbDispProps = v &AecImpArray ?v>=40{ P B }{ D D } H D B ?v<40{ B }
+AecDbDispPropsCamera < AecDbDispProps = v D &AecImpArray
 AecDbDispPropsClipVol < AecDbDispProps = v &AecImpArray
 AecDbDispPropsClipVolResSubDiv < AecDbDispProps = v &AecImpArray &AecImpArray
 AecDbDispPropsDimGroup < AecDbDispProps = v &AecImpArray H B a:L [a b:D ] D B c:L [c d:L [d e:T ] ] ?v<40{ f:L [f g:L [g P L L L T H H S ] ] h:L [h i:L [i P L L L T H H S ] ] j:L [j k:L [k l:L ] ] m:L [m n:L [n o:P ] ] } B
@@ -35,31 +39,32 @@ AecDbDispPropsDisplayTheme < AecDbDispProps = v &AecImpArray
 AecDbDispPropsDoor < AecDbDispPropsOpeningBase = v &AecImpArray a:C ?v>=60{ D }{ C } ?v>=40{ &AecImpArray ?a&16=0{ &AecImpArray &AecImpArray } D D }
 AecDbDispPropsDoorNominal < AecDbDispPropsOpeningBase = v &AecImpArray ?v>=40{ &AecImpArray &AecImpArray } C ?v>=60{ D }{ C } ?v>=40{ D D }
 AecDbDispPropsDoorPlan100 < AecDbDispPropsDoorPlanGer = v
-AecDbDispPropsDoorPlan50 < AecDbDispPropsDoorPlanGer = v C D D B D
-AecDbDispPropsDoorPlanGer < AecDbDispPropsDoor = v C C
-AecDbDispPropsDoorThresholdPlan < AecDbDispProps = v * * D D D D &AecImpArray &AecImpArray C
+AecDbDispPropsDoorPlan50 < AecDbDispPropsDoorPlanGer = v C D D ?v>=40{ B D }
+AecDbDispPropsDoorPlanGer < AecDbDispPropsDoor = v ?v<40{ D D } C C
+AecDbDispPropsDoorThresholdPlan < AecDbDispProps = v * * D D D D ?v>=40{ &AecImpArray &AecImpArray C }
 AecDbDispPropsDoorThresholdSymbolPlan < AecDbDispProps = v * C D D
 AecDbDispPropsEditInPlaceProfile < AecDbDispProps = v &AecImpArray
 AecDbDispPropsEnt < AecDbDispProps = v *
 AecDbDispPropsEntRef < AecDbDispProps = v D &AecImpArray
-AecDbDispPropsGridAssemblyModel < AecDbDispProps = v S &AecImpArray &AecImpArray D
+AecDbDispPropsGridAssemblyModel < AecDbDispProps = v ?v>=40{ S } &AecImpArray &AecImpArray D
 AecDbDispPropsGridAssemblyPlan < AecDbDispProps = v S &AecImpArray &AecImpArray &AecImpArray a:L [a b:D ]
 AecDbDispPropsLayoutCurve < AecDbDispProps = v &AecImpArray D
 AecDbDispPropsLayoutGrid2d < AecDbDispProps = v &AecImpArray D
 AecDbDispPropsLayoutGrid3d < AecDbDispPropsLayoutGrid2d = v &AecImpArray
 AecDbDispPropsMaskBlock < AecDbDispProps = v &AecImpArray
 AecDbDispPropsMassElem < AecDbDispProps = v &AecImpArray
-AecDbDispPropsMassElemPlanCommon < AecDbDispPropsMassElem = v &AecImpArray D C
+AecDbDispPropsMassElemPlanCommon < AecDbDispPropsMassElem = v &AecImpArray D ?v>=40{ C }
 AecDbDispPropsMassGroup < AecDbDispProps = v D &AecImpArray
-AecDbDispPropsMassGroupPlanCommon < AecDbDispPropsMassGroup = v &AecImpArray D C
+AecDbDispPropsMassGroupPlanCommon < AecDbDispPropsMassGroup = v &AecImpArray D ?v>=40{ C }
 AecDbDispPropsMaterial < AecDbDispProps = v &AecImpArray &AecImpArray L H H H
 AecDbDispPropsOpening < AecDbDispPropsOpeningBase = v &AecImpArray ?v>=40{ a:C ?a&1=0{ &AecImpArray C } }
 AecDbDispPropsOpeningBase < AecDbDispProps = v &AecImpArray C
-AecDbDispPropsOpeningPlanCommon < AecDbDispPropsOpening = v
+AecDbDispPropsOpeningPlanCommon < AecDbDispPropsOpening = v ?v<40{ &AecImpArray }
 AecDbDispPropsOpeningPlanCommonHatched < AecDbDispPropsOpeningPlanCommon = v C
 AecDbDispPropsOpeningSillPlan < AecDbDispProps = v * * D D D D
 AecDbDispPropsPolygonModel < AecDbDispProps = v &AecImpArray
 AecDbDispPropsPolygonTrueColour < AecDbDispProps = v C C C C C C S S
+AecDbDispPropsProfileBased < AecDbDispProps = v D &AecImpArray
 AecDbDispPropsRailingModel < AecDbDispProps = v &AecImpArray &AecImpArray C
 AecDbDispPropsRailingPlan < AecDbDispProps = v &AecImpArray &AecImpArray D D D &AecImpArray C ?v>=50{ &AecImpArray }
 AecDbDispPropsRailingPlan100 < AecDbDispPropsRailingPlanCommon = v
@@ -86,12 +91,14 @@ AecDbDispPropsWallGraph < AecDbDispProps = v &AecImpArray
 AecDbDispPropsWallModel < AecDbDispPropsWall = v B
 AecDbDispPropsWallPlan < AecDbDispPropsWall = v &AecImpArray &AecImpArray D a:L L L [a b:L ] c:S ?c&256!=0{ d:L [d e:D ] }
 AecDbDispPropsWallSchem < AecDbDispProps = v &AecImpArray
+AecDbDispPropsWallXSection < AecDbDispPropsXSectionCmn = v
 AecDbDispPropsWindow < AecDbDispPropsOpeningBase = v &AecImpArray a:C ?v>=60{ D }{ C } &AecImpArray ?v>=40,a&16=0{ &AecImpArray &AecImpArray }
 AecDbDispPropsWindowAssemblySillPlan < AecDbDispProps = v * * D D D D ?v>40{ &AecImpArray &AecImpArray C }
 AecDbDispPropsWindowNominal < AecDbDispPropsOpeningBase = v &AecImpArray ?v>=40{ &AecImpArray &AecImpArray } C ?v>=60{ D }{ C }
 AecDbDispPropsWindowPlan100 < AecDbDispPropsWindow = v
-AecDbDispPropsWindowPlan50 < AecDbDispPropsWindow = v C D
-AecDbDispPropsWindowSillPlan < AecDbDispProps = v * * D D D D &AecImpArray &AecImpArray C
+AecDbDispPropsWindowPlan50 < AecDbDispPropsWindow = v C ?v>=40{ D }
+AecDbDispPropsWindowSillPlan < AecDbDispProps = v * * D D D D ?v>=40{ &AecImpArray &AecImpArray C }
+AecDbDispPropsXSectionCmn < AecDbDispProps = v &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray
 AecDbDispPropsZone < AecDbDispProps = v &AecImpArray P B H D B D D
 AecDbDispRep < AecDbDictRecord = v B H T B
 AecDbDispRep2dSection < AecDbDispRep = v
@@ -102,6 +109,13 @@ AecDbDispRepAnchorBubToGridRcp < AecDbDispRepAnchorBubToGrid = v
 AecDbDispRepAnchorEntToNode < AecDbDispRep = v
 AecDbDispRepAnchorExtendedTagToEnt < AecDbDispRepAnchorTagToEnt = v
 AecDbDispRepAnchorTagToEnt < AecDbDispRep = v
+AecDbDispRepArea < AecDbDispRepProfileBased = v
+AecDbDispRepArea100 < AecDbDispRepArea = v
+AecDbDispRepArea50 < AecDbDispRepArea = v
+AecDbDispRepAreaDecomposed < AecDbDispRepProfileBased = v
+AecDbDispRepAreaGroup < AecDbDispRep = v
+AecDbDispRepAreaGroup100 < AecDbDispRepAreaGroup = v
+AecDbDispRepAreaGroup50 < AecDbDispRepAreaGroup = v
 AecDbDispRepBdgElevLineModel < AecDbDispRepClipVolModel = v
 AecDbDispRepBdgElevLinePlan < AecDbDispRepClipVol = v
 AecDbDispRepBdgElevLinePlan100 < AecDbDispRepBdgElevLinePlan = v
@@ -114,6 +128,7 @@ AecDbDispRepBdgSectionLinePlan50 < AecDbDispRepBdgSectionLinePlan = v
 AecDbDispRepBdgSectionLineRcp < AecDbDispRepBdgSectionLinePlan = v
 AecDbDispRepBdgSectionModel < AecDbDispRepClipVolResult = v
 AecDbDispRepBdgSectionSubDiv < AecDbDispRepClipVolResSubDiv = v
+AecDbDispRepCamera < AecDbDispRep = v
 AecDbDispRepCeilingGrid < AecDbDispRepLayoutGrid2d = v
 AecDbDispRepCeilingGridModel < AecDbDispRepCeilingGrid = v
 AecDbDispRepCeilingGridPlan100 < AecDbDispRepCeilingGrid = v
@@ -135,11 +150,13 @@ AecDbDispRepCurtainWallLayoutModel < AecDbDispRepCurtainWallLayout = v
 AecDbDispRepCurtainWallLayoutPlan < AecDbDispRepCurtainWallLayout = v
 AecDbDispRepCurtainWallLayoutPlan100 < AecDbDispRepCurtainWallLayoutPlan = v
 AecDbDispRepCurtainWallLayoutPlan50 < AecDbDispRepCurtainWallLayoutPlan = v
+AecDbDispRepCurtainWallLayoutXSection < AecDbDispRepCurtainWallLayout = v
 AecDbDispRepCurtainWallUnit < AecDbDispRepGridAssembly = v
 AecDbDispRepCurtainWallUnitModel < AecDbDispRepCurtainWallUnit = v
 AecDbDispRepCurtainWallUnitPlan < AecDbDispRepCurtainWallUnit = v
 AecDbDispRepCurtainWallUnitPlan100 < AecDbDispRepCurtainWallUnitPlan = v
 AecDbDispRepCurtainWallUnitPlan50 < AecDbDispRepCurtainWallUnitPlan = v
+AecDbDispRepCurtainWallUnitXSection < AecDbDispRepCurtainWallUnit = v
 AecDbDispRepDimGroup < AecDbDispRep = v
 AecDbDispRepDimGroupPlan < AecDbDispRepDimGroup = v
 AecDbDispRepDimGroupPlan100 < AecDbDispRepDimGroup = v
@@ -155,6 +172,7 @@ AecDbDispRepDoorPlanHekto < AecDbDispRepDoorPlan = v
 AecDbDispRepDoorRcp < AecDbDispRepDoorPlan = v
 AecDbDispRepDoorThresholdPlan < AecDbDispRepOpeningBase = v
 AecDbDispRepDoorThresholdSymbolPlan < AecDbDispRepOpeningBase = v
+AecDbDispRepDoorXSection < AecDbDispRepDoor = v
 AecDbDispRepEditInPlaceProfile < AecDbDispRep = v
 AecDbDispRepEntRef < AecDbDispRep = v
 AecDbDispRepGridAssembly < AecDbDispRep = v
@@ -170,13 +188,16 @@ AecDbDispRepMassElemPlan50 < AecDbDispRepMassElemPlanCommon = v
 AecDbDispRepMassElemPlanCommon < AecDbDispRepMassElem = v
 AecDbDispRepMassElemRcp < AecDbDispRepMassElemSchem = v
 AecDbDispRepMassElemSchem < AecDbDispRepMassElem = v
+AecDbDispRepMassElemXSection < AecDbDispRepMassElem = v
 AecDbDispRepMassGroup < AecDbDispRep = v
 AecDbDispRepMassGroupModel < AecDbDispRepMassGroup = v
 AecDbDispRepMassGroupPlan < AecDbDispRepMassGroup = v
 AecDbDispRepMassGroupPlan100 < AecDbDispRepMassGroupPlan = v
 AecDbDispRepMassGroupPlan50 < AecDbDispRepMassGroupPlan = v
 AecDbDispRepMassGroupRcp < AecDbDispRepMassGroupPlan = v
+AecDbDispRepMassGroupXSection < AecDbDispRepMassGroup = v
 AecDbDispRepMaterial < AecDbDispRep = v
+AecDbDispRepMemberXSection < AecsDbDispRepMember = v
 AecDbDispRepMvBlockRef < AecDbDispRep = v
 AecDbDispRepMvBlockRefModel < AecDbDispRepMvBlockRef = v
 AecDbDispRepMvBlockRefPlan100 < AecDbDispRepMvBlockRef = v
@@ -194,22 +215,27 @@ AecDbDispRepOpeningSillPlan < AecDbDispRepOpeningBase = v
 AecDbDispRepPolygon < AecDbDispRep = v
 AecDbDispRepPolygonModel < AecDbDispRepPolygon = v
 AecDbDispRepPolygonTrueColour < AecDbDispRepPolygon = v
+AecDbDispRepProfileBased < AecDbDispRep = v
 AecDbDispRepRailing < AecDbDispRep = v
 AecDbDispRepRailingModel < AecDbDispRepRailing = v
 AecDbDispRepRailingPlan < AecDbDispRepRailing = v
 AecDbDispRepRailingPlan100 < AecDbDispRepRailingPlanCommon = v
 AecDbDispRepRailingPlan50 < AecDbDispRepRailingPlanCommon = v
 AecDbDispRepRailingPlanCommon < AecDbDispRepRailingPlan = v
+AecDbDispRepRailingXSection < AecDbDispRepRailing = v
 AecDbDispRepRoof < AecDbDispRep = v
 AecDbDispRepRoofModel < AecDbDispRepRoof = v
 AecDbDispRepRoofPlan < AecDbDispRepRoof = v
 AecDbDispRepRoofPlan100 < AecDbDispRepRoofPlan = v
 AecDbDispRepRoofPlan50 < AecDbDispRepRoofPlan = v
 AecDbDispRepRoofRcp < AecDbDispRepRoofPlan = v
+AecDbDispRepRoofSlab < AecDbDispRepSlab = v
 AecDbDispRepRoofSlabModel < AecDbDispRepSlabModel = v
 AecDbDispRepRoofSlabPlan < AecDbDispRepSlabPlan = v
 AecDbDispRepRoofSlabPlan100 < AecDbDispRepRoofSlabPlan = v
 AecDbDispRepRoofSlabPlan50 < AecDbDispRepRoofSlabPlan = v
+AecDbDispRepRoofSlabXSection < AecDbDispRepRoofSlab = v
+AecDbDispRepRoofXSection < AecDbDispRepRoof = v
 AecDbDispRepScheduleTable < AecDbDispRep = v
 AecDbDispRepSet < AecDbDictRecord = v
 AecDbDispRepSlab < AecDbDispRep = v
@@ -217,8 +243,17 @@ AecDbDispRepSlabModel < AecDbDispRepSlab = v
 AecDbDispRepSlabPlan < AecDbDispRepSlab = v
 AecDbDispRepSlabPlan100 < AecDbDispRepSlabPlan = v
 AecDbDispRepSlabPlan50 < AecDbDispRepSlabPlan = v
+AecDbDispRepSlabXSection < AecDbDispRepSlab = v
 AecDbDispRepSlice < AecDbDispRep = v
 AecDbDispRepSpace < AecDbDispRep = v
+AecDbDispRepSpaceBoundary < AecDbDispRep = v
+AecDbDispRepSpaceBoundaryDgrm < AecDbDispRepSpaceBoundary = v
+AecDbDispRepSpaceBoundaryModel < AecDbDispRepSpaceBoundary = v
+AecDbDispRepSpaceBoundaryPlan < AecDbDispRepSpaceBoundary = v
+AecDbDispRepSpaceBoundaryPlan100 < AecDbDispRepSpaceBoundaryPlan = v
+AecDbDispRepSpaceBoundaryPlan50 < AecDbDispRepSpaceBoundaryPlan = v
+AecDbDispRepSpaceBoundarySketch < AecDbDispRepSpaceBoundary = v
+AecDbDispRepSpaceBoundaryXSection < AecDbDispRepSpaceBoundary = v
 AecDbDispRepSpaceDecomposed < AecDbDispRepSpace = v
 AecDbDispRepSpaceModel < AecDbDispRepSpace = v
 AecDbDispRepSpacePlan < AecDbDispRepSpace = v
@@ -226,6 +261,7 @@ AecDbDispRepSpacePlan100 < AecDbDispRepSpacePlan = v
 AecDbDispRepSpacePlan50 < AecDbDispRepSpacePlan = v
 AecDbDispRepSpaceRcp < AecDbDispRepSpacePlan = v
 AecDbDispRepSpaceVolume < AecDbDispRepSpace = v
+AecDbDispRepSpaceXSection < AecDbDispRepSpace = v
 AecDbDispRepStair < AecDbDispRep = v
 AecDbDispRepStairModel < AecDbDispRepStair = v
 AecDbDispRepStairPlan < AecDbDispRepStair = v
@@ -234,6 +270,7 @@ AecDbDispRepStairPlan50 < AecDbDispRepStairPlanCommon = v
 AecDbDispRepStairPlanCommon < AecDbDispRepStairPlan = v
 AecDbDispRepStairPlanOverlapping < AecDbDispRepStairPlan = v
 AecDbDispRepStairRcp < AecDbDispRepStairPlan = v
+AecDbDispRepStairXSection < AecDbDispRepStair = v
 AecDbDispRepWall < AecDbDispRep = v
 AecDbDispRepWallGraph < AecDbDispRepWall = v
 AecDbDispRepWallModel < AecDbDispRepWall = v
@@ -242,6 +279,7 @@ AecDbDispRepWallPlan100 < AecDbDispRepWallPlan = v
 AecDbDispRepWallPlan50 < AecDbDispRepWallPlan = v
 AecDbDispRepWallRcp < AecDbDispRepWallPlan = v
 AecDbDispRepWallSchem < AecDbDispRepWall = v
+AecDbDispRepWallXSection < AecDbDispRepWall = v
 AecDbDispRepWindow < AecDbDispRepOpeningBase = v
 AecDbDispRepWindowAssembly < AecDbDispRepGridAssembly = v
 AecDbDispRepWindowAssemblyModel < AecDbDispRepWindowAssembly = v
@@ -249,6 +287,7 @@ AecDbDispRepWindowAssemblyPlan < AecDbDispRepWindowAssembly = v
 AecDbDispRepWindowAssemblyPlan100 < AecDbDispRepWindowAssemblyPlan = v
 AecDbDispRepWindowAssemblyPlan50 < AecDbDispRepWindowAssemblyPlan = v
 AecDbDispRepWindowAssemblySillPlan < AecDbDispRepWindowAssembly = v
+AecDbDispRepWindowAssemblyXSection < AecDbDispRepWindowAssembly = v
 AecDbDispRepWindowElev < AecDbDispRepWindowModel = v
 AecDbDispRepWindowModel < AecDbDispRepWindow = v
 AecDbDispRepWindowNominal < AecDbDispRepWindowPlan = v
@@ -257,6 +296,7 @@ AecDbDispRepWindowPlan100 < AecDbDispRepWindowPlan = v
 AecDbDispRepWindowPlan50 < AecDbDispRepWindowPlan = v
 AecDbDispRepWindowRcp < AecDbDispRepWindowPlan = v
 AecDbDispRepWindowSillPlan < AecDbDispRepOpeningBase = v
+AecDbDispRepWindowXSection < AecDbDispRepWindow = v
 AecDbDispRepZone < AecDbDispRep = v
 AecDbDispRepZonePlan100 < AecDbDispRepZone = v
 AecDbDispRepZonePlan50 < AecDbDispRepZone = v
@@ -341,10 +381,10 @@ AecGeRing 32 < AecGeCompCurve2d = v
 AecGeSegment2d 33 < AecImpObj = v S ?v>=40{ C } ?v>=50{ * }
 AecImp2dSectionStyle 139 < AecImpDictRecord = v &AecImpArray &AecImpArray ?v>=50{ C }
 AecImpAnchor 37 < AecImpObj = v
-AecImpAnchorEntToCurve 38 < AecImpAnchorToRef = v along:&AecAnchorToCurveX across:&AecAnchorToCurveY above:&AecAnchorToCurveZ S D D
+AecImpAnchorEntToCurve 38 < AecImpAnchorToRef = v along:&AecAnchorToCurveX across:&AecAnchorToCurveY above:&AecAnchorToCurveZ opposite:S D D
 AecImpAnchorEntToWall 527 < AecImpAnchorEntToCurve = v
 AecImpAnchorExtendedTagToEnt 1019 < AecImpAnchorTagToEnt = v P P P P C
-AecImpAnchorOpeningBaseToWall 528 < AecImpAnchorEntToWall = v
+AecImpAnchorOpeningBaseToWall 528 < AecImpAnchorEntToWall = v ?v<40{ H H }
 AecImpAnchorTagToEnt 1000 < AecImpAnchorToRef = v
 AecImpAnchorToRef 44 < AecImpAnchor = v a:L ?a=0{ ?V>=80{ H } } [a ?v>=40{ b:C } ?v<40,L=5004|v>=40,(L=528|L=529|b=0|b=2){ target:H } ?v<40,L!=5004|v>=40,L!=528,L!=529,(b=1|b=3){ target:H } ?v>=40,L!=528,L!=529,b=3{ C } ?v>=40,L!=528,L!=529,(b=1|b=3){ T } ?v>=40,(L=528|L=529|b=2|b=3){ H } S ]
 AecImpArray 45 < AecImpObj = v a:L [a item:* ]
@@ -363,7 +403,7 @@ AecImpDispRepConfig 53 < AecImpDictRecord = v B H a:L [a H ] L L L [a P ] H B P 
 AecImpDispRepSet 54 < AecImpDictRecord = v a:L [a b:H ] ?v>=2{ C } ?v>=41{ c:L [c d:H ] ?v>=50{ *AecClassificationArray }{ e:L [e f:H ] g:L [g h:H ] } S }
 AecImpDisplayThemeStyle 194 < AecImpDictRecord = v &AecImpArray C *
 AecImpDoor 558 < AecImpOpenFiller = v style:H
-AecImpDoorStyle 537 < AecImpDictRecord = v follows_wall:B frame_width:D frame_depth:D stop_width:D stop_depth:D leaf_thickness:D door_type:S door_shape:S profile:H H H H H H glass_thickness:D
+AecImpDoorStyle 537 < AecImpDictRecord = v follows_wall:B frame_width:D frame_depth:D stop_width:D stop_depth:D leaf_thickness:D door_type:S door_shape:S profile:H ?v>=40{ H H H H H glass_thickness:D }
 AecImpEndcapStyle 538 < AecImpDictRecord = v D &AecImpArray a:L L L [a L ]
 AecImpEnt < AecImpObj = v S ?v>=40{ a:C ?a&1=0{ B P P P P } ?v>=50{ *AecClassificationArray } ?a&2!=0{ ! } }
 AecImpGeo < AecImpEnt = v origin:P x_axis:P y_axis:P z_axis:P ?v>=60{ identifier:T } anchor:H
@@ -380,7 +420,7 @@ AecImpMaterialDef 164 < AecImpDictRecord = v L
 AecImpMvBlockDef 86 < AecImpDictRecord = v representations:&AecImpArray B H
 AecImpMvBlockRef 87 < AecImpBlockRef = v views:&AecImpArray ?v>=60{ D D }
 AecImpObj 88 = v name:T
-AecImpOpenFiller < AecImpOpeningBase = v ?v<41{ S }{ open_percent:D } D overall_size:S
+AecImpOpenFiller < AecImpOpeningBase = v ?v<41{ open_percent:S }{ open_percent:D } leaf:D overall_size:S
 AecImpOpening 560 < AecImpOpeningBase = v S H
 AecImpOpeningBase < AecImpGeo = v width:D height:D rise:D
 AecImpOpeningEndcapStyle 674 < AecImpDictRecord = v H H H H
@@ -409,7 +449,7 @@ AecImpStairTurn 641 < AecImpStairComponent = v S D D a:L [a b:Q ] ?v>=40{ Q D D 
 AecImpStdSizeOpeningList 545 < AecImpDictRecord = v &AecImpArray
 AecImpTree < AecImpObj = v C &AecImpArray
 AecImpWall < AecImpGeo = v style:H cleanup_group:H height:D baseline:D width:D D * * &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray S ?v>=60{ &AecImpArray }
-AecImpWallArc 568 < AecImpWall = v D D B
+AecImpWallArc 568 < AecImpWall = v radius:D sweep:D clockwise:B
 AecImpWallLinear 569 < AecImpWall = v length:D
 AecImpWallModStyle 546 < AecImpDictRecord = v *
 AecImpWallStyle 547 < AecImpDictRecord = v H ?v>=40{ H H } H ?v>=40{ H H } components:&AecImpArray S D D D D D B H C ?v>=50{ B B }
@@ -483,6 +523,8 @@ AecsDbDispRepMemberModel < AecsDbDispRepMember = v
 AecsDbDispRepMemberModelDesign < AecsDbDispRepMemberModel = v
 AecsDbDispRepMemberModelDetail < AecsDbDispRepMemberModel = v
 AecsDbDispRepMemberPlan < AecsDbDispRepMemberProjected = v
+AecsDbDispRepMemberPlan100 < AecsDbDispRepMemberPlan = v
+AecsDbDispRepMemberPlan50 < AecsDbDispRepMemberPlan = v
 AecsDbDispRepMemberPlanDesign < AecsDbDispRepMemberPlan = v
 AecsDbDispRepMemberPlanDetail < AecsDbDispRepMemberPlan = v
 AecsDbDispRepMemberPlanSketch < AecsDbDispRepMemberPlan = v
