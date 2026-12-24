@@ -198,6 +198,22 @@ pub fn grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
     read_to_sections(&mut super::super::bits::Bits::new(data, start, end)).map(|x| x.0)
 }
 
+/// The second point of a grading record of two sections (a grading parted
+/// in two faces where its footprint crosses its target: the second face's
+/// marker); `None` for one of one section.
+pub fn grading_second_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
+    let (data, start, end) = a.main_stream()?;
+    let mut b = super::super::bits::Bits::new(data, start, end);
+    let (_, k, _) = read_to_sections(&mut b)?;
+    (k == 2).then_some(())?;
+    for _ in 0..3 {
+        b.bit_short()?;
+    }
+    Some([b.bit_double()?, b.bit_double()?, b.bit_double()?])
+}
+
 /// A grading record's fields up to its sections (see [`grading_anchor`]):
 /// its anchor, section count and where the anchor's two copies' doubles
 /// start, the cursor at the first section.
