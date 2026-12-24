@@ -3494,12 +3494,17 @@ fn horizontal_constraint_parameter_survives_dwg_and_dxf_roundtrips() {
 #[test]
 fn vertex_action_param_survives_dwg_and_dxf_roundtrips() {
     use acadrust::objects::{
-        AssocSingleDependencyActionParam, AssocVertexActionParam, AssociativeData,
-        AssociativeObject, ObjectType,
+        AssocActionParam, AssocSingleDependencyActionParam, AssocVertexActionParam,
+        AssociativeData, AssociativeObject, ObjectType,
     };
 
     let data = AssociativeData::VertexActionParam(AssocVertexActionParam {
         single_dependency: AssocSingleDependencyActionParam {
+            // The document is R2018, whose action parameters start with 1.
+            action_param: AssocActionParam {
+                is_r2013: 1,
+                ..Default::default()
+            },
             dependency_class_version: 3,
             dependency: Handle::new(0x77),
             class_version: 2,
