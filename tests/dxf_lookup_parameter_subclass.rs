@@ -117,19 +117,23 @@ fn the_grip_has_autocads_marker() {
 fn both_spellings_are_read() {
     let (doc, handle) = lookup_block();
     let text = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
-    let old = text
-        .replace("AcDbBlockLookUpParameter", "AcDbBlockLookupParameter")
-        .replace("AcDbBlockLookUpGrip", "AcDbBlockLookupGrip");
-    check_parameter(&read(old.clone().into_bytes()), handle);
-    let start = old.find("OBJECTS").expect("the OBJECTS section");
-    let autocad = format!(
-        "{}{}",
-        &old[..start],
-        old[start..]
-            .replace("AcDbBlockLookupParameter", "AcDbBlockLookUpParameter")
-            .replace("AcDbBlockLookupGrip", "AcDbBlockLookUpGrip")
-    );
-    let read_back = read(autocad.into_bytes());
+    // group 100 only: the class names of the CLASSES section stay
+    let spelled = |parameter: &str, grip: &str| {
+        let mut lines: Vec<&str> = text.lines().collect();
+        for pair in lines.chunks_exact_mut(2) {
+            if pair[0].trim() == "100" {
+                match pair[1] {
+                    "AcDbBlockLookUpParameter" | "AcDbBlockLookupParameter" => pair[1] = parameter,
+                    "AcDbBlockLookUpGrip" | "AcDbBlockLookupGrip" => pair[1] = grip,
+                    _ => {}
+                }
+            }
+        }
+        lines.join("\n").into_bytes()
+    };
+    let old = spelled("AcDbBlockLookupParameter", "AcDbBlockLookupGrip");
+    check_parameter(&read(old), handle);
+    let read_back = read(spelled("AcDbBlockLookUpParameter", "AcDbBlockLookUpGrip"));
     check_parameter(&read_back, handle);
     // and written again it is still AutoCAD's
     let again = DxfWriter::new(&read_back).write_to_vec().unwrap();
