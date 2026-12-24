@@ -898,12 +898,16 @@ pub(crate) fn transform_hatch(e: &mut Hatch, transform: &Transform) {
         *seed = transform_ocs_point(*seed);
     }
 
-    let p_dir = Vector2::new(e.pattern_angle.cos(), e.pattern_angle.sin());
-    let p_wcs_dir = old_ocs_to_wcs * Vector3::new(p_dir.x, p_dir.y, 0.0);
-    let transformed_p_wcs_dir = transform.apply_rotation(p_wcs_dir);
-    let transformed_p_ocs_dir = new_wcs_to_ocs * transformed_p_wcs_dir;
-    e.pattern_angle = transformed_p_ocs_dir.y.atan2(transformed_p_ocs_dir.x);
-    e.pattern_scale *= scale_x;
+    // Solid HATCH does not file the pattern angle or scale. The seed
+    // points, boundary, origin and gradient still follow the placement.
+    if !e.is_solid || e.is_mpolygon {
+        let p_dir = Vector2::new(e.pattern_angle.cos(), e.pattern_angle.sin());
+        let p_wcs_dir = old_ocs_to_wcs * Vector3::new(p_dir.x, p_dir.y, 0.0);
+        let transformed_p_wcs_dir = transform.apply_rotation(p_wcs_dir);
+        let transformed_p_ocs_dir = new_wcs_to_ocs * transformed_p_wcs_dir;
+        e.pattern_angle = transformed_p_ocs_dir.y.atan2(transformed_p_ocs_dir.x);
+        e.pattern_scale *= scale_x;
+    }
 
     let pattern_origin = transform_ocs_point(e.pattern_origin());
     e.record_pattern_origin(pattern_origin);
