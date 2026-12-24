@@ -28,6 +28,7 @@ mod geometry;
 mod host;
 mod metrics;
 pub mod mvblock;
+pub mod property_set;
 pub mod record;
 mod setters;
 
@@ -59,7 +60,7 @@ pub use mvblock::{
     add_mv_block_def, add_mv_block_ref, ClassBody, MvBlockDef, MvBlockRef, MvBlockView,
     MV_BLOCK_DEF_SCHEMA, MV_BLOCK_REF_SCHEMA,
 };
-pub use record::{set_native_record, set_native_records, AecRecord, AecValue};
+pub use record::{add_native_objects, set_native_record, set_native_records, AecRecord, AecValue, NewObject};
 pub use crate::classes::toolset::{ToolsetEntity, ToolsetObject};
 pub use setters::{
     set_ceiling_grid, set_column_grid, set_curtain_wall, set_display_theme, set_door,

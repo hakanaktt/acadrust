@@ -3416,6 +3416,19 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_double(40, value.major_radius)?;
                 self.writer.write_double(41, value.minor_radius)?;
             }
+            SolidHistoryOperation::SubentColor(value) => {
+                self.write_solid_history_base_dxf(&value.base)?;
+                self.writer.write_subclass("AcDbShSubentColor")?;
+                self.writer.write_i32(90, value.operation_major)?;
+                self.writer.write_i32(91, value.operation_minor)?;
+                self.writer.write_i32(92, value.ordinal)?;
+                self.writer.write_i32(93, value.operand)?;
+                self.writer.write_bool(290, value.enabled)?;
+                self.writer.write_color(63, value.color)?;
+                if let Some(true_color) = value.color.to_true_color_value() {
+                    self.writer.write_i32(421, true_color)?;
+                }
+            }
             SolidHistoryOperation::Boolean(value) => {
                 self.write_solid_history_base_dxf(&value.base)?;
                 self.writer.write_subclass("AcDbShBoolean")?;
@@ -5200,8 +5213,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Bit 0x40 marks the X datum; clear = Y. (0x80 is reserved for the
         // text-user-positioned flag and must not be reused here.)
         let type_flags = if dim.is_ordinate_type_x { 0x40 } else { 0 };
+        // The stored figure carries the style's linear factor, so it is kept;
+        // one never set follows the geometry.
         let mut base = dim.base.clone();
-        base.actual_measurement = dim.measurement();
+        if base.actual_measurement == 0.0 {
+            base.actual_measurement = dim.measurement();
+        }
         self.write_dimension_base(&base, dim.definition_point, 6 | type_flags, owner)?;
         self.writer.write_subclass("AcDbOrdinateDimension")?;
         self.writer.write_point3d(13, dim.feature_location)?;

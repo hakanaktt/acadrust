@@ -330,7 +330,7 @@ pub use site::{
     LotLineOptions, LotLinePiece, ParcelInfo, ParcelProperties, ParcelStyleChoices, SiteSettings,
     StyleInfo, PARCEL_NUMBER, PARCEL_STYLE_NAME,
 };
-pub use site::{feature_line_breaks, site_geometry, site_gradings, SiteGeometry, SiteGrading};
+pub use site::{feature_line_breaks, grading_face_rings, site_geometry, site_gradings, SiteGeometry, SiteGrading};
 pub use station_elevation_labels::{
     add_profile_view_depth_label, add_station_elevation_label, remove_profile_view_depth_label,
     remove_station_elevation_label, set_profile_view_depth_label, set_station_elevation_label,
