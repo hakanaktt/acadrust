@@ -61,7 +61,6 @@ impl ExtendedEntityData {
 
     /// The toolset record, for any toolset variant.
     pub fn toolset_record(&self) -> Option<(crate::classes::Toolset, &crate::classes::ToolsetEntity)> {
-        #[allow(unreachable_patterns)]
         match self {
             #[cfg(feature = "arch")]
             Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
@@ -83,7 +82,6 @@ impl ExtendedEntityData {
 
     /// The toolset record, for any toolset variant.
     pub fn toolset_record_mut(&mut self) -> Option<(crate::classes::Toolset, &mut crate::classes::ToolsetEntity)> {
-        #[allow(unreachable_patterns)]
         match self {
             #[cfg(feature = "arch")]
             Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
@@ -109,7 +107,10 @@ impl ExtendedEntityData {
         toolset: crate::classes::Toolset,
         record: crate::classes::ToolsetEntity,
     ) -> Result<Self, crate::classes::ToolsetEntity> {
-        #[allow(unreachable_patterns)]
+        #[cfg_attr(
+            all(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster"),
+            expect(unreachable_patterns, reason = "with every toolset feature on, each toolset has its arm")
+        )]
         match toolset {
             #[cfg(feature = "arch")]
             crate::classes::Toolset::Arch => Ok(Self::Arch(record)),
