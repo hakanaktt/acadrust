@@ -8,7 +8,7 @@ use crate::io::dwg::crc;
 use crate::io::dwg::dwg_reference_type::{DwgReferenceType, HandleRefForm};
 use crate::types::{Color, Handle, Transparency};
 
-use super::DwgObjectWriter;
+use super::{DwgObjectWriter, StoredHeader};
 
 // ── DWG fixed object-type codes ─────────────────────────────────────
 /// Standard DWG object type codes for entities and table entries.
@@ -145,6 +145,21 @@ pub const OBJ_DGNDEFINITION: i16 = 0x89; // 137 (class-based; sentinel fallback)
 
 // ── Methods on DwgObjectWriter ──────────────────────────────────────
 impl DwgObjectWriter<'_> {
+    /// One header reference, in the form the record's own bytes used for
+    /// it when one is carried.
+    fn write_header_handle(
+        &mut self,
+        ref_type: DwgReferenceType,
+        record: Handle,
+        target: u64,
+        stored: &mut StoredHeader,
+    ) {
+        match stored.take_form(target) {
+            Some(form) => self.writer.write_handle_with_form(ref_type, record.value(), target, form),
+            None => self.writer.write_handle(ref_type, target),
+        }
+    }
+
     // ── register_object ─────────────────────────────────────────────
     /// Finalise the current object record in `self.writer` and append it
     /// to the output stream, recording the handle→offset mapping.
@@ -446,11 +461,16 @@ impl DwgObjectWriter<'_> {
             _ => self.get_entity_mode(&owner_handle),
         };
         self.writer.write_2bits(entmode);
+        let mut stored = self.pending_stored_header.take().unwrap_or_default();
 
         // ── HANDLE: owner (if entmode == 0) ──
         if entmode == 0 {
-            self.writer
-                .write_handle(DwgReferenceType::SoftPointer, owner_handle.value());
+            self.write_header_handle(
+                DwgReferenceType::SoftPointer,
+                handle,
+                owner_handle.value(),
+                &mut stored,
+            );
         }
 
         // ── MAIN + HANDLE: reactors + xdic ──
@@ -459,8 +479,12 @@ impl DwgObjectWriter<'_> {
         self.writer.write_bit_long(reactors.len() as i32);
         // Reactor handles (HANDLE)
         for r in &reactors {
-            self.writer
-                .write_handle(DwgReferenceType::SoftPointer, r.value());
+            self.write_header_handle(
+                DwgReferenceType::SoftPointer,
+                handle,
+                r.value(),
+                &mut stored,
+            );
         }
 
         // Filter entity xdic handle: only keep it if the referenced dictionary
@@ -477,14 +501,17 @@ impl DwgObjectWriter<'_> {
             self.writer.write_bit(effective_entity_xdic.is_none());
             // Xdic handle (HANDLE) — only if present
             if let Some(xdic) = effective_entity_xdic {
-                self.writer
-                    .write_handle(DwgReferenceType::HardOwnership, xdic.value());
+                self.write_header_handle(
+                    DwgReferenceType::HardOwnership,
+                    handle,
+                    xdic.value(),
+                    &mut stored,
+                );
             }
         } else {
             // Pre-R2004: always write xdic handle (0 if none)
             let xdic_val = effective_entity_xdic.map(|h| h.value()).unwrap_or(0);
-            self.writer
-                .write_handle(DwgReferenceType::HardOwnership, xdic_val);
+            self.write_header_handle(DwgReferenceType::HardOwnership, handle, xdic_val, &mut stored);
         }
 
         // Enqueue extension dictionary so its object is written later
@@ -506,8 +533,7 @@ impl DwgObjectWriter<'_> {
         if self.version.r13_14_only() {
             // Layer handle (HANDLE: hard pointer)
             let layer_h = self.entity_layer_handle(layer);
-            self.writer
-                .write_handle(DwgReferenceType::HardPointer, layer_h.value());
+            self.write_header_handle(DwgReferenceType::HardPointer, handle, layer_h.value(), &mut stored);
 
             let lt_lower = linetype.to_ascii_lowercase();
             let resolved_linetype = self
@@ -522,9 +548,11 @@ impl DwgObjectWriter<'_> {
                 (lt_lower == "bylayer" || lt_lower.is_empty()) && !has_preserved_handle;
             self.writer.write_bit(is_bylayer);
             if !is_bylayer {
-                self.writer.write_handle(
+                self.write_header_handle(
                     DwgReferenceType::HardPointer,
+                    handle,
                     resolved_linetype.unwrap_or(Handle::NULL).value(),
+                    &mut stored,
                 );
             }
         }
@@ -547,10 +575,8 @@ impl DwgObjectWriter<'_> {
 
             // HANDLE: prev + next entity handles only when NOT sequential
             if !has_links {
-                self.writer
-                    .write_handle(DwgReferenceType::SoftPointer, prev_h.value());
-                self.writer
-                    .write_handle(DwgReferenceType::SoftPointer, next_h.value());
+                self.write_header_handle(DwgReferenceType::SoftPointer, handle, prev_h.value(), &mut stored);
+                self.write_header_handle(DwgReferenceType::SoftPointer, handle, next_h.value(), &mut stored);
             }
         }
 
@@ -562,12 +588,20 @@ impl DwgObjectWriter<'_> {
             } else {
                 None
             };
-            self.writer
-                .write_en_color_with_book(color, transparency, color_book_handle.is_some());
-            if let Some(handle) = color_book_handle {
-                self.writer
-                    .write_handle(DwgReferenceType::HardPointer, handle.value());
-                self.object_queue.push_back(handle);
+            let true_color_index = stored
+                .true_color_index
+                .as_ref()
+                .filter(|(stored, _)| stored == color)
+                .map_or(0, |(_, index)| *index);
+            self.writer.write_en_color_with_index(
+                color,
+                transparency,
+                color_book_handle.is_some(),
+                true_color_index,
+            );
+            if let Some(book) = color_book_handle {
+                self.write_header_handle(DwgReferenceType::HardPointer, handle, book.value(), &mut stored);
+                self.object_queue.push_back(book);
             }
         } else {
             // R13-R14: colour as CMC
@@ -586,8 +620,7 @@ impl DwgObjectWriter<'_> {
 
         // ── R2000+: Layer handle (HANDLE: hard pointer) ──
         let layer_h = self.entity_layer_handle(layer);
-        self.writer
-            .write_handle(DwgReferenceType::HardPointer, layer_h.value());
+        self.write_header_handle(DwgReferenceType::HardPointer, handle, layer_h.value(), &mut stored);
 
         // ── MAIN: Linetype flags ──
         // 00 = bylayer, 01 = byblock, 10 = continuous, 11 = handle present
@@ -606,9 +639,11 @@ impl DwgObjectWriter<'_> {
             || lt_lower == "continuous";
         if resolved_linetype.is_some() && (has_preserved_handle || !is_builtin) {
             self.writer.write_2bits(0b11);
-            self.writer.write_handle(
+            self.write_header_handle(
                 DwgReferenceType::HardPointer,
+                handle,
                 resolved_linetype.unwrap().value(),
+                &mut stored,
             );
         } else if lt_lower == "bylayer" || lt_lower.is_empty() {
             self.writer.write_2bits(0b00);
@@ -620,8 +655,7 @@ impl DwgObjectWriter<'_> {
             // Named linetype — write handle
             self.writer.write_2bits(0b11);
             let lt_handle = resolved_linetype.unwrap_or(Handle::NULL);
-            self.writer
-                .write_handle(DwgReferenceType::HardPointer, lt_handle.value());
+            self.write_header_handle(DwgReferenceType::HardPointer, handle, lt_handle.value(), &mut stored);
         }
 
         // Native reC/b2007..b2018 DATA order: material BB, shadow RC,
@@ -638,8 +672,7 @@ impl DwgObjectWriter<'_> {
             self.writer.write_2bits(material_flags);
             if material_flags == 0b11 {
                 if let Some(mh) = material_handle {
-                    self.writer
-                        .write_handle(DwgReferenceType::HardPointer, mh.value());
+                    self.write_header_handle(DwgReferenceType::HardPointer, handle, mh.value(), &mut stored);
                 } else {
                     self.writer.write_handle(DwgReferenceType::HardPointer, 0);
                 }
@@ -652,8 +685,7 @@ impl DwgObjectWriter<'_> {
         self.writer.write_2bits(plotstyle_flags);
         if plotstyle_flags == 0b11 {
             if let Some(ph) = plotstyle_handle {
-                self.writer
-                    .write_handle(DwgReferenceType::HardPointer, ph.value());
+                self.write_header_handle(DwgReferenceType::HardPointer, handle, ph.value(), &mut stored);
             } else {
                 self.writer.write_handle(DwgReferenceType::HardPointer, 0);
             }
@@ -667,12 +699,11 @@ impl DwgObjectWriter<'_> {
                 .filter(|handle| !handle.is_null() && self.is_writable_object(handle));
             let edge = edge_visual_style_handle
                 .filter(|handle| !handle.is_null() && self.is_writable_object(handle));
-            for handle in [full, face, edge] {
-                self.writer.write_bit(handle.is_some());
-                if let Some(handle) = handle {
-                    self.writer
-                        .write_handle(DwgReferenceType::HardPointer, handle.value());
-                    self.object_queue.push_back(handle);
+            for style in [full, face, edge] {
+                self.writer.write_bit(style.is_some());
+                if let Some(style) = style {
+                    self.write_header_handle(DwgReferenceType::HardPointer, handle, style.value(), &mut stored);
+                    self.object_queue.push_back(style);
                 }
             }
         }
@@ -885,7 +916,6 @@ impl DwgObjectWriter<'_> {
     /// `owner_form` is the reference form the record's own bytes used for the
     /// owner (see [`HandleRefForm`]); `None` keeps the crate's present
     /// choice, the absolute soft pointer.
-    #[cfg_attr(not(feature = "arch"), expect(dead_code, reason = "toolset objects write through it"))]
     pub(super) fn write_complete_non_entity_data(
         &mut self,
         type_code: i16,

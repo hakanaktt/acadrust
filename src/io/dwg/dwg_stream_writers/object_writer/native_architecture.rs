@@ -54,6 +54,24 @@ pub(crate) fn final_pad_bits(raw: &[u8], handle_bits: i64) -> Option<(u8, u32)> 
     Some((last & ((1u8 << width) - 1), width))
 }
 
+/// [`final_pad_bits`] for a record of any version. Before R2010 the record
+/// framing carries no handle-stream length, so the pad is what the reading
+/// left of the handle stream once its last reference was read.
+pub(crate) fn record_final_pad(
+    raw: &[u8],
+    handle_bits: i64,
+    version: DxfVersion,
+    left_after_references: i64,
+) -> Option<(u8, u32)> {
+    if version >= DxfVersion::AC1024 {
+        final_pad_bits(raw, handle_bits)
+    } else if (1..8).contains(&left_after_references) {
+        final_pad_bits(raw, left_after_references)
+    } else {
+        None
+    }
+}
+
 impl DwgObjectWriter<'_> {
     fn architecture_object_body(
         object: &ToolsetObject,
@@ -72,6 +90,7 @@ impl DwgObjectWriter<'_> {
         let (payload, text, references, reference_forms) =
             read_proxy_payload_formed(&mut reader, common.common.handle);
         reader.check_error()?;
+        let left_after_references = reader.handle_remaining_bits();
         let reference_forms = if reference_forms.len() == references.len() {
             reference_forms
         } else {
@@ -92,7 +111,7 @@ impl DwgObjectWriter<'_> {
             references,
             reference_forms,
             owner_form,
-            final_pad: final_pad_bits(raw, object.raw_dwg_handle_bits),
+            final_pad: record_final_pad(raw, object.raw_dwg_handle_bits, version, left_after_references),
         })
     }
 

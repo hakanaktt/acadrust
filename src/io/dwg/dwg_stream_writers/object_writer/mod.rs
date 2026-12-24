@@ -26,6 +26,7 @@ pub mod field;
 pub(crate) mod native_architecture;
 pub mod objects;
 
+use crate::io::dwg::dwg_reference_type::HandleRefForm;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::document::CadDocument;
@@ -95,6 +96,27 @@ fn dwg_block_name<'a>(
 
 // ── Public struct ───────────────────────────────────────────────────
 
+
+/// What a re-encoded record's own header stored beyond the entity model:
+/// the form of each header reference, with the handle it named, and the
+/// colour index its true colour kept. A reference to a handle still listed
+/// is written in that form, a colour that is still that true colour keeps
+/// its index; anything else takes the crate's choice.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StoredHeader {
+    pub(crate) handles: Vec<(u64, HandleRefForm)>,
+    pub(crate) true_color_index: Option<(crate::types::Color, u16)>,
+}
+
+impl StoredHeader {
+    /// The stored form of the first listed reference to `handle`, taken
+    /// off the list.
+    fn take_form(&mut self, handle: u64) -> Option<HandleRefForm> {
+        let index = self.handles.iter().position(|(named, _)| *named == handle)?;
+        Some(self.handles.remove(index).1)
+    }
+}
+
 /// Writes all DWG object records (entities + table entries + objects)
 /// into a contiguous byte stream, tracking handle→offset pairs for
 /// the handle section.
@@ -132,6 +154,10 @@ pub struct DwgObjectWriter<'a> {
     /// section. `write_common_entity_data` consumes and clears it, so every
     /// other entity writes `false`.
     pub(super) pending_has_ds_data: bool,
+    /// What a re-encoded record's own header stored beyond the entity
+    /// model (see [`StoredHeader`]). `write_common_entity_data` consumes
+    /// and clears it.
+    pub(super) pending_stored_header: Option<StoredHeader>,
     /// Tracks which object handles have already been written to prevent duplicates.
     pub(super) visited_objects: HashSet<Handle>,
     /// Number of emitted records for every class-based type code.
@@ -310,6 +336,7 @@ impl<'a> DwgObjectWriter<'a> {
             model_space_extents: None,
             sab_entries: Vec::new(),
             pending_has_ds_data: false,
+            pending_stored_header: None,
             visited_objects: HashSet::new(),
             class_instance_counts: HashMap::new(),
             pending_type_code: None,
@@ -2255,6 +2282,7 @@ impl<'a> DwgObjectWriter<'a> {
             model_space_extents: None,
             sab_entries: Vec::new(),
             pending_has_ds_data: false,
+            pending_stored_header: None,
             visited_objects: HashSet::new(),
             class_instance_counts: HashMap::new(),
             pending_type_code: None,
