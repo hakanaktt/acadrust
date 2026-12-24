@@ -2027,6 +2027,54 @@ mod tests {
         let tangent = &free[1].1;
         assert!((tangent[0].x - 22.102416604041473).abs() < 1e-9 && (tangent[tangent.len() - 1].x - 134.74121986472957).abs() < 1e-9);
     }
+/// A profile laid out by its PVIs that stores `extent` as its stations.
+fn with_stored_stations(extent: (f64, f64)) -> (CadDocument, Handle) {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], None).unwrap();
+    let laid = parts(&[v(5.0, 10.0), v(100.0, 20.0), v(200.0, 12.0)], &[VerticalCurve::Parabola(40.0)]);
+    let p = write_entity_profile(&mut doc, al, "FG", &laid, None, extent).unwrap();
+    (doc, p)
+}
+
+/// A profile that stores its start and end station keeps them as they are
+/// when its PVIs move, come or go, where they are not its ends too.
+#[test]
+fn an_update_keeps_the_stored_stations() {
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let curve = VerticalCurve::Parabola(40.0);
+    let edits = [
+        (vec![v(5.0, 11.0), v(120.0, 25.0), v(200.0, 13.0)], vec![curve]),
+        (vec![v(5.0, 10.0), v(60.0, 14.0), v(120.0, 25.0), v(200.0, 12.0)], vec![VerticalCurve::None, curve]),
+        (vec![v(5.0, 10.0), v(200.0, 12.0)], vec![]),
+    ];
+    for extent in [(5.0, 200.0), (0.0, 300.0)] {
+        for (pvis, curves) in &edits {
+            let (mut doc, p) = with_stored_stations(extent);
+            set_profile_pvis(&mut doc, p, pvis, curves).unwrap();
+            let back = DwgReader::from_stream(std::io::Cursor::new(DwgWriter::write_to_vec(&doc).unwrap())).read().unwrap();
+            for doc in [&doc, &back] {
+                let a = arch(doc, p);
+                assert_eq!(&a.profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), pvis);
+                assert_eq!(&a.profile_vertical_curves().unwrap(), curves);
+                let header = a.profile_header().unwrap();
+                assert_eq!((header.start_station, header.end_station), extent);
+            }
+        }
+    }
+}
+
+/// The stored stations would no longer fit a profile whose ends moved.
+#[test]
+fn an_update_refuses_to_move_the_ends_of_stored_stations() {
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let (mut doc, p) = with_stored_stations((5.0, 200.0));
+    for (start, end) in [(0.0, 200.0), (5.0, 210.0)] {
+        let moved = set_profile_pvis(&mut doc, p, &[v(start, 10.0), v(100.0, 20.0), v(end, 12.0)], &[VerticalCurve::Parabola(40.0)]);
+        assert!(moved.unwrap_err().to_string().contains("keeps its ends"));
+    }
+}
+
 /// An update rewrites the record: the PVIs and curves read back as
 /// given, after a file roundtrip too.
 #[test]
