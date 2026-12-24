@@ -8,7 +8,7 @@
 
 use acadrust::entities::table::{CellContent, CellStyle, CellStylePropertyFlags as P};
 use acadrust::entities::{EntityType, Table};
-use acadrust::tables::BlockRecord;
+use acadrust::tables::{BlockRecord, TextStyle};
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
 use std::f64::consts::FRAC_PI_2;
@@ -48,11 +48,16 @@ fn from_modern_dwg(kinds: [i32; 3]) -> CadDocument {
     block.handle = doc.allocate_handle();
     let nut = block.handle;
     doc.block_records.add(block).unwrap();
+    let mut style = TextStyle::new("Roman");
+    style.handle = doc.allocate_handle();
+    let roman = style.handle;
+    doc.text_styles.add(style).unwrap();
     let mut table = heights(kinds);
     table.set_cell_text(2, 0, "turned");
     let content = &mut table.rows[2].cells[0].contents[0];
     content.rotation = FRAC_PI_2;
-    content.format_override_flags |= P::ROTATION.bits() as i32;
+    content.text_style_handle = Some(roman);
+    content.format_override_flags |= (P::ROTATION | P::TEXT_STYLE).bits() as i32;
     let cell = &mut table.rows[2].cells[1];
     *cell = acadrust::entities::TableCell::block(nut);
     cell.contents[0] = CellContent {
@@ -131,6 +136,25 @@ fn a_cells_turn_is_kept() {
         let turn = table.rows[2].cells[0].rotation;
         assert!((turn - FRAC_PI_2).abs() < 1e-9, "{form}: turned by {turn}");
     }
+}
+
+/// `91` with bit 16, and `7` with the name.
+#[test]
+fn a_cells_text_style_is_named_in_a_dxf() {
+    let bytes = DxfWriter::new(&from_modern_dwg([1, 2, 3]))
+        .write_to_vec()
+        .unwrap();
+    let text = String::from_utf8(bytes).unwrap();
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let table = lines
+        .iter()
+        .position(|l| *l == "AcDbTable")
+        .expect("the table's section");
+    let named = lines[table..]
+        .windows(2)
+        .take_while(|pair| pair[0] != "ENDSEC")
+        .any(|pair| pair[0] == "7" && pair[1] == "Roman");
+    assert!(named, "the cell's own text style is not named");
 }
 
 #[test]
