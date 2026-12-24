@@ -227,12 +227,7 @@ fn eval_template(
     ctx: &dyn FieldContext,
     host: Handle,
 ) -> Option<String> {
-    let mut children: Vec<&FieldDef> = doc
-        .fields
-        .values()
-        .filter(|f| f.owner == container.handle)
-        .collect();
-    children.sort_by_key(|f| u64::from(f.handle));
+    let children = child_fields(doc, container.handle);
     // MTEXT contents escape backslashes (a path `C:\x` is stored as `C:\\x`).
     let mtext = matches!(doc.get_entity(host), Some(EntityType::MText(_)));
 
@@ -316,11 +311,23 @@ fn eval_acexpr_value(
     Some((shown, Some(v.real())))
 }
 
-/// The child fields of `parent`, in `%<\_FldIdx N>%` order (AutoCAD creates a
-/// formula's children in that order, so their handles ascend with N).
+/// The child fields of `parent`, in `%<\_FldIdx N>%` order: the order of the
+/// list the FIELD object keeps, whatever their handles are. The list ends at a
+/// field that is not there or is not a child of `parent`, so that none is
+/// taken for another and a damaged list makes no loop. The children of a field
+/// that has no list go by their handles.
 fn child_fields(doc: &CadDocument, parent: Handle) -> Vec<&FieldDef> {
     if parent.is_null() {
         return Vec::new();
+    }
+    if let Some(ObjectType::Field(field)) = doc.objects.get(&parent) {
+        if !field.child_fields.is_empty() {
+            return field
+                .child_fields
+                .iter()
+                .map_while(|child| doc.fields.get(child).filter(|field| field.owner == parent))
+                .collect();
+        }
     }
     let mut kids: Vec<&FieldDef> = doc.fields.values().filter(|f| f.owner == parent).collect();
     kids.sort_by_key(|f| u64::from(f.handle));
@@ -3790,13 +3797,7 @@ impl CadDocument {
             let Some(container) = container_for_host(self, def) else {
                 continue;
             };
-            let mut kids: Vec<&FieldDef> = self
-                .fields
-                .values()
-                .filter(|f| f.owner == container.handle)
-                .collect();
-            kids.sort_by_key(|f| u64::from(f.handle));
-            let children = kids
+            let children = child_fields(self, container.handle)
                 .iter()
                 .map(|k| {
                     // A formula comes with its operands written inline, so
@@ -3984,12 +3985,7 @@ impl CadDocument {
             if only.is_some_and(|only| !only.contains(&host)) {
                 continue;
             }
-            let mut kids: Vec<&FieldDef> = self
-                .fields
-                .values()
-                .filter(|f| f.owner == container.handle)
-                .collect();
-            kids.sort_by_key(|f| u64::from(f.handle));
+            let kids = child_fields(self, container.handle);
             found += kids.len();
             let mut shown = Vec::new();
             let mut changed = false;
@@ -4480,13 +4476,8 @@ fn cached_value(doc: &CadDocument, field: Handle) -> String {
 }
 
 fn cached_children(doc: &CadDocument, container: &FieldDef) -> Vec<String> {
-    let mut kids: Vec<&FieldDef> = doc
-        .fields
-        .values()
-        .filter(|f| f.owner == container.handle)
-        .collect();
-    kids.sort_by_key(|f| u64::from(f.handle));
-    kids.iter()
+    child_fields(doc, container.handle)
+        .iter()
         .map(|kid| cached_value(doc, kid.handle))
         .collect()
 }

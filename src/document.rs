@@ -1279,7 +1279,8 @@ pub struct Preview {
 /// is the expression to evaluate (e.g. `\AcDiesel $(getvar,"cdate")`); for a
 /// *container* field it is the display template with `%<\_FldIdx N>%` markers
 /// that reference child fields. Child fields are the fields whose `owner` is
-/// this field's handle.
+/// this field's handle; `N` counts them in the order of the FIELD object's
+/// [`child_fields`](crate::objects::Field::child_fields).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FieldDef {
