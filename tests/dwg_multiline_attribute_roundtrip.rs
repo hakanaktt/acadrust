@@ -213,6 +213,28 @@ fn a_save_as_r2018_keeps_no_per_line_dictionary_entries() {
     }
 }
 
+/// Saves that split nothing: a version with no per-line form, and an attribute that has only one line now.
+#[test]
+fn a_save_that_splits_nothing_keeps_no_per_line_dictionary_entries() {
+    let read = round_trip(&data_lines(DxfVersion::AC1024));
+    assert_eq!(stashed(&read).len(), 1);
+
+    let mut old = read.clone();
+    old.version = DxfVersion::AC1014;
+    assert_eq!(stashed(&dxf_round_trip(&old)), [], "R14 DXF");
+
+    let mut one_line = read;
+    for e in one_line.entities_mut() {
+        if let EntityType::AttributeDefinition(a) = e {
+            a.is_multiline = false;
+            a.embedded_mtext = None;
+            a.mtext_flag = Default::default();
+        }
+    }
+    assert_eq!(stashed(&round_trip(&one_line)), [], "DWG, one line");
+    assert_eq!(stashed(&dxf_round_trip(&one_line)), [], "DXF, one line");
+}
+
 /// A block reference whose attribute's dictionary holds nothing but a later line's dictionary, which owns a field.
 #[test]
 fn a_save_as_r2018_leaves_no_empty_dictionary_and_no_listed_field_behind() {
