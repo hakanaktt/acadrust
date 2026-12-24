@@ -88,6 +88,35 @@ let _schema = decoded.schema;
 let _labels = decoded.strings;
 ```
 
+## Reading and writing every field
+
+`ToolsetEntity::native_record` and `ToolsetObject::native_record` read a whole
+class body into an [`AecRecord`](crate::classes::arch::AecRecord): the values
+of every class level in stored order, with the objects it owns. Known fields
+have names (`width`, `style`, `views`); the others are there without one. A
+record is returned only when its layout accounts for every bit, text and
+reference. Otherwise the call is an error and the record stays as stored.
+
+`set_native_record` writes an edited record back, for a record stored in the
+document's DWG version. Adding or removing members of an array needs its count
+field changed too; a record that does not read back the same is refused.
+Cached graphics are kept as they are. `set_native_records` writes several at
+once, all or none: a door that slides along its wall and the anchor that holds
+it there, or everything a move changes.
+
+```rust
+use acadrust::classes::arch::{set_native_record, AecValue};
+
+let mut record = data.native_record()?;
+if let Some(door) = record.body_mut() {
+    door.set("open_percent", AecValue::Real(90.0));
+}
+set_native_record(&mut document, handle, &record)?;
+```
+
+The layouts of the classes are in `records.txt`, described in the
+[`record`](crate::classes::arch::record) module.
+
 ## Geometry and Editing
 
 `profiles` and `preview` describe cached proxy graphics. They are useful for

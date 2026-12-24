@@ -363,7 +363,7 @@ fn construct(
             #[expect(clippy::unreachable, reason = "`construct` is called for walls, doors and windows only")]
             _ => unreachable!(),
         }
-        entity_tail(w, kind, common.handle);
+        entity_tail(w, kind);
     });
     let mut data = ToolsetEntity::from_parts(name, cpp, common.graphic_data.as_deref());
     data.dwg_type_code = type_code;
@@ -667,7 +667,6 @@ fn entity_prefix(w: &mut DwgMergedWriter, schema: i16, location: Vector3, direct
     w.write_byte(1);
     w.write_bit(false);
     marker(w);
-    text(w, "");
     for vector in [
         location,
         direction,
@@ -723,7 +722,7 @@ fn opening_body(w: &mut DwgMergedWriter, kind: ArchKind, width: f64, height: f64
         w.write_bit(true);
     }
 }
-fn entity_tail(w: &mut DwgMergedWriter, kind: ArchKind, handle: Handle) {
+fn entity_tail(w: &mut DwgMergedWriter, kind: ArchKind) {
     class_tag(w, 45);
     empty_group(w, 1);
     class_tag(w, 196);
@@ -732,7 +731,6 @@ fn entity_tail(w: &mut DwgMergedWriter, kind: ArchKind, handle: Handle) {
     marker(w);
     marker(w);
     bs(w, 2);
-    w.write_handle(DwgReferenceType::SoftPointer, handle.value());
     for _ in 0..if kind == ArchKind::Wall { 2 } else { 4 } {
         marker(w);
     }

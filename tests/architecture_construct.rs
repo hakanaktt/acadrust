@@ -813,7 +813,6 @@ fn assert_native_entity_prefix_and_self_reference(
     assert_eq!(reader.read_byte(), 1);
     assert!(!reader.read_bit());
     assert_eq!(reader.read_bit_short(), 80);
-    assert_eq!(reader.read_variable_text(), "");
 
     let near = |left: Vector3, right: Vector3| (left - right).length() < 1e-9;
     assert!(near(reader.read_3bit_double(), location));
@@ -824,18 +823,9 @@ fn assert_native_entity_prefix_and_self_reference(
     ));
     assert!(near(reader.read_3bit_double(), Vector3::UNIT_Z));
 
-    let mut handles = Vec::new();
-    while reader.handle_remaining_bits() >= 8 {
-        handles.push(reader.read_typed_handle());
-    }
-    assert_eq!(
-        handles.last(),
-        Some(&(
-            entity_handle.value(),
-            acadrust::io::dwg::dwg_reference_type::DwgReferenceType::SoftPointer
-        )),
-        "{class_name} must end with its native self-reference"
-    );
+    assert_eq!(reader.read_variable_text(), "");
+    // The layout of the class covers the record to its last bit and handle.
+    data.native_record().unwrap_or_else(|error| panic!("{class_name}: {error}"));
 }
 
 #[test]
