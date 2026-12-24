@@ -351,6 +351,10 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     back.nodes.retain(|n| !day_nodes.contains(&n.id));
     back.edges.retain(|e| !removed.contains(&e.id));
     back.faces.retain(|x| x.id != face);
+    // Fewer nodes, fewer buckets: the list ordered as at its size again
+    // (the inverse of the order grading puts it in when it adds one).
+    let bucket = hash_bucket(back.nodes.len());
+    back.nodes.sort_by_key(|n| bucket(n.id));
     let node_ids: Vec<i32> = back.nodes.iter().map(|n| n.id).collect();
     for (i, n) in back.nodes.iter_mut().enumerate() {
         n.next = node_ids.get(i + 1).copied().unwrap_or(0);
@@ -440,14 +444,20 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     // 1e-9; every other bit as written.
     let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && ends_near(v, &suffix, &doubles));
     let lists_same = again.keys == before.keys
+        // The nodes bucket by bucket, in any order within one: a bucket a
+        // later grading split and taking it back merged keeps its ids, not
+        // their order before the split.
         && again.nodes.len() == before.nodes.len()
-        && again.nodes.iter().zip(&before.nodes).all(|(p, q)| (p.id, p.next) == (q.id, q.next) && near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z))
+        && by_bucket(&again.nodes).iter().zip(&by_bucket(&before.nodes)).all(|(p, q)| p.id == q.id && near(p.x, q.x) && near(p.y, q.y) && near(p.z, q.z))
         // An edge written this session (its last point's 0x8 mark, no read
         // mark) takes the read marks once a later grading is written: a
         // grading taken back after a later one finds its own edges so.
         && again.edges.len() == before.edges.len()
         && again.edges.iter().map(read_marked).zip(before.edges.iter().map(read_marked)).all(|(p, q)| edge_near(&p, &q))
-        && again.faces == before.faces
+        // The island's entries in any order: a grading on the left moves its
+        // footprint's start entry to the end, and taking it back leaves it
+        // there.
+        && again.faces.iter().map(|x| island_sorted(x, outside)).eq(before.faces.iter().map(|x| island_sorted(x, outside)))
         && again.elements.len() == before.elements.len()
         && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (p.id == fe || p == q));
     if !(lists_same && face_same) {
@@ -627,7 +637,29 @@ fn read_marked(e: &Edge) -> Edge {
     if let Some(last) = e.vertices.last_mut() {
         last.flags &= !8;
     }
+    // A grading's end projection (0x22) takes 0x10 too once a later
+    // grading is written, as its start projection has (0x32).
+    if let Some(first) = e.vertices.first_mut() {
+        first.flags |= 0x10;
+    }
     e
+}
+
+/// Nodes in bucket order, each bucket's by id (see [`hash_bucket`]).
+fn by_bucket(nodes: &[Node]) -> Vec<&Node> {
+    let bucket = hash_bucket(nodes.len());
+    let mut v: Vec<&Node> = nodes.iter().collect();
+    v.sort_by_key(|n| (bucket(n.id), n.id));
+    v
+}
+
+/// Face `x` with its loop entries sorted when it is `island`.
+fn island_sorted(x: &Face, island: i32) -> Face {
+    let mut x = x.clone();
+    if x.id == island {
+        x.loops.sort_unstable();
+    }
+    x
 }
 
 /// Adds `grading` to `group`'s members: the inverse of the member delete
@@ -1439,6 +1471,22 @@ fn head(o: &mut Vec<bool>, id: i32, kind: i32, word: i32, words: [i32; 7]) {
     }
 }
 
+/// The bucket of a key in a hashed list of `count` entries: eight
+/// buckets, one more for each eight entries past 64, split linearly.
+fn hash_bucket(count: usize) -> impl Fn(i32) -> i32 {
+    let mut buckets = 8;
+    while count > 8 * buckets {
+        buckets += 1;
+    }
+    let level = 1 << buckets.ilog2();
+    let split = (buckets - level) as i32;
+    let level = level as i32;
+    move |key: i32| {
+        let b = key.rem_euclid(level);
+        if b < split { key.rem_euclid(2 * level) } else { b }
+    }
+}
+
 /// Inserts `new` (ids above every listed one) into a list in the
 /// container's hash order (see the site writer's `hash_order`): each at
 /// the end of its bucket. A count that adds a bucket moves the old ids of
@@ -1447,18 +1495,7 @@ fn head(o: &mut Vec<bool>, id: i32, kind: i32, word: i32, words: [i32; 7]) {
 /// allows it, else (a list whose references follow its order) it is
 /// refused.
 fn insert_hashed<T>(list: &mut Vec<T>, new: Vec<T>, id: impl Fn(&T) -> i32, reorder: bool) -> Result<(), DxfError> {
-    let count = list.len() + new.len();
-    let mut buckets = 8;
-    while count > 8 * buckets {
-        buckets += 1;
-    }
-    let level = 1 << buckets.ilog2();
-    let split = (buckets - level) as i32;
-    let level = level as i32;
-    let bucket = |key: i32| {
-        let b = key.rem_euclid(level);
-        if b < split { key.rem_euclid(2 * level) } else { b }
-    };
+    let bucket = hash_bucket(list.len() + new.len());
     if list.windows(2).any(|w| bucket(id(&w[0])) > bucket(id(&w[1]))) {
         if !reorder {
             return Err(invalid("the container's list would be ordered anew at its new size (not measured)"));
