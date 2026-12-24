@@ -664,7 +664,10 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
         let dictionaries: Vec<Option<Handle>> = record
             .others
             .iter()
-            .map(|h| doc.get_entity(*h).and_then(|e| e.common().xdictionary_handle))
+            .map(|h| {
+                let e = doc.get_entity(*h)?;
+                e.common().xdictionary_handle
+            })
             .collect();
         let main = doc.get_entity(handle).and_then(|e| e.common().xdictionary_handle);
         let (stashed, empty) = match main {
