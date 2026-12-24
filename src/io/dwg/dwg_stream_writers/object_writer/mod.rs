@@ -899,15 +899,19 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_layer(&mut self, layer: &crate::tables::Layer) {
         let transparency_app = self.document.app_ids.get("AcCmTransparency");
-        let had_transparency_eed = self
+        let source_alpha = self
             .existing_xdata_values(layer.handle, "AcCmTransparency")
-            .is_some_and(|values| {
-                values
-                    .iter()
-                    .any(|value| matches!(value, crate::xdata::XDataValue::Integer32(_)))
-            });
+            .and_then(|values| values.into_iter().find_map(|value| match value {
+                crate::xdata::XDataValue::Integer32(alpha) => Some(alpha),
+                _ => None,
+            }));
         let transparency_eed = transparency_app.and_then(|app| {
-            (!layer.transparency.is_opaque() || had_transparency_eed).then(|| {
+            // Packed zero and explicit opaque are distinct source representations.
+            // An unchanged record already goes through the ordinary XDATA path.
+            let unchanged = source_alpha.and_then(|alpha| {
+                crate::types::Transparency::from_layer_alpha_value(alpha as u32)
+            }) == Some(layer.transparency);
+            (!unchanged && (!layer.transparency.is_opaque() || source_alpha.is_some())).then(|| {
                 let mut bytes = vec![71];
                 bytes.extend_from_slice(&layer.transparency.to_dxf_value().to_le_bytes());
                 (app.handle.value(), bytes)
