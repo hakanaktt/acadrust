@@ -308,7 +308,7 @@ impl<'a> DwgObjectWriter<'a> {
                     if self.raw_passthrough_compatible(version)
                         && !self.raw_excluded_handles.contains(&e.common.handle.value())
                     {
-                        self.register_raw_object(e.common.handle, raw, handle_bits);
+                        self.register_raw_entity(e.common.handle, raw, handle_bits);
                         return;
                     }
                 }
@@ -319,7 +319,7 @@ impl<'a> DwgObjectWriter<'a> {
                 // source encoding family; otherwise drop rather than corrupt.
                 if let Some(ref raw_data) = e.raw_dwg_data {
                     if self.raw_passthrough_compatible(e.dwg_source_version) {
-                        self.register_raw_object(e.common.handle, raw_data, e.dwg_handle_bits);
+                        self.register_raw_entity(e.common.handle, raw_data, e.dwg_handle_bits);
                     }
                 }
             }

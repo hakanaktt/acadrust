@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use acadrust::entities::{EntityType, Line};
+use acadrust::entities::{EntityType, Insert, Line};
 use acadrust::tables::BlockRecord;
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
@@ -73,4 +73,35 @@ fn writing_many_blocks_scales_linearly() {
         ratio < 9.0,
         "4x the blocks took {ratio:.1}x as long to write ({a:?} → {b:?})"
     );
+}
+
+/// One block and `n` inserts of it in model space.
+fn inserts(n: usize) -> CadDocument {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let mut record = BlockRecord::new("B");
+    record.handle = doc.allocate_handle();
+    record.block_entity_handle = doc.allocate_handle();
+    record.block_end_handle = doc.allocate_handle();
+    doc.block_records.add(record).unwrap();
+    for i in 0..n {
+        let at = Vector3::new(i as f64, 0.0, 0.0);
+        doc.add_entity(EntityType::Insert(Insert::new("B", at))).unwrap();
+    }
+    doc
+}
+
+/// The insert list of a block checked each insert against all before it.
+#[test]
+fn writing_many_inserts_of_one_block_scales_linearly() {
+    const N: usize = 20_000;
+    let (small, large) = (inserts(N), inserts(N * 4));
+    let (a, _) = fastest_write(&small);
+    let (b, bytes) = fastest_write(&large);
+    let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+    let block = back.block_records.get("B").unwrap();
+    assert_eq!(block.insert_handles.len(), N * 4);
+    assert!(block.insert_handles.windows(2).all(|pair| pair[0].value() < pair[1].value()));
+    let ratio = b.as_secs_f64() / a.as_secs_f64().max(0.005);
+    eprintln!("{N} inserts {a:?}, {} inserts {b:?}, ratio {ratio:.1}", N * 4);
+    assert!(ratio < 9.0, "4x the inserts took {ratio:.1}x as long to write ({a:?} → {b:?})");
 }
