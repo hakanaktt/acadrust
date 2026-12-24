@@ -244,4 +244,39 @@ mod tests {
             "{origins:?}"
         );
     }
+
+    #[test]
+    fn unchanged_origin_keeps_its_position_before_other_applications() {
+        let mut doc = CadDocument::new();
+        let mut app = crate::tables::AppId::new("OTHER");
+        app.handle = doc.allocate_handle();
+        doc.app_ids.add(app).unwrap();
+        for polygon in [false, true] {
+            let mut hatch = patterned_hatch();
+            hatch.is_mpolygon = polygon;
+            assert!(hatch.record_pattern_origin(Vector2::new(2., 3.)));
+            let mut other = ExtendedDataRecord::new("OTHER");
+            other.values.push(XDataValue::Integer16(7));
+            hatch.common.extended_data.add_record(other);
+            doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+        }
+        let roundtrip = |doc: &CadDocument| {
+            DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(doc).unwrap()))
+                .read()
+                .unwrap()
+        };
+        let first = roundtrip(&doc);
+        let second = roundtrip(&first);
+        let mut count = 0;
+        for e in first.entities() {
+            let EntityType::Hatch(hatch) = e else { continue };
+            let data = &hatch.common.extended_data.raw_dwg_eed;
+            assert_eq!(data.len(), 2);
+            assert_eq!(data[0].0, first.app_ids.get("ACAD").unwrap().handle.value());
+            let saved = second.get_entity(hatch.common.handle).unwrap();
+            assert_eq!(&saved.common().extended_data.raw_dwg_eed, data);
+            count += 1;
+        }
+        assert_eq!(count, 2);
+    }
 }
