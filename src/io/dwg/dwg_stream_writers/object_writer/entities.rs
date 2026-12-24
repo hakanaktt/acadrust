@@ -1106,18 +1106,13 @@ impl<'a> DwgObjectWriter<'a> {
             // Background flags BL 90 (0 = no background)
             self.writer.write_bit_long(e.background_fill_flags);
 
-            // A frame alone (0x10) has two layouts in R2018 DWGs. AutoCAD's has no
-            // fill properties after the flags (including them shifts the
-            // annotative and column fields, and AutoCAD rejects the entity); some
-            // BricsCAD records carry scale, color and transparency there and
-            // BricsCAD refuses the drawing without them. The reader notes which one
-            // it took in `frame_fill_properties`; a frame read in the payload layout
-            // is written in it, a new one gets AutoCAD's. Fill (0x01) and window
-            // color (0x02) always carry the properties.
+            // Fill (0x01), window color (0x02) and, in R2018, a frame alone (0x10)
+            // carry the fill properties. AutoCAD expects them of a frame when the
+            // file header gives a maintenance version of 2 or more, as the files
+            // written here do.
             // Pre-R2018 layouts carry fill properties only on bit 0x01.
             let fill_present = if self.version.r2018_plus(self.dxf_version) {
-                (e.background_fill_flags & 0x03) != 0
-                    || (e.background_fill_flags & 0x10 != 0 && e.frame_fill_properties)
+                (e.background_fill_flags & 0x13) != 0
             } else {
                 (e.background_fill_flags & 0x01) != 0
             };

@@ -37,6 +37,9 @@ use crate::types::DxfVersion;
 /// File header/metadata size in bytes for AC18 format.
 const FILE_HEADER_SIZE: usize = 0x100;
 
+/// The maintenance version AutoCAD 2025 gives its R2018 files (`$ACADMAINTVER`).
+const R2018_MAINTENANCE_VERSION: u32 = 328;
+
 /// Maximum decompressed page size (default for `add_section`).
 pub const DEFAULT_DECOMP_SIZE: usize = 0x7400;
 
@@ -540,8 +543,15 @@ impl DwgFileHeaderWriterAC18 {
             .map_or(0u32, |s| (s.seeker as u32) + 0x20);
         output.write_u32::<LittleEndian>(app_info_addr)?;
 
-        // 0x30: 0x50 (80) zero bytes
-        output.write_all(&[0u8; 80])?;
+        // 0x30: 0x50 (80) bytes, zero but for the maintenance version of an
+        // R2018 file (0x3C, and again at 0x40): AutoCAD goes by the one at 0x3C
+        // for the layout of a framed MTEXT.
+        let mut tail = [0u8; 80];
+        if self.version >= DxfVersion::AC1032 {
+            tail[0x0C..0x10].copy_from_slice(&R2018_MAINTENANCE_VERSION.to_le_bytes());
+            tail[0x10..0x14].copy_from_slice(&R2018_MAINTENANCE_VERSION.to_le_bytes());
+        }
+        output.write_all(&tail)?;
 
         // 0x80: Inner file header copy (0x6C bytes + the rest up to 0x100)
         output.write_all(&inner_header)?;

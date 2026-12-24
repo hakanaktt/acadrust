@@ -4810,6 +4810,11 @@ impl DwgDocumentBuilder {
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
                     );
+                    // A frame in the layout of the first R2018 files (no fill
+                    // properties) is not copied: it is written in the newer one.
+                    if data.background_flags & 0x11 == 0x10 && !data.frame_fill_properties {
+                        entity_common.raw_record = None;
+                    }
                     let e = mtext_from_data(data, entity_common, &maps);
                     document.push_entity(EntityType::MText(Box::new(e)));
                 }
