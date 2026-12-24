@@ -224,7 +224,7 @@ pub use grading_edit::{
     grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings,
     set_grading_tools_criteria, GradingCriteriaUpdate,
 };
-pub use grading_add::{add_grading_to_distance, grade_to_distance_of, remove_grading_to_distance, GradeToDistance};
+pub use grading_add::{add_grading_to_distance, grade_to_distance_of, remove_grading_to_distance, set_grading_styles, GradeTarget, GradeToDistance};
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, grading_anchor, GradingSkeleton};
 pub use grid::{
     add_dem_grid_surface, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface,
