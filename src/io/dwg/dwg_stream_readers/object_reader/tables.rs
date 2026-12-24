@@ -753,7 +753,8 @@ pub fn read_view(reader: &mut DwgMergedReader, version: DwgVersion) -> ViewData 
     let perspective = reader.read_bit();
     let front_clipping = reader.read_bit();
     let back_clipping = reader.read_bit();
-    let front_clip_z = reader.read_bit();
+    // Set when the front clip is at the eye: the opposite of DXF bit 16.
+    let front_clip_z = !reader.read_bit();
 
     let render_mode = version.r2000_plus().then(|| reader.read_byte());
 

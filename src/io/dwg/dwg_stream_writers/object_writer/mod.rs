@@ -1334,7 +1334,8 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit(view.perspective);
         self.writer.write_bit(view.front_clipping);
         self.writer.write_bit(view.back_clipping);
-        self.writer.write_bit(view.front_clip_at_eye);
+        // Set when the front clip is at the eye: the opposite of DXF bit 16.
+        self.writer.write_bit(!view.front_clip_at_eye);
 
         if self.version.r2000_plus() {
             self.writer.write_byte(view.render_mode.to_value() as u8);
