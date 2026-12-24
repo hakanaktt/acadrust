@@ -11985,11 +11985,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn write_table_cell_style_override_dxf(
         &mut self,
         style: Option<&CellStyle>,
+        empty_type: Option<i32>,
         fallback_type: CellStyleType,
     ) -> Result<()> {
         self.writer.write_string(1, "TABLEFORMAT_BEGIN")?;
         let Some(style) = style else {
-            self.writer.write_i32(90, fallback_type as i32)?;
+            self.writer
+                .write_i32(90, empty_type.unwrap_or(fallback_type as i32))?;
             self.writer.write_i16(170, 0)?;
             self.writer.write_string(309, "TABLEFORMAT_END")?;
             return Ok(());
@@ -12123,7 +12125,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_string(1, "FORMATTEDTABLEDATACELL_BEGIN")?;
         self.writer.write_string(300, "CELLTABLEFORMAT")?;
-        self.write_table_cell_style_override_dxf(cell.style.as_ref(), CellStyleType::Cell)?;
+        self.write_table_cell_style_override_dxf(
+            cell.style.as_ref(),
+            cell.empty_style_type,
+            CellStyleType::Cell,
+        )?;
         self.writer
             .write_string(309, "FORMATTEDTABLEDATACELL_END")?;
 
@@ -12171,6 +12177,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(300, "COLUMNTABLEFORMAT")?;
             self.write_table_cell_style_override_dxf(
                 column.style.as_ref(),
+                column.empty_style_type,
                 CellStyleType::Column,
             )?;
             self.writer
@@ -12195,6 +12202,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(300, "ROWTABLEFORMAT")?;
             self.write_table_cell_style_override_dxf(
                 row.style.as_ref(),
+                row.empty_style_type,
                 CellStyleType::Row,
             )?;
             self.writer.write_string(309, "FORMATTEDTABLEDATAROW_END")?;
@@ -12213,6 +12221,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_string(300, "TABLEFORMAT")?;
         self.write_table_cell_style_override_dxf(
             table.base_style.as_ref(),
+            table.empty_base_style_type,
             CellStyleType::FormattedTableData,
         )?;
         self.writer

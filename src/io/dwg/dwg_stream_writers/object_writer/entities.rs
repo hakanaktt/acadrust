@@ -3637,9 +3637,9 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(border.double_spacing);
     }
 
-    fn write_table_cell_style(&mut self, style: Option<&CellStyle>) {
+    fn write_table_cell_style(&mut self, style: Option<&CellStyle>, empty_type: Option<i32>) {
         let Some(style) = style else {
-            self.writer.write_bit_long(0);
+            self.writer.write_bit_long(empty_type.unwrap_or_default());
             self.writer.write_bit_short(0);
             return;
         };
@@ -3770,7 +3770,7 @@ impl<'a> DwgObjectWriter<'a> {
         for content in &cell.contents {
             self.write_table_cell_content(content);
         }
-        self.write_table_cell_style(cell.style.as_ref());
+        self.write_table_cell_style(cell.style.as_ref(), cell.empty_style_type);
         self.writer.write_bit_long(cell.style_id);
         let geometries: Vec<CellContentGeometry> = if !cell.geometries.is_empty() {
             cell.geometries.clone()
@@ -3822,7 +3822,7 @@ impl<'a> DwgObjectWriter<'a> {
             for data in &col.custom_data_items {
                 self.write_table_custom_data(data);
             }
-            self.write_table_cell_style(col.style.as_ref());
+            self.write_table_cell_style(col.style.as_ref(), col.empty_style_type);
             self.writer.write_bit_long(col.style_id);
             self.writer.write_bit_double(col.width);
         }
@@ -3853,7 +3853,7 @@ impl<'a> DwgObjectWriter<'a> {
             for data in &row.custom_data_items {
                 self.write_table_custom_data(data);
             }
-            self.write_table_cell_style(row.style.as_ref());
+            self.write_table_cell_style(row.style.as_ref(), row.empty_style_type);
             self.writer.write_bit_long(style_id);
             self.writer.write_bit_double(row.height);
         }
@@ -3862,7 +3862,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, handle.value());
         }
-        self.write_table_cell_style(e.base_style.as_ref());
+        self.write_table_cell_style(e.base_style.as_ref(), e.empty_base_style_type);
         self.writer.write_bit_long(e.merged_ranges.len() as i32);
         for range in &e.merged_ranges {
             self.writer.write_bit_long(range.top_row as i32);
@@ -6999,7 +6999,7 @@ mod empty_table_format_tests {
                     table.columns,
                     table.rows,
                     table.field_handles,
-                    table.base_style,
+                    (table.base_style, table.empty_base_style_type),
                     table.merged_ranges,
                     _,
                 ) = read_table_content(&mut r, DwgVersion::from_dxf_version(version).unwrap());
