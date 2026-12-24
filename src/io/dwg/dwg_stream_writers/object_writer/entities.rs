@@ -2735,8 +2735,12 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_dimension_ordinate(&mut self, d: &DimensionOrdinate) {
+        // The stored figure carries the style's linear factor, so it is kept;
+        // one never set follows the geometry.
         let mut base = d.base.clone();
-        base.actual_measurement = d.measurement();
+        if base.actual_measurement == 0.0 {
+            base.actual_measurement = d.measurement();
+        }
         self.write_common_dimension_data(common::OBJ_DIMENSION_ORDINATE, &base);
         self.writer.write_3bit_double(d.definition_point);
         self.writer.write_3bit_double(d.feature_location);
@@ -5866,6 +5870,12 @@ impl<'a> DwgObjectWriter<'a> {
             self.write_acis_data(Vector3::ZERO, acis, &[], &[]);
             return;
         }
+        self.write_inline_acis_data(acis);
+    }
+
+    /// Modeler data stored inline as a SAB that ends itself, with no wires or
+    /// materials after it.
+    pub(super) fn write_inline_acis_data(&mut self, acis: &AcisData) {
         let converted;
         let acis = if acis.is_binary && !acis.sab_data.is_empty() {
             acis
