@@ -1358,7 +1358,8 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
         self.normal(p.normal)?;
         for v in &p.vertices {
             self.vertex_start(&p.common, paper, v.location)?;
-            if v.start_width != 0.0 || v.end_width != 0.0 {
+            // A vertex without them has the polyline's.
+            if (v.start_width, v.end_width) != (p.start_width, p.end_width) {
                 self.writer.write_double(40, v.start_width)?;
                 self.writer.write_double(41, v.end_width)?;
             }
