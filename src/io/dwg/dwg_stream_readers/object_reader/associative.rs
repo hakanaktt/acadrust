@@ -1664,7 +1664,9 @@ mod tests {
         writer.write_bit_short(3); // status
         writer.write_2raw_double(Vector2::new(-5.656854202095937, -5.656854296841686));
         writer.write_2raw_double(Vector2::new(10.00000000003326, 15.99999999996685));
-        let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
+        let data = writer.merge();
+        let mut reader = DwgMergedReader::new(data, dxf, writer.handle_start_bits());
+        reader.setup_text_and_handle(writer.handle_start_bits());
         let action = read_surface_action(&mut reader, dwg, dxf, AssocSurfaceActionKind::Fillet);
         reader.check_error().expect("fillet action");
         assert_eq!(action.surface_body.marker, 89);
