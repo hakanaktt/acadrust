@@ -195,7 +195,13 @@ pub fn grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
     let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
     let (data, start, end) = a.main_stream()?;
-    let mut b = super::super::bits::Bits::new(data, start, end);
+    read_to_sections(&mut super::super::bits::Bits::new(data, start, end)).map(|x| x.0)
+}
+
+/// A grading record's fields up to its sections (see [`grading_anchor`]):
+/// its anchor, section count and where the anchor's two copies' doubles
+/// start, the cursor at the first section.
+fn read_to_sections(b: &mut super::super::bits::Bits<'_>) -> Option<([f64; 3], i16, [usize; 6])> {
     for _ in 0..6 {
         b.bit_short()?;
     }
@@ -206,10 +212,143 @@ pub fn grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
     b.skip(137)?;
     b.bit_short()?;
     b.bit_short()?;
-    let p = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
-    (matches!(b.bit_short()?, 16 | 17) && (1..=8).contains(&b.bit_short()?)).then_some(())?;
-    let q = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
-    (p == q && p.iter().all(|v| v.is_finite())).then_some(p)
+    let point = |b: &mut super::super::bits::Bits<'_>, at: &mut [usize]| -> Option<[f64; 3]> {
+        let mut p = [0.0; 3];
+        for (v, a) in p.iter_mut().zip(at) {
+            *a = b.pos;
+            *v = b.bit_double()?;
+        }
+        Some(p)
+    };
+    let mut at = [0; 6];
+    let p = point(b, &mut at[..3])?;
+    matches!(b.bit_short()?, 16 | 17).then_some(())?;
+    let k = b.bit_short().filter(|k| (1..=8).contains(k))?;
+    let q = point(b, &mut at[3..])?;
+    (p == q && p.iter().all(|v| v.is_finite())).then_some((p, k, at))
+}
+
+/// What a face's grading keeps of the face once a closed footprint's
+/// grading changes it: the new face's label point, extents (min x, min y,
+/// max x, max y) and elevation.
+pub(super) struct FaceShape {
+    pub label: [f64; 2],
+    pub extents: [f64; 4],
+    pub z: f64,
+}
+
+/// Points the section of grading record `grading` that names graph face
+/// `from` at `to` instead (a closed footprint's grading gives the face
+/// inside it a new id; measured, the face's own grading follows it), and,
+/// with `shape`, fits the record to the face's new shape. Patched in place:
+/// both ids take the counter's one-byte form, every double its full one.
+///
+/// The region record (507 bytes, the application's grading of a closed
+/// feature line's inside face) keeps, measured (2026-12-24, three records
+/// and one rewritten), all at the face's elevation: its anchor at the
+/// face's label point, and in its head, as raw doubles, a point at the
+/// face's lower left extent plus 0.1 each way (byte 24) and a five-point
+/// ring round the face's extents (after a count of 5, byte 188).
+pub(super) fn refit_face_grading(doc: &mut CadDocument, grading: Handle, from: i32, to: i32, shape: Option<&FaceShape>) -> Result<(), DxfError> {
+    let (Ok(from), Ok(to)) = (u8::try_from(from), u8::try_from(to)) else {
+        return Err(invalid("a graph face id past 255 would change the width of the grading that holds the face"));
+    };
+    let unread = || invalid("the grading that holds the footprint's inside face is not one this crate reads");
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity_mut(grading) else { return Err(unread()) };
+    let crate::entities::ExtendedEntityData::Civil(a) = &mut x.data else { return Err(unread()) };
+    let (counter, anchor_at) = {
+        let (data, start, end) = a.main_stream().ok_or_else(unread)?;
+        let mut b = super::super::bits::Bits::new(data, start, end);
+        let (_, k, anchor_at) = read_to_sections(&mut b).ok_or_else(unread)?;
+        let mut found = None;
+        for i in 0..k {
+            (b.bit_short() == Some(1) && b.bit_short() == Some(1)).then_some(()).ok_or_else(unread)?;
+            let at = b.pos;
+            let v = b.bit_short().ok_or_else(unread)?;
+            // The one-byte form: '01' and the byte.
+            if v == i16::from(from) && super::super::bits::Bits::new(data, at, end).bits(2) == Some(0b01) {
+                found = Some(at + 2);
+            }
+            if i + 1 < k {
+                for _ in 0..3 {
+                    b.bit_double().ok_or_else(unread)?;
+                }
+            }
+        }
+        (found.ok_or_else(|| invalid("the grading that holds the footprint's inside face names no section of it"))?, anchor_at)
+    };
+    let raw = a.raw_dwg_data.as_mut().ok_or_else(unread)?;
+    put(raw, counter, &bits_of(&[to]));
+    let Some(shape) = shape else { return Ok(()) };
+    // The record's anchor (both copies) is the face's label point; its
+    // head keeps the corner point and the ring as raw doubles.
+    const CORNER: usize = 24;
+    const RING: usize = 188;
+    let raw_at = |raw: &[u8], i: usize| raw.get(i..i + 8).map(|b| f64::from_le_bytes(b.try_into().unwrap()));
+    let full = |raw: &[u8], at: usize| super::super::bits::Bits::new(raw, at, raw.len() * 8).bits(2) == Some(0);
+    let region = raw.len() == 507
+        && raw[RING - 4..RING] == 5u32.to_le_bytes()
+        && (0..3).all(|i| raw_at(raw, RING + 8 * i) == raw_at(raw, RING + 96 + 8 * i))
+        && raw_at(raw, CORNER + 16) == raw_at(raw, RING + 16)
+        && anchor_at.iter().all(|at| full(raw, *at));
+    if !region {
+        return Err(invalid("the grading of a closed footprint's inside face is not the region record this writer fits to the face"));
+    }
+    let [x0, y0, x1, y1] = shape.extents;
+    let z = shape.z;
+    let label = [shape.label[0], shape.label[1], z];
+    if label.iter().any(|v| v.to_bits() == 0 || *v == 1.0 || !v.is_finite()) {
+        return Err(invalid("the face's label point takes a double of another width (0 or 1)"));
+    }
+    for (at, v) in anchor_at.iter().zip(label.iter().chain(&label)) {
+        put(raw, *at, &[false, false].into_iter().chain(bits_of(&v.to_le_bytes())).collect::<Vec<_>>());
+    }
+    // The head's doubles are the record's graphics (its corner point and
+    // the ring round it): patched there and in the record's own copy.
+    let doubles = |p: &[[f64; 3]]| -> Vec<u8> { p.iter().flatten().flat_map(|v| v.to_le_bytes()).collect() };
+    let ring = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map(|p| [p[0], p[1], z]);
+    let swaps = [(CORNER, doubles(&[[x0 + 0.1, y0 + 0.1, z]])), (RING, doubles(&ring))].map(|(at, new)| (raw[at..at + new.len()].to_vec(), new, at));
+    for (_, new, at) in &swaps {
+        raw[*at..*at + new.len()].copy_from_slice(new);
+    }
+    let graphics = x.common.graphic_data.as_mut().ok_or_else(|| invalid("the region record keeps no graphics"))?;
+    if !swaps.iter().all(|(old, new, _)| swap(graphics, old, new)) {
+        return Err(invalid("the region record's graphics do not hold its ring as read"));
+    }
+    Ok(())
+}
+
+/// Puts `new` for every `old` in `bytes` (the same length); whether any.
+fn swap(bytes: &mut [u8], old: &[u8], new: &[u8]) -> bool {
+    let mut any = false;
+    let mut i = 0;
+    while i + old.len() <= bytes.len() {
+        if bytes[i..i + old.len()] == *old {
+            bytes[i..i + old.len()].copy_from_slice(new);
+            any = true;
+            i += old.len();
+        } else {
+            i += 1;
+        }
+    }
+    any
+}
+
+/// The bits of `bytes`, each byte MSB first.
+fn bits_of(bytes: &[u8]) -> Vec<bool> {
+    bytes.iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1)).collect()
+}
+
+/// Writes `bits` into `raw` from bit `at`.
+fn put(raw: &mut [u8], at: usize, bits: &[bool]) {
+    for (k, bit) in bits.iter().enumerate() {
+        let (i, mask) = ((at + k) / 8, 1u8 << (7 - (at + k) % 8));
+        if *bit {
+            raw[i] |= mask;
+        } else {
+            raw[i] &= !mask;
+        }
+    }
 }
 
 /// Adds a minimal grading entity: `skeleton` (verbatim from a source
