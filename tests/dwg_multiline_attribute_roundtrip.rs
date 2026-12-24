@@ -186,9 +186,11 @@ fn owned_tree(doc: &CadDocument, dictionary: Handle) -> Vec<Handle> {
     tree
 }
 
+type WriteAndRead = fn(&CadDocument) -> CadDocument;
+
 #[test]
 fn a_save_as_r2018_keeps_no_per_line_dictionary_entries() {
-    let writers: [(&str, fn(&CadDocument) -> CadDocument); 2] = [("DWG", round_trip), ("DXF", dxf_round_trip)];
+    let writers: [(&str, WriteAndRead); 2] = [("DWG", round_trip), ("DXF", dxf_round_trip)];
     for (format, write_and_read) in writers {
         let mut doc = write_and_read(&data_lines(DxfVersion::AC1024));
         let entries = stashed(&doc);
@@ -252,9 +254,6 @@ fn a_save_as_r2018_leaves_no_empty_dictionary_and_no_listed_field_behind() {
         Some(EntityType::Insert(i)) => assert_eq!(i.attributes[0].common.xdictionary_handle, None),
         _ => panic!("INSERT lost"),
     }
-    for o in back.objects.values() {
-        if let ObjectType::FieldList(l) = o {
-            assert!(!l.fields.contains(&field), "the FIELDLIST still lists the field");
-        }
-    }
+    let listed = back.objects.values().any(|o| matches!(o, ObjectType::FieldList(l) if l.fields.contains(&field)));
+    assert!(!listed, "the FIELDLIST still lists the field");
 }
