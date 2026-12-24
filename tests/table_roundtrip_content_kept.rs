@@ -7,7 +7,7 @@
 //! * a broken table has all its rows there, and the ACAD_TABLE only those of its first part (6 of 12 in the drawing
 //!   looked at). Its record (70 = 1) says where each part goes and ends.
 
-use acadrust::entities::{EntityType, Table};
+use acadrust::entities::{CellContent, EntityType, Table, TableCellContentType};
 use acadrust::objects::{Field, ObjectType, XRecord, XRecordValue};
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::{CadDocument, DxfReader, DxfWriter, Handle};
@@ -93,6 +93,12 @@ fn field(doc: &mut CadDocument, owner: Handle) -> Handle {
     handle
 }
 
+/// The item of a cell with a field, as a DWG has it.
+fn name_field(item: &mut CellContent, field: Handle) {
+    item.content_type = TableCellContentType::Field;
+    item.field_handle = Some(field);
+}
+
 /// A table with a formula, its field and the content's own copy of it.
 fn with_field() -> (CadDocument, Handle, Handle) {
     let mut doc = with_content();
@@ -102,11 +108,11 @@ fn with_field() -> (CadDocument, Handle, Handle) {
     let Some(EntityType::Table(entity)) = doc.get_entity_mut(table) else {
         panic!("the table");
     };
-    entity.rows[1].cells[0].contents[0].field_handle = Some(shown);
+    name_field(&mut entity.rows[1].cells[0].contents[0], shown);
     let Some(ObjectType::TableContent(inner)) = doc.objects.get_mut(&content_handle) else {
         panic!("the content");
     };
-    inner.rows[1].cells[0].contents[0].field_handle = Some(copy);
+    name_field(&mut inner.rows[1].cells[0].contents[0], copy);
     inner.field_handles = vec![copy];
     (doc, shown, copy)
 }
@@ -160,7 +166,7 @@ fn a_new_content_gets_its_own_copy_of_a_field() {
     let Some(EntityType::Table(entity)) = doc.get_entity_mut(handle) else {
         panic!("the table");
     };
-    entity.rows[1].cells[0].contents[0].field_handle = Some(shown);
+    name_field(&mut entity.rows[1].cells[0].contents[0], shown);
 
     let back = through_dxf(&doc);
     let (content_handle, inner) = content(&back);
@@ -205,7 +211,7 @@ fn broken() -> CadDocument {
     let record = record_mut(&mut doc);
     record.entries.truncate(2); // the marker and the content
     record.add_int16(70, 1);
-    for (code, value) in [(90, 3), (90, 1), (90, 2), (90, 0), (90, 1)] {
+    for (code, value) in [(90, 3), (90, 1), (90, 7), (90, 0), (90, 1)] {
         record.add_int32(code, value);
     }
     record.entries.push(geometry);
@@ -223,7 +229,7 @@ fn a_broken_table_keeps_the_rows_of_its_other_parts() {
 #[test]
 fn a_broken_tables_record_is_left_as_it_is() {
     let mut back = through_dxf(&broken());
-    assert_eq!(numbers(&mut back), [3, 1, 2, 0, 1]);
+    assert_eq!(numbers(&mut back), [3, 1, 7, 0, 1]);
 }
 
 /// An edit of the table is in the content too.
