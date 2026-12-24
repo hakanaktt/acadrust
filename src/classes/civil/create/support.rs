@@ -303,7 +303,7 @@ pub(super) fn bl_byte(w: &mut DwgMergedWriter, value: u8) {
     w.write_byte(value);
 }
 
-fn finish(w: &mut DwgMergedWriter, body: &Body) {
+pub(super) fn finish(w: &mut DwgMergedWriter, body: &Body) {
     for r in &body.refs {
         w.write_handle(r.0, r.1);
     }

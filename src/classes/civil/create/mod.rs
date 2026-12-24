@@ -124,7 +124,7 @@ pub use assembly::{
     copy_assembly, name_counter, remove_assembly, remove_subassembly, set_name_counter,
     set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES,
 };
-pub use catchment::{add_catchment, set_catchment_name};
+pub use catchment::{add_catchment, remove_catchment, set_catchment_name};
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
 pub use flowpath_label::{add_flow_path_label, flip_flow_path_label, remove_flow_path_label, NewFlowPathLabel};
 pub use catchment_label_edit::{
