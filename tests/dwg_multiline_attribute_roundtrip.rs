@@ -1,11 +1,12 @@
 //! A multi-line attribute definition written to a 2010 / 2013 DWG comes back with its text, its mask and each line's own extension dictionary.
 
 use acadrust::entities::multileader::LineSpacingStyle;
-use acadrust::entities::{AttachmentPoint, AttributeDefinition, EntityType, MText, MTextFlag};
+use acadrust::entities::{AttachmentPoint, AttributeDefinition, AttributeEntity, EntityType, Insert, MText, MTextFlag};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
+use acadrust::objects::{Dictionary, Field, FieldList, ObjectType};
 use acadrust::tables::BlockRecord;
-use acadrust::types::{DxfVersion, Vector3};
-use acadrust::{CadDocument, TableEntry};
+use acadrust::types::{DxfVersion, Handle, Vector3};
+use acadrust::{CadDocument, DxfReader, DxfWriter};
 
 const VERSIONS: [DxfVersion; 3] = [DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
 
@@ -62,7 +63,7 @@ fn a_multi_line_attribute_definition_and_its_mask_survive_a_write_and_read() {
 /// in a real file) in its own extension dictionary, and the first with the ACAD_MLATT record. Reading merges the lines; writing must give
 /// every line its dictionary back.
 fn data_lines(version: DxfVersion) -> CadDocument {
-    use acadrust::objects::{Dictionary, ObjectType, XRecord, XRecordEntry};
+    use acadrust::objects::{XRecord, XRecordEntry};
     let mut doc = CadDocument::with_version(version);
     let mut record = BlockRecord::new("TB");
     record.handle = doc.allocate_handle();
@@ -124,7 +125,7 @@ fn data_lines(version: DxfVersion) -> CadDocument {
 
 /// The text of every LINE_DATA record reachable from an attribute definition's extension dictionary.
 fn line_data(doc: &CadDocument) -> Vec<String> {
-    use acadrust::objects::{ObjectType, XRecordValue};
+    use acadrust::objects::XRecordValue;
     let mut out = Vec::new();
     for e in doc.entities() {
         if let EntityType::AttributeDefinition(d) = e {
@@ -156,5 +157,104 @@ fn each_line_of_a_multi_line_attribute_definition_keeps_its_own_dictionary() {
         assert_eq!(line_data(&once), ["line 1", "line 2"], "{version:?}: both lines' data after a read");
         let twice = round_trip(&once);
         assert_eq!(line_data(&twice), ["line 1", "line 2"], "{version:?}: after a write and read");
+    }
+}
+
+fn dxf_round_trip(doc: &CadDocument) -> CadDocument {
+    let bytes = DxfWriter::new(doc).write_to_vec().unwrap();
+    DxfReader::from_reader(std::io::Cursor::new(bytes)).unwrap().read().unwrap()
+}
+
+/// The handles of the later lines' dictionaries kept in a first line's dictionary.
+fn stashed(doc: &CadDocument) -> Vec<Handle> {
+    doc.objects
+        .values()
+        .filter_map(|o| if let ObjectType::Dictionary(d) = o { Some(d) } else { None })
+        .flat_map(|d| d.entries.iter().filter(|(k, _)| k.starts_with("ACAD_MLATT_LINE_")).map(|(_, h)| *h))
+        .collect()
+}
+
+/// `dictionary` and what it owns, directly or not.
+fn owned_tree(doc: &CadDocument, dictionary: Handle) -> Vec<Handle> {
+    let mut tree = vec![dictionary];
+    let mut n = 0;
+    while n < tree.len() {
+        let parent = tree[n];
+        tree.extend(doc.objects.keys().copied().filter(|h| doc.object_owner(*h) == Some(parent)));
+        n += 1;
+    }
+    tree
+}
+
+#[test]
+fn a_save_as_r2018_keeps_no_per_line_dictionary_entries() {
+    let writers: [(&str, fn(&CadDocument) -> CadDocument); 2] = [("DWG", round_trip), ("DXF", dxf_round_trip)];
+    for (format, write_and_read) in writers {
+        let mut doc = write_and_read(&data_lines(DxfVersion::AC1024));
+        let entries = stashed(&doc);
+        assert_eq!(entries.len(), 1, "{format}: the second line's dictionary is kept for a save before R2018");
+        let gone = owned_tree(&doc, entries[0]);
+        assert_eq!(gone.len(), 2, "{format}: the dictionary and its record");
+
+        doc.version = DxfVersion::AC1032;
+        let back = write_and_read(&doc);
+        assert_eq!(stashed(&back), [], "{format}");
+        for h in &gone {
+            assert!(!back.objects.contains_key(h), "{format}: {h} is still there");
+        }
+        assert_eq!(line_data(&back), ["line 1"], "{format}: the first line's own data stays");
+
+        // the caller's document keeps its entries
+        assert_eq!(stashed(&doc), entries, "{format}");
+        doc.version = DxfVersion::AC1024;
+        assert_eq!(line_data(&write_and_read(&doc)), ["line 1", "line 2"], "{format}: saved before R2018 again");
+    }
+}
+
+/// A block reference whose attribute's dictionary holds nothing but a later line's dictionary, which owns a field.
+#[test]
+fn a_save_as_r2018_leaves_no_empty_dictionary_and_no_listed_field_behind() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let record = {
+        let mut r = BlockRecord::new("TB");
+        r.handle = doc.allocate_handle();
+        r.block_entity_handle = doc.allocate_handle();
+        r.block_end_handle = doc.allocate_handle();
+        r
+    };
+    doc.block_records.add(record).unwrap();
+    let mut insert = Insert::new("TB", Vector3::new(0.0, 0.0, 0.0));
+    insert.attributes.push(AttributeEntity::simple("COORD", "E 1"));
+    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let attribute = match doc.get_entity(insert) {
+        Some(EntityType::Insert(i)) => i.attributes[0].common.handle,
+        _ => panic!("INSERT lost"),
+    };
+    let [main, line, field, list] = std::array::from_fn(|_| doc.allocate_handle());
+    for (handle, owner, key, value) in [(main, attribute, "ACAD_MLATT_LINE_1", line), (line, main, "ACAD_FIELD", field)] {
+        let mut d = Dictionary::new();
+        d.handle = handle;
+        d.owner = owner;
+        d.add_entry(key, value);
+        doc.objects.insert(handle, ObjectType::Dictionary(d));
+    }
+    doc.objects.insert(field, ObjectType::Field(Box::new(Field { handle: field, owner: line, ..Field::default() })));
+    doc.objects.insert(list, ObjectType::FieldList(FieldList { handle: list, fields: vec![field], ..FieldList::default() }));
+    if let Some(EntityType::Insert(i)) = doc.get_entity_mut(insert) {
+        i.attributes[0].common.xdictionary_handle = Some(main);
+    }
+
+    let back = round_trip(&doc);
+    for h in [main, line, field] {
+        assert!(!back.objects.contains_key(&h), "{h} is still there");
+    }
+    match back.get_entity(insert) {
+        Some(EntityType::Insert(i)) => assert_eq!(i.attributes[0].common.xdictionary_handle, None),
+        _ => panic!("INSERT lost"),
+    }
+    for o in back.objects.values() {
+        if let ObjectType::FieldList(l) = o {
+            assert!(!l.fields.contains(&field), "the FIELDLIST still lists the field");
+        }
     }
 }
