@@ -38,8 +38,8 @@ fn dxf(doc: &CadDocument) -> String {
 
 /// The groups of the manager in a DXF, up to the next object.
 fn groups(text: &str) -> Vec<(i32, f64)> {
-    let at = text.find(START).expect("no manager") + START.len();
-    let lines: Vec<&str> = text[at..].lines().collect();
+    let (_, record) = text.split_once(START).expect("no manager");
+    let lines: Vec<&str> = record.lines().collect();
     lines
         .chunks(2)
         .take_while(|pair| pair[0] != "0")
@@ -58,14 +58,9 @@ fn document() -> CadDocument {
     doc.objects
         .insert(object.handle, ObjectType::Associative(object));
     let text = dxf(&doc);
-    let from = text.find(START).expect("no manager") + START.len();
     let held = groups(&text).len() * 2;
-    let to = from
-        + text[from..]
-            .split_inclusive('\n')
-            .take(held)
-            .map(str::len)
-            .sum::<usize>();
+    let (before, after) = text.split_once(START).expect("no manager");
+    let rest: String = after.split_inclusive('\n').skip(held).collect();
     let record: String = expected()
         .iter()
         .map(|(code, value)| match code {
@@ -73,7 +68,7 @@ fn document() -> CadDocument {
             _ => format!("{code}\n{value}\n"),
         })
         .collect();
-    let text = format!("{}{record}{}", &text[..from], &text[to..]);
+    let text = format!("{before}{START}{record}{rest}");
     assert_eq!(groups(&text), expected(), "the test's own DXF");
     DxfReader::from_reader(Cursor::new(text.into_bytes()))
         .unwrap()
