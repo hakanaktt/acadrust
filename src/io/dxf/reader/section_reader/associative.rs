@@ -824,7 +824,9 @@ fn read_action_param(record: &AssocDxfRecord) -> AssocActionParam {
     }
 }
 
-fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
+/// With `annotation`, a body without values ends with the version and the
+/// dependency of the annotation action it belongs to.
+fn read_parameter_body(record: &AssocDxfRecord, annotation: bool) -> AssocParamBasedActionBody {
     let mut cursor = AssocCursor::new(record, PARAM_BASED_BODY);
     let version = cursor.i32(90);
     let minor = cursor.i32(90);
@@ -835,7 +837,7 @@ fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
     }
     let marker = cursor.i32(90);
     let count = cursor.i32(90).max(0).min(100_000);
-    let (empty_value_marker, dependency) = if count == 0 {
+    let (empty_value_marker, dependency) = if annotation && count == 0 {
         (cursor.i32(90), cursor.handle(330))
     } else {
         (0, Handle::NULL)
@@ -865,7 +867,7 @@ fn read_annotation_base(record: &AssocDxfRecord) -> AssocAnnotationBase {
     if record.sections.contains_key(PARAM_BASED_BODY) {
         return AssocAnnotationBase {
             action_body,
-            parameter_body: read_parameter_body(record),
+            parameter_body: read_parameter_body(record, true),
             ..AssocAnnotationBase::default()
         };
     }
@@ -875,6 +877,43 @@ fn read_annotation_base(record: &AssocDxfRecord) -> AssocAnnotationBase {
         dependency: record.handle("AcDbAssocActionBody", 330, 0),
         parameter_body: AssocParamBasedActionBody::default(),
     }
+}
+
+/// A body parameter with the body it keeps, if any: SAT lines (1, a long one
+/// goes on in 3) after a format version (70). A DXF this crate wrote before
+/// has them in a subclass of their own.
+fn read_asm_body(
+    record: &AssocDxfRecord,
+    single_dependency: AssocSingleDependencyActionParam,
+) -> AssocAsmBodyActionParam {
+    let section = ["AcDbModelerGeometry", "AcDbAssocAsmBodyActionParam"]
+        .into_iter()
+        .find(|name| record.sections.contains_key(*name))
+        .unwrap_or_default();
+    let mut sat = String::new();
+    for (code, value) in record.sections.get(section).into_iter().flatten() {
+        if *code == 1 && !sat.is_empty() {
+            sat.push('\n');
+        }
+        if matches!(*code, 1 | 3) {
+            sat.push_str(value);
+        }
+    }
+    let mut value = AssocAsmBodyActionParam {
+        single_dependency,
+        ..AssocAsmBodyActionParam::default()
+    };
+    if !sat.is_empty() {
+        if record.i16(section, 70, 0) == 1 {
+            sat = AcisData::decode_sat_binary(&sat);
+        }
+        value.acis_data = AcisData {
+            version: AcisVersion::Version1,
+            sat_data: AcisData::strip_sat_terminator(&sat),
+            ..AcisData::new()
+        };
+    }
+    value
 }
 
 fn read_compound(record: &AssocDxfRecord) -> AssocCompoundActionParam {
@@ -956,7 +995,7 @@ fn read_surface(record: &AssocDxfRecord, kind: AssocSurfaceActionKind) -> AssocS
     let action_body = AssocActionBody {
         version: record.i32("AcDbAssocActionBody", 90, 0),
     };
-    let parameter_body = read_parameter_body(record);
+    let parameter_body = read_parameter_body(record, false);
     let surface_body = AssocSurfaceBody {
         version: record.i32("AcDbAssocSurfaceActionBody", 90, 0),
         dependency: record.handle("AcDbAssocSurfaceActionBody", 330, 0),
@@ -1604,11 +1643,15 @@ impl SectionReader<'_> {
             "ASSOCOBJECTACTIONPARAM"
             | "ASSOCFACEACTIONPARAM"
             | "ASSOCVERTEXACTIONPARAM"
-            | "ASSOCASMBODYACTIONPARAM" => {
+            | "ASSOCASMBODYACTIONPARAM"
+            | "ASSOCTRIMMINGBODYACTIONPARAM" => {
                 let (section, class_code) = match canonical.as_str() {
-                    "ASSOCFACEACTIONPARAM" => ("AcDbAssocFaceActionParam", 90),
+                    // the class version of the body parameter it derives from
+                    "ASSOCFACEACTIONPARAM" => ("AcDbAssocAsmBodyActionParam", 90),
                     "ASSOCVERTEXACTIONPARAM" => ("AcDbAssocVertexActionParam", 90),
-                    "ASSOCASMBODYACTIONPARAM" => ("AcDbAssocAsmBodyActionParam", 90),
+                    "ASSOCASMBODYACTIONPARAM" | "ASSOCTRIMMINGBODYACTIONPARAM" => {
+                        ("AcDbAssocAsmBodyActionParam", 90)
+                    }
                     _ => ("AcDbAssocObjectActionParam", 90),
                 };
                 let single = AssocSingleDependencyActionParam {
@@ -1625,7 +1668,8 @@ impl SectionReader<'_> {
                     "ASSOCFACEACTIONPARAM" => {
                         AssociativeData::FaceActionParam(AssocFaceActionParam {
                             single_dependency: single,
-                            index: record.i32(section, 90, 1),
+                            class_version: record.i32("AcDbAssocFaceActionParam", 90, 0),
+                            index: record.i32("AcDbAssocFaceActionParam", 90, 1),
                         })
                     }
                     "ASSOCVERTEXACTIONPARAM" => {
@@ -1634,28 +1678,21 @@ impl SectionReader<'_> {
                             point: record.point(section, 10, 0),
                         })
                     }
-                    "ASSOCASMBODYACTIONPARAM" => {
-                        let sat = record
-                            .values("AcDbModelerGeometry", 1)
-                            .into_iter()
-                            .chain(record.values("AcDbModelerGeometry", 3))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let encoded = record.i16("AcDbModelerGeometry", 70, 0) == 1;
-                        let sat = if encoded && !sat.is_empty() {
-                            AcisData::decode_sat_binary(&sat)
-                        } else {
-                            sat
-                        };
-                        AssociativeData::AsmBodyActionParam(Box::new(AssocAsmBodyActionParam {
-                            single_dependency: single,
-                            acis_data: AcisData {
-                                version: AcisVersion::Version1,
-                                sat_data: AcisData::strip_sat_terminator(&sat),
-                                ..AcisData::new()
+                    "ASSOCASMBODYACTIONPARAM" => AssociativeData::AsmBodyActionParam(Box::new(
+                        read_asm_body(&record, single),
+                    )),
+                    "ASSOCTRIMMINGBODYACTIONPARAM" => {
+                        let face = "AcDbAssocFaceActionParam";
+                        let section = "AcDbAssocTrimmingBodyActionParam";
+                        AssociativeData::TrimmingBodyActionParam(Box::new(
+                            AssocTrimmingBodyActionParam {
+                                body: read_asm_body(&record, single),
+                                face_class_version: record.i32(face, 90, 0),
+                                index: record.i32(face, 90, 1),
+                                class_version: record.i32(section, 90, 0),
+                                option: record.i32(section, 280, 0) as u8,
                             },
-                            ..AssocAsmBodyActionParam::default()
-                        }))
+                        ))
                     }
                     _ => AssociativeData::ObjectActionParam(single),
                 }
@@ -1664,6 +1701,26 @@ impl SectionReader<'_> {
                 compound: read_compound(&record),
                 version: record.i32("AcDbAssocPathActionParam", 90, 0),
             }),
+            "ASSOCTRIMMINGPATHACTIONPARAM" => {
+                let section = "AcDbAssocTrimmingPathActionParam";
+                AssociativeData::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                    path: AssocPathActionParam {
+                        compound: read_compound(&record),
+                        version: record.i32("AcDbAssocPathActionParam", 90, 0),
+                    },
+                    class_version: record.i32(section, 90, 0),
+                    direction: record.point(section, 10, 0),
+                    option: record.i32(section, 90, 1) as u8,
+                })
+            }
+            "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY" => {
+                AssociativeData::ImpliedSurfaceActionBody(AssocImpliedSurfaceActionBody {
+                    action_body: AssocActionBody {
+                        version: record.i32("AcDbAssocActionBody", 90, 0),
+                    },
+                    class_version: record.i32("AcDbAssocImpliedSurfaceOrSolidActionBody", 90, 0),
+                })
+            }
             "ASSOCDIMDEPENDENCYBODY" => {
                 AssociativeData::DimDependencyBody(AssocDimDependencyBody {
                     dependency_body_version: record.i16("AcDbAssocDependencyBody", 90, 0),
@@ -1715,7 +1772,7 @@ impl SectionReader<'_> {
                     action_body: AssocActionBody {
                         version: record.i32("AcDbAssocActionBody", 90, 0),
                     },
-                    parameter_body: read_parameter_body(&record),
+                    parameter_body: read_parameter_body(&record, false),
                     version,
                     parameter_block,
                     item_list_version,
@@ -1745,7 +1802,7 @@ impl SectionReader<'_> {
                     action_body: AssocActionBody {
                         version: record.i32("AcDbAssocActionBody", 90, 0),
                     },
-                    parameter_body: read_parameter_body(&record),
+                    parameter_body: read_parameter_body(&record, false),
                     version: record.i32("AcDbSmartCenterActionBody", 90, 0),
                 })
             }

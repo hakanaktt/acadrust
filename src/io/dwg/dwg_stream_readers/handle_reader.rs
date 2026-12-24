@@ -34,7 +34,7 @@ use crate::error::{DxfError, Result};
 /// `HashMap<u64, i64>` mapping object handles to their file offsets within
 /// the AcDb:AcDbObjects section.
 pub fn read_handles(data: &[u8]) -> Result<std::collections::HashMap<u64, i64>> {
-    read_handle_map(data).map(|map| map.into_iter().collect())
+    read_checked_handle_map(data).map(|(map, _)| map.into_iter().collect())
 }
 
 /// Handle → file offset, hashed with foldhash. Every record lookup goes
@@ -46,8 +46,18 @@ pub fn read_handles(data: &[u8]) -> Result<std::collections::HashMap<u64, i64>> 
 pub(crate) type HandleMap = std::collections::HashMap<u64, i64, crate::document::SeededState>;
 
 /// [`read_handles`] into the map the object reader keeps.
+#[cfg(test)]
 pub(crate) fn read_handle_map(data: &[u8]) -> Result<HandleMap> {
+    read_checked_handle_map(data).map(|(map, _)| map)
+}
+
+/// The handle map, and whether it is whole. Every drawing has objects, a
+/// chunk's handles only go up, and nothing but padding follows the last
+/// chunk; a map that breaks one of these has lost entries, and the objects
+/// they lead to with them.
+pub(crate) fn read_checked_handle_map(data: &[u8]) -> Result<(HandleMap, bool)> {
     let mut handle_map = HandleMap::default();
+    let mut whole = true;
     let mut pos: usize = 0;
 
     // Process chunks until we run out of data
@@ -60,6 +70,7 @@ pub(crate) fn read_handle_map(data: &[u8]) -> Result<HandleMap> {
         pos += 2;
 
         if size <= 2 || size > 2048 {
+            whole &= size == 2 || (size == 0 && data[pos..].iter().all(|byte| *byte == 0));
             break;
         }
 
@@ -81,6 +92,7 @@ pub(crate) fn read_handle_map(data: &[u8]) -> Result<HandleMap> {
             let (offset_delta, bytes_read) = read_smc(&data[pos..])?;
             pos += bytes_read;
 
+            whole &= handle_delta != 0;
             last_handle = last_handle.wrapping_add(handle_delta);
             last_offset = last_offset.wrapping_add(offset_delta);
 
@@ -93,7 +105,8 @@ pub(crate) fn read_handle_map(data: &[u8]) -> Result<HandleMap> {
         }
     }
 
-    Ok(handle_map)
+    whole &= !handle_map.is_empty();
+    Ok((handle_map, whole))
 }
 
 /// Read unsigned Modular Char (MC) from byte slice.
@@ -247,6 +260,23 @@ mod tests {
 
     /// Handle 5 at offset 100, handle 8 at offset 150.
     const TWO_HANDLES: [u8; 9] = [0x00, 0x07, 0x05, 0xE4, 0x00, 0x03, 0x32, 0x00, 0x00];
+
+    /// Zeros written over a map, wherever they start, leave it short.
+    #[test]
+    fn a_map_with_zeros_in_it_is_not_whole() {
+        let end = [0x00, 0x02, 0x00, 0x00];
+        let whole = [&TWO_HANDLES[..], &TWO_HANDLES, &end].concat();
+        assert!(read_checked_handle_map(&whole).unwrap().1);
+        assert!(read_checked_handle_map(&[&TWO_HANDLES[..], &[0; 6]].concat()).unwrap().1, "padding");
+        assert!(!read_checked_handle_map(&[]).unwrap().1);
+        for start in 0..15 {
+            let mut damaged = whole.clone();
+            damaged[start..start + 3].fill(0);
+            let read = read_checked_handle_map(&damaged);
+            // From 6 only an offset is lost, from 7 the zeros were there.
+            assert!(read.is_err() || matches!(start, 6 | 7) || read.is_ok_and(|(_, whole)| !whole), "zeros at {start}");
+        }
+    }
 
     #[test]
     fn the_public_and_the_read_path_maps_hold_the_same_entries() {

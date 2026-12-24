@@ -261,6 +261,15 @@ impl DwgObjectWriter<'_> {
                 self.writer.write_bit_double(value.major_radius);
                 self.writer.write_bit_double(value.minor_radius);
             }
+            SolidHistoryOperation::SubentColor(value) => {
+                self.write_solid_history_base(&value.base);
+                self.writer.write_bit_long(value.operation_major);
+                self.writer.write_bit_long(value.operation_minor);
+                self.writer.write_bit_long(value.ordinal);
+                self.writer.write_bit_long(value.operand);
+                self.writer.write_bit(value.enabled);
+                self.writer.write_cm_color(&value.color);
+            }
             SolidHistoryOperation::Boolean(value) => {
                 self.write_solid_history_base(&value.base);
                 self.writer.write_bit_long(value.operation_major);
