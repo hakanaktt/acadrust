@@ -1055,8 +1055,17 @@ fn graph_refs(bits: &[bool]) -> Option<usize> {
         r.bl()?;
         let f = r.bl()?;
         (f >= 0).then_some(())?;
-        for _ in 0..6 * f {
+        // A face: three words, its entries' count and each entry's node
+        // and rank.
+        for _ in 0..f {
             r.bl()?;
+            r.bl()?;
+            r.bl()?;
+            let k = r.bl()?;
+            (0..=64).contains(&k).then_some(())?;
+            for _ in 0..2 * k {
+                r.bl()?;
+            }
         }
         (r.bl()? == 0).then_some(())?;
         // The parent group, an element beside it or zero, a zero, the
