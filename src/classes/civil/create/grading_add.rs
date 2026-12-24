@@ -127,8 +127,9 @@ pub struct GradeToDistance {
     pub second_anchor: Option<[f64; 3]>,
     /// Graded along part of the footprint only: from and to, along it.
     /// The footprint takes a point (0x430) where the grading ends there.
-    /// ponytail: written for a straight footprint graded on its right
-    /// from its start (measured); other ranges are refused.
+    /// ponytail: written for an open footprint graded on its right from
+    /// its start or a point of it to a point of it (measured); other
+    /// ranges are refused.
     pub range: Option<[f64; 2]>,
 }
 
@@ -454,16 +455,20 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
     })
 }
 
-/// A grading's range along its footprint, when it grades part of it: a
-/// point of the footprint (0x430) off the daylight ends it, graded from
-/// the footprint's start (its first point's sides differ) or to its end.
+/// A grading's range along its footprint, when it grades part of it:
+/// points of the footprint (0x430) off the daylight bound it; one alone,
+/// graded from the footprint's start (its first point's sides differ) or
+/// to its end.
 fn range_of(parsed: &Container, fp: &Edge, daylight: i32) -> Option<[f64; 2]> {
     let day: Vec<i32> = parsed.edges.iter().find(|e| e.id == daylight)?.vertices.iter().map(|v| v.node).collect();
-    let at = fp.vertices.iter().position(|v| v.flags & !0x30 == 0x400 && !day.contains(&v.node))?;
+    let at: Vec<usize> = fp.vertices.iter().enumerate().filter(|(_, v)| v.flags & !0x30 == 0x400 && !day.contains(&v.node)).map(|(i, _)| i).collect();
     let xy = |v: &Vertex| parsed.nodes.iter().find(|n| n.id == v.node).map(|n| (n.x, n.y));
     let along = |to: usize| -> Option<f64> { (1..=to).map(|i| Some({ let ((x0, y0), (x1, y1)) = (xy(&fp.vertices[i - 1])?, xy(&fp.vertices[i])?); (x1 - x0).hypot(y1 - y0) })).sum() };
-    let (split, length) = (along(at)?, along(fp.vertices.len() - 1)?);
-    Some(if fp.vertices[0].left != fp.vertices[0].right { [0.0, split] } else { [split, length] })
+    match at.as_slice() {
+        [a, b] => Some([along(*a)?, along(*b)?]),
+        [a] => Some(if fp.vertices[0].left != fp.vertices[0].right { [0.0, along(*a)?] } else { [along(*a)?, along(fp.vertices.len() - 1)?] }),
+        _ => None,
+    }
 }
 
 /// Sets a site grading's styles, as its properties do: the cut style and
@@ -543,7 +548,9 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let split = split_key != 0;
     let first = fp.vertices.first().ok_or_else(|| invalid("the footprint's edge has no points"))?;
     let daylight = before.edges.iter().find(|e| e.id == site.daylight_edge).ok_or_else(|| invalid("the daylight edge is gone"))?;
-    let (face, mut outside) = if g.left { (first.left, first.right) } else { (first.right, first.left) };
+    // Along a range the face is beside its points alone.
+    let beside = fp.vertices.iter().find(|v| v.left != v.right).unwrap_or(first);
+    let (face, mut outside) = if g.left { (beside.left, beside.right) } else { (beside.right, beside.left) };
     // Round a closed footprint: the face inside it (its new id) beyond the
     // daylight when graded inward, else behind the footprint; the island
     // the other.
@@ -565,11 +572,13 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
         return Err(invalid("the daylight edge is not the consecutive nodes this writer gives"));
     }
     let (start_node, end_node) = (day_nodes[0], day_nodes[day_nodes.len() - 1]);
-    // A range's end point: the node given just before the daylight's.
-    let range_node = fp.vertices.iter().map(|v| v.node).find(|n| g.range.is_some() && *n == start_node - 1);
-    if g.range.is_some() != range_node.is_some() {
-        return Err(invalid("the grading's range does not end at a point of its footprint given with it"));
+    // A range's points: the nodes given just before the daylight's.
+    let range_nodes: Vec<i32> = fp.vertices.iter().filter(|v| g.range.is_some() && v.flags & !0x30 == 0x400 && (v.node == start_node - 1 || v.node == start_node - 2)).map(|v| v.node).collect();
+    let range_count = g.range.map_or(0, |[from, _]| 1 + usize::from(from > 0.0));
+    if range_nodes.len() != range_count {
+        return Err(invalid("the grading's range does not end at points of its footprint given with it"));
     }
+    let range_node = range_nodes.iter().min().copied();
     let lines_made = if closed { 1 } else { 3 };
     let projections = if closed { site.start_edge == 0 && site.end_edge == 0 && inside == face - 1 } else { site.start_edge == site.daylight_edge + 1 && site.end_edge == site.daylight_edge + 2 };
     // The grading's ids the last of those still listed: an erased
@@ -599,7 +608,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let removed: Vec<i32> = [site.daylight_edge, site.start_edge, site.end_edge].into_iter().filter(|x| *x != 0).collect();
     back.keys.retain(|k| k.key != k0 && k.key != k1 && k.key != split_key);
     back.elements.retain(|e| e.id != ge && !faces_of.contains(&e.id));
-    back.nodes.retain(|n| !day_nodes.contains(&n.id) && Some(n.id) != range_node);
+    back.nodes.retain(|n| !day_nodes.contains(&n.id) && !range_nodes.contains(&n.id));
     back.edges.retain(|e| !removed.contains(&e.id));
     back.faces.retain(|x| x.id != face && x.id != last_face);
     // A closed footprint's inside face goes back to an id it had: its old
@@ -644,7 +653,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     for e in &mut back.edges {
         if e.id == edge {
             // A crossing's point goes with the daylight's.
-            e.vertices.retain(|v| !day_nodes.contains(&v.node) && Some(v.node) != range_node);
+            e.vertices.retain(|v| !day_nodes.contains(&v.node) && !range_nodes.contains(&v.node));
             let ring = e.vertices.len() - usize::from(!closed);
             // A closed ring's inside on its left drawn counter-clockwise,
             // on its right clockwise.
@@ -656,7 +665,9 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
             e.lists = Default::default();
         }
     }
-    if let Some(island) = back.faces.iter_mut().find(|x| x.id == outside) {
+    // A range from a point of the footprint left the island as it was.
+    let island_kept = range_count == 2;
+    if let Some(island) = back.faces.iter_mut().find(|x| x.id == outside).filter(|_| !island_kept) {
         let left_by = if inward || !closed && g.left { a } else if closed { start_node } else { end_node };
         if let Some(l) = island.loops.iter_mut().find(|l| l.0 == left_by) {
             *l = (a, if closed { start_entry(!ccw) } else { 0 });
@@ -995,8 +1006,9 @@ fn read_marked(e: &Edge) -> Edge {
     let mut e = e.clone();
     e.flags |= READ_EDGE;
     let closed = e.flags & 1 != 0;
-    // An end projection's first point as a later session marks it.
-    if let Some(first) = e.vertices.first_mut().filter(|v| v.flags & !0x50 == 0x22) {
+    // An end projection's first point as a later session marks it (one
+    // from a range's end, 0x12, too).
+    if let Some(first) = e.vertices.first_mut().filter(|v| v.flags & !0x50 == 0x22 || v.flags == 0x12) {
         first.flags |= 0x50;
     }
     if let Some(last) = e.vertices.last_mut() {
@@ -1481,6 +1493,19 @@ impl Graded {
     }
 }
 
+/// Where a range cuts an open footprint (see [`GradeToDistance::range`]):
+/// the segment its start point is on (none from the footprint's start),
+/// the first footprint point after that, the segment its end point is on,
+/// the footprint point past that and the range's start along it.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    start: Option<usize>,
+    lo: usize,
+    end: usize,
+    beyond: [f64; 3],
+    from: f64,
+}
+
 /// One face element of a grading (see [`Graded::face_parts`]).
 struct FacePart {
     element: i32,
@@ -1742,20 +1767,37 @@ impl Container {
         if !closed && count > 2 && points.iter().any(|p| p[2] != points[0][2]) {
             return Err(invalid("the footprint is not level (the stages grade a level open feature line)"));
         }
-        // Graded to a point of a straight footprint: the footprint is
-        // planned as ending there, its own end beyond.
-        let beyond_range = match g.range {
-            None => None,
-            Some([from, to]) => {
-                let full = (points[1][0] - points[0][0]).hypot(points[1][1] - points[0][1]);
-                if closed || count != 2 || g.left || from != 0.0 || !(to > 0.0 && to < full) {
-                    return Err(invalid("a grading along part of its footprint is written on the right of a straight one, from its start to a point of it"));
-                }
-                let (p, q, k) = (points[0], points[1], to / full);
-                points[1] = [p[0] + k * (q[0] - p[0]), p[1] + k * (q[1] - p[1]), p[2] + k * (q[2] - p[2])];
-                Some(q)
+        // Graded along part of an open footprint: planned as that part
+        // alone, the footprint taking a point where the part starts or ends
+        // between its points.
+        let mut cut = None;
+        if let Some([from, to]) = g.range {
+            let mut chain = vec![0.0];
+            for j in 1..count {
+                chain.push(chain[j - 1] + (points[j][0] - points[j - 1][0]).hypot(points[j][1] - points[j - 1][1]));
             }
-        };
+            let length = chain[count - 1];
+            // ponytail: measured on the right, from the start to a point or
+            // between two points; other ranges are refused.
+            if closed || g.left || !(0.0 <= from && from < to && to < length) {
+                return Err(invalid("a grading along part of its footprint is written on the right of an open one, ending before the footprint's end"));
+            }
+            let at = |c: f64| -> Result<(usize, [f64; 3]), DxfError> {
+                let j = (0..count - 1).find(|j| chain[*j] < c && c < chain[j + 1]).ok_or_else(|| invalid("a grading's range ends at a point of its footprint"))?;
+                let (p, q, k) = (points[j], points[j + 1], (c - chain[j]) / (chain[j + 1] - chain[j]));
+                Ok((j, [p[0] + k * (q[0] - p[0]), p[1] + k * (q[1] - p[1]), p[2] + k * (q[2] - p[2])]))
+            };
+            let start = if from > 0.0 { Some(at(from)?) } else { None };
+            let (j_end, end) = at(to)?;
+            let lo = start.map_or(0, |(j, _)| j + 1);
+            let mut planned: Vec<[f64; 3]> = start.map(|x| x.1).into_iter().collect();
+            planned.extend(&points[lo..=j_end]);
+            planned.push(end);
+            cut = Some(Cut { start: start.map(|x| x.0), end: j_end, lo, beyond: points[j_end + 1], from });
+            points = planned;
+        }
+        let real_ring = ring;
+        let (count, ring) = (points.len(), points.len() - usize::from(!closed));
         // The segments: point j to the next, round to the start when closed.
         let segs = ring;
         let pt = |j: usize| points[j % count];
@@ -1975,23 +2017,29 @@ impl Container {
             inner,
             // Where the face starts along the footprint: across from it, or
             // past a closed footprint's inside start corner.
-            start: if closed && !outside_at(0) { along(a, d, dir(0)) } else { 0.0 },
-            length,
+            start: if closed && !outside_at(0) { along(a, d, dir(0)) } else { cut.map_or(0.0, |x| x.from) },
+            length: length + cut.map_or(0.0, |x| x.from),
             anchor,
             split: crossing.map(|(at, chainage)| Split { at, chainage, key: self.next_key + 2, face_element: self.next_element + 2, face: face + 1 }),
             before,
         };
         let day = given.clone();
-        // A range's end point first, the daylight's after it.
-        let range_node = beyond_range.map(|_| self.next_node);
-        let first_node = self.next_node + i32::from(range_node.is_some());
+        // A range's start and end points first, the daylight's after them.
+        let range_start = cut.and_then(|x| x.start).map(|_| self.next_node);
+        let range_node = cut.map(|_| self.next_node + i32::from(range_start.is_some()));
+        let first_node = self.next_node + i32::from(range_start.is_some()) + i32::from(range_node.is_some());
         let day_ids: Vec<i32> = (0..day.len() as i32).map(|i| first_node + i).collect();
         let (start_node, end_node) = (first_node, *day_ids.last().unwrap());
         // The keys: the footprint's start and end.
         // A crossing's key (form 24) at its point, the end's one on.
         let split_points = usize::from(graded.split.is_some());
         let mut new_keys = Vec::new();
-        let ends = graded.keys.iter().zip([0.0, (segs + split_points) as f64]).map(|(k, i)| (*k, 22, i));
+        // Along a range, at its points in the footprint as it is then.
+        let key_at = match cut {
+            None => [0.0, (segs + split_points) as f64],
+            Some(x) => [x.start.map_or(0, |j| j + 1) as f64, (x.end + 1 + usize::from(x.start.is_some())) as f64],
+        };
+        let ends = graded.keys.iter().zip(key_at).map(|(k, i)| (*k, 22, i));
         for (key, form, index) in ends.chain(graded.split.map(|s| (s.key, 24, 1.0))) {
             let mut o = Vec::new();
             bl(&mut o, key);
@@ -2019,7 +2067,11 @@ impl Container {
         // The nodes: the daylight's points.
         let mut new_nodes: Vec<Node> = day.iter().zip(&day_ids).map(|(p, id)| Node { id: *id, x: p[0], y: p[1], z: p[2], next: 0 }).collect();
         if let Some(id) = range_node {
-            let p = pt(1);
+            let p = pt(count - 1);
+            new_nodes.insert(0, Node { id, x: p[0], y: p[1], z: p[2], next: 0 });
+        }
+        if let Some(id) = range_start {
+            let p = pt(0);
             new_nodes.insert(0, Node { id, x: p[0], y: p[1], z: p[2], next: 0 });
         }
         self.next_node += new_nodes.len() as i32;
@@ -2086,9 +2138,13 @@ impl Container {
             }
             if e.id == edge {
                 let (l, r) = footprint_sides;
-                for x in &mut e.vertices[..ring] {
-                    x.left = l;
-                    x.right = r;
+                // Along a range, its points alone take the face.
+                let graded_points = cut.map_or(0..real_ring, |x| x.lo..x.end + 1);
+                for (i, x) in e.vertices[..real_ring].iter_mut().enumerate() {
+                    if graded_points.contains(&i) {
+                        x.left = l;
+                        x.right = r;
+                    }
                     x.flags |= 0x30;
                 }
                 // An erased grading's marks on the last point go.
@@ -2109,9 +2165,13 @@ impl Container {
                     e.vertices.insert(1, Vertex { kind: 0, flags: 0x430, node: day_ids[1], left: l, right: r, bulge: None });
                     e.lists[0].insert(1, s.key);
                 }
-                // A range's end: a point of the footprint, ungraded past it.
-                if let Some(node) = range_node {
-                    e.vertices.insert(1, Vertex { kind: 0, flags: 0x430, node, left: outside, right: outside, bulge: None });
+                // A range's ends: points of the footprint, ungraded past
+                // the end, graded on from the start.
+                if let (Some(node), Some(x)) = (range_node, cut) {
+                    e.vertices.insert(x.end + 1, Vertex { kind: 0, flags: 0x430, node, left: outside, right: outside, bulge: None });
+                    if let (Some(node), Some(j)) = (range_start, x.start) {
+                        e.vertices.insert(j + 1, Vertex { kind: 0, flags: 0x430, node, left: l, right: r, bulge: None });
+                    }
                 }
             }
         }
@@ -2151,11 +2211,19 @@ impl Container {
             }
             None => daylight.push((2, 0xA, end_node, None)),
         }
-        let (a_node, b_node) = (ids[0], range_node.unwrap_or(ids[count - 1]));
+        let (a_node, b_node) = match cut {
+            None => (ids[0], ids[count - 1]),
+            Some(x) => (range_start.unwrap_or(ids[0]), range_node.unwrap_or(ids[x.end])),
+        };
         let mut new_edges = vec![new_edge(graded.daylight, daylight, daylight_sides)];
         if !closed {
             new_edges.push(new_edge(graded.start_edge, vec![(0, 0x32, a_node, None), (2, 0xA, start_node, None)], sides(!g.left)));
-            new_edges.push(new_edge(graded.end_edge, vec![(0, 0x22, b_node, None), (2, 0xA, end_node, None)], sides(g.left)));
+            // From a range's end, the range from a point: 0x12 (measured
+            // round a corner; 0x22 from the footprint's start).
+            // ponytail: which of the two (the start point, the corner) gives
+            // 0x12 is not told apart yet.
+            let end_flags = if range_start.is_some() { 0x12 } else { 0x22 };
+            new_edges.push(new_edge(graded.end_edge, vec![(0, end_flags, b_node, None), (2, 0xA, end_node, None)], sides(g.left)));
         }
         // Past the crossing the daylight and the end projection bound the
         // second face.
@@ -2175,8 +2243,12 @@ impl Container {
         // enters last at the daylight's end (right) or the footprint's start
         // (left).
         let island = self.faces.iter().position(|x| x.id == outside).ok_or_else(|| invalid("the footprint's face is missing"))?;
-        let entry_at = self.faces[island].loops.iter().position(|l| *l == (a_node, 0) || closed && l.0 == a_node).ok_or_else(|| invalid("the footprint's face does not enter at its start (the stages' island form)"))?;
-        self.faces[island].loops.remove(entry_at);
+        // A range from a point of the footprint leaves the island as it is.
+        let island_kept = cut.is_some_and(|x| x.start.is_some());
+        if !island_kept {
+            let entry_at = self.faces[island].loops.iter().position(|l| *l == (a_node, 0) || closed && l.0 == a_node).ok_or_else(|| invalid("the footprint's face does not enter at its start (the stages' island form)"))?;
+            self.faces[island].loops.remove(entry_at);
+        }
         let mut new_faces = Vec::new();
         if closed {
             // Along the footprint and the daylight from their starts, and
@@ -2212,11 +2284,13 @@ impl Container {
         } else {
             let (c_end, b_end) = (day[day.len() - 1], pt(count - 1));
             // A range's end has the footprint on beyond it too.
-            let on = beyond_range.map_or(0, |q| entry_rank(b_end, c_end, q));
+            let on = cut.map_or(0, |x| entry_rank(b_end, c_end, x.beyond));
             let entry = if g.left { (end_node, entry_rank(c_end, b_end, day[day.len() - 2])) } else { (b_node, entry_rank(b_end, c_end, pt(count - 2)) + on) };
             // The island leaves the footprint's start along the footprint
             // (left), the daylight's end along the end projection (right).
-            self.faces[island].loops.push(if g.left { (a_node, entry_rank(a, pt(1), day[0])) } else { (end_node, entry_rank(c_end, b_end, day[day.len() - 2])) });
+            if !island_kept {
+                self.faces[island].loops.push(if g.left { (a_node, entry_rank(a, pt(1), day[0])) } else { (end_node, entry_rank(c_end, b_end, day[day.len() - 2])) });
+            }
             match graded.split {
                 None => new_faces.push(Face { id: f, id2: f, flags: 0xE, loops: vec![entry] }),
                 // The first face enters the footprint's start by the start
