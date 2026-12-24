@@ -78,10 +78,13 @@ pub enum AssociativeData {
     PointRefActionParam(AssocCompoundActionParam),
     ObjectActionParam(AssocSingleDependencyActionParam),
     PathActionParam(AssocPathActionParam),
+    TrimmingPathActionParam(AssocTrimmingPathActionParam),
     DimDependencyBody(AssocDimDependencyBody),
     FaceActionParam(AssocFaceActionParam),
     VertexActionParam(AssocVertexActionParam),
     AsmBodyActionParam(Box<AssocAsmBodyActionParam>),
+    TrimmingBodyActionParam(Box<AssocTrimmingBodyActionParam>),
+    ImpliedSurfaceActionBody(AssocImpliedSurfaceActionBody),
     ArrayParameters(AssocArrayParameters),
     ArrayActionBody(Box<AssocArrayActionBody>),
     ArrayModifyActionBody(Box<AssocArrayModifyActionBody>),
@@ -213,6 +216,12 @@ impl AssociativeData {
             | Self::PointRefActionParam(value)
             | Self::PathActionParam(AssocPathActionParam {
                 compound: value, ..
+            })
+            | Self::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound: value, ..
+                },
+                ..
             }) => compound_references(value, target),
             Self::OsnapPointRefActionParam(value) => compound_references(&value.compound, target),
             Self::ObjectActionParam(value)
@@ -228,6 +237,10 @@ impl AssociativeData {
                 single_dependency_references(&value.single_dependency, target)
                     || value.history == target
             }
+            Self::TrimmingBodyActionParam(value) => {
+                single_dependency_references(&value.body.single_dependency, target)
+            }
+            Self::ImpliedSurfaceActionBody(_) => false,
             Self::ArrayParameters(value) => array_items_reference(&value.items, target),
             Self::ArrayActionBody(value) => {
                 parameter_body_references(&value.parameter_body, target)
@@ -389,6 +402,12 @@ impl AssociativeData {
             | Self::PointRefActionParam(value)
             | Self::PathActionParam(AssocPathActionParam {
                 compound: value, ..
+            })
+            | Self::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound: value, ..
+                },
+                ..
             }) => visit_compound(value, visit),
             Self::OsnapPointRefActionParam(value) => {
                 visit_compound(&mut value.compound, visit);
@@ -406,6 +425,10 @@ impl AssociativeData {
             Self::AsmBodyActionParam(param) => {
                 visit_single_dependency(&mut param.single_dependency, visit)
             }
+            Self::TrimmingBodyActionParam(param) => {
+                visit_single_dependency(&mut param.body.single_dependency, visit)
+            }
+            Self::ImpliedSurfaceActionBody(_) => {}
             Self::ArrayParameters(value) => {
                 visit_array_items(&mut value.items, visit);
             }
@@ -632,12 +655,22 @@ pub struct AssocPersistentSubentId {
 
 /// Subentity id classes: R2013+ DWG class code, class name and the number of
 /// class fields (a BS class version, then BL indexes; DXF writes each as a
-/// 90). `None` marks classes whose fields are not known.
+/// 90). `None` marks the class whose record counts them itself: a class
+/// version, a count, and that many ids.
 const PERS_SUBENT_CLASSES: [(i32, &str, Option<usize>); 3] = [
     (1, "AcDbAssocSingleEdgePersSubentId", Some(0)),
     (3, "AcDbAssocEdgePersSubentId", Some(3)),
-    (5, "AcDbAssocAsmBasedEntityPersSubentId", None),
+    (5, ASM_BASED_SUBENT, None),
 ];
+
+const ASM_BASED_SUBENT: &str = "AcDbAssocAsmBasedEntityPersSubentId";
+
+/// The class of a face's id before R2013, with three fields; it has no class
+/// code of its own here, as later files do not hold it.
+const SIMPLE_SUBENT: &str = "AcDbAssocSimplePersSubentId";
+
+/// The type field of a face's id of that class.
+const FACE_SUBENT: i32 = -1001;
 
 impl AssocPersistentSubentId {
     pub fn class_name_for_code(code: i32) -> Option<&'static str> {
@@ -656,10 +689,32 @@ impl AssocPersistentSubentId {
 
     /// Number of fields the named class stores, if its layout is known.
     pub fn field_count_for_class_name(name: &str) -> Option<usize> {
+        if name.eq_ignore_ascii_case(SIMPLE_SUBENT) {
+            return Some(3);
+        }
         PERS_SUBENT_CLASSES
             .iter()
             .find(|(_, value, _)| value.eq_ignore_ascii_case(name))
             .and_then(|(.., count)| *count)
+    }
+
+    /// The id as a file of the version holds it. A face of a surface or solid
+    /// is an `AcDbAssocSimplePersSubentId` (class version, type -1001, id)
+    /// before R2013 and an `AcDbAssocAsmBasedEntityPersSubentId` (class
+    /// version, count, ids) from then on. An id of several faces has not been
+    /// seen in an older file and stays as it is.
+    pub(crate) fn for_version(&self, r2013_plus: bool) -> std::borrow::Cow<'_, Self> {
+        let (class_name, middle) = match (self.resolved_class_name(), &self.values[..]) {
+            (SIMPLE_SUBENT, [_, FACE_SUBENT, _]) if r2013_plus => (ASM_BASED_SUBENT, 1),
+            (ASM_BASED_SUBENT, [_, 1, _]) if !r2013_plus => (SIMPLE_SUBENT, FACE_SUBENT),
+            _ => return std::borrow::Cow::Borrowed(self),
+        };
+        std::borrow::Cow::Owned(Self {
+            class_name: class_name.to_string(),
+            class_code: Self::code_for_class_name(class_name).unwrap_or_default(),
+            values: vec![self.values[0], middle, self.values[2]],
+            ..self.clone()
+        })
     }
 
     /// The class name, falling back to the name registered for the code.
@@ -1324,7 +1379,11 @@ pub struct AssocDimDependencyBody {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocFaceActionParam {
+    /// Its class version is the body parameter's (`AcDbAssocAsmBodyActionParam`),
+    /// which the face parameter derives from.
     pub single_dependency: AssocSingleDependencyActionParam,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub class_version: i32,
     pub index: i32,
 }
 
@@ -1344,6 +1403,38 @@ pub struct AssocAsmBodyActionParam {
     pub wires: Vec<Wire>,
     pub silhouettes: Vec<Silhouette>,
     pub history: Handle,
+}
+
+/// The path a surface is trimmed by.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocTrimmingPathActionParam {
+    pub path: AssocPathActionParam,
+    pub class_version: i32,
+    /// The direction the path is projected in.
+    pub direction: Vector3,
+    /// DXF 90, the last one; a byte in a DWG.
+    pub option: u8,
+}
+
+/// The body a surface is trimmed by: a face parameter that keeps a body.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocTrimmingBodyActionParam {
+    pub body: AssocAsmBodyActionParam,
+    pub face_class_version: i32,
+    pub index: i32,
+    pub class_version: i32,
+    /// DXF 280.
+    pub option: u8,
+}
+
+/// The action of a surface or solid that stands for one an action made.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocImpliedSurfaceActionBody {
+    pub action_body: AssocActionBody,
+    pub class_version: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1574,6 +1665,9 @@ pub fn is_associative_object_name(name: &str) -> bool {
             | "ASSOCFACEACTIONPARAM"
             | "ASSOCVERTEXACTIONPARAM"
             | "ASSOCASMBODYACTIONPARAM"
+            | "ASSOCTRIMMINGPATHACTIONPARAM"
+            | "ASSOCTRIMMINGBODYACTIONPARAM"
+            | "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY"
             | "ASSOCARRAYMODIFYPARAMETERS"
             | "ASSOCARRAYPATHPARAMETERS"
             | "ASSOCARRAYPOLARPARAMETERS"
@@ -1636,6 +1730,9 @@ pub fn associative_cpp_class_name(name: &str) -> Option<&'static str> {
         "ASSOCFACEACTIONPARAM" => "AcDbAssocFaceActionParam",
         "ASSOCVERTEXACTIONPARAM" => "AcDbAssocVertexActionParam",
         "ASSOCASMBODYACTIONPARAM" => "AcDbAssocAsmBodyActionParam",
+        "ASSOCTRIMMINGPATHACTIONPARAM" => "AcDbAssocTrimmingPathActionParam",
+        "ASSOCTRIMMINGBODYACTIONPARAM" => "AcDbAssocTrimmingBodyActionParam",
+        "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY" => "AcDbAssocImpliedSurfaceOrSolidActionBody",
         "ASSOCARRAYMODIFYPARAMETERS" => "AcDbAssocArrayModifyParameters",
         "ASSOCARRAYPATHPARAMETERS" => "AcDbAssocArrayPathParameters",
         "ASSOCARRAYPOLARPARAMETERS" => "AcDbAssocArrayPolarParameters",
