@@ -31,3 +31,20 @@ fn layer_keeps_packed_zero_until_edited() {
         Transparency::T_50
     );
 }
+
+#[test]
+fn unchanged_description_keeps_its_position_relative_to_transparency() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1027);
+    let handle = doc.layers.get("0").unwrap().handle;
+    let mut desc = ExtendedDataRecord::new("AcAecLayerStandard");
+    desc.add_value(XDataValue::String(String::new()));
+    desc.add_value(XDataValue::String(String::new()));
+    doc.set_object_xdata_record(handle, desc);
+    let mut alpha = ExtendedDataRecord::new("AcCmTransparency");
+    alpha.add_value(XDataValue::Integer32(0));
+    doc.set_object_xdata_record(handle, alpha);
+    let mut read = cycle(&cycle(&doc));
+    assert_eq!(read.object_xdata(handle), doc.object_xdata(handle));
+    read.layers.get_mut("0").unwrap().description = "Edited".into();
+    assert_eq!(cycle(&read).layers.get("0").unwrap().description, "Edited");
+}
