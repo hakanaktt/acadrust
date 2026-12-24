@@ -428,7 +428,7 @@ AecImpPolygon 89 < AecImpCellLayoutTool = v profile:*AecGeProfile style:H
 AecImpPolygonStyle 90 < AecImpDictRecord = v edge_width:D C ?v>=60{ B }
 AecImpProfileDef 91 < AecImpDictRecord = v * Q C
 AecImpPropertySet 1001 < AecImpDictRecord = v object:H definition:H properties:&AecImpArray
-AecImpPropertySetDef 1002 < AecImpDictRecord = v L &AecImpArray a:S [a T ] S B ?v>=50{ *AecClassificationArray C }{ ?v>=40{ b:L [b c:H ] d:L [d e:H ] } }
+AecImpPropertySetDef 1002 < AecImpDictRecord = v last_index:L properties:&AecImpArray a:S [a applies_to:T ] S to_styles:B ?v>=50{ *AecClassificationArray C }{ ?v>=40{ b:L [b c:H ] d:L [d e:H ] } }
 AecImpRail 570 < AecImpObj = v H L S D D S S H
 AecImpRailingStyle 544 < AecImpDictRecord = v S D D D S D D D S D D D S D D S * * * * * * D D D D D D D D B B B B B B B B B B ?v>=40{ D S ?v>=50{ * * } }
 AecImpRailingVerticalCompMassing 572 < AecImpRailingVerticalComponent = v *
@@ -472,8 +472,8 @@ AecOverrideCanBoundSpaces 196 < AecOverride = v S
 AecOverrideDispProps 114 < AecOverride = v H H
 AecOverrideMask 115 < AecOverride = v H H
 AecOverrideScheduleDataLocation 1009 < AecOverride = v P
-AecProperty 1006 < AecImpObj = v L a:S b:S ?b=3|b=19{ L } ?b=5{ D } ?b=8{ T } ?b=11{ B } ?b=8204{ c:L [c d:S ?d=3|d=19{ L } ?d=5{ D } ?d=8{ T } ?d=11{ B } ?d=8204{ ! } ] } B ?v>=50{ ?a=6{ H } &AecUnitType }
-AecPropertyDef 1007 < AecImpObj = v L T a:S b:B ?b!=0{ c:L [c d:T e:T e:L e:T ] } H e:S ?e=3|e=19{ L } ?e=5{ D } ?e=8{ T } ?e=11{ B } ?e=8204{ f:L [f g:S ?g=3|g=19{ L } ?g=5{ D } ?g=8{ T } ?g=11{ B } ?g=8204{ ! } ] } B ?v>=50{ &AecUnitType ?a=6{ H H } T C L }
+AecProperty 1006 < AecImpObj = v index:L kind:S type:S ?type=3|type=19{ value:L } ?type=5{ value:D } ?type=8{ value:T } ?type=11{ value:B } ?type=8204{ c:L [c d:S ?d=3|d=19{ L } ?d=5{ D } ?d=8{ T } ?d=11{ B } ?d=8204{ ! } ] } B ?v>=50{ ?kind=6{ H } &AecUnitType }
+AecPropertyDef 1007 < AecImpObj = v index:L property:T kind:S automatic:B ?automatic!=0{ c:L [c T T L T ] } format:H type:S ?type=3|type=19{ value:L } ?type=5{ value:D } ?type=8{ value:T } ?type=11{ value:B } ?type=8204{ f:L [f g:S ?g=3|g=19{ L } ?g=5{ D } ?g=8{ T } ?g=11{ B } ?g=8204{ ! } ] } B ?v>=50{ &AecUnitType ?kind=6{ H H } T C order:L }
 AecPropertyDefAnchor 1020 < AecPropertyDef = v H L C
 AecPropertyDefFormula 1011 < AecPropertyDef = v T C a:L [a L ?v>=50{ * }{ H L B } ]
 AecPropertyDefLocation 1012 < AecPropertyDef = v T H L C
