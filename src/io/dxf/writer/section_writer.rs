@@ -3645,8 +3645,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_double(141, value.orientation.y)?;
                 self.writer.write_double(142, value.orientation.z)?;
             }
-            DynamicBlockData::LookupGrip(value)
-            | DynamicBlockData::PolarGrip(value)
+            DynamicBlockData::LookupGrip(value) => {
+                self.write_dynamic_grip_dxf(value)?;
+                // AutoCAD's spelling; its class is AcDbBlockLookupGrip.
+                self.writer.write_subclass("AcDbBlockLookUpGrip")?;
+            }
+            DynamicBlockData::PolarGrip(value)
             | DynamicBlockData::RotationGrip(value)
             | DynamicBlockData::VisibilityGrip(value)
             | DynamicBlockData::XYGrip(value)
@@ -3688,7 +3692,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
             DynamicBlockData::LookupParameter(value) => {
                 self.write_dynamic_one_point_dxf(&value.parameter)?;
-                self.writer.write_subclass("AcDbBlockLookupParameter")?;
+                self.writer.write_subclass("AcDbBlockLookUpParameter")?;
                 self.writer.write_i32(94, value.index)?;
                 self.writer.write_string(303, &value.lookup_name)?;
                 self.writer.write_string(304, &value.lookup_description)?;
@@ -4986,10 +4990,18 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             |value| (&value.points, &value.knots, &value.weights),
         );
 
+        // AutoCAD computes a spline with fit points anew, always with chord
+        // knots: one with square-root or uniform knots is written without them,
+        // as in its own files.
+        let fit_points = match spline.knot_parameterization {
+            1 | 2 if !control_points.is_empty() => &[][..],
+            _ => &spline.fit_points[..],
+        };
+
         self.writer.write_i16(71, spline.degree as i16)?;
         self.writer.write_i16(72, knots.len() as i16)?;
         self.writer.write_i16(73, control_points.len() as i16)?;
-        self.writer.write_i16(74, spline.fit_points.len() as i16)?;
+        self.writer.write_i16(74, fit_points.len() as i16)?;
 
         // Knot / control-point / fit tolerances (round-trip the stored values).
         self.writer.write_double(42, spline.knot_tolerance)?;
@@ -5019,7 +5031,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // Fit points
-        for point in &spline.fit_points {
+        for point in fit_points {
             self.writer.write_point3d(11, *point)?;
         }
 
@@ -11425,12 +11437,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_i16(71, image.clip_boundary.clip_type as i16)?;
 
-        // Number of clip boundary vertices
+        // Clip boundary vertices. A polygon repeats the first at the end, which
+        // a DWG does not: AutoCAD refuses an open one.
+        let vertices = &image.clip_boundary.vertices;
+        let closing = (vertices.len() > 2 && vertices.first() != vertices.last())
+            .then(|| vertices[0]);
         self.writer
-            .write_i32(91, image.clip_boundary.vertices.len() as i32)?;
-
-        // Clip boundary vertices
-        for v in &image.clip_boundary.vertices {
+            .write_i32(91, (vertices.len() + closing.iter().len()) as i32)?;
+        for v in vertices.iter().chain(&closing) {
             self.writer.write_double(14, v.x)?;
             self.writer.write_double(24, v.y)?;
         }

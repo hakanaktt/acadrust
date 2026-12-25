@@ -87,7 +87,13 @@ fn binary_dxf_preserves_fit_parameterization_and_endpoint_derivatives() {
         let read = read_dxf(DxfWriter::new_binary(&doc).write_to_vec().unwrap());
         let s = first_spline(&read);
         assert_eq!(s.knot_parameterization, parameterization);
-        assert_eq!(s.fit_points, expected.fit_points);
+        if matches!(parameterization, 1 | 2) {
+            // AutoCAD would compute the curve anew from them, with chord knots
+            assert!(s.fit_points.is_empty());
+            assert_eq!(s.control_points.len(), 4);
+        } else {
+            assert_eq!(s.fit_points, expected.fit_points);
+        }
         assert_eq!(s.begin_tangent, expected.begin_tangent);
         assert_eq!(s.end_tangent, expected.end_tangent);
     }
@@ -167,7 +173,13 @@ fn uniform_and_centripetal_fit_splines_survive_dwg_dxf_dwg() {
             let mut dxf = read_dxf(bytes);
             let s = first_spline(&dxf);
             assert_eq!(s.knot_parameterization, parameterization, "{target:?}");
-            assert_eq!(s.fit_points, expected.fit_points);
+            if matches!(parameterization, 1 | 2) {
+                // AutoCAD would compute the curve anew from them, with chord knots
+                assert!(s.fit_points.is_empty());
+                assert_eq!(s.control_points.len(), 4);
+            } else {
+                assert_eq!(s.fit_points, expected.fit_points);
+            }
             assert_eq!(s.begin_tangent, expected.begin_tangent);
             assert_eq!(s.end_tangent, expected.end_tangent);
             assert_eq!(s.fit_tolerance, expected.fit_tolerance);
@@ -178,9 +190,15 @@ fn uniform_and_centripetal_fit_splines_survive_dwg_dxf_dwg() {
                     .unwrap();
             let s = first_spline(&reread);
             assert_eq!(s.knot_parameterization, parameterization);
-            assert_eq!(s.fit_points, expected.fit_points);
-            assert_eq!(s.begin_tangent, expected.begin_tangent);
-            assert_eq!(s.end_tangent, expected.end_tangent);
+            if matches!(parameterization, 1 | 2) {
+                // AutoCAD would compute the curve anew from them, with chord knots
+                assert!(s.fit_points.is_empty());
+                assert_eq!(s.control_points.len(), 4);
+            } else {
+                assert_eq!(s.fit_points, expected.fit_points);
+                assert_eq!(s.begin_tangent, expected.begin_tangent);
+                assert_eq!(s.end_tangent, expected.end_tangent);
+            }
         }
     }
 }
