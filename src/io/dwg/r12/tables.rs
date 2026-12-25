@@ -229,7 +229,11 @@ pub(crate) fn encode_table(
         let mut writer = Writer::new(code_page);
         let flag = checked_byte(record.integer(70, 0), "table flags")?;
         writer.byte(flag);
-        writer.text(record.string(2), 32)?;
+        let spelling = record
+            .native_block_name
+            .as_deref()
+            .unwrap_or_else(|| record.string(2));
+        writer.text(spelling, 32)?;
         writer.short(record.native_table_usage.unwrap_or(-1));
         encode_fields(
             &mut writer,

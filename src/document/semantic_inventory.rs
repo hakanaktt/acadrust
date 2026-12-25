@@ -206,6 +206,7 @@ impl<'a> SemanticInventoryV1<'a> {
             r12_header_raw: _,
             r12_table_usage: _,
             r12_block_tags: _,
+            r12_paper_markers: _,
             raw_acds_fingerprint: _,
             raw_records: _,
             original_objects: _,

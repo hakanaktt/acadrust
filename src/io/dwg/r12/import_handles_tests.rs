@@ -748,4 +748,11 @@ fn paper_space_table_and_block_marker_keep_their_distinct_names() {
     assert_eq!(native[0][0].string(2), "*PAPER_SPACE");
     let reopened = read_document(&saved, None, None).unwrap();
     assert!(reopened.block_records.get("*PAPER_SPACE0").is_some());
+
+    let mut renamed = reopened;
+    renamed.block_records.rename("*PAPER_SPACE0", "Renamed").unwrap();
+    let saved = write_document(&renamed).unwrap();
+    let header = header::read_header(&saved).unwrap();
+    let native = tables::decode_tables(&saved, &header.tables, "ANSI_1252").unwrap();
+    assert_eq!(native[0][0].string(2), "Renamed");
 }
