@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF: an underlay AutoCAD wrote has its display values** - the flags (11), and the contrast (75) and fade (25) of a DWF or DGN underlay, are left out by AutoCAD when they are these, and were read as 2, 100 and 0 (#1839).
 - **DXF: an attribute above the XY plane stays there in AutoCAD** - an ATTDEF or ATTRIB that is not justified has no second point (11); the 0,0,0 written put it at height 0 (#1837).
 - **DXF: a vertex of width 0 in a wide POLYLINE keeps it** - the width was left out, which means the polyline's (#1833).
 - **DWG R2018: a framed MTEXT opens in AutoCAD again and keeps its scale** - the file header gives a maintenance version (328, as AutoCAD 2025's), by which AutoCAD decides whether a frame without a fill has a scale, color and transparency after its flags. It was 0, so a frame AutoCAD had made was refused when it was written back, and a new one came out with the default scale of 1.5. Such a frame is now always written with them (#1823).
