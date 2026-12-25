@@ -2862,15 +2862,14 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
 /// [`super::grade_to_distance_of`] does not read too. `None` when the
 /// record is no site's grading or its container's topology cannot be
 /// read.
-/// An arc segment gives its points every few degrees (measured: 14 to a
-/// corner's arc of 47 to 49 degrees, 29 to one of 90), its elevation
-/// running evenly along it.
+/// A ring is its nodes in order, the first again at its end, each with the
+/// bulge (`tan(sweep / 4)`, positive to the left) of the segment that
+/// starts there as the topology keeps it, 0 for a straight one. The caller
+/// cuts an arc into points.
 // ponytail: a face beside the daylight line that also meets another
 // record's edge (a closed footprint holding a grading inside it) is left
 // out; walk the face elements if those faces need to reach a surface.
-// The arcs' step is one angle; the measured counts differ a little with
-// the radius.
-pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<[f64; 3]>>> {
+pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<([f64; 3], f64)>>> {
     let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
         site_gradings(doc, *h).into_iter().find(|x| x.grading == grading).map(|x| (*h, x))
     })?;
@@ -2883,11 +2882,10 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
         let id = t.edge_ids.get(k).copied().unwrap_or(0);
         for w in edge.windows(2) {
             let point = |v: &crate::classes::civil::TopologyVertex| [v.point.x, v.point.y, v.z];
-            let (a, b) = (point(&w[0]), point(&w[1]));
-            segments.push((id, (w[0].node, a), (w[1].node, b), w[0].faces, arc_points(a, b, w[0].bulge)));
+            segments.push((id, (w[0].node, point(&w[0])), (w[1].node, point(&w[1])), w[0].faces, w[0].bulge));
         }
     }
-    type Segment = (i32, (i32, [f64; 3]), (i32, [f64; 3]), (i32, i32), Vec<[f64; 3]>);
+    type Segment = (i32, FaceNode, FaceNode, (i32, i32), f64);
     let on = |f: i32, s: &Segment| f != 0 && (s.3 .0 == f || s.3 .1 == f);
     // The faces beside its daylight line (a grading whose daylight line
     // collapsed keeps none: beside its end projections).
@@ -2907,59 +2905,34 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
         // Each segment run with the face on its same side, so a node many
         // segments meet at (a zero length projection's) is left the right
         // way.
-        let mut left: Vec<_> = segments
-            .iter()
-            .filter(|s| on(f, s))
-            .map(|s| if s.3 .0 == f { (s.1, s.2, s.4.clone()) } else { (s.2, s.1, s.4.iter().rev().copied().collect()) })
-            .collect();
-        while let Some((a, b, mid)) = left.pop() {
-            let mut ring = vec![a.1];
-            ring.extend(mid);
-            ring.push(b.1);
-            let (start, mut end) = (a.0, b.0);
-            while end != start {
-                let Some(i) = left.iter().position(|(p, _, _)| p.0 == end) else { break };
-                let (_, q, mid) = left.swap_remove(i);
-                ring.extend(mid);
-                ring.push(q.1);
-                end = q.0;
-            }
-            rings.push(ring);
-        }
+        let sides = segments.iter().filter(|s| on(f, s)).map(|s| if s.3 .0 == f { (s.1, s.2, s.4) } else { (s.2, s.1, -s.4) }).collect();
+        rings.extend(joined(sides));
     }
     Some(rings)
 }
 
-/// The points strictly between `a` and `b` of the arc from `a` to `b` with
-/// `bulge` (`tan(sweep / 4)`, positive to the left), one every
-/// [`ARC_STEP`] at most, the elevation running evenly along it; none for a
-/// straight segment.
-fn arc_points(a: [f64; 3], b: [f64; 3], bulge: f64) -> Vec<[f64; 3]> {
-    let chord = (b[0] - a[0]).hypot(b[1] - a[1]);
-    if bulge.abs() < 1e-12 || chord < 1e-12 {
-        return Vec::new();
-    }
-    let sweep = 4.0 * bulge.atan();
-    // The centre: on the chord's normal, to the left for a left turn.
-    let (mx, my) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
-    let (nx, ny) = (-(b[1] - a[1]) / chord, (b[0] - a[0]) / chord);
-    let off = chord / 2.0 / (sweep / 2.0).tan();
-    let (cx, cy) = (mx + nx * off, my + ny * off);
-    let r = (a[0] - cx).hypot(a[1] - cy);
-    let a0 = (a[1] - cy).atan2(a[0] - cx);
-    let n = (sweep.abs() / ARC_STEP).ceil().max(1.0) as usize;
-    (1..n)
-        .map(|i| {
-            let t = i as f64 / n as f64;
-            let angle = a0 + sweep * t;
-            [cx + r * angle.cos(), cy + r * angle.sin(), a[2] + (b[2] - a[2]) * t]
-        })
-        .collect()
-}
+/// A node of a face's boundary and its point.
+type FaceNode = (i32, [f64; 3]);
 
-/// The most an arc of a grading's face turns between two of its points
-/// (radians).
-const ARC_STEP: f64 = 3.2 * std::f64::consts::PI / 180.0;
+/// The rings `sides` make, end to start by their nodes: each side from a
+/// node to a node with its bulge, each ring's nodes with the bulge of the
+/// side that starts there.
+fn joined(mut sides: Vec<(FaceNode, FaceNode, f64)>) -> Vec<Vec<([f64; 3], f64)>> {
+    let mut rings = Vec::new();
+    while let Some((a, b, bulge)) = sides.pop() {
+        let mut ring = vec![(a.1, bulge)];
+        let mut end = b;
+        while end.0 != a.0 {
+            let Some(i) = sides.iter().position(|(p, _, _)| p.0 == end.0) else { break };
+            let (_, q, bulge) = sides.swap_remove(i);
+            ring.push((end.1, bulge));
+            end = q;
+        }
+        ring.push((end.1, 0.0));
+        rings.push(ring);
+    }
+    rings
+}
 
 /// The vertices of a Civil 3D feature line: the points of its edge in
 /// its site container's [`Topology`](crate::classes::civil::Topology) —
@@ -7697,3 +7670,19 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod face_ring_tests {
+    use super::joined;
+
+    /// Sides given in any order come out as a closed ring, each node with
+    /// the bulge of the side that starts there; a second loop is a ring of
+    /// its own.
+    #[test]
+    fn a_ring_keeps_the_bulge_of_each_side() {
+        let p = |n: i32, x: f64, y: f64| (n, [x, y, f64::from(n)]);
+        let (a, b, c, d) = (p(1, 0.0, 0.0), p(2, 10.0, 0.0), p(3, 0.0, 10.0), p(4, 50.0, 0.0));
+        let (e, f) = (p(5, 60.0, 0.0), p(6, 50.0, 10.0));
+        let rings = joined(vec![(d, e, 0.0), (e, f, -0.2), (f, d, 0.0), (b, c, 0.41), (c, a, 0.0), (a, b, 0.0)]);
+        assert_eq!(rings, vec![vec![(a.1, 0.0), (b.1, 0.41), (c.1, 0.0), (a.1, 0.0)], vec![(f.1, 0.0), (d.1, 0.0), (e.1, -0.2), (f.1, 0.0)]]);
+    }
+}
