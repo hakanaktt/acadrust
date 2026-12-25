@@ -2321,6 +2321,29 @@ impl DwgDocumentBuilder {
             });
         }
 
+        // The writer walks the table in insertion order. Keep the same live
+        // ordinals used by anonymous_block_names across subsequent saves.
+        // Model and active paper space have separate hard-owner pointers.
+        if !block_control_entries.is_empty() {
+            let mut order = HashMap::default();
+            for (index, &handle) in block_control_entries.iter().enumerate() {
+                if handle != 0 {
+                    order.entry(handle).or_insert(index);
+                }
+            }
+            let model = document.header.model_space_block_handle;
+            let paper = document.header.paper_space_block_handle;
+            document.block_records.sort_by_key(|record| {
+                if record.handle == model {
+                    0
+                } else if record.handle == paper {
+                    1
+                } else {
+                    order.get(&record.handle.value()).map_or(usize::MAX, |i| i + 2)
+                }
+            });
+        }
+
         // Build a reverse map: entity_handle → block_record_handle
         // from the canonical entity_handles (R2004+). R13-R2000 chains
         // are resolved after Pass 2 supplies their entity links below.
