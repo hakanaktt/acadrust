@@ -299,7 +299,7 @@ pub struct RasterImage {
     /// The class the image was read from when it is not IMAGE, such as an
     /// embedded raster image of the raster toolset. A DWG save writes it
     /// back under that class.
-    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "serde", serde(default))]
     pub stored_class: Option<Box<ImageStoredClass>>,
 }
 
