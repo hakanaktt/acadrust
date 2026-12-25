@@ -10,7 +10,7 @@
 
 #![expect(clippy::print_stdout, reason = "a command-line acceptance probe")]
 
-use acadrust::classes::civil::{add_new_label_style, add_tin_surface, default_surface_style, set_surface_watershed_label_style, NewLabelKind};
+use acadrust::classes::aec::civil::{add_new_label_style, add_tin_surface, default_surface_style, set_surface_watershed_label_style, NewLabelKind};
 use acadrust::objects::ObjectType;
 use acadrust::types::{DxfVersion, Handle, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
@@ -18,7 +18,7 @@ use acadrust::{CadDocument, DwgReader, DwgWriter};
 /// The codec builds no surfaces: the acceptance run carries the tests'
 /// engine (see `tests/support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -27,7 +27,7 @@ mod engine_support {
 }
 
 fn main() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
     let out = std::env::args().nth(1).unwrap_or_else(|| "wshedstyle_created_by_crate.dwg".to_string());
     let mut doc = CadDocument::new();
     doc.version = DxfVersion::AC1032;

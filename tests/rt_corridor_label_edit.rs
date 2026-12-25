@@ -22,7 +22,7 @@
 //!   surviving record of the drawing is byte-identical.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     auto_corridor_feature_line_vertices, remove_general_segment_label,
     set_general_segment_label_position, ClassRun, FeatureLineVertex, GeneralSegmentBody,
     GeneralSegmentPosition,

@@ -507,7 +507,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                         toolset.name(), data.dxf_name, entity.common.handle, document.version
                     )));
                 }
-                DwgObjectWriter::validate_architecture_record(
+                DwgObjectWriter::validate_aec_record(
                     data,
                     document.version,
                 )?;
@@ -562,7 +562,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                     toolset.name(), object.dxf_name, object.handle, document.version
                 )));
             }
-            DwgObjectWriter::validate_architecture_object(object, document.version)?;
+            DwgObjectWriter::validate_aec_object(object, document.version)?;
         }
         if let crate::objects::ObjectType::DynamicBlock(value) = object {
             if let crate::objects::DynamicBlockData::PropertiesTable(table) = &value.data {

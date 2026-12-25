@@ -24,7 +24,7 @@ pub mod dynamic_block;
 pub mod entities;
 mod entity_chain;
 pub mod field;
-pub(crate) mod native_architecture;
+pub(crate) mod native_aec;
 pub mod objects;
 
 use crate::io::dwg::dwg_reference_type::HandleRefForm;

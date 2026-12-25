@@ -16,12 +16,12 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::pkt::{
+use acadrust::classes::aec::civil::pkt::{
     chain, layout, link, new_part_name, parameter_double, parameter_grade, parameter_side,
     point_delta, point_slope, read_pkt, shape, write_pkt, PktPackage, PktSide, PktValue,
     PointTargets,
 };
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_alignment_with_curves, add_assembly, add_corridor_with, add_pkt_subassembly,
     add_profile, ensure_civil, CorridorBaseline, CorridorBoundary, CorridorDefinition,
     CorridorRegion, CorridorSurfaceDefinition, CurveStations, ParameterValue, PktSource,
@@ -108,7 +108,7 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
         &mut doc,
         "AL1",
         &[v2(0.0, 0.0), v2(150.0, 0.0), v2(300.0, 60.0)],
-        &[acadrust::classes::civil::VertexCurve::None],
+        &[acadrust::classes::aec::civil::VertexCurve::None],
         None,
     )
     .unwrap();

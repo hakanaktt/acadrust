@@ -4,7 +4,7 @@
 //! stores the app-saved stages' five stored labels — the write the
 //! create writer refused before this capture): opening stage 1 and
 //! adding the group through
-//! [`add_section_grade_break_label_group`](acadrust::classes::civil::create::add_section_grade_break_label_group)
+//! [`add_section_grade_break_label_group`](acadrust::classes::aec::civil::create::add_section_grade_break_label_group)
 //! — the model's pre-existing stored-label group `0x268C`'s fields over
 //! `0x268C`'s own section, style and view — writes the group's mapped
 //! record equal to the application's added group `0x26B6` BIT FOR BIT
@@ -34,7 +34,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::create::add_section_grade_break_label_group;
+use acadrust::classes::aec::civil::create::add_section_grade_break_label_group;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -54,7 +54,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_of(doc: &CadDocument, handle: u64) -> Option<ToolsetEntity> {
+fn aec_of(doc: &CadDocument, handle: u64) -> Option<ToolsetEntity> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => Some(a.clone()),
@@ -109,7 +109,7 @@ fn the_captured_stored_label_create_rebuilds_the_application_s_group() {
 
     // The model's pre-existing stored-label group: the create's source
     // fields, section, style and view.
-    let model = arch_of(&stage1, MODEL).expect("stage 1 carries the model's stored-label group");
+    let model = aec_of(&stage1, MODEL).expect("stage 1 carries the model's stored-label group");
     assert_eq!(model.dxf_name, "AECC_SECTION_GRADEBREAK_LABEL_GROUP");
     let group = model.section_grade_break_group().expect("the stored-label group decodes");
     assert_eq!(group.labels.len(), 5, "the app-saved form stores five labels");
@@ -120,7 +120,7 @@ fn the_captured_stored_label_create_rebuilds_the_application_s_group() {
     let view = Handle::new(model_refs[4].0);
 
     // The application's added group, the comparison side.
-    let added = arch_of(&stage2, ADDED).expect("stage 2 carries the application's added group");
+    let added = aec_of(&stage2, ADDED).expect("stage 2 carries the application's added group");
     assert_eq!(added.dxf_name, "AECC_SECTION_GRADEBREAK_LABEL_GROUP");
 
     // The application's own edit through the writer.
@@ -131,7 +131,7 @@ fn the_captured_stored_label_create_rebuilds_the_application_s_group() {
     // THE TARGET: the written group's mapped record — the range the
     // reader reads — equals the application's bit for bit, and the
     // reference stream is its fifteen slots.
-    let mine = arch_of(&doc, h.value()).expect("the written group is in the model");
+    let mine = aec_of(&doc, h.value()).expect("the written group is in the model");
     let (my_rec, my_start, my_end) = mine.label_group_record_at().expect("the written group's record decodes");
     let (app_rec, app_start, app_end) = added.label_group_record_at().expect("the added group's record decodes");
     assert_eq!((app_start, app_end), (2853, 4604), "the application record's pinned range");
@@ -178,7 +178,7 @@ fn the_captured_stored_label_create_rebuilds_the_application_s_group() {
             if x.common.handle.value() == h.value() {
                 continue;
             }
-            let before = arch_of(&stage1_raw, x.common.handle.value())
+            let before = aec_of(&stage1_raw, x.common.handle.value())
                 .unwrap_or_else(|| panic!("entity {:X} vanished", x.common.handle.value()));
             let mine_raw = match &x.data {
                 ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
@@ -204,7 +204,7 @@ fn the_captured_stored_label_create_rebuilds_the_application_s_group() {
         assert!(!path.exists(), "the staged output exists — the staging is write-once");
         DwgWriter::write_to_file(&path, &doc).expect("the crate file is written");
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let written = arch_of(&back, h.value()).expect("the staged file carries the written group");
+        let written = aec_of(&back, h.value()).expect("the staged file carries the written group");
         let (staged_rec, _, _) = written.label_group_record_at().expect("the staged record decodes");
         assert_eq!(staged_rec, app_rec, "the staged file's record equals the application's field for field");
     }

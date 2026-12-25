@@ -482,33 +482,37 @@ impl DwgObjectWriter<'_> {
             }
             ObjectType::DgnLineStyle(value) => self.write_dgn_line_style_object(value),
             ObjectType::ProxyObject(value) => self.write_proxy_object(value),
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => {
+                self.write_aec_object(value);
+            }
             #[cfg(feature = "arch")]
             ObjectType::Arch(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "mep")]
             ObjectType::Mep(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "civil")]
             ObjectType::Civil(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "mechanical")]
             ObjectType::Mechanical(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "plant")]
             ObjectType::Plant(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "map")]
             ObjectType::Map(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "raster")]
             ObjectType::Raster(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             ObjectType::VisualStyle(v) => self.write_visual_style(v),
             ObjectType::Material(m) => self.write_material(m),
@@ -1622,6 +1626,11 @@ impl DwgObjectWriter<'_> {
                 }
                 ObjectType::TableStyle(_) => {
                     self.document.classes.get_by_name("TABLESTYLE").is_some()
+                }
+                #[cfg(feature = "aec")]
+                ObjectType::Aec(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
                 }
                 #[cfg(feature = "arch")]
                 ObjectType::Arch(value) => {

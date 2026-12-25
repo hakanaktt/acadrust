@@ -470,6 +470,8 @@ fn classify_object(object: &ObjectType) -> SemanticObjectV1<'_> {
         | ObjectType::RegisteredClass(_)
         | ObjectType::DgnLineStyle(_)
         | ObjectType::ProxyObject(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "aec")]
+        ObjectType::Aec(_) => SemanticObjectV1::Typed(object),
         #[cfg(feature = "arch")]
         ObjectType::Arch(_) => SemanticObjectV1::Typed(object),
         #[cfg(feature = "mep")]

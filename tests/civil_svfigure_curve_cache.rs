@@ -25,7 +25,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetObject;
-use acadrust::classes::civil::SvFigureCurveCache;
+use acadrust::classes::aec::civil::SvFigureCurveCache;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::{DxfVersion, Handle, Vector3};
 use std::path::Path;

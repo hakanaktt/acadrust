@@ -1,7 +1,7 @@
 //! The captured erase (the appcheck8-probe lane's oel series, stages
 //! `P3_oel_3.dwg` → `P4_oel_4.dwg`): opening P3 and removing offset
 //! elevation label `0x1F6C` through
-//! [`remove_offset_elevation_label`](acadrust::classes::civil::remove_offset_elevation_label)
+//! [`remove_offset_elevation_label`](acadrust::classes::aec::civil::remove_offset_elevation_label)
 //! leaves the same record set as the application's own erased file P4 —
 //! the label's entity gone, the surviving eleven labels'
 //! records byte-identical, the `*Model_Space` count 673, and the
@@ -18,7 +18,7 @@
 //! (`OEL_CENSUS_FILE`; the comparison is skipped without it).
 //! Skipped without `OEL_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::remove_offset_elevation_label;
+use acadrust::classes::aec::civil::remove_offset_elevation_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::DwgReader;
@@ -48,7 +48,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
+fn aec_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => Some(&x.data),
         _ => None,
@@ -57,7 +57,7 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
 
 /// The handle's raw record md5 and length (entities).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<(String, usize)> {
-    match arch_of(doc, handle) {
+    match aec_of(doc, handle) {
         Some(ExtendedEntityData::Civil(a)) => Some((
             a.raw_dwg_data.as_ref().map(|r| md5_hex(r)).unwrap_or_default(),
             a.raw_dwg_data.as_ref().map(|r| r.len()).unwrap_or(0),
@@ -97,7 +97,7 @@ fn all_handles(doc: &CadDocument) -> BTreeSet<u64> {
 /// The class name of a handle's object or entity (the census's first
 /// column; entities win a handle).
 fn class_of(doc: &CadDocument, handle: u64) -> Option<String> {
-    if let Some(ExtendedEntityData::Civil(a)) = arch_of(doc, handle) {
+    if let Some(ExtendedEntityData::Civil(a)) = aec_of(doc, handle) {
         return Some(a.dxf_name.clone());
     }
     match doc.objects.get(&Handle::new(handle)) {

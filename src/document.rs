@@ -4290,9 +4290,9 @@ impl CadDocument {
                 if !seen.insert(handle) {
                     continue;
                 }
-                #[cfg(feature = "arch")]
-                if crate::classes::arch::is_architecture_entity(self, handle) {
-                    queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+                #[cfg(feature = "aec")]
+                if crate::classes::aec::is_aec_entity(self, handle) {
+                    queue.extend(crate::classes::aec::entities_anchored_to(self, handle));
                 }
                 doomed.push(handle);
             }
@@ -4958,7 +4958,7 @@ impl CadDocument {
             ObjectType::Unknown { owner, .. } => Some(*owner),
             ObjectType::UnderlayDefinition(_) => None,
             #[cfg_attr(
-                not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+                not(any(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
                 expect(unreachable_patterns, reason = "without a toolset feature every variant has its arm")
             )]
             other => other.toolset_record().map(|(_, value)| value.owner),
