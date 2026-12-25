@@ -1955,6 +1955,39 @@ fn prepare_header(
             h.current_dimstyle_handle = s.handle;
         }
     }
+    // The current linetype and multiline style ($CELTYPE, $CMLSTYLE) in the same way.
+    if let Some(lt) = document
+        .line_types
+        .iter()
+        .find(|lt| lt.name.eq_ignore_ascii_case(&h.current_linetype_name))
+    {
+        let is_default_name = h.current_linetype_name.eq_ignore_ascii_case("ByLayer");
+        let handle_is_valid_custom = !h.current_linetype_handle.is_null()
+            && document.line_types.iter().any(|t| {
+                t.handle == h.current_linetype_handle && !t.name.eq_ignore_ascii_case("ByLayer")
+            });
+        if !is_default_name || !handle_is_valid_custom {
+            h.current_linetype_handle = lt.handle;
+        }
+    }
+    // A handle that names no style gets Standard's below.
+    if !h.multiline_style.eq_ignore_ascii_case("Standard") {
+        let named = document
+            .objects
+            .values()
+            .filter_map(|object| match object {
+                crate::objects::ObjectType::MLineStyle(s)
+                    if s.name.eq_ignore_ascii_case(&h.multiline_style) && !s.handle.is_null() =>
+                {
+                    Some(s.handle)
+                }
+                _ => None,
+            })
+            .min_by_key(|handle| handle.value());
+        if let Some(handle) = named {
+            h.current_multiline_style_handle = handle;
+        }
+    }
 
     // The header reader can produce garbage (multi-byte) handle values
     // when the bit stream is misaligned.  Unconditionally sync every
