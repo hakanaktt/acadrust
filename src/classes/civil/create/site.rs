@@ -2867,8 +2867,8 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
 /// starts there as the topology keeps it, 0 for a straight one. The caller
 /// cuts an arc into points.
 // ponytail: a face beside the daylight line that also meets another
-// record's edge (a closed footprint holding a grading inside it) is left
-// out; walk the face elements if those faces need to reach a surface.
+// record's edge (other than lying on one of its own) is left out; walk
+// the face elements if those faces need to reach a surface.
 pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<([f64; 3], f64)>>> {
     let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
         site_gradings(doc, *h).into_iter().find(|x| x.grading == grading).map(|x| (*h, x))
@@ -2900,7 +2900,11 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
     // A segment between two faces beside the daylight line (the zero
     // length projection splitting a face into cut and fill, measured on a
     // grading to a surface) bounds its faces too.
-    let kept = |s: &Segment| own.contains(&s.0) || (faces.contains(&s.3 .0) && faces.contains(&s.3 .1));
+    // So does another record's segment lying on one of its own (measured:
+    // a grading inside a closed footprint, its start projection along the
+    // footprint, s1).
+    let doubled = |s: &Segment| segments.iter().any(|o| own.contains(&o.0) && ((o.1 .0, o.2 .0) == (s.1 .0, s.2 .0) || (o.1 .0, o.2 .0) == (s.2 .0, s.1 .0)));
+    let kept = |s: &Segment| own.contains(&s.0) || (faces.contains(&s.3 .0) && faces.contains(&s.3 .1)) || doubled(s);
     // A grading without a daylight line between both its end projections
     // (measured: one graded onto another feature line, its far side that
     // line's edge) keeps the face between them, whatever else bounds it.
@@ -2909,7 +2913,13 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
         // Each segment run with the face on its same side, so a node many
         // segments meet at (a zero length projection's) is left the right
         // way.
-        let sides = segments.iter().filter(|s| on(f, s)).map(|s| if s.3 .0 == f { (s.1, s.2, s.4) } else { (s.2, s.1, -s.4) }).collect();
+        let mut sides: Vec<(FaceNode, FaceNode, f64)> = Vec::new();
+        for side in segments.iter().filter(|s| on(f, s)).map(|s| if s.3 .0 == f { (s.1, s.2, s.4) } else { (s.2, s.1, -s.4) }) {
+            // A segment lying on another is one side.
+            if !sides.iter().any(|t| (t.0 .0, t.1 .0) == (side.0 .0, side.1 .0)) {
+                sides.push(side);
+            }
+        }
         rings.extend(joined(sides));
     }
     Some(rings)
