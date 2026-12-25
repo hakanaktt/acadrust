@@ -2825,6 +2825,43 @@ pub fn site_grading_styles(doc: &CadDocument, container: Handle) -> Vec<[u64; 3]
 /// The gradings site container `container` keeps (see [`SiteGrading`]);
 /// empty when it keeps none or its elements cannot be read.
 pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+    grading_faces(doc, container)
+        .into_iter()
+        .filter_map(|(head, faces)| {
+            // A grading split into faces (cut and fill, measured on a
+            // grading to a surface) keeps its start projection on its first
+            // face, its end projection on its last.
+            let face = faces.first()?;
+            let word = |i: usize| faces.iter().map(|f| f.words[i]).find(|w| *w != 0).unwrap_or(0);
+            Some(SiteGrading { daylight_edge: face.words[2], footprint_edge: face.words[3], start_edge: word(4), end_edge: word(5), ..head })
+        })
+        .collect()
+}
+
+/// Every face of the gradings site container `container` keeps, each as
+/// a [`SiteGrading`] with the edges that face names, in the order of the
+/// container's element list. A grading whose daylight line runs into
+/// another grading's keeps a face for each piece (measured: one graded
+/// across a pad's daylight line, v2: three faces, its first with its start
+/// projection, its last on the pad's daylight line with its end
+/// projection); see [`site_gradings`] for one per grading.
+pub fn site_grading_faces(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+    grading_faces(doc, container)
+        .into_iter()
+        .flat_map(|(head, faces)| {
+            faces.into_iter().map(move |f| SiteGrading {
+                daylight_edge: f.words[2],
+                footprint_edge: f.words[3],
+                start_edge: f.words[4],
+                end_edge: f.words[5],
+                ..head
+            })
+        })
+        .collect()
+}
+
+/// Each grading of a site (its edges left 0) with its faces' heads.
+fn grading_faces(doc: &CadDocument, container: Handle) -> Vec<(SiteGrading, Vec<crate::classes::civil::ElementHead>)> {
     let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
     let Some(heads) = o.element_heads() else { return Vec::new() };
     let runs = site_grading_styles(doc, container);
@@ -2841,22 +2878,10 @@ pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
         .into_iter()
         .zip(runs)
         .filter(|(_, [g, _, _])| *g != 0)
-        .filter_map(|(group, [g, cut, fill])| {
-            // A grading split into faces (cut and fill, measured on a
-            // grading to a surface) keeps its start projection on its first
-            // face, its end projection on its last.
-            let faces: Vec<_> = heads.iter().filter(|h| h.kind == 1 && h.parent == group.id).collect();
-            let face = faces.first()?;
-            let word = |i: usize| faces.iter().map(|f| f.words[i]).find(|w| *w != 0).unwrap_or(0);
-            Some(SiteGrading {
-                grading: Handle::new(g),
-                cut_style: Handle::new(cut),
-                fill_style: Handle::new(fill),
-                daylight_edge: face.words[2],
-                footprint_edge: face.words[3],
-                start_edge: word(4),
-                end_edge: word(5),
-            })
+        .map(|(group, [g, cut, fill])| {
+            let faces = heads.iter().filter(|h| h.kind == 1 && h.parent == group.id).cloned().collect();
+            let grading = SiteGrading { grading: Handle::new(g), cut_style: Handle::new(cut), fill_style: Handle::new(fill), daylight_edge: 0, footprint_edge: 0, start_edge: 0, end_edge: 0 };
+            (grading, faces)
         })
         .collect()
 }

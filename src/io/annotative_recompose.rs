@@ -81,6 +81,16 @@ pub(crate) fn recompose_annotative_objects(
         return;
     };
     let owned = document.owned_dictionaries();
+    // ACDB_RECOMPOSE_DATA also lists non-annotation objects such as tables.
+    // Every copy needs a scale layer. Check the shared layer table before
+    // reserving handles so shards still agree even if a local entity is absent.
+    if !document
+        .layers
+        .iter()
+        .any(|layer| scale_info(document, &owned, layer.handle).is_some())
+    {
+        return;
+    }
     // One handle per listed object, kept before anything is rebuilt: an object
     // stored in place frees none for its context, and every shard of a
     // sharded read keeps the same ones.

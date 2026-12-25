@@ -341,7 +341,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod audit;
 
-#[cfg(feature = "render")]
+#[cfg(feature = "render-compile")]
 pub mod render;
 
 #[cfg(test)]

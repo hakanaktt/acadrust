@@ -14,6 +14,7 @@ use crate::objects::{
     XRecordValue,
 };
 use crate::types::Handle;
+use std::collections::HashMap;
 
 const RECORD_KEY: &str = "ACAD_XREC_ROUNDTRIP";
 const MARKER: &str = "ACAD_ROUNDTRIP_2008_TABLE_ENTITY";
@@ -380,7 +381,16 @@ fn merge_contents(table: &mut Table, content: &Table) {
                     )
                 })
             {
+                // The content's field is a copy: the cell keeps its own.
+                let own = cell.contents.first().and_then(|item| item.field_handle);
                 cell.contents.clone_from(&source.contents);
+                if let Some(item) = cell
+                    .contents
+                    .iter_mut()
+                    .find(|item| item.field_handle.is_some())
+                {
+                    item.field_handle = own.or(item.field_handle);
+                }
                 cell.cell_type = if cell.contents[0].content_type == TableCellContentType::Block {
                     CellType::Block
                 } else {
@@ -432,6 +442,91 @@ fn merge_contents(table: &mut Table, content: &Table) {
     }
 }
 
+/// Whether the table's roundtrip record is that of a broken table (70 = 1; it is
+/// 2 for a whole one): it lists the parts, and the content has the rows of all.
+fn is_broken(document: &CadDocument, table: Handle) -> bool {
+    let record = roundtrip_record(document, table);
+    let Some(Some(ObjectType::XRecord(record))) = record.map(|r| document.objects.get(&r)) else {
+        return false;
+    };
+    table_section(record).is_some_and(|section| {
+        record.entries[section]
+            .iter()
+            .find(|entry| entry.code == 70)
+            .is_some_and(|entry| matches!(entry.value, XRecordValue::Int16(1)))
+    })
+}
+
+/// A cell of the content names a copy of its field, which the content owns and
+/// lists: where the table's cell still has a field, the copy stays.
+fn keep_own_fields(written: &mut Table, content: &Table, own: impl Fn(Handle) -> bool) {
+    let mut kept = Vec::new();
+    for (row, before) in written.rows.iter_mut().zip(&content.rows) {
+        for (cell, before) in row.cells.iter_mut().zip(&before.cells) {
+            for (item, before) in cell.contents.iter_mut().zip(&before.contents) {
+                if item.field_handle.is_some() {
+                    let copy = before.field_handle.filter(|field| own(*field));
+                    item.field_handle = copy.or(item.field_handle);
+                    kept.extend(copy);
+                }
+            }
+        }
+    }
+    written.field_handles = kept;
+}
+
+/// The cells of the content that name a field it does not own get a copy.
+fn copy_foreign_fields(document: &mut CadDocument, content: Handle, own: impl Fn(Handle) -> bool) {
+    let Some(ObjectType::TableContent(object)) = document.objects.get(&content) else {
+        return;
+    };
+    let mut foreign = Vec::new();
+    for (r, row) in object.rows.iter().enumerate() {
+        for (c, cell) in row.cells.iter().enumerate() {
+            for (i, item) in cell.contents.iter().enumerate() {
+                if let Some(field) = item.field_handle.filter(|field| !own(*field)) {
+                    foreign.push((r, c, i, field));
+                }
+            }
+        }
+    }
+    for (r, c, i, field) in foreign {
+        let Some(copy) = copy_field(document, field, content, 0) else {
+            continue;
+        };
+        if let Some(ObjectType::TableContent(object)) = document.objects.get_mut(&content) {
+            object.rows[r].cells[c].contents[i].field_handle = Some(copy);
+            object.field_handles.push(copy);
+        }
+    }
+}
+
+/// A copy of a field, with copies of the fields in it, for another owner.
+fn copy_field(
+    document: &mut CadDocument,
+    field: Handle,
+    owner: Handle,
+    depth: usize,
+) -> Option<Handle> {
+    // Fields are nested a few deep; a chain of a damaged file may be a circle.
+    if depth > 32 {
+        return None;
+    }
+    let Some(ObjectType::Field(from)) = document.objects.get(&field) else {
+        return None;
+    };
+    let mut copy = from.clone();
+    let handle = document.allocate_handle();
+    (copy.handle, copy.owner) = (handle, owner);
+    copy.child_fields = copy
+        .child_fields
+        .iter()
+        .filter_map(|child| copy_field(document, *child, handle, depth + 1))
+        .collect();
+    document.objects.insert(handle, ObjectType::Field(copy));
+    Some(handle)
+}
+
 /// Before a DXF write: every table record gets its content object and its
 /// geometry object (where each cell's content sits), written from the
 /// table as it is now (objects read from a file are brought up to date with
@@ -444,6 +539,14 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
     let document = document.to_mut();
     document.classes.ensure_default("TABLECONTENT");
     document.classes.ensure_default("TABLEGEOMETRY");
+    let owners: HashMap<Handle, Handle> = document
+        .objects
+        .iter()
+        .filter_map(|(field, object)| match object {
+            ObjectType::Field(object) => Some((*field, object.owner)),
+            _ => None,
+        })
+        .collect();
     for handle in tables {
         let Some(EntityType::Table(table)) = document.get_entity(handle).cloned() else {
             continue;
@@ -477,14 +580,24 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
                 content
             }
         };
+        let broken = is_broken(document, handle);
         if let Some(ObjectType::TableContent(object)) = document.objects.get_mut(&content) {
             let mut written = table.clone();
+            keep_own_fields(&mut written, object, |field| owners.get(&field) == Some(&content));
+            if broken && object.rows.len() > written.rows.len() {
+                // The table is the first part only.
+                let others = object.rows.split_off(written.rows.len());
+                written.rows.extend(others);
+            }
             written.common.handle = object.common.handle;
             written.common.owner_handle = object.common.owner_handle;
             written.common.reactors = object.common.reactors.clone();
             written.common.xdictionary_handle = object.common.xdictionary_handle;
             *object = Box::new(*written);
         }
+        copy_foreign_fields(document, content, |field| {
+            owners.get(&field) == Some(&content)
+        });
         let geometry = match roundtrip_geometry(document, handle) {
             Some(geometry) => geometry,
             None => {
@@ -519,8 +632,8 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
         if let Some(ObjectType::DataObject(object)) = document.objects.get_mut(&geometry) {
             object.data = DataObjectData::TableGeometry(table_geometry(&table));
         }
-        // The record's last 90 is the table's last row index.
-        if let Some(record) = roundtrip_record(document, handle) {
+        // The last 90 of a whole table's record is its last row index.
+        if let Some(record) = roundtrip_record(document, handle).filter(|_| !broken) {
             if let Some(ObjectType::XRecord(xrecord)) = document.objects.get_mut(&record) {
                 let last_row = table.rows.len().saturating_sub(1) as i32;
                 if let Some(section) = table_section(xrecord) {

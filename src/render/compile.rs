@@ -64,6 +64,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         font_files: &options.font_files,
         resource_dirs: &options.resource_dirs,
         fonts: HashMap::new(),
+        #[cfg(feature = "render")]
         ttf_fonts: HashMap::new(),
         sheet,
         viewports_first,
@@ -277,6 +278,7 @@ struct Compiler<'a> {
     fonts: HashMap<String, Option<FaceFont>>,
     /// Parsed TrueType fonts, keyed by path. MText layout asks for advances
     /// repeatedly, so parsing the file per call would dominate compile time.
+    #[cfg(feature = "render")]
     ttf_fonts: HashMap<std::path::PathBuf, Option<fontdue::Font>>,
     /// Layout tab. Lineweights are paper millimetres, and viewports open model space.
     /// The layout plots its viewports before its own objects.
@@ -507,6 +509,7 @@ struct TtfRef {
     path: std::path::PathBuf,
 }
 
+#[cfg(feature = "render")]
 impl TtfRef {
     fn cache_key(&self) -> std::path::PathBuf {
         if self.path.as_os_str().is_empty() {
@@ -2392,6 +2395,7 @@ impl Compiler<'_> {
                 if !label.lines.is_empty() {
                     // The run's glyphs are rasterised later; its lines are
                     // strokes, measured with the advances the atlas uses.
+                    #[cfg(feature = "render")]
                     let advances: Vec<f64> = self
                         .ttf_font(&font)
                         .map(|face| {
@@ -2402,6 +2406,8 @@ impl Compiler<'_> {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    #[cfg(not(feature = "render"))]
+                    let advances: Vec<f64> = Vec::new();
                     for chain in super::text_draw::place_lines(label, &advances) {
                         self.emit_plain(
                             &world(anchor_transform, chain),
@@ -2513,6 +2519,7 @@ impl Compiler<'_> {
         }
     }
 
+    #[cfg(feature = "render")]
     fn ttf_font(&mut self, font: &TtfRef) -> Option<&fontdue::Font> {
         let key = font.cache_key();
         if !self.ttf_fonts.contains_key(&key) {
@@ -3083,24 +3090,32 @@ impl Compiler<'_> {
             return (ink[0] <= ink[2]).then_some(ink);
         };
         // A TEXT height is a cap height; the font measures in ems.
-        let y = height / cap;
-        let x = y * width_factor;
-        let font = self.ttf_font(&font)?;
-        for ch in text.value.chars() {
-            let glyph = font.metrics(ch, 1000.0);
-            let b = glyph.bounds;
-            if b.width > 0.0 && b.height > 0.0 {
-                let left = pen + f64::from(b.xmin) / 1000.0;
-                add(
-                    left * x,
-                    f64::from(b.ymin) / 1000.0 * y,
-                    (left + f64::from(b.width) / 1000.0) * x,
-                    f64::from(b.ymin + b.height) / 1000.0 * y,
-                );
+        #[cfg(feature = "render")]
+        {
+            let y = height / cap;
+            let x = y * width_factor;
+            let font = self.ttf_font(&font)?;
+            for ch in text.value.chars() {
+                let glyph = font.metrics(ch, 1000.0);
+                let b = glyph.bounds;
+                if b.width > 0.0 && b.height > 0.0 {
+                    let left = pen + f64::from(b.xmin) / 1000.0;
+                    add(
+                        left * x,
+                        f64::from(b.ymin) / 1000.0 * y,
+                        (left + f64::from(b.width) / 1000.0) * x,
+                        f64::from(b.ymin + b.height) / 1000.0 * y,
+                    );
+                }
+                pen += f64::from(glyph.advance_width) / 1000.0;
             }
-            pen += f64::from(glyph.advance_width) / 1000.0;
+            (ink[0] <= ink[2]).then_some(ink)
         }
-        (ink[0] <= ink[2]).then_some(ink)
+        #[cfg(not(feature = "render"))]
+        {
+            let _ = (height, cap, width_factor, font, pen, &mut add);
+            None
+        }
     }
 
     /// The width and height of the ink of `mtext`, laid out as it is drawn.
@@ -3221,9 +3236,17 @@ impl Compiler<'_> {
     fn cap_ratio(&mut self, style: &str) -> f64 {
         match self.font_for(style) {
             Some(FaceFont::TrueType(font)) => {
-                let font = font.clone();
-                self.ttf_font(&font)
-                    .map_or(1.0, |f| f.metrics('H', 1000.0).height as f64 / 1000.0)
+                #[cfg(feature = "render")]
+                {
+                    let font = font.clone();
+                    self.ttf_font(&font)
+                        .map_or(1.0, |f| f.metrics('H', 1000.0).height as f64 / 1000.0)
+                }
+                #[cfg(not(feature = "render"))]
+                {
+                    let _ = font;
+                    1.0
+                }
             }
             _ => 1.0,
         }
@@ -3273,16 +3296,24 @@ impl Compiler<'_> {
                     * width_factor
             }
             FaceFont::TrueType(font) => {
-                let font = font.clone();
-                let Some(font) = self.ttf_font(&font) else {
-                    return fallback;
-                };
-                text.value
-                    .chars()
-                    .map(|ch| font.metrics(ch, 1.0).advance_width as f64)
-                    .sum::<f64>()
-                    * height
-                    * width_factor
+                #[cfg(feature = "render")]
+                {
+                    let font = font.clone();
+                    let Some(font) = self.ttf_font(&font) else {
+                        return fallback;
+                    };
+                    text.value
+                        .chars()
+                        .map(|ch| font.metrics(ch, 1.0).advance_width as f64)
+                        .sum::<f64>()
+                        * height
+                        * width_factor
+                }
+                #[cfg(not(feature = "render"))]
+                {
+                    let _ = font;
+                    fallback
+                }
             }
         }
     }
@@ -4553,6 +4584,7 @@ impl Compiler<'_> {
         true
     }
 
+    #[cfg(feature = "arch")]
     fn block_bounds(&self, name: &str) -> Option<(Vector3, Vector3)> {
         let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
         let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -4805,6 +4837,7 @@ impl Compiler<'_> {
             });
             return;
         };
+        #[cfg(feature = "render")]
         match super::bitmap::decode(&bytes) {
             Ok(mut decoded) => {
                 let opacity = super::bitmap::adjust(
@@ -4831,6 +4864,15 @@ impl Compiler<'_> {
                 });
             }
         }
+        #[cfg(not(feature = "render"))]
+        {
+            let _ = bytes;
+            self.scene.skipped.push(SkippedEntity {
+                kind: "RasterImage".to_string(),
+                reason: "raster image decoding requires the render feature".to_string(),
+                source,
+            });
+        }
     }
 
     fn draw_ole(
@@ -4853,18 +4895,30 @@ impl Compiler<'_> {
         };
         match presentation {
             crate::entities::OlePresentation::Raster(bytes)
-            | crate::entities::OlePresentation::Dib(bytes) => match super::bitmap::decode(&bytes) {
-                Ok(decoded) => {
-                    self.push_picture(&decoded, corners, 1.0, transform, source);
+            | crate::entities::OlePresentation::Dib(bytes) => {
+                #[cfg(feature = "render")]
+                match super::bitmap::decode(&bytes) {
+                    Ok(decoded) => {
+                        self.push_picture(&decoded, corners, 1.0, transform, source);
+                    }
+                    Err(reason) => {
+                        self.scene.skipped.push(SkippedEntity {
+                            kind: "Ole2Frame".to_string(),
+                            reason: reason.to_string(),
+                            source,
+                        });
+                    }
                 }
-                Err(reason) => {
+                #[cfg(not(feature = "render"))]
+                {
+                    let _ = bytes;
                     self.scene.skipped.push(SkippedEntity {
                         kind: "Ole2Frame".to_string(),
-                        reason: reason.to_string(),
+                        reason: "raster image decoding requires the render feature".to_string(),
                         source,
                     });
                 }
-            },
+            }
             crate::entities::OlePresentation::Emf(bytes) => {
                 self.draw_metafile(
                     super::metafile::parse_emf(&bytes),
@@ -5030,16 +5084,23 @@ impl Compiler<'_> {
                     font.above(),
                 ),
                 FaceFont::TrueType(font) => {
-                    let font = font.clone();
-                    let advances = self
-                        .ttf_font(&font)
-                        .map(|font| {
-                            data.text
-                                .chars()
-                                .map(|ch| font.metrics(ch, 1.0).advance_width as f64)
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_else(|| vec![0.5; data.text.chars().count()]);
+                    #[cfg(feature = "render")]
+                    let advances = {
+                        let font = font.clone();
+                        self.ttf_font(&font)
+                            .map(|font| {
+                                data.text
+                                    .chars()
+                                    .map(|ch| font.metrics(ch, 1.0).advance_width as f64)
+                                    .collect::<Vec<_>>()
+                            })
+                            .unwrap_or_else(|| vec![0.5; data.text.chars().count()])
+                    };
+                    #[cfg(not(feature = "render"))]
+                    let advances = {
+                        let _ = font;
+                        vec![0.5; data.text.chars().count()]
+                    };
                     (advances, 1.0)
                 }
             }
@@ -5242,6 +5303,7 @@ impl Compiler<'_> {
         self.emit_dedicated(&world(transform, points), entity, frame, source);
     }
 
+    #[cfg(feature = "render")]
     fn push_raster(
         &mut self,
         image: &crate::entities::RasterImage,
@@ -5272,6 +5334,7 @@ impl Compiler<'_> {
         });
     }
 
+    #[cfg(feature = "render")]
     fn push_picture(
         &mut self,
         decoded: &super::bitmap::RgbaImage,
@@ -6095,6 +6158,7 @@ fn ole_corners(upper_left: Vector3, lower_right: Vector3) -> [Vector3; 4] {
     ]
 }
 
+#[cfg(feature = "render")]
 fn quad_triangles(
     corners: [Vector3; 4],
     _width: f32,
@@ -6114,6 +6178,7 @@ fn quad_triangles(
     (triangles, uvs.to_vec())
 }
 
+#[cfg(feature = "render")]
 fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f32; 2]>) {
     let boundary = &image.clip_boundary;
     let polygon = if boundary.vertices.len() == 2 {
@@ -6259,6 +6324,7 @@ fn apply_underlay_appearance(
     }
 }
 
+#[cfg(feature = "arch")]
 fn profile_bounds(profiles: &[Vec<Vector3>]) -> Option<(Vector3, Vector3)> {
     let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -6274,6 +6340,7 @@ fn profile_bounds(profiles: &[Vec<Vector3>]) -> Option<(Vector3, Vector3)> {
     found.then_some((min, max))
 }
 
+#[cfg(feature = "arch")]
 fn transform_bounds(transform: &Transform, min: Vector3, max: Vector3) -> (Vector3, Vector3) {
     let mut out_min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut out_max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -6297,6 +6364,7 @@ fn transform_bounds(transform: &Transform, min: Vector3, max: Vector3) -> (Vecto
     (out_min, out_max)
 }
 
+#[cfg(feature = "arch")]
 fn project_extent(min: Vector3, max: Vector3, axis: Vector3) -> f64 {
     let a = min.dot(&axis);
     let b = max.dot(&axis);
@@ -6507,6 +6575,7 @@ fn scene_extent(scene: &Scene) -> Option<(Vector3, Vector3)> {
     (min.x <= max.x).then_some((min, max))
 }
 
+#[cfg(feature = "arch")]
 fn point_is_finite(point: Vector3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
@@ -6582,6 +6651,7 @@ fn opening_symbol(
     out
 }
 
+#[cfg(feature = "arch")]
 fn quarter_arc(
     center: Vector3,
     along: Vector3,
@@ -6698,6 +6768,7 @@ fn grid_symbol(grid: &crate::classes::aec::arch::GridGeometry) -> Vec<Vec<Vector
     out
 }
 
+#[cfg(feature = "arch")]
 fn grid_axis_positions(extent: f64, spacing: f64) -> Vec<f64> {
     let spacing = spacing.max(1e-6);
     let mut positions = vec![0.0];
