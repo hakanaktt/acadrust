@@ -46,6 +46,7 @@ jobs:
         run: |
           cargo check --all-targets --no-default-features --features render-compile
           cargo check --all-targets --no-default-features --features export
+          cargo test --lib --no-default-features --features render-compile render::
       - name: Test all features
         run: cargo test --all-features
 

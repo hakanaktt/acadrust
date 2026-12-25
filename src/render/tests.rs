@@ -3850,6 +3850,7 @@ fn arc_text_characters_follow_the_circle() {
     assert!((anchors[1].position.y - anchors[0].position.x).abs() < 1e-5);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_bmp_image_keeps_its_pixel_and_its_frame() {
     let dir = std::env::temp_dir().join(format!("acadrust-image-{}", std::process::id()));
