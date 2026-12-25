@@ -898,12 +898,16 @@ pub(crate) fn transform_hatch(e: &mut Hatch, transform: &Transform) {
         *seed = transform_ocs_point(*seed);
     }
 
-    let p_dir = Vector2::new(e.pattern_angle.cos(), e.pattern_angle.sin());
-    let p_wcs_dir = old_ocs_to_wcs * Vector3::new(p_dir.x, p_dir.y, 0.0);
-    let transformed_p_wcs_dir = transform.apply_rotation(p_wcs_dir);
-    let transformed_p_ocs_dir = new_wcs_to_ocs * transformed_p_wcs_dir;
-    e.pattern_angle = transformed_p_ocs_dir.y.atan2(transformed_p_ocs_dir.x);
-    e.pattern_scale *= scale_x;
+    // Solid HATCH does not file the pattern angle or scale. The seed
+    // points, boundary, origin and gradient still follow the placement.
+    if !e.is_solid || e.is_mpolygon {
+        let p_dir = Vector2::new(e.pattern_angle.cos(), e.pattern_angle.sin());
+        let p_wcs_dir = old_ocs_to_wcs * Vector3::new(p_dir.x, p_dir.y, 0.0);
+        let transformed_p_wcs_dir = transform.apply_rotation(p_wcs_dir);
+        let transformed_p_ocs_dir = new_wcs_to_ocs * transformed_p_wcs_dir;
+        e.pattern_angle = transformed_p_ocs_dir.y.atan2(transformed_p_ocs_dir.x);
+        e.pattern_scale *= scale_x;
+    }
 
     let pattern_origin = transform_ocs_point(e.pattern_origin());
     e.record_pattern_origin(pattern_origin);
@@ -1640,6 +1644,27 @@ impl EntityType {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn solid_hatch_placement_does_not_create_pattern_parameters() {
+        let mut solid = Hatch::solid();
+        solid.seed_points.push(Vector2::new(2.0, 4.0));
+        let angle = solid.pattern_angle;
+        let scale = solid.pattern_scale;
+        let mut patterned = solid.clone();
+        patterned.is_solid = false;
+        let resize = Transform::from_scale(0.5);
+        transform_hatch(&mut solid, &resize);
+        transform_hatch(&mut patterned, &resize);
+        assert_eq!(solid.seed_points, [Vector2::new(1.0, 2.0)]);
+        assert_eq!(patterned.pattern_scale, scale * 0.5);
+        assert_eq!(solid.pattern_scale, scale);
+        let rotate = Transform::from_rotation(Vector3::UNIT_Z, std::f64::consts::FRAC_PI_2);
+        transform_hatch(&mut solid, &rotate);
+        transform_hatch(&mut patterned, &rotate);
+        assert_eq!(solid.pattern_angle, angle);
+        assert_ne!(patterned.pattern_angle, angle);
+    }
 
     #[test]
     fn test_transform_line() {

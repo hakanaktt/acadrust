@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF: the angles of a POINT and a LIGHT are in degrees** - the turn of a POINT's figure (50) and the cone of a LIGHT (50, 51) were read and written as the radians the document holds (#1825).
 - **DWG: a damaged object map is reported** - zeros written over `AcDb:Handles` ended the map early without a word, so a drawing could open empty and look whole. The read now has an error (`handles-damaged`) and counts as recovered.
 - **Property sets are read and written** - `classes::arch::property_set` reads the property set definitions of a drawing and the values on an object (`property_set_definitions`, `property_sets`), changes values, attaches and detaches sets, and adds, extends or cuts a definition, with its sets following. `add_native_objects` adds objects of Architecture classes from `AecRecord`s, for drawings from AC1024 on.
 - **DWG: a toolset object made in an R2010 or older drawing keeps its class** - the class list written for those versions is cut to the classes in use, and toolset objects were not counted, so the object came back as unknown.

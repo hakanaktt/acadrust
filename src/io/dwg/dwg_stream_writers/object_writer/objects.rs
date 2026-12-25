@@ -1687,11 +1687,21 @@ impl DwgObjectWriter<'_> {
         // only strip the newer roots during an actual down-conversion.
         let preserve_source_schema = self.version.r13_14_only()
             && self.document.dwg_source_version == Some(self.dxf_version);
+        // The reader keeps explicit null slots, including repeated empty
+        // names. Preserve their positions on modern same-version rewrites.
+        let preserve_null = self.version.r2000_plus()
+            && self.document.dwg_source_version == Some(self.dxf_version);
         let entries: Vec<&(String, Handle)> = if self.version.r2000_plus() || preserve_source_schema
         {
             dict.entries
                 .iter()
-                .filter(|(_, h)| !h.is_null() && self.is_writable_object(h))
+                .filter(|(_, h)| {
+                    if h.is_null() {
+                        preserve_null
+                    } else {
+                        self.is_writable_object(h)
+                    }
+                })
                 .collect()
         } else {
             dict.entries

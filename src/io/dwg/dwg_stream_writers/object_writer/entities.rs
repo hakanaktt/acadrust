@@ -1111,16 +1111,16 @@ impl<'a> DwgObjectWriter<'a> {
             // annotative and column fields, and AutoCAD rejects the entity); some
             // BricsCAD records carry scale, color and transparency there and
             // BricsCAD refuses the drawing without them. The reader notes which one
-            // it took in `frame_fill_properties`; a frame read in the payload layout
-            // is written in it, a new one gets AutoCAD's. Fill (0x01) and window
-            // color (0x02) always carry the properties.
-            // Pre-R2018 layouts carry fill properties only on bit 0x01.
-            let fill_present = if self.version.r2018_plus(self.dxf_version) {
-                (e.background_fill_flags & 0x03) != 0
-                    || (e.background_fill_flags & 0x10 != 0 && e.frame_fill_properties)
-            } else {
-                (e.background_fill_flags & 0x01) != 0
-            };
+            // it took in `frame_fill_properties`. The window colour selector
+            // alone has no payload. A framed window colour does carry one (#646).
+            const FILL: i32 = 0x01;
+            const WINDOW: i32 = 0x02;
+            const FRAME: i32 = 0x10;
+            let flags = e.background_fill_flags;
+            let fill_present = flags & FILL != 0
+                || (self.version.r2018_plus(self.dxf_version)
+                    && flags & FRAME != 0
+                    && (flags & WINDOW != 0 || e.frame_fill_properties));
             if fill_present {
                 // Background scale factor BD 45
                 self.writer.write_bit_double(e.background_scale);
@@ -2095,26 +2095,14 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Hatch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    fn hatch_common_for_write(&self, e: &Hatch) -> EntityCommon {
-        let mut common = e.common.clone();
-        if e.stored_pattern_origin().is_some() {
-            if let Some(app) = self.document.app_ids.get("ACAD") {
-                common
-                    .extended_data
-                    .raw_dwg_eed
-                    .retain(|(handle, _)| *handle != app.handle.value());
-            }
-        }
-        common
-    }
-
     fn write_hatch(&mut self, e: &Hatch) {
         if e.is_mpolygon {
             self.write_mpolygon(e);
             return;
         }
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(common::OBJ_HATCH, &common);
+        // The shared EED writer compares decoded records with their original
+        // bytes. Keep the ACAD origin in its slot unless it was edited.
+        self.entity_preamble(common::OBJ_HATCH, &e.common);
 
         // Gradient color data (R2004+)
         if self.version.r2004_plus() {
@@ -2215,8 +2203,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_mpolygon(&mut self, e: &Hatch) {
         let type_code = self.class_type_code("MPOLYGON", common::OBJ_MPOLYGON);
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(type_code, &common);
+        self.entity_preamble(type_code, &e.common);
         // Object version: 1 in every file read so far.
         self.writer.write_bit_short(1);
 
@@ -2858,7 +2845,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &LineWeight::ByLayer,
+            &e.seqend_line_weight,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -2894,7 +2881,7 @@ impl<'a> DwgObjectWriter<'a> {
             parent.handle,
             &parent.layer,
             &parent.color,
-            &LineWeight::ByLayer,
+            &v.line_weight,
             &crate::types::Transparency::default(),
             false,
             1.0,

@@ -113,6 +113,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         r12_header_raw: _,
         r12_table_usage: _,
         r12_block_tags: _,
+        r12_paper_markers: _,
         raw_records: _,
         original_objects: _,
         raw_record_owners: _,
@@ -200,7 +201,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(*k);
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-    for k in d.r12_block_tags.keys() {
+    for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]

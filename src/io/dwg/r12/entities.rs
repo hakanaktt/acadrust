@@ -19,6 +19,8 @@ pub(crate) struct EntityRecord {
     /// are recomputed when the block stream is rebuilt; the tag is retained
     /// because historical writers use more than the canonical 0x40 marker.
     pub native_block_tag: Option<u32>,
+    /// Native table spelling only. The bridge name still resolves the BLOCK offset.
+    pub native_block_name: Option<String>,
     pub native_viewport: Option<u16>,
     pub native_address: Option<u32>,
     pub native_shape_style: Option<u8>,
