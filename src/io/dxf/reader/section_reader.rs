@@ -461,6 +461,7 @@ fn is_dynamic_block_object_name(name: &str) -> bool {
             | "ACSH_REVOLVE_CLASS"
             | "ACSH_SPHERE_CLASS"
             | "ACSH_SWEEP_CLASS"
+            | "ACSH_SUBENT_COLOR_CLASS"
             | "ACSH_TORUS_CLASS"
             | "ACSH_WEDGE_CLASS"
             | "ACDB_BLOCKREPRESENTATION_DATA"
@@ -977,6 +978,7 @@ fn dynamic_block_cpp_name(name: &str) -> &'static str {
         "ACSH_REVOLVE_CLASS" => "AcDbShRevolve",
         "ACSH_SPHERE_CLASS" => "AcDbShSphere",
         "ACSH_SWEEP_CLASS" => "AcDbShSweep",
+        "ACSH_SUBENT_COLOR_CLASS" => "AcDbShSubentColor",
         "ACSH_TORUS_CLASS" => "AcDbShTorus",
         "ACSH_WEDGE_CLASS" => "AcDbShWedge",
         "ACDB_BLOCKREPRESENTATION_DATA" => "AcDbBlockRepresentationData",
@@ -4578,6 +4580,24 @@ impl<'a> SectionReader<'a> {
                     }),
                 ))
             }
+            "ACSH_SUBENT_COLOR_CLASS" => {
+                let section = "AcDbShSubentColor";
+                let color = match true_color_bits(&fields.text(section, 421)) {
+                    Some(bits) => Color::from_true_color_value(bits),
+                    None => Color::from_index(fields.i16(section, 63)),
+                };
+                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::SubentColor(Box::new(
+                    SolidHistorySubentColor {
+                        base: dynamic_dxf_history_base(&fields),
+                        operation_major: fields.i32(section, 90),
+                        operation_minor: fields.i32(section, 91),
+                        ordinal: fields.i32(section, 92),
+                        operand: fields.i32(section, 93),
+                        enabled: fields.i32(section, 290) != 0,
+                        color,
+                    },
+                )))
+            }
             "ACSH_BOOLEAN_CLASS" => {
                 let section = "AcDbShBoolean";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Boolean(
@@ -4888,12 +4908,19 @@ impl<'a> SectionReader<'a> {
                     value_set: dynamic_dxf_value_set(&fields, section, 96, 141, 307),
                 }))
             }
-            "BLOCKLOOKUPPARAMETER" => DynamicBlockData::LookupParameter(Box::new(BlockLookupParameter {
-                parameter: dynamic_dxf_one_point(&fields),
-                index: fields.i32("AcDbBlockLookupParameter", 94),
-                lookup_name: fields.text("AcDbBlockLookupParameter", 303),
-                lookup_description: fields.text("AcDbBlockLookupParameter", 304),
-            })),
+            "BLOCKLOOKUPPARAMETER" => {
+                // AutoCAD's marker, or the one of files written here before.
+                let section = ["AcDbBlockLookUpParameter", "AcDbBlockLookupParameter"]
+                    .into_iter()
+                    .find(|name| fields.sections.contains_key(*name))
+                    .unwrap_or_default();
+                DynamicBlockData::LookupParameter(Box::new(BlockLookupParameter {
+                    parameter: dynamic_dxf_one_point(&fields),
+                    index: fields.i32(section, 94),
+                    lookup_name: fields.text(section, 303),
+                    lookup_description: fields.text(section, 304),
+                }))
+            }
             "BLOCKPOINTPARAMETER" => DynamicBlockData::PointParameter(Box::new(BlockPointParameter {
                 parameter: dynamic_dxf_one_point(&fields),
                 position_name: fields.text("AcDbBlockPointParameter", 303),
@@ -12795,7 +12822,7 @@ impl<'a> SectionReader<'a> {
                 }
                 50 => {
                     if let Some(a) = pair.as_double() {
-                        point.x_axis_angle = a;
+                        point.x_axis_angle = a.to_radians();
                     }
                 }
                 210 | 220 | 230 => {
@@ -13089,6 +13116,7 @@ impl<'a> SectionReader<'a> {
             id: i32,
             handle: u64,
             layer: String,
+            line_weight: LineWeight,
         }
 
         let mut common = EntityCommon::new();
@@ -13106,6 +13134,7 @@ impl<'a> SectionReader<'a> {
         let mut geom_vertices: Vec<RawVertex> = Vec::new();
         let mut pface_vertices: Vec<PolyfaceVertex> = Vec::new();
         let mut pface_faces: Vec<PolyfaceFace> = Vec::new();
+        let mut seqend_line_weight = LineWeight::ByLayer;
         let mut seqend_handle: Option<Handle> = None;
 
         while let Some(pair) = self.reader.read_pair()? {
@@ -13127,6 +13156,7 @@ impl<'a> SectionReader<'a> {
                     let mut vi4: i16 = 0;
                     let mut vcolor: Option<Color> = None;
                     let mut vhandle: u64 = 0;
+                    let mut line_weight = LineWeight::ByLayer;
                     let mut vlayer = String::from("0");
                     while let Some(vpair) = self.reader.read_pair()? {
                         if vpair.code == 0 {
@@ -13134,6 +13164,11 @@ impl<'a> SectionReader<'a> {
                             break;
                         }
                         match vpair.code {
+                            370 => {
+                                if let Some(value) = vpair.as_i16() {
+                                    line_weight = LineWeight::from_value(value);
+                                }
+                            }
                             5 => {
                                 if let Some(h) = vpair.as_handle() {
                                     vhandle = h;
@@ -13263,6 +13298,7 @@ impl<'a> SectionReader<'a> {
                             id,
                             handle: vhandle,
                             layer: vlayer.clone(),
+                            line_weight,
                         });
                     }
                 } else if pair.value_string == "SEQEND" {
@@ -13270,6 +13306,11 @@ impl<'a> SectionReader<'a> {
                         if seqend_pair.code == 0 {
                             self.reader.push_back(seqend_pair);
                             break;
+                        }
+                        if seqend_pair.code == 370 {
+                            if let Some(value) = seqend_pair.as_i16() {
+                                seqend_line_weight = LineWeight::from_value(value);
+                            }
                         }
                         if seqend_pair.code == 5 {
                             seqend_handle = seqend_pair.as_handle().map(Handle::new);
@@ -13426,6 +13467,7 @@ impl<'a> SectionReader<'a> {
             pl.elevation = elevation;
             pl.normal = normal_v;
             pl.seqend_handle = seqend_handle;
+            pl.seqend_line_weight = seqend_line_weight;
             // A VERTEX without codes 40/41 inherits the POLYLINE default width;
             // one that carries them (even as 0) keeps its own value. Bake the
             // effective width into each vertex so tapered polylines survive —
@@ -13448,6 +13490,7 @@ impl<'a> SectionReader<'a> {
                     v.bulge = rv.bulge;
                     v.curve_tangent = rv.tangent;
                     v.id = rv.id;
+                    v.line_weight = rv.line_weight;
                     v.handle = Handle::new(rv.handle);
                     v
                 })
@@ -16038,14 +16081,14 @@ impl<'a> SectionReader<'a> {
                 dimension.set_definition_point(point);
             }
         }
-        if let Dimension::Ordinate(value) = &mut dimension {
-            value.refresh_measurement();
-        }
         // Without group 42 the measurement follows the geometry, which is
-        // only complete here: a linear dimension projects in its OCS.
+        // only complete here: a linear dimension projects in its OCS, an
+        // ordinate dimension measures from its datum along its own axes.
         if actual_measurement.is_none() {
-            if let Dimension::Linear(value) = &mut dimension {
-                value.refresh_measurement();
+            match &mut dimension {
+                Dimension::Linear(value) => value.refresh_measurement(),
+                Dimension::Ordinate(value) => value.refresh_measurement(),
+                _ => {}
             }
         }
 
@@ -19832,6 +19875,11 @@ impl<'a> SectionReader<'a> {
         img.insertion_point = insertion_point.get_point().unwrap_or(Vector3::zero());
         img.u_vector = u_vector.get_point().unwrap_or(Vector3::new(1.0, 0.0, 0.0));
         img.v_vector = v_vector.get_point().unwrap_or(Vector3::new(0.0, 1.0, 0.0));
+        // The repeated first corner of a polygon is a DXF's only.
+        let ring = &mut img.clip_boundary.vertices;
+        if ring.len() > 3 && ring.first() == ring.last() {
+            ring.pop();
+        }
 
         Ok(Some(img))
     }
@@ -19993,10 +20041,14 @@ impl<'a> SectionReader<'a> {
                         pair.as_double().unwrap_or(light.attenuation_end_limit)
                 }
                 50 if !in_photometric => {
-                    light.hotspot_angle = pair.as_double().unwrap_or(light.hotspot_angle)
+                    if let Some(angle) = pair.as_double() {
+                        light.hotspot_angle = angle.to_radians();
+                    }
                 }
                 51 if !in_photometric => {
-                    light.falloff_angle = pair.as_double().unwrap_or(light.falloff_angle)
+                    if let Some(angle) = pair.as_double() {
+                        light.falloff_angle = angle.to_radians();
+                    }
                 }
                 293 => light.cast_shadows = pair.as_i16().unwrap_or(0) != 0,
                 73 if !in_photometric => {
@@ -21355,6 +21407,13 @@ impl<'a> SectionReader<'a> {
             _ => UnderlayType::Pdf,
         };
         let mut underlay = Underlay::new(utype);
+        // AutoCAD leaves out the values that are its defaults, which are these.
+        underlay.flags = UnderlayDisplayFlags::CLIPPING
+            | UnderlayDisplayFlags::ON
+            | UnderlayDisplayFlags::ADJUST_FOR_BACKGROUND;
+        if utype != UnderlayType::Pdf {
+            (underlay.contrast, underlay.fade) = (75, 25);
+        }
         let mut insertion_point = PointReader::new();
         let mut normal = PointReader::new();
 

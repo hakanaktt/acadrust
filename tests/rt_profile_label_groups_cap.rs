@@ -62,13 +62,13 @@
 //! every test fails.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{
+use acadrust::classes::aec::civil::create::{
     add_new_label_style, add_valignment_curve_label_group, add_valignment_station_label_group,
     remove_valignment_label_group, set_valignment_label_group, set_valignment_minor_station_interval,
     ClassRun, CurveKind, CurveLabelGroup, NewLabelKind, StationLabelGroup, StationLabelGroupKind,
     ValignmentLabelGroupUpdate,
 };
-use acadrust::classes::civil::LabelGroupRecord;
+use acadrust::classes::aec::civil::LabelGroupRecord;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

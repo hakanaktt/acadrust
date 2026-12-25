@@ -42,7 +42,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
+fn aec_data(doc: &acadrust::CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => Some(a.clone()),
@@ -71,8 +71,8 @@ fn the_segment_table_style_boundary_is_as_the_bytes_store_it() {
     let doc = DwgReader::from_file(cap.join(STAGE)).unwrap().read().unwrap();
 
     // The paired tables read exactly as their bytes store them.
-    let area = arch_data(&doc, AREA_TABLE).expect("the area table is in the model");
-    let other = arch_data(&doc, OTHER_TABLE).expect("the paired table is in the model");
+    let area = aec_data(&doc, AREA_TABLE).expect("the area table is in the model");
+    let other = aec_data(&doc, OTHER_TABLE).expect("the paired table is in the model");
     let area_table = area.segment_table().expect("the area table decodes");
     let other_table = other.segment_table().expect("the paired table decodes");
     assert_eq!(area_table.state, 0x27, "the area table's state word");

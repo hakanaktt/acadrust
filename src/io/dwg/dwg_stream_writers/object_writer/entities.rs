@@ -19,7 +19,7 @@ use super::DwgObjectWriter;
 /// Largest block AutoCAD writes in a version 1 (SAT) ACIS body.
 const SAT_BLOCK_SIZE: usize = 4096;
 
-pub(super) struct ArchitectureRecordBody {
+pub(super) struct AecRecordBody {
     pub(super) type_code: i16,
     pub(super) has_ds_data: bool,
     pub(super) payload: crate::objects::ProxyPayload,
@@ -71,17 +71,17 @@ fn entity_stored_header(
 }
 
 impl<'a> DwgObjectWriter<'a> {
-    pub(super) fn architecture_record_body(
+    pub(super) fn aec_record_body(
         data: &crate::classes::ToolsetEntity,
         version: crate::types::DxfVersion,
-    ) -> crate::error::Result<ArchitectureRecordBody> {
+    ) -> crate::error::Result<AecRecordBody> {
         use crate::io::dwg::dwg_stream_readers::object_reader::{
             entities::read_proxy_payload_formed, DwgObjectReader,
         };
 
         let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
             crate::error::DxfError::NotImplemented(format!(
-                "Arch entity {} has no DWG class body",
+                "AEC entity {} has no DWG class body",
                 data.dxf_name
             ))
         })?;
@@ -100,14 +100,14 @@ impl<'a> DwgObjectWriter<'a> {
         } else {
             Vec::new()
         };
-        Ok(ArchitectureRecordBody {
+        Ok(AecRecordBody {
             type_code,
             has_ds_data: common.has_ds_data,
             payload,
             text,
             references,
             reference_forms,
-            final_pad: super::native_architecture::record_final_pad(
+            final_pad: super::native_aec::record_final_pad(
                 raw,
                 data.dwg_handle_bits,
                 version,
@@ -117,21 +117,21 @@ impl<'a> DwgObjectWriter<'a> {
         })
     }
 
-    pub(crate) fn validate_architecture_record(
+    pub(crate) fn validate_aec_record(
         data: &crate::classes::ToolsetEntity,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<()> {
-        Self::architecture_record_body(data, version).map(|_| ())
+        Self::aec_record_body(data, version).map(|_| ())
     }
 
-    fn write_architecture_entity(
+    fn write_aec_entity(
         &mut self,
         entity: &ExtendedEntity,
         data: &crate::classes::ToolsetEntity,
     ) {
-        let body = Self::architecture_record_body(data, self.dxf_version)
-            .expect("Arch class record was validated before writing");
-        let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
+        let body = Self::aec_record_body(data, self.dxf_version)
+            .expect("AEC class record was validated before writing");
+        let type_code = self.toolset_type_code(&data.dxf_name, &data.cpp_class_name, body.type_code);
         self.pending_has_ds_data = body.has_ds_data;
         self.pending_stored_header = Some(body.stored_header);
         self.entity_preamble(type_code, &entity.common);
@@ -290,7 +290,7 @@ impl<'a> DwgObjectWriter<'a> {
             EntityType::ViewBorder(e) => self.write_view_border(e),
             EntityType::Extended(e) => {
                 if let Some((_, data)) = e.data.toolset_record() {
-                    self.write_architecture_entity(e, data);
+                    self.write_aec_entity(e, data);
                     return;
                 }
                 let raw = match &e.data {
@@ -380,8 +380,12 @@ impl<'a> DwgObjectWriter<'a> {
             ExtendedEntityData::PointCloudEx(_) => {
                 self.class_type_code("POINTCLOUDEX", common::OBJ_POINTCLOUDEX)
             }
+            // Data in DXF format (70 1) is not a class body.
+            ExtendedEntityData::Proxy(data) if data.from_dxf || !data.dxf_data.is_empty() => {
+                common::OBJ_PROXY_ENTITY
+            }
             ExtendedEntityData::Proxy(data) => self
-                .revived_proxy_class(data.class_id, data.dwg_version)
+                .revived_proxy_class(data.class_id, data.dwg_version, true)
                 .unwrap_or(common::OBJ_PROXY_ENTITY),
             ExtendedEntityData::OleFrame(_) => common::OBJ_OLEFRAME,
             ExtendedEntityData::LayoutPrintConfig(_) => {
@@ -403,6 +407,8 @@ impl<'a> DwgObjectWriter<'a> {
                 }
             }
             // Written earlier from the original class record.
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(_) => return,
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => return,
             #[cfg(feature = "mep")]
@@ -636,6 +642,8 @@ impl<'a> DwgObjectWriter<'a> {
                     self.write_registered_payload(&payload, &data.object_ids);
                 }
             }
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(_) => {}
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => {}
             #[cfg(feature = "mep")]
@@ -1102,20 +1110,16 @@ impl<'a> DwgObjectWriter<'a> {
             // Background flags BL 90 (0 = no background)
             self.writer.write_bit_long(e.background_fill_flags);
 
-            // A frame alone (0x10) has two layouts in R2018 DWGs. AutoCAD's has no
-            // fill properties after the flags (including them shifts the
-            // annotative and column fields, and AutoCAD rejects the entity); some
-            // BricsCAD records carry scale, color and transparency there and
-            // BricsCAD refuses the drawing without them. The reader notes which one
-            // it took in `frame_fill_properties`; a frame read in the payload layout
-            // is written in it, a new one gets AutoCAD's. Fill (0x01) and window
-            // color (0x02) always carry the properties.
-            // Pre-R2018 layouts carry fill properties only on bit 0x01.
+            // Fill (0x01) always carries the fill properties. In R2018+, a text
+            // frame (0x10, including framed window colour 0x12) also carries them
+            // because the file header gives maintenance version 328 (>= 2). The
+            // standalone window colour selector (0x02) has no payload (#1866).
+            const FILL: i32 = 0x01;
+            const FRAME: i32 = 0x10;
             let fill_present = if self.version.r2018_plus(self.dxf_version) {
-                (e.background_fill_flags & 0x03) != 0
-                    || (e.background_fill_flags & 0x10 != 0 && e.frame_fill_properties)
+                (e.background_fill_flags & (FILL | FRAME)) != 0
             } else {
-                (e.background_fill_flags & 0x01) != 0
+                (e.background_fill_flags & FILL) != 0
             };
             if fill_present {
                 // Background scale factor BD 45
@@ -2091,26 +2095,14 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Hatch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    fn hatch_common_for_write(&self, e: &Hatch) -> EntityCommon {
-        let mut common = e.common.clone();
-        if e.stored_pattern_origin().is_some() {
-            if let Some(app) = self.document.app_ids.get("ACAD") {
-                common
-                    .extended_data
-                    .raw_dwg_eed
-                    .retain(|(handle, _)| *handle != app.handle.value());
-            }
-        }
-        common
-    }
-
     fn write_hatch(&mut self, e: &Hatch) {
         if e.is_mpolygon {
             self.write_mpolygon(e);
             return;
         }
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(common::OBJ_HATCH, &common);
+        // The shared EED writer compares decoded records with their original
+        // bytes. Keep the ACAD origin in its slot unless it was edited.
+        self.entity_preamble(common::OBJ_HATCH, &e.common);
 
         // Gradient color data (R2004+)
         if self.version.r2004_plus() {
@@ -2211,8 +2203,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_mpolygon(&mut self, e: &Hatch) {
         let type_code = self.class_type_code("MPOLYGON", common::OBJ_MPOLYGON);
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(type_code, &common);
+        self.entity_preamble(type_code, &e.common);
         // Object version: 1 in every file read so far.
         self.writer.write_bit_short(1);
 
@@ -2736,8 +2727,12 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_dimension_ordinate(&mut self, d: &DimensionOrdinate) {
+        // The stored figure carries the style's linear factor, so it is kept;
+        // one never set follows the geometry.
         let mut base = d.base.clone();
-        base.actual_measurement = d.measurement();
+        if base.actual_measurement == 0.0 {
+            base.actual_measurement = d.measurement();
+        }
         self.write_common_dimension_data(common::OBJ_DIMENSION_ORDINATE, &base);
         self.writer.write_3bit_double(d.definition_point);
         self.writer.write_3bit_double(d.feature_location);
@@ -2850,7 +2845,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &LineWeight::ByLayer,
+            &e.seqend_line_weight,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -2886,7 +2881,7 @@ impl<'a> DwgObjectWriter<'a> {
             parent.handle,
             &parent.layer,
             &parent.color,
-            &LineWeight::ByLayer,
+            &v.line_weight,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -4227,8 +4222,9 @@ impl<'a> DwgObjectWriter<'a> {
                     }
                 }
             }
-            self.writer.write_bit(e.legacy_style_override.is_some());
-            if let Some(value) = &e.legacy_style_override {
+            let style_override = e.older_style_override();
+            self.writer.write_bit(style_override.is_some());
+            if let Some(value) = &style_override {
                 self.write_legacy_table_style_override(value);
             }
             self.writer.write_bit(e.legacy_border_colors.is_some());
@@ -5498,7 +5494,14 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_surface(&mut self, e: &Surface) {
         self.pending_has_ds_data = self.needs_acds_section() && e.acis_data.contributes_sab();
-        let type_code = self.class_type_code(e.kind.dxf_name(), common::OBJ_SURFACE);
+        // A NURBS surface is a plain one before R2013.
+        let plain = !self.version.r2013_plus(self.dxf_version) && e.kind == SurfaceKind::Nurb;
+        let kind = if plain {
+            SurfaceKind::Generic
+        } else {
+            e.kind
+        };
+        let type_code = self.class_type_code(kind.dxf_name(), common::OBJ_SURFACE);
         self.entity_preamble(type_code, &e.common);
 
         let acds = self.needs_acds_section();
@@ -5524,6 +5527,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_short(e.v_isolines);
 
         match &e.surface_data {
+            _ if plain => {}
             SurfaceData::Generic | SurfaceData::Plane { .. } => {}
             SurfaceData::Extruded {
                 sweep_entity,
@@ -5734,6 +5738,8 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_modeler_block(&mut self, extra: &AcisData) {
+        let older = extra.for_version(self.dxf_version).ok().flatten();
+        let extra = older.as_ref().unwrap_or(extra);
         self.writer.write_bit(false);
         if extra.is_binary && !extra.sab_data.is_empty() {
             self.writer.write_bit_short(2);
@@ -5866,6 +5872,14 @@ impl<'a> DwgObjectWriter<'a> {
             self.write_acis_data(Vector3::ZERO, acis, &[], &[]);
             return;
         }
+        self.write_inline_acis_data(acis);
+    }
+
+    /// Modeler data stored inline as a SAB that ends itself, with no wires or
+    /// materials after it.
+    pub(super) fn write_inline_acis_data(&mut self, acis: &AcisData) {
+        let older = acis.for_version(self.dxf_version).ok().flatten();
+        let acis = older.as_ref().unwrap_or(acis);
         let converted;
         let acis = if acis.is_binary && !acis.sab_data.is_empty() {
             acis
@@ -5893,6 +5907,8 @@ impl<'a> DwgObjectWriter<'a> {
         silhouettes: &[Silhouette],
         inline: bool,
     ) -> bool {
+        let older = acis.for_version(self.dxf_version).ok().flatten();
+        let acis = older.as_ref().unwrap_or(acis);
         if self.version.r2004_plus() && !acis.is_binary && !acis.sat_data.is_empty() {
             if let Ok(sat) = acis::SatDocument::parse(&acis.sat_data) {
                 let mut binary = acis.clone();

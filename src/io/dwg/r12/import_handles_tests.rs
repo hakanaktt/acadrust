@@ -728,3 +728,31 @@ fn space_markers_are_not_reissued_to_bridge_defaults() {
         }
     }
 }
+
+#[test]
+fn paper_space_table_and_block_marker_keep_their_distinct_names() {
+    let mut rows: [Vec<EntityRecord>; 10] = std::array::from_fn(|_| Vec::new());
+    rows[0] = vec![record("BLOCK", &[(2, "*PAPER_SPACE"), (90, "0")])];
+    rows[1] = vec![record("LAYER", &[(2, "0")])];
+    rows[3] = vec![record("LTYPE", &[(2, "CONTINUOUS")])];
+    let blocks = [
+        record("BLOCK", &[(2, "*PAPER_SPACE0"), (5, "201"), (8, "0")]),
+        record("ENDBLK", &[(5, "202"), (8, "0")]),
+    ];
+    let bytes = fixture(0x1000, &rows, &[], &blocks);
+    let doc = read_document(&bytes, None, None).unwrap();
+    let saved = write_document(&doc).unwrap();
+    let header = header::read_header(&saved).unwrap();
+    let native = tables::decode_tables(&saved, &header.tables, "ANSI_1252").unwrap();
+    assert_eq!(native[0].len(), 1);
+    assert_eq!(native[0][0].string(2), "*PAPER_SPACE");
+    let reopened = read_document(&saved, None, None).unwrap();
+    assert!(reopened.block_records.get("*PAPER_SPACE0").is_some());
+
+    let mut renamed = reopened;
+    renamed.block_records.rename("*PAPER_SPACE0", "Renamed").unwrap();
+    let saved = write_document(&renamed).unwrap();
+    let header = header::read_header(&saved).unwrap();
+    let native = tables::decode_tables(&saved, &header.tables, "ANSI_1252").unwrap();
+    assert_eq!(native[0][0].string(2), "Renamed");
+}

@@ -15,7 +15,7 @@
 //! the network's parts), and no other class count moves.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{CivilKind, MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
+use acadrust::classes::aec::civil::{CivilKind, MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 use std::collections::BTreeMap;

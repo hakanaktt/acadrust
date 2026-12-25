@@ -81,7 +81,8 @@ pub use dynamic_block::{
     SolidHistoryBox, SolidHistoryBrep, SolidHistoryChamfer, SolidHistoryCone, SolidHistoryCylinder,
     SolidHistoryFillet, SolidHistoryLoft, SolidHistoryLoftOptions, SolidHistoryLoftParameters,
     SolidHistoryNodeBase, SolidHistoryOperation, SolidHistoryPyramid, SolidHistoryRevolve,
-    SolidHistorySphere, SolidHistorySweep, SolidHistoryTorus, SolidHistoryTree,
+    SolidHistorySphere, SolidHistorySubentColor, SolidHistorySweep, SolidHistoryTorus,
+    SolidHistoryTree,
 };
 pub use field::{Field, FieldChildValue, FieldList};
 pub use group::Group;
@@ -571,6 +572,9 @@ pub enum ObjectType {
     DgnLineStyle(DgnLineStyleObject),
     /// Fixed ACAD proxy-object schema.
     ProxyObject(Box<ProxyObject>),
+    /// Non-graphical object of the AEC base platform.
+    #[cfg(feature = "aec")]
+    Aec(crate::classes::ToolsetObject),
     /// Non-graphical object of the Architecture toolset.
     #[cfg(feature = "arch")]
     Arch(crate::classes::ToolsetObject),
@@ -627,6 +631,8 @@ impl ObjectType {
     /// The toolset record, for any toolset variant.
     pub fn toolset_record(&self) -> Option<(crate::classes::Toolset, &crate::classes::ToolsetObject)> {
         match self {
+            #[cfg(feature = "aec")]
+            Self::Aec(record) => Some((crate::classes::Toolset::Aec, record)),
             #[cfg(feature = "arch")]
             Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
             #[cfg(feature = "mep")]
@@ -648,6 +654,8 @@ impl ObjectType {
     /// The toolset record, for any toolset variant.
     pub fn toolset_record_mut(&mut self) -> Option<(crate::classes::Toolset, &mut crate::classes::ToolsetObject)> {
         match self {
+            #[cfg(feature = "aec")]
+            Self::Aec(record) => Some((crate::classes::Toolset::Aec, record)),
             #[cfg(feature = "arch")]
             Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
             #[cfg(feature = "mep")]
@@ -673,10 +681,12 @@ impl ObjectType {
         record: crate::classes::ToolsetObject,
     ) -> Result<Self, crate::classes::ToolsetObject> {
         #[cfg_attr(
-            all(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster"),
+            all(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster"),
             expect(unreachable_patterns, reason = "with every toolset feature on, each toolset has its arm")
         )]
         match toolset {
+            #[cfg(feature = "aec")]
+            crate::classes::Toolset::Aec => Ok(Self::Aec(record)),
             #[cfg(feature = "arch")]
             crate::classes::Toolset::Arch => Ok(Self::Arch(record)),
             #[cfg(feature = "mep")]
@@ -780,6 +790,8 @@ impl ObjectType {
             ObjectType::RegisteredClass(value) => value.handle,
             ObjectType::DgnLineStyle(value) => value.handle,
             ObjectType::ProxyObject(value) => value.handle,
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => value.handle,
             #[cfg(feature = "arch")]
             ObjectType::Arch(value) => value.handle,
             #[cfg(feature = "mep")]
@@ -907,6 +919,8 @@ impl ObjectType {
             ObjectType::RegisteredClass(value) => value.handle = handle,
             ObjectType::DgnLineStyle(value) => value.handle = handle,
             ObjectType::ProxyObject(value) => value.handle = handle,
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => value.handle = handle,
             #[cfg(feature = "arch")]
             ObjectType::Arch(value) => value.handle = handle,
             #[cfg(feature = "mep")]
@@ -968,6 +982,8 @@ impl ObjectType {
             ObjectType::RegisteredClass(value) => value.handle.is_null(),
             ObjectType::DgnLineStyle(value) => value.handle.is_null(),
             ObjectType::ProxyObject(value) => value.handle.is_null(),
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => value.handle.is_null(),
             #[cfg(feature = "arch")]
             ObjectType::Arch(value) => value.handle.is_null(),
             #[cfg(feature = "mep")]

@@ -16,7 +16,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::{add_alignment, add_surface_profile, add_surface_profile_with_chain, add_tin_surface, ensure_civil};
+use acadrust::classes::aec::civil::{add_alignment, add_surface_profile, add_surface_profile_with_chain, add_tin_surface, ensure_civil};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::{DxfVersion, Handle, Vector2};
@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -34,7 +34,7 @@ mod engine_support {
 }
 
 fn surface_engine() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
 }
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);

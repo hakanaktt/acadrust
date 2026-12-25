@@ -128,9 +128,9 @@ keeps acadrust's work on its calling thread.
 - **Optional GLB export** — 3D solids and meshes written as binary glTF 2.0,
   with per-layer materials, XDATA material names, and a report of every
   skipped entity
-- **ACAD Arch** — Read and preserve AEC classes, construct straight walls,
+- **AEC** — Read and preserve AEC classes, construct straight walls,
   doors, and windows, and edit supported native parameters. See the
-  [Arch API](src/classes/arch/API.md)
+  [AEC API](src/classes/aec/API.md)
 
 ## File Version Support
 
@@ -292,7 +292,7 @@ entity to select it.
 ## Documentation
 
 - [API documentation](https://docs.rs/acadrust)
-- [Arch API](src/classes/arch/API.md)
+- [AEC API](src/classes/aec/API.md)
 - [Blocks and dynamic blocks](docs/dynamic-blocks.md)
 - [Raster images](docs/raster-images.md)
 - [Underlays](docs/underlays.md)

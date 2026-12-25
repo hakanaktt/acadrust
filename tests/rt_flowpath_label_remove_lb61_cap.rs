@@ -6,7 +6,7 @@
 //! minus the label's own line (the decode: the label is removed
 //! outright, nothing else moves). Opening stage 1 and removing the
 //! label `0x2031` through
-//! [`remove_flow_path_label`](acadrust::classes::civil::create::remove_flow_path_label)
+//! [`remove_flow_path_label`](acadrust::classes::aec::civil::create::remove_flow_path_label)
 //! leaves the same shape: zero flow path labels, the census equal to
 //! stage 2's, every other arch record byte-identical to stage 1's, and
 //! no entity naming the deleted label back — on either side. THE NOISE
@@ -28,7 +28,7 @@
 //! `LB61_delete_crate.dwg` and re-read.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::remove_flow_path_label;
+use acadrust::classes::aec::civil::create::remove_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -67,7 +67,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
 }
 
 /// Every arch record of the model, entities and objects, by handle.
-fn arch_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
+fn aec_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
     let mut m: BTreeMap<u64, Option<Vec<u8>>> = doc
         .entities()
         .filter_map(|e| match e {
@@ -136,8 +136,8 @@ fn the_captured_delete_leaves_the_application_s_absence() {
 
     // The remove moved nothing else: every other arch record carries
     // stage 1's bytes (crate-vs-crate).
-    let before_raws = arch_raws(&stage1);
-    for (h, v) in arch_raws(&doc) {
+    let before_raws = aec_raws(&stage1);
+    for (h, v) in aec_raws(&doc) {
         if h == LABEL {
             continue;
         }
@@ -147,8 +147,8 @@ fn the_captured_delete_leaves_the_application_s_absence() {
     // THE NOISE FLOOR: against stage 2 the written model differs in
     // exactly the application's one save-noise object beyond the
     // removed label — nothing else.
-    let mine_raws = arch_raws(&doc);
-    let theirs_raws = arch_raws(&stage2);
+    let mine_raws = aec_raws(&doc);
+    let theirs_raws = aec_raws(&stage2);
     let mut differing = mine_raws
         .iter()
         .filter(|(h, v)| **h != LABEL && theirs_raws.get(h) != Some(*v))

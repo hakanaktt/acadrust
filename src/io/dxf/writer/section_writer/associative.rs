@@ -460,8 +460,10 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
 
     fn write_assoc_action_param(&mut self, value: &AssocActionParam) -> Result<()> {
         self.writer.write_subclass("AcDbAssocActionParam")?;
-        self.writer.write_i16(90, value.is_r2013)?;
-        if self.dxf_version >= crate::types::DxfVersion::AC1027 {
+        let r2013 = self.dxf_version >= crate::types::DxfVersion::AC1027;
+        self.writer
+            .write_i16(90, if r2013 { value.is_r2013.max(1) } else { 0 })?;
+        if r2013 {
             self.writer.write_i32(90, value.version)?;
         }
         self.writer.write_string(1, &value.name)?;
@@ -474,11 +476,13 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
     }
 
     fn write_assoc_parameter_body(&mut self, value: &AssocParamBasedActionBody) -> Result<()> {
+        if self.dxf_version >= crate::types::DxfVersion::AC1027 {
+            return Ok(());
+        }
         if value.version == 0
             && value.minor == 0
             && value.dependencies.is_empty()
             && value.values.is_empty()
-            && value.dependency.is_null()
         {
             return Ok(());
         }
@@ -497,10 +501,6 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         }
         self.writer.write_i32(90, value.marker)?;
         self.writer.write_i32(90, value.values.len() as i32)?;
-        if value.values.is_empty() {
-            self.writer.write_i32(90, value.empty_value_marker)?;
-            self.writer.write_handle(330, value.dependency)?;
-        }
         for item in &value.values {
             self.write_assoc_value_param(item)?;
         }
@@ -520,8 +520,7 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         self.writer
             .write_bool(290, value.surface_body.is_semi_override)?;
         self.writer.write_i16(70, value.surface_body.grip_status)?;
-        // The offset action body has no path-based subclass.
-        if value.kind != AssocSurfaceActionKind::Offset {
+        if value.kind.is_path_based() {
             self.writer
                 .write_subclass("AcDbAssocPathBasedSurfaceActionBody")?;
             self.writer.write_i32(90, value.path_status)?;
@@ -582,7 +581,14 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
     fn write_assoc_annotation_base(&mut self, value: &AssocAnnotationBase) -> Result<()> {
         self.write_assoc_action_body(&value.action_body)?;
         if self.dxf_version < crate::types::DxfVersion::AC1027 {
-            return self.write_assoc_parameter_subclass(&value.older_body());
+            let body = value.older_body();
+            self.write_assoc_parameter_subclass(&body)?;
+            // The annotation's own version and dependency.
+            if body.values.is_empty() {
+                self.writer.write_i32(90, body.empty_value_marker)?;
+                self.writer.write_handle(330, body.dependency)?;
+            }
+            return Ok(());
         }
         let (version, dependency) = value.later_fields();
         self.writer.write_i16(90, version)?;
@@ -647,6 +653,19 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
         self.writer.write_handle(330, value.dependency)?;
         self.writer.write_subclass(leaf)?;
         self.writer.write_i32(90, value.class_version)?;
+        Ok(())
+    }
+
+    fn write_assoc_asm_body(&mut self, value: &AssocAsmBodyActionParam) -> Result<()> {
+        self.write_assoc_single_dependency(
+            &value.single_dependency,
+            "AcDbAssocAsmBodyActionParam",
+        )?;
+        self.writer.write_bool(290, value.acis_data.has_data())?;
+        if value.acis_data.has_data() {
+            self.writer.write_i16(70, 1)?; // modeler format version
+            self.write_acis_data(&value.acis_data)?;
+        }
         Ok(())
     }
 
@@ -829,14 +848,9 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 self.writer.write_subclass("AcDbAssocGeomDependency")?;
                 self.writer.write_i16(90, value.class_version)?;
                 self.writer.write_bool(290, value.enabled)?;
-                let subent = &value.persistent_subent;
-                let class_name = if subent.class_name.is_empty() {
-                    AssocPersistentSubentId::class_name_for_code(subent.class_code)
-                        .unwrap_or_default()
-                } else {
-                    subent.class_name.as_str()
-                };
-                self.writer.write_string(1, class_name)?;
+                let r2013_plus = self.dxf_version >= crate::types::DxfVersion::AC1027;
+                let subent = value.persistent_subent.for_version(r2013_plus);
+                self.writer.write_string(1, subent.resolved_class_name())?;
                 for item in &subent.values {
                     self.writer.write_i32(90, *item)?;
                 }
@@ -867,6 +881,22 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 self.writer.write_i32(90, value.class_version)?;
                 for marker in value.markers {
                     self.writer.write_i32(90, marker)?;
+                }
+                self.writer.write_i32(90, value.last_id)?;
+                self.writer.write_i32(90, value.steps.len() as i32)?;
+                for step in &value.steps {
+                    self.writer.write_i32(90, step.kind)?;
+                    self.writer.write_i32(90, step.status)?;
+                    for list in [&step.ids, &step.integers] {
+                        self.writer.write_i32(90, list.len() as i32)?;
+                        for item in list {
+                            self.writer.write_i32(90, *item)?;
+                        }
+                    }
+                    self.writer.write_i32(90, step.reals.len() as i32)?;
+                    for item in &step.reals {
+                        self.writer.write_double(40, *item)?;
+                    }
                 }
                 for item in &value.values {
                     self.writer.write_i32(90, *item)?;
@@ -1003,8 +1033,11 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
             AssociativeData::FaceActionParam(value) => {
                 self.write_assoc_single_dependency(
                     &value.single_dependency,
-                    "AcDbAssocFaceActionParam",
+                    "AcDbAssocAsmBodyActionParam",
                 )?;
+                self.writer.write_bool(290, false)?; // no body of its own
+                self.writer.write_subclass("AcDbAssocFaceActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
                 self.writer.write_i32(90, value.index)?;
             }
             AssociativeData::VertexActionParam(value) => {
@@ -1014,18 +1047,32 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
                 )?;
                 self.writer.write_point3d(10, value.point)?;
             }
-            AssociativeData::AsmBodyActionParam(value) => {
-                self.write_assoc_single_dependency(
-                    &value.single_dependency,
-                    "AcDbAssocAsmBodyActionParam",
-                )?;
-                let has_body =
-                    !value.acis_data.sat_data.is_empty() || !value.acis_data.sab_data.is_empty();
-                self.writer.write_bool(290, has_body)?;
-                if has_body {
-                    self.writer.write_subclass("AcDbModelerGeometry")?;
-                    self.write_acis_data(&value.acis_data)?;
-                }
+            AssociativeData::AsmBodyActionParam(value) => self.write_assoc_asm_body(value)?,
+            AssociativeData::TrimmingPathActionParam(value) => {
+                self.write_assoc_compound(&value.path.compound)?;
+                self.writer.write_subclass("AcDbAssocPathActionParam")?;
+                self.writer.write_i32(90, value.path.version)?;
+                self.writer
+                    .write_subclass("AcDbAssocTrimmingPathActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
+                self.writer.write_point3d(10, value.direction)?;
+                self.writer.write_i32(90, i32::from(value.option))?;
+            }
+            AssociativeData::TrimmingBodyActionParam(value) => {
+                self.write_assoc_asm_body(&value.body)?;
+                self.writer.write_subclass("AcDbAssocFaceActionParam")?;
+                self.writer.write_i32(90, value.face_class_version)?;
+                self.writer.write_i32(90, value.index)?;
+                self.writer
+                    .write_subclass("AcDbAssocTrimmingBodyActionParam")?;
+                self.writer.write_i32(90, value.class_version)?;
+                self.writer.write_byte(280, value.option)?;
+            }
+            AssociativeData::ImpliedSurfaceActionBody(value) => {
+                self.write_assoc_action_body(&value.action_body)?;
+                self.writer
+                    .write_subclass("AcDbAssocImpliedSurfaceOrSolidActionBody")?;
+                self.writer.write_i32(90, value.class_version)?;
             }
             AssociativeData::ArrayParameters(value) => {
                 self.write_assoc_array_parameters(value)?;

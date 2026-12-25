@@ -24,8 +24,8 @@
 //! record byte for byte.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{set_point_group_overrides, set_point_group_query};
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::create::{set_point_group_overrides, set_point_group_query};
+use acadrust::classes::aec::civil::{
     cogo_points, point_group_query, PointGroupClassification, PointGroupOverrides, PointQuery,
 };
 use acadrust::io::dwg::{security, DwgReader, DwgWriter};
@@ -63,7 +63,7 @@ fn guarded_stage(dir: &std::ffi::OsStr) -> CadDocument {
 /// The stage's group (the d24 target `Existing Ground Points`, `1E91`)
 /// and its own application-written query statement record `FB3`.
 fn group_and_app_statement(doc: &CadDocument) -> (Handle, Vec<u8>, Vec<String>) {
-    let mut found: Vec<(Handle, acadrust::classes::arch::DecodedAec)> = doc
+    let mut found: Vec<(Handle, acadrust::classes::aec::DecodedAec)> = doc
         .objects
         .iter()
         .filter_map(|(h, o)| match o {

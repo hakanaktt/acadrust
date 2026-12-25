@@ -705,6 +705,15 @@ pub(super) fn visit(key: Handle, o: &ObjectType, u: &mut HandleUsage) -> Result<
                 AssociativeData::AsmBodyActionParam(_) => {
                     return Err(u.unsupported("associative.AsmBodyActionParam"))
                 }
+                AssociativeData::TrimmingPathActionParam(_) => {
+                    return Err(u.unsupported("associative.TrimmingPathActionParam"))
+                }
+                AssociativeData::TrimmingBodyActionParam(_) => {
+                    return Err(u.unsupported("associative.TrimmingBodyActionParam"))
+                }
+                AssociativeData::ImpliedSurfaceActionBody(_) => {
+                    return Err(u.unsupported("associative.ImpliedSurfaceActionBody"))
+                }
                 AssociativeData::ArrayParameters(_) => {
                     return Err(u.unsupported("associative.ArrayParameters"))
                 }
@@ -763,6 +772,8 @@ pub(super) fn visit(key: Handle, o: &ObjectType, u: &mut HandleUsage) -> Result<
         ObjectType::RegisteredClass(_) => return Err(u.unsupported("object.RegisteredClass")),
         ObjectType::DgnLineStyle(_) => return Err(u.unsupported("object.DgnLineStyle")),
         ObjectType::ProxyObject(_) => return Err(u.unsupported("object.ProxyObject")),
+        #[cfg(feature = "aec")]
+        ObjectType::Aec(_) => return Err(u.unsupported("object.Aec")),
         #[cfg(feature = "arch")]
         ObjectType::Arch(_) => return Err(u.unsupported("object.Arch")),
         #[cfg(feature = "mep")]
@@ -1377,6 +1388,12 @@ mod refusal_tests {
                 },
             }),
             ObjectType::ProxyObject(Box::new(ProxyObject::default())),
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(crate::classes::ToolsetObject::new(
+                "PROBE",
+                Handle::NULL,
+                Handle::NULL,
+            )),
             #[cfg(feature = "arch")]
             ObjectType::Arch(crate::classes::ToolsetObject::new(
                 "PROBE",

@@ -5,7 +5,7 @@
 //! the application's repair. Skipped without `BANDCATCHEDIT_CAP_DIR`.
 #![cfg(feature = "civil")]
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::remove_band_section_label_group;
+use acadrust::classes::aec::civil::remove_band_section_label_group;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

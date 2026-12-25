@@ -1,5 +1,5 @@
 #![cfg(feature = "arch")]
-use acadrust::classes::arch::*;
+use acadrust::classes::aec::arch::*;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use acadrust::types::{Handle, Vector3};

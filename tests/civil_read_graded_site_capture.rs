@@ -8,7 +8,7 @@
 //! container's walk.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::GradingGroupRecord;
+use acadrust::classes::aec::civil::GradingGroupRecord;
 use acadrust::classes::ToolsetObject;
 use acadrust::io::dwg::DwgReader;
 use acadrust::objects::ObjectType;
@@ -123,7 +123,7 @@ fn the_captured_graded_container_reads_through_the_elements() {
                     lines += 1;
                     assert_eq!(a.feature_line_container(), Some(c.handle.value()), "the line's container");
                     assert!(a.feature_line_edge().is_some(), "the line's edge word");
-                    assert!(acadrust::classes::civil::feature_line_vertices(&doc, x.common.handle).is_some(), "the line's vertices read through the topology");
+                    assert!(acadrust::classes::aec::civil::feature_line_vertices(&doc, x.common.handle).is_some(), "the line's vertices read through the topology");
                 }
             }
         }
@@ -131,7 +131,7 @@ fn the_captured_graded_container_reads_through_the_elements() {
     assert_eq!(lines, 8);
 }
 
-fn group_of(doc: &acadrust::CadDocument) -> Option<acadrust::classes::civil::GradingGroup> {
+fn group_of(doc: &acadrust::CadDocument) -> Option<acadrust::classes::aec::civil::GradingGroup> {
     doc.objects.values().find_map(|o| match o {
         ObjectType::Civil(a) => match a.grading_group() {
             Some(GradingGroupRecord::Group(g)) => Some(g),

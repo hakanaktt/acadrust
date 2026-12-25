@@ -27,6 +27,10 @@ pub(crate) struct ToolsetStreams {
     pub payload: crate::objects::ProxyPayload,
     pub text_payload: crate::objects::ProxyPayload,
     pub object_ids: Vec<crate::objects::ProxyObjectReference>,
+    /// Reactors and extension dictionary in the record's own header (of an
+    /// object; empty for an entity, whose common data holds them).
+    pub reactors: Vec<crate::types::Handle>,
+    pub xdictionary_handle: Option<crate::types::Handle>,
 }
 
 /// The streams of a toolset record's DWG body after its common data. `None`
@@ -49,10 +53,14 @@ pub(crate) fn toolset_streams(
     }
     let objects = DwgObjectReader::new(Vec::new(), source, std::collections::HashMap::new()).ok()?;
     let (type_code, mut reader) = objects.read_raw_record(raw, handle_bits).ok()?;
+    let (mut reactors, mut xdictionary_handle) = (Vec::new(), None);
     let read = if entity {
         objects.read_common_entity_data(&mut reader, type_code).common.handle
     } else {
-        objects.read_common_non_entity_data(&mut reader, type_code).common.handle
+        let header = objects.read_common_non_entity_data(&mut reader, type_code);
+        reactors = header.reactors.iter().copied().map(crate::types::Handle::from).collect();
+        xdictionary_handle = header.xdictionary_handle.map(crate::types::Handle::from);
+        header.common.handle
     };
     reader.check_error().ok()?;
     if type_code <= 0 || read != handle.value() {
@@ -64,13 +72,39 @@ pub(crate) fn toolset_streams(
     if target < DxfVersion::AC1021 && text_payload.bit_count != 0 {
         return None;
     }
-    Some(ToolsetStreams { type_code, source, payload, text_payload, object_ids })
+    Some(ToolsetStreams { type_code, source, payload, text_payload, object_ids, reactors, xdictionary_handle })
+}
+
+/// The streams of an object only its application can read, kept as its DWG
+/// record: what an `ACAD_PROXY_OBJECT` carries of it. `None` for any other
+/// object, and for one of the CAD program's own classes.
+pub(crate) fn application_object_streams(
+    document: &CadDocument,
+    object: &ObjectType,
+    target: crate::types::DxfVersion,
+) -> Option<ToolsetStreams> {
+    let ObjectType::Unknown {
+        type_name,
+        handle,
+        raw_dxf_codes: None,
+        raw_dwg_data,
+        raw_dwg_handle_bits,
+        raw_dwg_version,
+        ..
+    } = object
+    else {
+        return None;
+    };
+    if !document.classes.get_by_name(type_name)?.is_from_application() {
+        return None;
+    }
+    toolset_streams(raw_dwg_data.as_deref(), *raw_dwg_handle_bits, *raw_dwg_version, *handle, false, target)
 }
 
 /// A toolset entity with no DXF class body, no cached proxy graphics, and no
 /// DWG body a proxy entity can carry to `target`. The DXF writer leaves it
 /// out and continues with the rest of the drawing.
-pub(crate) fn dxf_skips_arch_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
+pub(crate) fn dxf_skips_aec_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
     if let EntityType::RasterImage(image) = entity {
         return image.stored_class.is_some()
             && image.common.graphic_data.as_deref().is_none_or(|g| g.is_empty());
@@ -189,7 +223,7 @@ pub struct DxfOmission {
 /// that body refers to a record the DXF leaves out. Records with a stored DXF
 /// class body are written as that class. R12 has no proxy entity, so an R12
 /// save still fails while any toolset record remains.
-pub(crate) fn architecture_omissions(
+pub(crate) fn aec_omissions(
     document: &CadDocument,
     target: crate::types::DxfVersion,
 ) -> Vec<DxfOmission> {
@@ -224,7 +258,7 @@ pub(crate) fn architecture_omissions(
         omitted.push(DxfOmission {
             handle,
             name,
-            reason: reason(dxf_skips_arch_entity(entity, target)),
+            reason: reason(dxf_skips_aec_entity(entity, target)),
         });
     }
     for (handle, object) in crate::document::in_key_order(&document.objects) {
@@ -326,14 +360,38 @@ impl<'a> DxfWriter<'a> {
 
     /// Arch records a non-R12 save leaves out. Empty when the target is R12,
     /// because that save fails instead of omitting them.
-    pub fn omitted_architecture_records(&self) -> Vec<DxfOmission> {
+    pub fn omitted_aec_records(&self) -> Vec<DxfOmission> {
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return Vec::new();
         }
-        architecture_omissions(
+        aec_omissions(
             self.document,
             SectionWriter::<ClassCountWriter>::writable_version(self.version.unwrap_or(self.document.version)),
         )
+    }
+
+    /// Objects kept only as their DWG record that this writer leaves out: a
+    /// class of the CAD program that is not decoded, and an application's
+    /// object whose record does not read or refers to a record the DXF leaves
+    /// out. An application's other objects are written as `ACAD_PROXY_OBJECT`.
+    pub fn omitted_opaque_objects(&self) -> Vec<DxfOmission> {
+        let mut sink = ClassCountWriter::default();
+        let mut section = SectionWriter::new(&mut sink, 0, 0);
+        section.set_version(self.version.unwrap_or(self.document.version));
+        section.build_valid_handles(self.document);
+        let kept = section.valid_handles();
+        crate::document::in_key_order(&self.document.objects)
+            .into_iter()
+            .filter(|(handle, _)| !kept.contains(handle))
+            .filter_map(|(handle, object)| match object {
+                ObjectType::Unknown { type_name, raw_dxf_codes: None, .. } => Some(DxfOmission {
+                    handle: *handle,
+                    name: type_name.clone(),
+                    reason: "no DXF body, and no DWG record a proxy object can carry".to_string(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Proxy objects read from DXF whose stored data cannot be decoded back
@@ -371,7 +429,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to a file
     pub fn write_to_file<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        self.validate_architecture_records()?;
+        self.validate_aec_records()?;
         let file = File::create(path)?;
         let writer = BufWriter::new(file);
         self.write_to_writer(writer)
@@ -379,7 +437,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to any writer
     pub fn write_to_writer<W: Write>(&self, writer: W) -> Result<()> {
-        self.validate_architecture_records()?;
+        self.validate_aec_records()?;
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return self.write_r12(writer);
         }
@@ -432,7 +490,7 @@ impl<'a> DxfWriter<'a> {
         Ok(())
     }
 
-    fn validate_architecture_records(&self) -> Result<()> {
+    fn validate_aec_records(&self) -> Result<()> {
         if self.version != Some(crate::types::DxfVersion::AC1009) {
             return Ok(());
         }
@@ -508,6 +566,7 @@ impl<'a> DxfWriter<'a> {
         {
             super::multiline_attributes::split(prepared.to_mut());
         }
+        super::multiline_attributes::drop_line_dictionaries(&mut prepared);
         self.write_prepared_dxf(writer, prepared.as_ref(), output_version)
     }
 

@@ -8,10 +8,10 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_point_group, add_point_group_query, PointQuery, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_names, set_cogo_point_positions};
+use acadrust::classes::aec::civil::{add_cogo_point, add_point_group, add_point_group_query, PointQuery, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_names, set_cogo_point_positions};
 use acadrust::types::{Handle, Vector3};
 
-fn point_by_number<'a>(points: &'a [acadrust::classes::civil::CogoPoint], number: u32) -> &'a acadrust::classes::civil::CogoPoint {
+fn point_by_number<'a>(points: &'a [acadrust::classes::aec::civil::CogoPoint], number: u32) -> &'a acadrust::classes::aec::civil::CogoPoint {
     points.iter().find(|p| p.number == number).unwrap_or_else(|| panic!("point {number} missing"))
 }
 
@@ -105,7 +105,7 @@ fn cogo_point_edits_rewrite_the_database_and_the_groups() {
 fn many_points_are_named_at_once_or_not_at_all() {
     let mut doc = rt_data::rt_data_drawing();
     let new: Vec<_> = (0..4).map(|k| (None, Vector3::new(f64::from(k), 0.0, 0.0), None)).collect();
-    let h = acadrust::classes::civil::create::add_cogo_points(&mut doc, &new, None).unwrap();
+    let h = acadrust::classes::aec::civil::create::add_cogo_points(&mut doc, &new, None).unwrap();
     let names = |doc: &acadrust::CadDocument| cogo_points(doc).into_iter().map(|p| p.name).collect::<Vec<_>>();
     let some = |n: &str| Some(n.to_string());
 
@@ -132,7 +132,7 @@ fn many_points_are_named_at_once_or_not_at_all() {
 }
 
 /// The database's point of the drawing point `handle`.
-fn point_of(doc: &acadrust::CadDocument, handle: Handle) -> acadrust::classes::civil::CogoPoint {
+fn point_of(doc: &acadrust::CadDocument, handle: Handle) -> acadrust::classes::aec::civil::CogoPoint {
     let number = match doc.get_entity(handle) {
         Some(acadrust::entities::EntityType::Extended(x)) => match &x.data {
             acadrust::entities::ExtendedEntityData::Civil(d) => d.cogo_point_number(),
@@ -153,9 +153,9 @@ fn saved(doc: &acadrust::CadDocument) -> Vec<u8> {
 fn many_points_are_moved_at_once_as_one_by_one() {
     let mut doc = rt_data::rt_data_drawing();
     let originals: Vec<_> = (0..4).map(|k| (None, Vector3::new(500_000.0 + f64::from(k), 6_900_000.0, f64::from(k)), Some("KB"))).collect();
-    let mut h = acadrust::classes::civil::create::add_cogo_points(&mut doc, &originals, None).unwrap();
+    let mut h = acadrust::classes::aec::civil::create::add_cogo_points(&mut doc, &originals, None).unwrap();
     // Copies of the first two, in the same places.
-    h.extend(acadrust::classes::civil::create::add_cogo_points(&mut doc, &originals[..2], None).unwrap());
+    h.extend(acadrust::classes::aec::civil::create::add_cogo_points(&mut doc, &originals[..2], None).unwrap());
     set_cogo_point_name(&mut doc, h[1], Some("CG01")).unwrap();
     // A group that the new levels change the members of.
     add_point_group_query(&mut doc, "High", None, &PointQuery::ElevationRange(10.0, 20.0)).unwrap();

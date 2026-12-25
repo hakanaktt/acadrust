@@ -43,7 +43,7 @@
 //! `ENTDEL_CAP_DIR`.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::remove_mass_haul_line;
+use acadrust::classes::aec::civil::create::remove_mass_haul_line;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::error::DxfError;
 use acadrust::io::dwg::security::md5;

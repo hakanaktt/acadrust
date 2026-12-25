@@ -43,7 +43,7 @@
 //! the tree.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{add_sample_line_labeling, remove_sample_line_labeling, set_sample_line_labeling};
+use acadrust::classes::aec::civil::create::{add_sample_line_labeling, remove_sample_line_labeling, set_sample_line_labeling};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

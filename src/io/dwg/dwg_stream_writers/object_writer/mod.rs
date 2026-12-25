@@ -24,7 +24,7 @@ pub mod dynamic_block;
 pub mod entities;
 mod entity_chain;
 pub mod field;
-pub(crate) mod native_architecture;
+pub(crate) mod native_aec;
 pub mod objects;
 
 use crate::io::dwg::dwg_reference_type::HandleRefForm;
@@ -949,15 +949,19 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_layer(&mut self, layer: &crate::tables::Layer) {
         let transparency_app = self.document.app_ids.get("AcCmTransparency");
-        let had_transparency_eed = self
+        let source_alpha = self
             .existing_xdata_values(layer.handle, "AcCmTransparency")
-            .is_some_and(|values| {
-                values
-                    .iter()
-                    .any(|value| matches!(value, crate::xdata::XDataValue::Integer32(_)))
-            });
+            .and_then(|values| values.into_iter().find_map(|value| match value {
+                crate::xdata::XDataValue::Integer32(alpha) => Some(alpha),
+                _ => None,
+            }));
         let transparency_eed = transparency_app.and_then(|app| {
-            (!layer.transparency.is_opaque() || had_transparency_eed).then(|| {
+            // Packed zero and explicit opaque are distinct source representations.
+            // An unchanged record already goes through the ordinary XDATA path.
+            let unchanged = source_alpha.and_then(|alpha| {
+                crate::types::Transparency::from_layer_alpha_value(alpha as u32)
+            }) == Some(layer.transparency);
+            (!unchanged && (!layer.transparency.is_opaque() || source_alpha.is_some())).then(|| {
                 let mut bytes = vec![71];
                 bytes.extend_from_slice(&layer.transparency.to_dxf_value().to_le_bytes());
                 (app.handle.value(), bytes)
@@ -972,19 +976,19 @@ impl<'a> DwgObjectWriter<'a> {
             .app_ids
             .get(crate::tables::layer::LAYER_DESCRIPTION_APP)
             .and_then(|app| {
-                let had_description = self
+                let source_description = self
                     .existing_xdata_values(
                         layer.handle,
                         crate::tables::layer::LAYER_DESCRIPTION_APP,
                     )
-                    .is_some_and(|values| {
-                        values
-                            .iter()
-                            .filter(|value| matches!(value, crate::xdata::XDataValue::String(_)))
-                            .count()
-                            >= 2
+                    .and_then(|values| {
+                        values.into_iter().filter_map(|value| match value {
+                            crate::xdata::XDataValue::String(text) => Some(text),
+                            _ => None,
+                        }).nth(1)
                     });
-                (!layer.description.is_empty() || had_description).then(|| {
+                // Replacing an unchanged block moves it behind the verbatim ones.
+                (source_description.as_deref().unwrap_or_default() != layer.description).then(|| {
                     let code_page = crate::io::dxf::code_page::dwg_code_page_index(
                         &self.document.header.code_page,
                     );
@@ -1271,7 +1275,8 @@ impl<'a> DwgObjectWriter<'a> {
                     };
                     let terminator_len = if unicode_text { 2 } else { 1 };
                     if text_cursor + bytes.len() + terminator_len <= area.len() {
-                        shape_number = text_cursor as i16;
+                        // R2007+ counts the offset in UTF-16 code units, earlier versions in bytes
+                        shape_number = (if unicode_text { text_cursor / 2 } else { text_cursor }) as i16;
                         area[text_cursor..text_cursor + bytes.len()].copy_from_slice(&bytes);
                         text_cursor += bytes.len() + terminator_len;
                     } else {

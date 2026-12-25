@@ -1686,10 +1686,23 @@ impl<R: Read + Seek> DwgReader<R> {
                 let handle_map = match self.get_section_buffer("AcDb:Handles", &info) {
                     Ok(handle_buf) => {
                         handles_section_read = true;
-                        match crate::io::dwg::dwg_stream_readers::handle_reader::read_handle_map(
+                        match crate::io::dwg::dwg_stream_readers::handle_reader::read_checked_handle_map(
                             &handle_buf,
                         ) {
-                            Ok(mut hm) => {
+                            Ok((mut hm, whole)) => {
+                                if !whole {
+                                    report_read_error(
+                                        &mut self.notifications,
+                                        &mut diagnostics,
+                                        "handles-damaged",
+                                        ReadStage::Handles,
+                                        Some("AcDb:Handles"),
+                                        format!(
+                                            "The object map is damaged; {} objects are left in it",
+                                            hm.len()
+                                        ),
+                                    );
+                                }
                                 // AC15: Handle offsets are absolute file positions.
                                 // Convert to buffer-relative by subtracting the objects
                                 // section base offset.

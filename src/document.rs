@@ -1558,6 +1558,9 @@ pub struct CadDocument {
     /// synthetic handle assigned to each imported row.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_block_tags: HashMap<Handle, u32>,
+    /// Original paper-space marker and table names keyed by the imported definition.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) r12_paper_markers: HashMap<Handle, (String, String)>,
     /// Debug aid: every record of the source DWG, verbatim, keyed by handle
     /// (type code, bytes). Only filled when `ACADRUST_RAW_ALL` is set in the
     /// environment; the writer then re-emits these instead of re-serialising
@@ -1587,6 +1590,13 @@ pub struct CadDocument {
     /// which the application marks once another member joins.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) civil_session_edges: HashSet<(u64, i32)>,
+
+    /// The site container edges (container handle, edge id) the grading
+    /// writer added in this session: a later grading in the same session
+    /// marks them as the application does within one, not as edges read
+    /// with the file.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_graded: HashSet<(u64, i32)>,
 
     /// The site container edges the file came with that a change in this
     /// session split (0x80): they keep the mark through later changes,
@@ -1781,12 +1791,14 @@ impl CadDocument {
             r12_header_raw: None,
             r12_table_usage: HashMap::new(),
             r12_block_tags: HashMap::new(),
+            r12_paper_markers: HashMap::new(),
             raw_records: SeededMap::default(),
             original_objects: SeededMap::default(),
             raw_record_owners: SeededMap::default(),
             raw_acds_fingerprint: Vec::new(),
             dwg_data_store_handles: HashSet::new(),
             civil_session_edges: HashSet::new(),
+            civil_session_graded: HashSet::new(),
             civil_session_crossed: HashSet::new(),
             section_view_style: None,
             view_rep_refs: HashMap::new(),
@@ -4278,9 +4290,9 @@ impl CadDocument {
                 if !seen.insert(handle) {
                     continue;
                 }
-                #[cfg(feature = "arch")]
-                if crate::classes::arch::is_architecture_entity(self, handle) {
-                    queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+                #[cfg(feature = "aec")]
+                if crate::classes::aec::is_aec_entity(self, handle) {
+                    queue.extend(crate::classes::aec::entities_anchored_to(self, handle));
                 }
                 doomed.push(handle);
             }
@@ -4946,7 +4958,7 @@ impl CadDocument {
             ObjectType::Unknown { owner, .. } => Some(*owner),
             ObjectType::UnderlayDefinition(_) => None,
             #[cfg_attr(
-                not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+                not(any(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
                 expect(unreachable_patterns, reason = "without a toolset feature every variant has its arm")
             )]
             other => other.toolset_record().map(|(_, value)| value.owner),
@@ -7782,7 +7794,10 @@ fn valid_symbol_table_name(name: &str) -> bool {
 }
 
 /// Non-graphical objects whose owner chain reaches a handle `is_root` accepts.
-fn objects_owned_by(document: &CadDocument, is_root: impl Fn(Handle) -> bool) -> Vec<Handle> {
+pub(crate) fn objects_owned_by(
+    document: &CadDocument,
+    is_root: impl Fn(Handle) -> bool,
+) -> Vec<Handle> {
     document
         .objects
         .keys()

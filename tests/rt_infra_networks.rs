@@ -15,7 +15,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_pipe, add_pipe_network, add_pipe_of_family, add_pressure_appurtenance,
     add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network,
     add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee,

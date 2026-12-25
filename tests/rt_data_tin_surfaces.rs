@@ -12,14 +12,14 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
+use acadrust::classes::aec::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
 use acadrust::entities::{EntityType, LwPolyline, LwVertex};
 use acadrust::types::{Handle, Vector2, Vector3};
 use acadrust::CadDocument;
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -28,7 +28,7 @@ mod engine_support {
 }
 
 fn surface_engine() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
 }
 
 fn pts3() -> Vec<Vector3> {
@@ -175,7 +175,7 @@ fn the_snapshot_keeps_the_triangulation_before_it() {
         assert!(snapshot.vertices.iter().any(|v| v.position == *p), "snapshot point {p:?} bit-exact, unraised");
     }
     // Same triangles in both.
-    let tri = |t: &acadrust::classes::civil::TinSurface| t.triangles.iter().map(|t| t.vertices).collect::<Vec<_>>();
+    let tri = |t: &acadrust::classes::aec::civil::TinSurface| t.triangles.iter().map(|t| t.vertices).collect::<Vec<_>>();
     assert_eq!(tri(&tin), tri(&snapshot));
 }
 
@@ -242,7 +242,7 @@ fn polyline(doc: &mut CadDocument, points: &[(f64, f64)], closed: bool) -> Handl
     doc.add_entity(EntityType::LwPolyline(line)).expect("add polyline")
 }
 
-fn surface_of(doc: &CadDocument) -> (Handle, Vec<TinDefinition>, acadrust::classes::civil::TinSurface) {
+fn surface_of(doc: &CadDocument) -> (Handle, Vec<TinDefinition>, acadrust::classes::aec::civil::TinSurface) {
     let (handle, data) = rt_data::rt_data_entities(doc, "AECC_TIN_SURFACE").into_iter().next().expect("one surface");
     let (defs, _) = data.tin_definitions().expect("definitions read back");
     (handle, defs, data.tin_surface().expect("mesh reads back"))
@@ -308,8 +308,8 @@ fn point_edits_are_recorded_and_built() {
     let mut other = rt_data::rt_data_drawing();
     captured_surface(&mut other);
     let source = surface_of(&other).2;
-    let props = acadrust::classes::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
-    let copy = acadrust::classes::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
+    let props = acadrust::classes::aec::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
+    let copy = acadrust::classes::aec::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
     add_tin_surface_edit(&mut other, copy, TinOperation::Raise(1.0)).unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);

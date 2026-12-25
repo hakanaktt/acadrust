@@ -78,10 +78,13 @@ pub enum AssociativeData {
     PointRefActionParam(AssocCompoundActionParam),
     ObjectActionParam(AssocSingleDependencyActionParam),
     PathActionParam(AssocPathActionParam),
+    TrimmingPathActionParam(AssocTrimmingPathActionParam),
     DimDependencyBody(AssocDimDependencyBody),
     FaceActionParam(AssocFaceActionParam),
     VertexActionParam(AssocVertexActionParam),
     AsmBodyActionParam(Box<AssocAsmBodyActionParam>),
+    TrimmingBodyActionParam(Box<AssocTrimmingBodyActionParam>),
+    ImpliedSurfaceActionBody(AssocImpliedSurfaceActionBody),
     ArrayParameters(AssocArrayParameters),
     ArrayActionBody(Box<AssocArrayActionBody>),
     ArrayModifyActionBody(Box<AssocArrayModifyActionBody>),
@@ -213,6 +216,12 @@ impl AssociativeData {
             | Self::PointRefActionParam(value)
             | Self::PathActionParam(AssocPathActionParam {
                 compound: value, ..
+            })
+            | Self::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound: value, ..
+                },
+                ..
             }) => compound_references(value, target),
             Self::OsnapPointRefActionParam(value) => compound_references(&value.compound, target),
             Self::ObjectActionParam(value)
@@ -228,6 +237,10 @@ impl AssociativeData {
                 single_dependency_references(&value.single_dependency, target)
                     || value.history == target
             }
+            Self::TrimmingBodyActionParam(value) => {
+                single_dependency_references(&value.body.single_dependency, target)
+            }
+            Self::ImpliedSurfaceActionBody(_) => false,
             Self::ArrayParameters(value) => array_items_reference(&value.items, target),
             Self::ArrayActionBody(value) => {
                 parameter_body_references(&value.parameter_body, target)
@@ -389,6 +402,12 @@ impl AssociativeData {
             | Self::PointRefActionParam(value)
             | Self::PathActionParam(AssocPathActionParam {
                 compound: value, ..
+            })
+            | Self::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                path: AssocPathActionParam {
+                    compound: value, ..
+                },
+                ..
             }) => visit_compound(value, visit),
             Self::OsnapPointRefActionParam(value) => {
                 visit_compound(&mut value.compound, visit);
@@ -406,6 +425,10 @@ impl AssociativeData {
             Self::AsmBodyActionParam(param) => {
                 visit_single_dependency(&mut param.single_dependency, visit)
             }
+            Self::TrimmingBodyActionParam(param) => {
+                visit_single_dependency(&mut param.body.single_dependency, visit)
+            }
+            Self::ImpliedSurfaceActionBody(_) => {}
             Self::ArrayParameters(value) => {
                 visit_array_items(&mut value.items, visit);
             }
@@ -632,12 +655,22 @@ pub struct AssocPersistentSubentId {
 
 /// Subentity id classes: R2013+ DWG class code, class name and the number of
 /// class fields (a BS class version, then BL indexes; DXF writes each as a
-/// 90). `None` marks classes whose fields are not known.
+/// 90). `None` marks the class whose record counts them itself: a class
+/// version, a count, and that many ids.
 const PERS_SUBENT_CLASSES: [(i32, &str, Option<usize>); 3] = [
     (1, "AcDbAssocSingleEdgePersSubentId", Some(0)),
     (3, "AcDbAssocEdgePersSubentId", Some(3)),
-    (5, "AcDbAssocAsmBasedEntityPersSubentId", None),
+    (5, ASM_BASED_SUBENT, None),
 ];
+
+const ASM_BASED_SUBENT: &str = "AcDbAssocAsmBasedEntityPersSubentId";
+
+/// The class of a face's id before R2013, with three fields; it has no class
+/// code of its own here, as later files do not hold it.
+const SIMPLE_SUBENT: &str = "AcDbAssocSimplePersSubentId";
+
+/// The type field of a face's id of that class.
+const FACE_SUBENT: i32 = -1001;
 
 impl AssocPersistentSubentId {
     pub fn class_name_for_code(code: i32) -> Option<&'static str> {
@@ -656,10 +689,32 @@ impl AssocPersistentSubentId {
 
     /// Number of fields the named class stores, if its layout is known.
     pub fn field_count_for_class_name(name: &str) -> Option<usize> {
+        if name.eq_ignore_ascii_case(SIMPLE_SUBENT) {
+            return Some(3);
+        }
         PERS_SUBENT_CLASSES
             .iter()
             .find(|(_, value, _)| value.eq_ignore_ascii_case(name))
             .and_then(|(.., count)| *count)
+    }
+
+    /// The id as a file of the version holds it. A face of a surface or solid
+    /// is an `AcDbAssocSimplePersSubentId` (class version, type -1001, id)
+    /// before R2013 and an `AcDbAssocAsmBasedEntityPersSubentId` (class
+    /// version, count, ids) from then on. An id of several faces has not been
+    /// seen in an older file and stays as it is.
+    pub(crate) fn for_version(&self, r2013_plus: bool) -> std::borrow::Cow<'_, Self> {
+        let (class_name, middle) = match (self.resolved_class_name(), &self.values[..]) {
+            (SIMPLE_SUBENT, [_, FACE_SUBENT, _]) if r2013_plus => (ASM_BASED_SUBENT, 1),
+            (ASM_BASED_SUBENT, [_, 1, _]) if !r2013_plus => (SIMPLE_SUBENT, FACE_SUBENT),
+            _ => return std::borrow::Cow::Borrowed(self),
+        };
+        std::borrow::Cow::Owned(Self {
+            class_name: class_name.to_string(),
+            class_code: Self::code_for_class_name(class_name).unwrap_or_default(),
+            values: vec![self.values[0], middle, self.values[2]],
+            ..self.clone()
+        })
     }
 
     /// The class name, falling back to the name registered for the code.
@@ -740,6 +795,236 @@ pub struct AssocAction {
     pub values: Vec<AssocValueParam>,
 }
 
+/// Before R2013 an action is class version 1 and its body, version 1 as well,
+/// holds the action's parameters and values and owns the parameters. From
+/// R2013 on both are version 2, and the action holds and owns them. AutoCAD
+/// refuses a drawing with the later form in an older file, so an action read
+/// from one version is written in the form of the other.
+impl AssocAction {
+    pub(crate) fn for_version(
+        &self,
+        document: &crate::CadDocument,
+        r2013: bool,
+    ) -> std::borrow::Cow<'_, Self> {
+        if !r2013 && self.class_version > 1 {
+            return std::borrow::Cow::Owned(Self {
+                class_version: 1,
+                owned_parameters: Vec::new(),
+                values: Vec::new(),
+                ..self.clone()
+            });
+        }
+        match parameter_body_of(document, self.action_body) {
+            Some(body)
+                if r2013
+                    && self.class_version < 2
+                    && !(body.values.is_empty() && body.dependencies.is_empty()) =>
+            {
+                std::borrow::Cow::Owned(Self {
+                    class_version: 2,
+                    owned_parameters: body.dependencies.clone(),
+                    values: body.values.clone(),
+                    ..self.clone()
+                })
+            }
+            _ => std::borrow::Cow::Borrowed(self),
+        }
+    }
+}
+
+impl AssocActionBody {
+    /// The body of the action `owner`, see [`AssocAction::for_version`]; one
+    /// without an action stays as it is.
+    pub(crate) fn for_version(
+        &self,
+        document: &crate::CadDocument,
+        owner: Handle,
+        r2013: bool,
+    ) -> Self {
+        let version = match action_of(document, owner) {
+            Some(action) if !r2013 && action.class_version > 1 => self.version.min(1),
+            Some(action) if r2013 && action.class_version < 2 => self.version.max(2),
+            _ => self.version,
+        };
+        Self { version }
+    }
+}
+
+impl AssocParamBasedActionBody {
+    /// The parameters and values of the action `owner`, where the version
+    /// has them in the body, see [`AssocAction::for_version`].
+    pub(crate) fn for_version(
+        &self,
+        document: &crate::CadDocument,
+        owner: Handle,
+        r2013: bool,
+    ) -> std::borrow::Cow<'_, Self> {
+        match action_of(document, owner) {
+            Some(action) if !r2013 && action.class_version > 1 => std::borrow::Cow::Owned(Self {
+                dependencies: action.owned_parameters.clone(),
+                values: action.values.clone(),
+                ..self.clone()
+            }),
+            _ => std::borrow::Cow::Borrowed(self),
+        }
+    }
+}
+
+fn action_of(document: &crate::CadDocument, handle: Handle) -> Option<&AssocAction> {
+    match document.objects.get(&handle)? {
+        crate::objects::ObjectType::Associative(AssociativeObject {
+            data: AssociativeData::Action(action),
+            ..
+        }) => Some(action),
+        _ => None,
+    }
+}
+
+/// The parameter section of the action body `handle`, if it is of a kind that
+/// has one.
+fn parameter_body_of(
+    document: &crate::CadDocument,
+    handle: Handle,
+) -> Option<&AssocParamBasedActionBody> {
+    let crate::objects::ObjectType::Associative(object) = document.objects.get(&handle)? else {
+        return None;
+    };
+    match &object.data {
+        AssociativeData::ArrayActionBody(value) => Some(&value.parameter_body),
+        AssociativeData::ArrayModifyActionBody(value) => Some(&value.body.parameter_body),
+        AssociativeData::SurfaceActionBody(value) => Some(&value.parameter_body),
+        AssociativeData::SmartCenterActionBody(value) => Some(&value.parameter_body),
+        AssociativeData::AnnotationActionBody(value) => Some(&value.annotation.parameter_body),
+        _ => None,
+    }
+}
+
+impl AssociativeObject {
+    /// The object as a file of the version holds it, see
+    /// [`AssocAction::for_version`].
+    pub(crate) fn for_version(
+        &self,
+        document: &crate::CadDocument,
+        r2013: bool,
+    ) -> std::borrow::Cow<'_, Self> {
+        let owner = self.owner_for_version(document, r2013);
+        let body = |body: &mut AssocActionBody| {
+            *body = body.for_version(document, self.owner, r2013);
+        };
+        let parameters = |parameters: &mut AssocParamBasedActionBody| {
+            *parameters = parameters
+                .for_version(document, self.owner, r2013)
+                .into_owned();
+        };
+        let mut data = match &self.data {
+            data @ (AssociativeData::Action(_)
+            | AssociativeData::Network(_)
+            | AssociativeData::ConstraintGroup(_)
+            | AssociativeData::Variable(_)
+            | AssociativeData::ArrayActionBody(_)
+            | AssociativeData::ArrayModifyActionBody(_)
+            | AssociativeData::SurfaceActionBody(_)
+            | AssociativeData::SmartCenterActionBody(_)
+            | AssociativeData::AnnotationActionBody(_)
+            | AssociativeData::ImpliedSurfaceActionBody(_)
+            | AssociativeData::EdgeActionParam(_)) => data.clone(),
+            _ if owner == self.owner => return std::borrow::Cow::Borrowed(self),
+            data => data.clone(),
+        };
+        match &mut data {
+            AssociativeData::Action(value) => {
+                *value = value.for_version(document, r2013).into_owned();
+            }
+            AssociativeData::Network(value) => {
+                value.action = value.action.for_version(document, r2013).into_owned();
+            }
+            AssociativeData::ConstraintGroup(value) => {
+                value.action = value.action.for_version(document, r2013).into_owned();
+            }
+            AssociativeData::Variable(value) => {
+                value.action = value.action.for_version(document, r2013).into_owned();
+            }
+            AssociativeData::ArrayActionBody(value) => {
+                body(&mut value.action_body);
+                parameters(&mut value.parameter_body);
+            }
+            AssociativeData::ArrayModifyActionBody(value) => {
+                body(&mut value.body.action_body);
+                parameters(&mut value.body.parameter_body);
+            }
+            AssociativeData::SurfaceActionBody(value) => {
+                body(&mut value.action_body);
+                parameters(&mut value.parameter_body);
+            }
+            AssociativeData::SmartCenterActionBody(value) => {
+                body(&mut value.action_body);
+                parameters(&mut value.parameter_body);
+            }
+            AssociativeData::AnnotationActionBody(value) => {
+                body(&mut value.action_body);
+                body(&mut value.annotation.action_body);
+                if !r2013 && value.kind != AssocAnnotationKind::RestoreEntityState {
+                    let mut older = value.annotation.older_body().into_owned();
+                    parameters(&mut older);
+                    value.annotation.parameter_body = older;
+                }
+            }
+            AssociativeData::ImpliedSurfaceActionBody(value) => body(&mut value.action_body),
+            AssociativeData::EdgeActionParam(value) => {
+                // Completed only when it moves with its action from an older
+                // version: an arc without its fourth real is damaged else.
+                if !r2013 || owner != self.owner {
+                    value.curve = value.curve_for_version(r2013).into_owned();
+                }
+            }
+            _ => {}
+        }
+        std::borrow::Cow::Owned(Self {
+            owner,
+            data,
+            ..self.clone()
+        })
+    }
+
+    /// The owner in a file of the version: an action's parameter is owned by
+    /// the action's body before R2013 and by the action from then on.
+    fn owner_for_version(&self, document: &crate::CadDocument, r2013: bool) -> Handle {
+        if let Some(action) = action_of(document, self.owner) {
+            let moved = !r2013
+                && action.class_version > 1
+                && !action.action_body.is_null()
+                && action.owned_parameters.contains(&self.handle);
+            return if moved { action.action_body } else { self.owner };
+        }
+        let owned = parameter_body_of(document, self.owner)
+            .is_some_and(|body| r2013 && body.dependencies.contains(&self.handle));
+        let above = match document.objects.get(&self.owner) {
+            Some(crate::objects::ObjectType::Associative(body)) if owned => body.owner,
+            _ => return self.owner,
+        };
+        match action_of(document, above) {
+            Some(action) if action.class_version < 2 => above,
+            _ => self.owner,
+        }
+    }
+}
+
+impl AssocEdgeActionParam {
+    /// The curve as a file of the version holds it: an arc has a fourth real
+    /// from R2013 on.
+    pub(crate) fn curve_for_version(&self, r2013: bool) -> std::borrow::Cow<'_, [AssocCurveValue]> {
+        let wanted = if r2013 { 7 } else { 6 };
+        if self.action_type != 11 || self.curve.len() == wanted || self.curve.len() < 6 {
+            return std::borrow::Cow::Borrowed(&self.curve);
+        }
+        let mut curve = self.curve[..6].to_vec();
+        if r2013 {
+            curve.push(AssocCurveValue::Real(0.0));
+        }
+        std::borrow::Cow::Owned(curve)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocNetwork {
@@ -805,6 +1090,15 @@ pub enum AssocSurfaceActionKind {
     Swept,
     EdgeChamfer,
     EdgeFillet,
+}
+
+impl AssocSurfaceActionKind {
+    /// Whether the action body derives from the path-based one, which adds a
+    /// path status. The offset and the fillet derive from the surface action
+    /// body itself.
+    pub fn is_path_based(self) -> bool {
+        !matches!(self, Self::Offset | Self::Fillet)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -903,8 +1197,27 @@ pub struct AssocAnnotationActionBody {
 pub struct AssocPersSubentManager {
     pub class_version: i32,
     pub markers: [i32; 3],
+    /// The last id the steps have given.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub last_id: i32,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub steps: Vec<AssocPersSubentStep>,
+    /// The integers after the steps.
     pub values: Vec<i32>,
     pub final_flag: bool,
+}
+
+/// A modelling step the persistent subentity manager keeps. Each list is
+/// stored after its count.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocPersSubentStep {
+    pub kind: i32,
+    pub status: i32,
+    pub ids: Vec<i32>,
+    pub integers: Vec<i32>,
+    /// A trim (kind 8) has two; the other kinds seen have none.
+    pub reals: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1296,7 +1609,11 @@ pub struct AssocDimDependencyBody {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocFaceActionParam {
+    /// Its class version is the body parameter's (`AcDbAssocAsmBodyActionParam`),
+    /// which the face parameter derives from.
     pub single_dependency: AssocSingleDependencyActionParam,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub class_version: i32,
     pub index: i32,
 }
 
@@ -1316,6 +1633,38 @@ pub struct AssocAsmBodyActionParam {
     pub wires: Vec<Wire>,
     pub silhouettes: Vec<Silhouette>,
     pub history: Handle,
+}
+
+/// The path a surface is trimmed by.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocTrimmingPathActionParam {
+    pub path: AssocPathActionParam,
+    pub class_version: i32,
+    /// The direction the path is projected in.
+    pub direction: Vector3,
+    /// DXF 90, the last one; a byte in a DWG.
+    pub option: u8,
+}
+
+/// The body a surface is trimmed by: a face parameter that keeps a body.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocTrimmingBodyActionParam {
+    pub body: AssocAsmBodyActionParam,
+    pub face_class_version: i32,
+    pub index: i32,
+    pub class_version: i32,
+    /// DXF 280.
+    pub option: u8,
+}
+
+/// The action of a surface or solid that stands for one an action made.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AssocImpliedSurfaceActionBody {
+    pub action_body: AssocActionBody,
+    pub class_version: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1546,6 +1895,9 @@ pub fn is_associative_object_name(name: &str) -> bool {
             | "ASSOCFACEACTIONPARAM"
             | "ASSOCVERTEXACTIONPARAM"
             | "ASSOCASMBODYACTIONPARAM"
+            | "ASSOCTRIMMINGPATHACTIONPARAM"
+            | "ASSOCTRIMMINGBODYACTIONPARAM"
+            | "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY"
             | "ASSOCARRAYMODIFYPARAMETERS"
             | "ASSOCARRAYPATHPARAMETERS"
             | "ASSOCARRAYPOLARPARAMETERS"
@@ -1608,6 +1960,9 @@ pub fn associative_cpp_class_name(name: &str) -> Option<&'static str> {
         "ASSOCFACEACTIONPARAM" => "AcDbAssocFaceActionParam",
         "ASSOCVERTEXACTIONPARAM" => "AcDbAssocVertexActionParam",
         "ASSOCASMBODYACTIONPARAM" => "AcDbAssocAsmBodyActionParam",
+        "ASSOCTRIMMINGPATHACTIONPARAM" => "AcDbAssocTrimmingPathActionParam",
+        "ASSOCTRIMMINGBODYACTIONPARAM" => "AcDbAssocTrimmingBodyActionParam",
+        "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY" => "AcDbAssocImpliedSurfaceOrSolidActionBody",
         "ASSOCARRAYMODIFYPARAMETERS" => "AcDbAssocArrayModifyParameters",
         "ASSOCARRAYPATHPARAMETERS" => "AcDbAssocArrayPathParameters",
         "ASSOCARRAYPOLARPARAMETERS" => "AcDbAssocArrayPolarParameters",

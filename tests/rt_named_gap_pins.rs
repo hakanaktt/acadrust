@@ -19,7 +19,7 @@
 //! `probes/C-Temp-scratch/entdel` stage); skipped without it.
 #![cfg(feature = "civil")]
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::create::{remove_pipe, remove_structure};
+use acadrust::classes::aec::civil::create::{remove_pipe, remove_structure};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
@@ -49,7 +49,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Vec<u8> {
 }
 
 /// The arch record at `handle`, for its own typed walks.
-fn arch_of(doc: &CadDocument, handle: u64) -> ToolsetEntity {
+fn aec_of(doc: &CadDocument, handle: u64) -> ToolsetEntity {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => Some(a.clone()),
@@ -135,7 +135,7 @@ fn the_named_gap_network_data_fields() {
     let app = load(cap, after);
     let mut doc = load(cap, before);
     let before_network = record_of(&doc, NETWORK);
-    let before_walk = arch_of(&doc, NETWORK)
+    let before_walk = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the before-record's own field walk locates both fields");
     assert_eq!((before_walk.counter_at, before_walk.count_at), (7128, 7130), "the walk arrives at both fields by position");
@@ -146,7 +146,7 @@ fn the_named_gap_network_data_fields() {
     let app_network = record_of(&app, NETWORK);
     pin_network_gaps(&rebuilt, &app_network, &before_network, &network_gap_spans(false), "the pipe delete");
     assert_eq!(rebuilt[891], 0x50, "the rebuilt deleted-pipe counter byte at 891 is the application's");
-    let rebuilt_walk = arch_of(&doc, NETWORK)
+    let rebuilt_walk = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the rebuilt record's own field walk locates both fields");
     assert_eq!(rebuilt_walk.counter_at, before_walk.counter_at, "the walk lands on the same spans after the rebuild");
@@ -159,7 +159,7 @@ fn the_named_gap_network_data_fields() {
     let app = load(cap, after);
     let mut doc = load(cap, before);
     let before_network = record_of(&doc, NETWORK);
-    let before_walk = arch_of(&doc, NETWORK)
+    let before_walk = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the before-record's own field walk locates both fields");
     assert_eq!(before_walk.structure_count, 3, "the before-record's surviving-structure count");
@@ -168,7 +168,7 @@ fn the_named_gap_network_data_fields() {
     let app_network = record_of(&app, NETWORK);
     pin_network_gaps(&rebuilt, &app_network, &before_network, &network_gap_spans(true), "the structure delete");
     assert_eq!(rebuilt[892], 0x21, "the rebuilt structure-count byte at 892 is the application's");
-    let rebuilt_walk = arch_of(&doc, NETWORK)
+    let rebuilt_walk = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the rebuilt record's own field walk locates both fields");
     assert_eq!(rebuilt_walk.deleted_pipe_counter.to_bits(), 0, "the counter stays at zero through a structure's delete");
@@ -199,12 +199,12 @@ fn the_deleted_pipe_counter_counts_relative_to_its_walk() {
     };
     let cap = Path::new(&cap);
     let mut doc = load(cap, PIPE_PAIR.0);
-    let before_walk = arch_of(&doc, NETWORK)
+    let before_walk = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the before-record's own field walk locates both fields");
     assert_eq!(before_walk.deleted_pipe_counter.to_bits(), 0, "the before-record's counter reads zero");
     remove_pipe(&mut doc, Handle::new(PIPE)).expect("the writer removes the first pipe");
-    let first = arch_of(&doc, NETWORK)
+    let first = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the rebuilt record's own field walk locates both fields");
     assert_eq!(
@@ -214,7 +214,7 @@ fn the_deleted_pipe_counter_counts_relative_to_its_walk() {
     );
     assert_eq!(first.structure_count, 3, "the structure count carries through the first pipe delete");
     remove_pipe(&mut doc, Handle::new(SECOND_PIPE)).expect("the writer removes the second pipe");
-    let second = arch_of(&doc, NETWORK)
+    let second = aec_of(&doc, NETWORK)
         .network_fields()
         .expect("the twice-rebuilt record's own field walk locates both fields");
     assert_eq!(

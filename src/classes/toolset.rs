@@ -1,5 +1,6 @@
-//! Classes registered by the vertical toolsets: architecture, building
-//! systems (MEP), civil, mechanical, plant, map and raster.
+//! Classes registered by the vertical toolsets: AEC base platform,
+//! architecture, building systems (MEP), civil, mechanical, plant, map and
+//! raster.
 //!
 //! [`toolset_of`] names the toolset of a registered class from its CLASSES
 //! entry. Each toolset has its own entity and object variant
@@ -18,6 +19,7 @@ use crate::types::{DxfVersion, Handle, Vector3};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Toolset {
+    Aec,
     Arch,
     Mep,
     Civil,
@@ -28,7 +30,8 @@ pub enum Toolset {
 }
 
 impl Toolset {
-    pub const ALL: [Toolset; 7] = [
+    pub const ALL: [Toolset; 8] = [
+        Toolset::Aec,
         Toolset::Arch,
         Toolset::Mep,
         Toolset::Civil,
@@ -41,6 +44,7 @@ impl Toolset {
     /// Display name of the toolset.
     pub fn name(self) -> &'static str {
         match self {
+            Toolset::Aec => "AEC",
             Toolset::Arch => "Arch",
             Toolset::Mep => "MEP",
             Toolset::Civil => "Civil",
@@ -54,6 +58,7 @@ impl Toolset {
     /// Whether this build reads the toolset's records into their own variant.
     pub fn enabled(self) -> bool {
         match self {
+            Toolset::Aec => cfg!(feature = "aec"),
             Toolset::Arch => cfg!(feature = "arch"),
             Toolset::Mep => cfg!(feature = "mep"),
             Toolset::Civil => cfg!(feature = "civil"),
@@ -67,10 +72,13 @@ impl Toolset {
 
 /// The toolset that registered a class, from its CLASSES entry.
 ///
-/// The C++ class name decides first: the same DXF name can belong to two
-/// toolsets (`AEC_DISP_REP_COL_BLOCK` is `AeccuDbDispRepColBlock` in Civil
-/// and `AecbDbDispRepColBlock` in MEP). The registering application decides
-/// next, and the DXF name only when the drawing gives neither.
+/// The C++ class name decides first for unambiguous prefixes: the same DXF
+/// name can belong to two toolsets (`AEC_DISP_REP_COL_BLOCK` is
+/// `AeccuDbDispRepColBlock` in Civil and `AecbDbDispRepColBlock` in MEP).
+/// `AecDb*` is shared by the AEC base platform and Architecture, so the
+/// registering application decides between them before falling back to the
+/// `AecDb*` class stem, and the DXF name decides only when the drawing gives
+/// neither.
 pub fn toolset_of(dxf_name: &str, cpp_class_name: &str, application_name: &str) -> Option<Toolset> {
     let cpp = cpp_class_name.trim();
     if let Some(toolset) = by_cpp(cpp) {
@@ -84,6 +92,13 @@ pub fn toolset_of(dxf_name: &str, cpp_class_name: &str, application_name: &str) 
         .trim();
     if let Some(toolset) = by_application(application) {
         return Some(toolset);
+    }
+    if cpp.starts_with("AecDb") {
+        return Some(if is_arch_aec_db_cpp(cpp) {
+            Toolset::Arch
+        } else {
+            Toolset::Aec
+        });
     }
     if cpp.is_empty() && application.is_empty() {
         return by_dxf_name(dxf_name);
@@ -103,12 +118,10 @@ fn by_cpp(cpp: &str) -> Option<Toolset> {
         Some(Toolset::Mep)
     } else if cpp.starts_with("AeciDb") {
         Some(Toolset::Raster)
-    } else if cpp.starts_with("AecDb")
-        || cpp.starts_with("AecsDb")
-        || cpp.starts_with("AecDACHDb")
-        || cpp.starts_with("AcAec")
-    {
+    } else if cpp.starts_with("AecsDb") || cpp.starts_with("AecDACHDb") {
         Some(Toolset::Arch)
+    } else if cpp.starts_with("AcAec") {
+        Some(Toolset::Aec)
     } else if upper_after("AcPp") {
         Some(Toolset::Plant)
     } else if upper_after("AcMap") || upper_after("CIrd") {
@@ -122,6 +135,48 @@ fn by_cpp(cpp: &str) -> Option<Toolset> {
     } else {
         None
     }
+}
+
+fn is_arch_aec_db_cpp(cpp: &str) -> bool {
+    let Some(rest) = cpp.strip_prefix("AecDb") else {
+        return false;
+    };
+    let stem = rest
+        .strip_prefix("DispRep")
+        .or_else(|| rest.strip_prefix("DispProps"))
+        .unwrap_or(rest);
+    const ARCH_STEMS: &[&str] = &[
+        "Wall",
+        "Door",
+        "Window",
+        "Opening",
+        "OpenFiller",
+        "StdSizeOpening",
+        "Endcap",
+        "CleanupGroup",
+        "Stair",
+        "Railing",
+        "Slab",
+        "Roof",
+        "Space",
+        "Zone",
+        "Area",
+        "CurtainWall",
+        "GridAssembly",
+        "ColumnGrid",
+        "CeilingGrid",
+        "MassElem",
+        "MassGroup",
+        "2dSection",
+        "BdgSection",
+        "BdgElev",
+        "Member",
+        "VarsArchBase",
+        "AnchorOpeningBaseToWall",
+        "AnchorEntToWall",
+        "RefEditStatusTracker",
+    ];
+    ARCH_STEMS.iter().any(|prefix| stem.starts_with(prefix))
 }
 
 /// Applications of the mechanical toolset and of the older desktop services
@@ -153,12 +208,21 @@ fn by_application(application: &str) -> Option<Toolset> {
         None
     } else if lower.starts_with("aecc") || lower.starts_with("aeccivil") || lower.starts_with("lan_aecc") {
         Some(Toolset::Civil)
+    } else if lower.starts_with("aecbase") {
+        Some(Toolset::Aec)
     } else if lower.starts_with("aecb") {
         Some(Toolset::Mep)
     } else if lower.starts_with("aeci") {
         Some(Toolset::Raster)
-    } else if lower.starts_with("aec") || lower.starts_with("lan_aec") {
+    } else if lower.starts_with("aecarch")
+        || lower.starts_with("aecstructure")
+        || lower.starts_with("aecareacalc")
+        || lower.starts_with("aecproject")
+        || lower.starts_with("aecdcarch")
+    {
         Some(Toolset::Arch)
+    } else if lower.starts_with("aec") || lower.starts_with("lan_aec") {
+        Some(Toolset::Aec)
     } else if lower.starts_with("acmap") || lower == "ird" {
         Some(Toolset::Map)
     } else if lower.starts_with("acpp") {
@@ -172,14 +236,39 @@ fn by_application(application: &str) -> Option<Toolset> {
 
 fn by_dxf_name(dxf_name: &str) -> Option<Toolset> {
     let upper = dxf_name.trim().to_ascii_uppercase();
+    const ARCH_DXF_PREFIXES: &[&str] = &[
+        "AECS_",
+        "AEC_WALL",
+        "AEC_DOOR",
+        "AEC_WINDOW",
+        "AEC_OPENING",
+        "AEC_STAIR",
+        "AEC_RAILING",
+        "AEC_SLAB",
+        "AEC_ROOF",
+        "AEC_SPACE",
+        "AEC_CURTAIN_WALL",
+        "AEC_COLUMN_GRID",
+        "AEC_CEILING_GRID",
+        "AEC_MASS_",
+        "AEC_2D_SECTION",
+        "AEC_BDG_",
+        "AEC_ZONE",
+        "AEC_AREA",
+        "AEC_ENDCAP",
+        "AEC_FRAME_DEF",
+        "AEC_CLEANUP_GROUP",
+    ];
     if upper.starts_with("AECC_") {
         Some(Toolset::Civil)
     } else if upper.starts_with("AECB_") || upper.starts_with("ABST_") {
         Some(Toolset::Mep)
     } else if upper.starts_with("AECIDB") {
         Some(Toolset::Raster)
-    } else if upper.starts_with("AEC") || upper.starts_with("AAEC") {
+    } else if ARCH_DXF_PREFIXES.iter().any(|prefix| upper.starts_with(prefix)) {
         Some(Toolset::Arch)
+    } else if upper.starts_with("AEC") || upper.starts_with("AAEC") {
+        Some(Toolset::Aec)
     } else if upper.starts_with("ACPP") {
         Some(Toolset::Plant)
     } else {
@@ -221,7 +310,7 @@ impl ToolsetEntity {
         let cpp_class_name: String = cpp_class_name.into();
         #[cfg(feature = "arch")]
         let cpp_class_name = if cpp_class_name.is_empty() {
-            crate::classes::arch::cpp_class_name(&dxf_name).unwrap_or("").to_string()
+            crate::classes::aec::arch::cpp_class_name(&dxf_name).unwrap_or("").to_string()
         } else {
             cpp_class_name
         };
@@ -266,7 +355,7 @@ impl ToolsetObject {
     pub fn new(dxf_name: impl Into<String>, handle: Handle, owner: Handle) -> Self {
         let dxf_name = dxf_name.into();
         #[cfg(feature = "arch")]
-        let cpp_class_name = crate::classes::arch::cpp_class_name(&dxf_name)
+        let cpp_class_name = crate::classes::aec::arch::cpp_class_name(&dxf_name)
             .unwrap_or("")
             .to_string();
         #[cfg(not(feature = "arch"))]
@@ -404,18 +493,28 @@ pub(crate) fn point_is_finite(point: Vector3) -> bool {
 
 /// A merged reader over an entity record's class body, after its common
 /// entity data.
-#[cfg(any(feature = "arch", feature = "raster"))]
+#[cfg(any(feature = "aec", feature = "raster"))]
 pub(crate) fn open_entity(
     data: &ToolsetEntity,
+) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
+    open_entity_encoded(data, encoding_rs::WINDOWS_1252.into())
+}
+
+/// [`open_entity`] with the encoding that texts before AC1021 are in.
+#[cfg(any(feature = "aec", feature = "raster"))]
+pub(crate) fn open_entity_encoded(
+    data: &ToolsetEntity,
+    encoding: crate::io::dxf::code_page::LegacyEncoding,
 ) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
     let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
         crate::error::DxfError::Parse("toolset entity has no DWG body".into())
     })?;
     let version = data.dwg_source_version.unwrap_or(DxfVersion::AC1032);
-    let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::new(
+    let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::with_encoding(
         Vec::new(),
         version,
         Default::default(),
+        encoding,
     )?;
     let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits)?;
     let common = objects.read_common_entity_data(&mut reader, type_code);
@@ -426,18 +525,28 @@ pub(crate) fn open_entity(
 
 /// A merged reader over a dictionary object record's class body, after its
 /// common object data.
-#[cfg(any(feature = "arch", feature = "raster"))]
+#[cfg(any(feature = "aec", feature = "raster"))]
 pub(crate) fn open_object(
     object: &ToolsetObject,
+) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
+    open_object_encoded(object, encoding_rs::WINDOWS_1252.into())
+}
+
+/// [`open_object`] with the encoding that texts before AC1021 are in.
+#[cfg(any(feature = "aec", feature = "raster"))]
+pub(crate) fn open_object_encoded(
+    object: &ToolsetObject,
+    encoding: crate::io::dxf::code_page::LegacyEncoding,
 ) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
     let raw = object.raw_dwg_data.as_deref().ok_or_else(|| {
         crate::error::DxfError::Parse("toolset object has no DWG body".into())
     })?;
     let version = object.raw_dwg_version.unwrap_or(DxfVersion::AC1032);
-    let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::new(
+    let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::with_encoding(
         Vec::new(),
         version,
         Default::default(),
+        encoding,
     )?;
     let (type_code, mut reader) = objects.read_raw_record(raw, object.raw_dwg_handle_bits)?;
     reader.set_ref_handle(object.handle.value());
@@ -455,7 +564,12 @@ mod tests {
         let cases = [
             ("AEC_WALL", "AecDbWall", "AecArchBase60", Some(Toolset::Arch)),
             ("AECS_MEMBER", "AecsDbMember", "AecStructureBase60", Some(Toolset::Arch)),
-            ("BINRECORD", "AcAecBinRecord", "AecBase60", Some(Toolset::Arch)),
+            ("BINRECORD", "AcAecBinRecord", "AecBase60", Some(Toolset::Aec)),
+            ("AEC_MVBLOCK_REF", "AecDbMvBlockRef", "AecBase80", Some(Toolset::Aec)),
+            ("AEC_PROPERTY_SET_DEF", "AecDbPropertySetDef", "AecSchedule", Some(Toolset::Aec)),
+            ("AEC_MATERIAL_DEF", "AecDbMaterialDef", "AecBase80", Some(Toolset::Aec)),
+            ("AEC_LIST_DEF", "AecDbListDefinition", "", Some(Toolset::Aec)),
+            ("AEC_WALL", "AecDbWall", "", Some(Toolset::Arch)),
             ("AEC_DISP_REP_COL_BLOCK", "AeccuDbDispRepColBlock", "AeccParamPart100", Some(Toolset::Civil)),
             ("AEC_DISP_REP_COL_BLOCK", "AecbDbDispRepColBlock", "AecbCol", Some(Toolset::Mep)),
             ("AECC_ALIGNMENT", "AeccDbAlignment", "AeccLand130|Product Desc", Some(Toolset::Civil)),
@@ -473,6 +587,7 @@ mod tests {
             ("ACDBPLACEHOLDER", "AcDbPlaceHolder", "ObjectDBX Classes", None),
             ("BDMOBJECT", "BdmDbObject", "BdmModule", None),
             ("AECC_SURFACE", "", "", Some(Toolset::Civil)),
+            ("AEC_MVBLOCK_REF", "", "", Some(Toolset::Aec)),
             ("AEC_WALL", "", "", Some(Toolset::Arch)),
         ];
         for (dxf, cpp, app, expected) in cases {

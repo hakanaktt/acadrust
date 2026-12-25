@@ -299,7 +299,7 @@ pub struct RasterImage {
     /// The class the image was read from when it is not IMAGE, such as an
     /// embedded raster image of the raster toolset. A DWG save writes it
     /// back under that class.
-    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(feature = "serde", serde(default))]
     pub stored_class: Option<Box<ImageStoredClass>>,
 }
 
@@ -775,6 +775,27 @@ impl RasterImageBuilder {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
+
+    /// A format without field names finds each field by its place, so an image
+    /// without a class of its own has to write that field too.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn an_image_writes_every_field() {
+        let fields = |image: &RasterImage| -> Vec<String> {
+            let value = serde_json::to_value(image).unwrap();
+            value.as_object().unwrap().keys().cloned().collect()
+        };
+        let plain = RasterImage::new("test.jpg", Vector3::ZERO, 8.0, 8.0);
+        let mut classed = plain.clone();
+        classed.stored_class = Some(Box::new(ImageStoredClass {
+            dxf_name: "EMBEDDED".to_string(),
+            cpp_class_name: "DbEmbedded".to_string(),
+            type_code: 512,
+            reference_forms: [None, None],
+            tail: vec![true, false],
+        }));
+        assert_eq!(fields(&plain), fields(&classed));
+    }
 
     #[test]
     fn test_raster_image_creation() {

@@ -333,7 +333,12 @@ pub(crate) fn object_class_names(object: &ObjectType) -> Vec<std::borrow::Cow<'_
                 Cow::Owned(format!("ACDB{canonical}")),
             ];
         }
-        _ => return Vec::new(),
+        // An application's record keeps its class: without it the number it
+        // is written with names another class, or none.
+        other => match other.toolset_record() {
+            Some((_, record)) => &record.dxf_name,
+            None => return Vec::new(),
+        },
     };
     vec![Cow::Borrowed(name)]
 }
@@ -477,33 +482,37 @@ impl DwgObjectWriter<'_> {
             }
             ObjectType::DgnLineStyle(value) => self.write_dgn_line_style_object(value),
             ObjectType::ProxyObject(value) => self.write_proxy_object(value),
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => {
+                self.write_aec_object(value);
+            }
             #[cfg(feature = "arch")]
             ObjectType::Arch(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "mep")]
             ObjectType::Mep(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "civil")]
             ObjectType::Civil(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "mechanical")]
             ObjectType::Mechanical(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "plant")]
             ObjectType::Plant(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "map")]
             ObjectType::Map(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "raster")]
             ObjectType::Raster(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             ObjectType::VisualStyle(v) => self.write_visual_style(v),
             ObjectType::Material(m) => self.write_material(m),
@@ -832,7 +841,10 @@ impl DwgObjectWriter<'_> {
     }
 
     fn write_proxy_object(&mut self, value: &ProxyObject) {
-        let revived = self.revived_proxy_class(value.class_id, value.dwg_version);
+        // Data in DXF format (70 1) is not a class body.
+        let revived = (!value.from_dxf && value.dxf_data.is_empty())
+            .then(|| self.revived_proxy_class(value.class_id, value.dwg_version, false))
+            .flatten();
         self.write_common_non_entity_data(
             revived.unwrap_or(common::OBJ_PROXY_OBJECT),
             value.handle,
@@ -1615,6 +1627,11 @@ impl DwgObjectWriter<'_> {
                 ObjectType::TableStyle(_) => {
                     self.document.classes.get_by_name("TABLESTYLE").is_some()
                 }
+                #[cfg(feature = "aec")]
+                ObjectType::Aec(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
                 #[cfg(feature = "arch")]
                 ObjectType::Arch(value) => {
                     value.raw_dwg_data.is_some()
@@ -1679,11 +1696,21 @@ impl DwgObjectWriter<'_> {
         // only strip the newer roots during an actual down-conversion.
         let preserve_source_schema = self.version.r13_14_only()
             && self.document.dwg_source_version == Some(self.dxf_version);
+        // The reader keeps explicit null slots, including repeated empty
+        // names. Preserve their positions on modern same-version rewrites.
+        let preserve_null = self.version.r2000_plus()
+            && self.document.dwg_source_version == Some(self.dxf_version);
         let entries: Vec<&(String, Handle)> = if self.version.r2000_plus() || preserve_source_schema
         {
             dict.entries
                 .iter()
-                .filter(|(_, h)| !h.is_null() && self.is_writable_object(h))
+                .filter(|(_, h)| {
+                    if h.is_null() {
+                        preserve_null
+                    } else {
+                        self.is_writable_object(h)
+                    }
+                })
                 .collect()
         } else {
             dict.entries
