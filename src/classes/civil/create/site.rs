@@ -2903,7 +2903,11 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
     // length projection splitting a face into cut and fill, measured on a
     // grading to a surface) bounds its faces too.
     let kept = |s: &Segment| own.contains(&s.0) || (faces.contains(&s.3 .0) && faces.contains(&s.3 .1));
-    for f in faces.iter().copied().filter(|f| segments.iter().filter(|s| on(*f, s)).all(kept)) {
+    // A grading without a daylight line between both its end projections
+    // (measured: one graded onto another feature line, its far side that
+    // line's edge) keeps the face between them, whatever else bounds it.
+    let between = |f: i32| site.daylight_edge == 0 && seeds.len() == 2 && seeds.iter().all(|e| segments.iter().any(|s| s.0 == *e && on(f, s)));
+    for f in faces.iter().copied().filter(|f| between(*f) || segments.iter().filter(|s| on(*f, s)).all(kept)) {
         // Each segment run with the face on its same side, so a node many
         // segments meet at (a zero length projection's) is left the right
         // way.
