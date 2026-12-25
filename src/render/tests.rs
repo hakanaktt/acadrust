@@ -4142,7 +4142,7 @@ fn arch_profile_and_proxy_polyline_are_dedicated() {
 #[cfg(feature = "arch")]
 #[test]
 fn constructed_aec_door_draws_the_opening_and_leaf() {
-    let doc = crate::classes::arch::door(900.0, 2100.0, None).expect("door");
+    let doc = crate::classes::aec::arch::door(900.0, 2100.0, None).expect("door");
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.len() >= 9);
@@ -4154,7 +4154,7 @@ fn constructed_aec_door_draws_the_opening_and_leaf() {
 #[cfg(feature = "arch")]
 #[test]
 fn constructed_aec_window_draws_the_frame_and_glazing() {
-    let doc = crate::classes::arch::window(1200.0, 1500.0, None).expect("window");
+    let doc = crate::classes::aec::arch::window(1200.0, 1500.0, None).expect("window");
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.len() >= 8);

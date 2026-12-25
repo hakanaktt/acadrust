@@ -7,7 +7,7 @@
 //! records keep the same 138-bit span with the site's data in it.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::AlignmentElementKind;
+use acadrust::classes::aec::civil::AlignmentElementKind;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::Vector2;
 use acadrust::DwgReader;

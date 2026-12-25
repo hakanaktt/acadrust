@@ -1,7 +1,7 @@
 //! The captured style edit (the appcheck8-probe lane's oel series,
 //! stages `P1_oel_1.dwg` → `P2_oel_2.dwg`): opening P1 and setting the
 //! label `0x1F69`'s style through
-//! [`set_offset_elevation_label_style`](acadrust::classes::civil::set_offset_elevation_label_style)
+//! [`set_offset_elevation_label_style`](acadrust::classes::aec::civil::set_offset_elevation_label_style)
 //! — from the walked current style `0x9E0` to the walked style `0x17F`
 //! (`oel_P1_walk_after.txt`'s `StyleId=9E0` on the label and
 //! `oel_P2_walk_after.txt`'s `StyleId=17F`, the only label the
@@ -20,7 +20,7 @@
 //! compared, and the rebuilt drawing is round-tripped through
 //! `OEL_WORK_DIR`. Skipped without `OEL_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::set_offset_elevation_label_style;
+use acadrust::classes::aec::civil::set_offset_elevation_label_style;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::DwgReader;
@@ -51,7 +51,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
+fn aec_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => Some(&x.data),
         _ => None,
@@ -60,7 +60,7 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
 
 /// The handle's raw record bytes (entities).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
-    match arch_of(doc, handle) {
+    match aec_of(doc, handle) {
         Some(ExtendedEntityData::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }

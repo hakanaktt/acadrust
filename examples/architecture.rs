@@ -12,7 +12,7 @@ use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use acadrust::classes::arch::{
+use acadrust::classes::aec::arch::{
     continuous_wall_outline, continuous_walls, door_size, opening_size, set_door, set_opening,
     set_wall, set_window, window_size, ArchKind, NumberRole,
 };
@@ -63,22 +63,22 @@ fn main() -> Result<()> {
 }
 
 fn write_without_inputs(out_dir: &Path) -> Result<()> {
-    let vertical = acadrust::classes::arch::wall(
+    let vertical = acadrust::classes::aec::arch::wall(
         Vector3::new(25000.0, 15000.0, 0.0),
         Vector3::new(25000.0, 21000.0, 0.0),
         300.0,
         3200.0,
         None,
     );
-    let horizontal = acadrust::classes::arch::wall(
+    let horizontal = acadrust::classes::aec::arch::wall(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(8000.0, 0.0, 0.0),
         240.0,
         3000.0,
         None,
     );
-    let door = acadrust::classes::arch::door(900.0, 2100.0, None);
-    let window = acadrust::classes::arch::window(1200.0, 1500.0, None);
+    let door = acadrust::classes::aec::arch::door(900.0, 2100.0, None);
+    let window = acadrust::classes::aec::arch::window(1200.0, 1500.0, None);
     for (name, document) in [
         ("created-vertical-wall.dwg", vertical),
         ("created-horizontal-wall.dwg", horizontal),
@@ -239,7 +239,7 @@ fn rewrite_continuous(samples: &Path, out_dir: &Path) -> Result<()> {
     let chain = chains.first().ok_or("no supported continuous wall chain")?;
     let delta = Vector3::new(1000.0, -500.0, 0.0);
     let moved: Vec<_> = chain.points.iter().map(|point| *point + delta).collect();
-    let wrote = acadrust::classes::arch::set_continuous_wall(
+    let wrote = acadrust::classes::aec::arch::set_continuous_wall(
         &mut doc,
         chain,
         &moved,

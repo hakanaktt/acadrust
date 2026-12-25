@@ -34,7 +34,7 @@ use acadrust::classes::ToolsetEntity;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
-use acadrust::{classes::civil::set_section_corridor_point_group_style, CadDocument};
+use acadrust::{classes::aec::civil::set_section_corridor_point_group_style, CadDocument};
 
 /// The stages, with their md5s as the stages' `MANIFEST.md5` records
 /// them.

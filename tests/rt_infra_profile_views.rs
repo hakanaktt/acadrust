@@ -9,12 +9,12 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_alignment, add_profile, add_profile_view, add_profile_view_style,
     add_profile_view_with_bands, add_profile_view_with_range, ensure_civil, BandKind,
     BandStagger, ProfileViewBand, ProfileViewFrame,
 };
-use acadrust::classes::civil::ProfileViewStyleSettings;
+use acadrust::classes::aec::civil::ProfileViewStyleSettings;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::{DxfVersion, Handle, Vector2};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
@@ -120,7 +120,7 @@ fn profile_view_style_and_label_groups_survive() {
     let (mut doc, al, pf) = drawing();
     let style = add_profile_view_style(&mut doc, "VS-RT", 5.0).unwrap();
     let view = add_profile_view(&mut doc, al, "PV-STYLE", v(0.0, -100.0), None).unwrap();
-    let styled = acadrust::classes::civil::add_profile_view_with_style(
+    let styled = acadrust::classes::aec::civil::add_profile_view_with_style(
         &mut doc,
         al,
         "PV-EXAG",
@@ -214,8 +214,8 @@ fn profile_view_style_and_label_groups_survive() {
 #[test]
 fn profile_view_bands_survive() {
     let (mut doc, al, _) = drawing();
-    let group = acadrust::classes::civil::add_sample_line_group(&mut doc, al, "SLG-BAND", None).unwrap();
-    acadrust::classes::civil::add_sample_line(&mut doc, group, "SL-B1", 40.0, 10.0, 10.0, None).unwrap();
+    let group = acadrust::classes::aec::civil::add_sample_line_group(&mut doc, al, "SLG-BAND", None).unwrap();
+    acadrust::classes::aec::civil::add_sample_line(&mut doc, group, "SL-B1", 40.0, 10.0, 10.0, None).unwrap();
     let below = [BandKind::ProfileData, BandKind::VerticalGeometry, BandKind::HorizontalGeometry];
     let bands: Vec<ProfileViewBand> = below
         .iter()

@@ -4,7 +4,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::{AlignmentElementKind, SpiralShape};
+use acadrust::classes::aec::civil::{AlignmentElementKind, SpiralShape};
 use acadrust::types::DxfVersion;
 
 /// A04-SCS-SS: a free spiral-curve-spiral of clothoids, then a free

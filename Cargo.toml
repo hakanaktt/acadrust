@@ -27,15 +27,16 @@ gpu = ["render", "dep:wgpu", "dep:pollster"]
 export = ["render-compile", "dep:serde_json"]
 # Vertical toolset classes. Off by default: without a toolset's feature its
 # records stay unknown entities and objects and are saved back unchanged.
-# `arch` also carries the AEC platform classes MEP and Civil build on.
-arch = []
-mep = ["arch"]
-civil = ["arch"]
+# `aec` carries the AEC platform classes Arch, MEP, and Civil build on.
+aec = []
+arch = ["aec"]
+mep = ["aec"]
+civil = ["aec"]
 mechanical = []
 plant = []
 map = []
 raster = []
-toolsets = ["arch", "mep", "civil", "mechanical", "plant", "map", "raster"]
+toolsets = ["aec", "arch", "mep", "civil", "mechanical", "plant", "map", "raster"]
 
 [dependencies]
 # Enum dispatch

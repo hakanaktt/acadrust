@@ -257,7 +257,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             for eh in &br.entity_handles {
                 if document
                     .get_entity(*eh)
-                    .is_some_and(|entity| super::dxf_skips_arch_entity(entity, self.dxf_version))
+                    .is_some_and(|entity| super::dxf_skips_aec_entity(entity, self.dxf_version))
                 {
                     continue;
                 }
@@ -269,7 +269,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for h in document.entity_index.keys() {
             if document
                 .get_entity(*h)
-                .is_some_and(|entity| super::dxf_skips_arch_entity(entity, self.dxf_version))
+                .is_some_and(|entity| super::dxf_skips_aec_entity(entity, self.dxf_version))
             {
                 continue;
             }
@@ -2598,7 +2598,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// spot; every other entity gets it here. `Unknown` entities re-emit their
     /// captured bytes verbatim, so they are skipped.
     fn write_entity_with_owner(&mut self, entity: &EntityType, owner: Handle) -> Result<()> {
-        if super::dxf_skips_arch_entity(entity, self.dxf_version) {
+        if super::dxf_skips_aec_entity(entity, self.dxf_version) {
             return Ok(());
         }
         self.write_entity_body(entity, owner)?;
@@ -2612,7 +2612,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 | EntityType::PolygonMesh(_)
                 | EntityType::AttributeEntity(_)
                 | EntityType::Unknown(_)
-        ) && !arch_written_as_proxy(entity)
+        ) && !aec_written_as_proxy(entity)
         {
             let lofted = match entity {
                 EntityType::Surface(surface) => Some(&surface.surface_data),
@@ -2731,7 +2731,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
     /// An image of a toolset class has no DXF body: like the other toolset
     /// entities it goes out as a proxy entity with its cached graphics, and
-    /// is left out without them (see `dxf_skips_arch_entity`).
+    /// is left out without them (see `dxf_skips_aec_entity`).
     fn write_stored_class_image(&mut self, e: &RasterImage, owner: Handle) -> Result<()> {
         let Some(class) = e.stored_class.as_deref() else {
             return Ok(());
@@ -2768,7 +2768,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             // proxy entity: its cached graphics, which are drawn when the
             // application is absent, and its class-body streams, from which
             // the application rebuilds the entity. An entity with neither is
-            // omitted; see `dxf_skips_arch_entity`.
+            // omitted; see `dxf_skips_aec_entity`.
             let graphics = e.common.graphic_data.as_deref().unwrap_or_default();
             if graphics.is_empty() && self.toolset_references_missing(e.common.handle, data) {
                 return Ok(());
@@ -3021,6 +3021,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.write_semantic_properties(&data.properties)?;
                 self.write_proxy_references_dxf(&data.object_ids)?;
             }
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(_) => {}
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => {}
             #[cfg(feature = "mep")]
@@ -6754,6 +6756,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 ObjectType::RegisteredClass(obj) => self.write_registered_class_object_dxf(obj)?,
                 ObjectType::DgnLineStyle(obj) => self.write_dgn_line_style_object_dxf(obj)?,
                 ObjectType::ProxyObject(obj) => self.write_proxy_object_dxf(obj)?,
+                #[cfg(feature = "aec")]
+                ObjectType::Aec(obj) => {
+                    self.write_toolset_object(obj)?;
+                }
                 #[cfg(feature = "arch")]
                 ObjectType::Arch(obj) => {
                     self.write_toolset_object(obj)?;
@@ -10664,7 +10670,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// object carrying its DWG class-body streams. One with neither, or
     /// whose body refers to records this DXF leaves out, is omitted.
     #[cfg_attr(
-        not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+        not(any(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
         expect(dead_code, reason = "toolset objects exist only with a toolset feature")
     )]
     fn write_toolset_object(&mut self, object: &crate::classes::ToolsetObject) -> Result<()> {
@@ -13624,7 +13630,7 @@ fn wrap_sat_line(line: &str) -> Vec<&str> {
 
 /// An Arch entity read from DWG (no DXF class body) with proxy graphics is
 /// written through `write_unknown_entity`, which writes its XDATA itself.
-fn arch_written_as_proxy(entity: &EntityType) -> bool {
+fn aec_written_as_proxy(entity: &EntityType) -> bool {
     let EntityType::Extended(e) = entity else {
         return false;
     };

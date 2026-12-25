@@ -5,7 +5,7 @@
 //! every staged record — and the staged pairs are compared by the
 //! census's pair rule, never against a constant.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::Catchment;
+use acadrust::classes::aec::civil::Catchment;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;

@@ -27,7 +27,7 @@
 //! Skipped without `LB75_CAP_DIR`.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::add_intersection_location_label;
+use acadrust::classes::aec::civil::create::add_intersection_location_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};

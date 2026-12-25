@@ -24,8 +24,8 @@
 //! byte ships in the tree.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::remove_station_elevation_label;
-use acadrust::classes::civil::LabelGroupRecord;
+use acadrust::classes::aec::civil::create::remove_station_elevation_label;
+use acadrust::classes::aec::civil::LabelGroupRecord;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

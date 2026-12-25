@@ -19,7 +19,7 @@ use super::DwgObjectWriter;
 /// Largest block AutoCAD writes in a version 1 (SAT) ACIS body.
 const SAT_BLOCK_SIZE: usize = 4096;
 
-pub(super) struct ArchitectureRecordBody {
+pub(super) struct AecRecordBody {
     pub(super) type_code: i16,
     pub(super) has_ds_data: bool,
     pub(super) payload: crate::objects::ProxyPayload,
@@ -71,17 +71,17 @@ fn entity_stored_header(
 }
 
 impl<'a> DwgObjectWriter<'a> {
-    pub(super) fn architecture_record_body(
+    pub(super) fn aec_record_body(
         data: &crate::classes::ToolsetEntity,
         version: crate::types::DxfVersion,
-    ) -> crate::error::Result<ArchitectureRecordBody> {
+    ) -> crate::error::Result<AecRecordBody> {
         use crate::io::dwg::dwg_stream_readers::object_reader::{
             entities::read_proxy_payload_formed, DwgObjectReader,
         };
 
         let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
             crate::error::DxfError::NotImplemented(format!(
-                "Arch entity {} has no DWG class body",
+                "AEC entity {} has no DWG class body",
                 data.dxf_name
             ))
         })?;
@@ -100,14 +100,14 @@ impl<'a> DwgObjectWriter<'a> {
         } else {
             Vec::new()
         };
-        Ok(ArchitectureRecordBody {
+        Ok(AecRecordBody {
             type_code,
             has_ds_data: common.has_ds_data,
             payload,
             text,
             references,
             reference_forms,
-            final_pad: super::native_architecture::record_final_pad(
+            final_pad: super::native_aec::record_final_pad(
                 raw,
                 data.dwg_handle_bits,
                 version,
@@ -117,20 +117,20 @@ impl<'a> DwgObjectWriter<'a> {
         })
     }
 
-    pub(crate) fn validate_architecture_record(
+    pub(crate) fn validate_aec_record(
         data: &crate::classes::ToolsetEntity,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<()> {
-        Self::architecture_record_body(data, version).map(|_| ())
+        Self::aec_record_body(data, version).map(|_| ())
     }
 
-    fn write_architecture_entity(
+    fn write_aec_entity(
         &mut self,
         entity: &ExtendedEntity,
         data: &crate::classes::ToolsetEntity,
     ) {
-        let body = Self::architecture_record_body(data, self.dxf_version)
-            .expect("Arch class record was validated before writing");
+        let body = Self::aec_record_body(data, self.dxf_version)
+            .expect("AEC class record was validated before writing");
         let type_code = self.toolset_type_code(&data.dxf_name, &data.cpp_class_name, body.type_code);
         self.pending_has_ds_data = body.has_ds_data;
         self.pending_stored_header = Some(body.stored_header);
@@ -290,7 +290,7 @@ impl<'a> DwgObjectWriter<'a> {
             EntityType::ViewBorder(e) => self.write_view_border(e),
             EntityType::Extended(e) => {
                 if let Some((_, data)) = e.data.toolset_record() {
-                    self.write_architecture_entity(e, data);
+                    self.write_aec_entity(e, data);
                     return;
                 }
                 let raw = match &e.data {
@@ -407,6 +407,8 @@ impl<'a> DwgObjectWriter<'a> {
                 }
             }
             // Written earlier from the original class record.
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(_) => return,
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => return,
             #[cfg(feature = "mep")]
@@ -640,6 +642,8 @@ impl<'a> DwgObjectWriter<'a> {
                     self.write_registered_payload(&payload, &data.object_ids);
                 }
             }
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(_) => {}
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => {}
             #[cfg(feature = "mep")]

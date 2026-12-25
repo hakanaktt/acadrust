@@ -12,7 +12,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetObject;
-use acadrust::classes::civil::{write_feature_style_root, FeatureStyleRoot};
+use acadrust::classes::aec::civil::{write_feature_style_root, FeatureStyleRoot};
 use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use acadrust::objects::ObjectType;
 use acadrust::types::{DxfVersion, Handle};
