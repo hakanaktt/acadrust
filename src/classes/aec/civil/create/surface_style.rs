@@ -62,18 +62,25 @@ pub fn set_surface_style(doc: &mut CadDocument, surface: Handle, style: Handle) 
     if surface_style(doc, surface).is_none() {
         return Err(invalid("not a surface with a style this crate reads"));
     }
-    let bad = || invalid("the surface's record does not read");
-    let a = aec_entity(doc, surface).ok_or_else(bad)?;
+    let at = aec_entity(doc, surface).and_then(|a| style_at(doc, &a.typed_handles())).ok_or_else(|| invalid("the surface's record does not read"))?;
+    refer_to(doc, surface, at, style.value())
+}
+
+/// Writes the reference `at` of the civil object `entity` as `to`; every
+/// other reference, value and text of its record stays.
+pub(super) fn refer_to(doc: &mut CadDocument, entity: Handle, at: usize, to: u64) -> Result<(), DxfError> {
+    let bad = || invalid("the object's record does not read");
+    let a = aec_entity(doc, entity).ok_or_else(bad)?;
     let mut refs = a.typed_handles();
-    let at = style_at(doc, &refs).ok_or_else(bad)?;
-    if refs[at].0 == style.value() {
+    let held = refs.get_mut(at).ok_or_else(bad)?;
+    if held.0 == to {
         return Ok(());
     }
-    refs[at].0 = style.value();
+    held.0 = to;
     let (data, start, end) = a.main_stream().ok_or_else(bad)?;
     let body: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let (dxf, strings) = (a.dxf_name.clone(), a.decode().strings);
-    let common = doc.get_entity(surface).ok_or_else(bad)?.common().clone();
+    let common = doc.get_entity(entity).ok_or_else(bad)?.common().clone();
     put_entity(doc, &dxf, common, |w| body.iter().for_each(|b| w.write_bit(*b)), Body { refs: refs.into_iter().map(typed).collect(), strings }).map(|_| ())
 }
 

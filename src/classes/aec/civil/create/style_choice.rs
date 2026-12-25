@@ -35,6 +35,16 @@ pub fn civil_style_named(doc: &CadDocument, kind: CivilStyleKind, name: &str) ->
     super::site::named_style(doc, kind.key(), name).map(Handle::new)
 }
 
+/// The drawing's styles of `kind` with their names, as their collection
+/// lists them. The collection also holds nodes of its own; those are left
+/// out.
+pub fn civil_styles(doc: &CadDocument, kind: CivilStyleKind) -> Vec<(String, Handle)> {
+    let head = root_node(doc, KEY_STYLES).and_then(|tree| read_node(doc, tree)).and_then(|tree| tree.children.iter().find(|c| c.0 == kind.key()).map(|c| c.1));
+    let mut styles = head.map(|h| super::site::collection_styles(doc, Handle::new(h))).unwrap_or_default();
+    styles.retain(|s| object(doc, s.1).is_some_and(|o| o.dxf_name.ends_with("_STYLE")));
+    styles
+}
+
 /// `style` when it is one of the drawing's styles of `kind`, else an
 /// error: a writer never falls back to the default for a style it was
 /// given.
