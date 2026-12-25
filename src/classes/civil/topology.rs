@@ -969,6 +969,21 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
 /// list, edge list
 /// ```
 pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology> {
+    topology_of(data, start, end, false)
+}
+
+/// [`topology`] for drawing only: when an element does not read (a form
+/// not mapped yet), the graph is found again at the first `BL 0x80000001`
+/// past the elements read whose node and edge lists read, so the site's
+/// feature lines still draw. The elements past it and the lot line
+/// attachments are not read: nothing may be written from this topology.
+// ponytail: the gate word is searched bit by bit; map the element's form
+// instead once it is measured.
+pub(super) fn drawn_topology(data: &[u8], start: usize, end: usize) -> Option<Topology> {
+    topology_of(data, start, end, true)
+}
+
+fn topology_of(data: &[u8], start: usize, end: usize, past_unread: bool) -> Option<Topology> {
     let read = |pos: usize, next_key: i32| -> Option<Topology> {
         let (nodes, after, next_node) = node_list(data, pos, end)?;
         let (edges, edge_flags, edge_ids, faces, vacant_slots, closing_lists) = edges(data, after, end, &nodes)?;
@@ -980,7 +995,30 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
         Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, closing_lists, attachments: Vec::new(), attachment_next: 0 })
     };
     let t = elevation_keys(data, start, end)?;
-    let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
+    let gate = match elements(data, t.after, end) {
+        Some(pos) => pos,
+        None if past_unread => {
+            let mut bits = Bits::new(data, t.after, end);
+            bits.bit_long()?;
+            let n = bits.bit_long()?;
+            let mut pos = bits.pos;
+            for _ in 0..n {
+                match element(data, pos, end) {
+                    Some(next) => pos = next,
+                    None => break,
+                }
+            }
+            // The last that reads: a face element keeps a graph of its own.
+            let graph = (pos..end).rev().find_map(|at| {
+                let mut bits = Bits::new(data, at, end);
+                (bits.bit_long().is_some_and(|w| w as u32 == 0x8000_0001)).then_some(())?;
+                read(bits.pos, t.next_key)
+            });
+            return graph;
+        }
+        None => return None,
+    };
+    let mut bits = Bits::new(data, gate, end);
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
     let mut topology = read(bits.pos, t.next_key)?;
     let (next, records) = attachments(data, t.after, end)?;

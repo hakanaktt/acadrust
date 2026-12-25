@@ -2802,23 +2802,32 @@ pub struct SiteGrading {
     pub end_edge: i32,
 }
 
-/// The gradings site container `container` keeps (see [`SiteGrading`]);
-/// empty when it keeps none or its elements cannot be read.
-pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+/// The gradings site container `container` lists, each as its grading
+/// (null for an erased one's block), cut style and fill style (null:
+/// none), read from the container's references alone (see
+/// [`SiteGrading`]): it holds when the container's elements do not read.
+pub fn site_grading_styles(doc: &CadDocument, container: Handle) -> Vec<[u64; 3]> {
     let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
-    let Some(heads) = o.element_heads() else { return Vec::new() };
     let is = |h: u64, name: &str| match doc.objects.get(&Handle::new(h)) {
         Some(crate::objects::ObjectType::Civil(a)) => a.dxf_name == name,
         _ => false,
     };
     let grading = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING"));
-    let refs = o.decode().handles;
-    let runs: Vec<[u64; 3]> = refs
+    o.decode()
+        .handles
         .windows(4)
         // A group whose grading was erased keeps its block, its grading null.
         .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && (w[3] == 0 || grading(w[3])))
         .map(|w| [w[3], w[0], w[1]])
-        .collect();
+        .collect()
+}
+
+/// The gradings site container `container` keeps (see [`SiteGrading`]);
+/// empty when it keeps none or its elements cannot be read.
+pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
+    let Some(heads) = o.element_heads() else { return Vec::new() };
+    let runs = site_grading_styles(doc, container);
     let groups: Vec<_> = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100).collect();
     // An erased grading's block keeps a group of its own, or (measured: the
     // first grading of a site erased, s0) a `0x100` group: there the block
