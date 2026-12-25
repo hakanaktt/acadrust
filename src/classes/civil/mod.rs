@@ -3005,17 +3005,6 @@ impl ToolsetObject {
         topology::container_frame(data, start, end)
     }
 
-    /// [`Self::topology`] for drawing only: a container with an element
-    /// whose form is not read yet still gives its graph (see
-    /// `topology::drawn_topology`). Never write from it.
-    pub fn drawn_topology(&self) -> Option<Topology> {
-        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
-            return None;
-        }
-        let (data, start, end) = self.main_stream()?;
-        topology::drawn_topology(data, start, end)
-    }
-
     pub fn topology(&self) -> Option<Topology> {
         if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
             return None;
@@ -3206,10 +3195,8 @@ impl ToolsetObject {
         // lines each followed by a null; the tutorial's Grading-8: 4 edges,
         // 4 feature lines; a site graded at a feature line's corner: two
         // such pairs). The members are the last references that a null
-        // follows, one per edge, before those pairs. (The edge count from
-        // the drawing-only graph: an element not read yet leaves the graph
-        // whole.)
-        let Some(edges) = self.drawn_topology().map(|t| t.edge_ids.len()) else {
+        // follows, one per edge, before those pairs.
+        let Some(edges) = self.topology().map(|t| t.edge_ids.len()) else {
             return members;
         };
         if members.len() <= edges {

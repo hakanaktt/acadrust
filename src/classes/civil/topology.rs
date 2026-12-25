@@ -594,9 +594,11 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
         // each order (measured: 1 and 148, then 148 and 1, on four sites
         // whose daylight crosses a pad's edge once, twice and at its
         // corner).
-        // ponytail: the word (0x300) and the two zeros are read past
-        // unnamed.
-        for _ in 0..4 {
+        // The word (0x300) is not named yet.
+        for _ in 0..2 {
+            (bits.bit_long()? == 0).then_some(())?;
+        }
+        for _ in 0..2 {
             bits.bit_long()?;
         }
         return Some((bits.pos, None, None));
@@ -992,21 +994,6 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
 /// list, edge list
 /// ```
 pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology> {
-    topology_of(data, start, end, false)
-}
-
-/// [`topology`] for drawing only: when an element does not read (a form
-/// not mapped yet), the graph is found again at the first `BL 0x80000001`
-/// past the elements read whose node and edge lists read, so the site's
-/// feature lines still draw. The elements past it and the lot line
-/// attachments are not read: nothing may be written from this topology.
-// ponytail: the gate word is searched bit by bit; map the element's form
-// instead once it is measured.
-pub(super) fn drawn_topology(data: &[u8], start: usize, end: usize) -> Option<Topology> {
-    topology_of(data, start, end, true)
-}
-
-fn topology_of(data: &[u8], start: usize, end: usize, past_unread: bool) -> Option<Topology> {
     let read = |pos: usize, next_key: i32| -> Option<Topology> {
         let (nodes, after, next_node) = node_list(data, pos, end)?;
         let (edges, edge_flags, edge_ids, faces, vacant_slots, closing_lists) = edges(data, after, end, &nodes)?;
@@ -1018,30 +1005,7 @@ fn topology_of(data: &[u8], start: usize, end: usize, past_unread: bool) -> Opti
         Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, closing_lists, attachments: Vec::new(), attachment_next: 0 })
     };
     let t = elevation_keys(data, start, end)?;
-    let gate = match elements(data, t.after, end) {
-        Some(pos) => pos,
-        None if past_unread => {
-            let mut bits = Bits::new(data, t.after, end);
-            bits.bit_long()?;
-            let n = bits.bit_long()?;
-            let mut pos = bits.pos;
-            for _ in 0..n {
-                match element(data, pos, end) {
-                    Some(next) => pos = next,
-                    None => break,
-                }
-            }
-            // The last that reads: a face element keeps a graph of its own.
-            let graph = (pos..end).rev().find_map(|at| {
-                let mut bits = Bits::new(data, at, end);
-                (bits.bit_long().is_some_and(|w| w as u32 == 0x8000_0001)).then_some(())?;
-                read(bits.pos, t.next_key)
-            });
-            return graph;
-        }
-        None => return None,
-    };
-    let mut bits = Bits::new(data, gate, end);
+    let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
     let mut topology = read(bits.pos, t.next_key)?;
     let (next, records) = attachments(data, t.after, end)?;
@@ -1602,6 +1566,27 @@ pub(crate) mod tests {
     // reading past count would misread them as a table entry (the
     // archived "form 11").
     const G7_TABLE_PLUS_ASM_HEADER: &str = "2f8111ea481d23482a108b0000000000000628100aa422a46519460000000000000224080552334852300000000000001620402a90aa41d16a015483d22285a10812100000800055482484a2080a20000180005554808810";
+
+    /// Two edges' crossing: id, kind 5, id, word, BD, two zeros, the edges'
+    /// ids. Anything else in place of the zeros is another form.
+    #[test]
+    fn a_crossing_of_two_edges_reads_to_its_end() {
+        let element_of = |zeros: [i32; 2]| {
+            let mut w = W::new();
+            for v in [7, 5, 7, 0x300] {
+                w.bl(v);
+            }
+            w.bit(1); // BD 0
+            w.bit(0);
+            for v in [zeros[0], zeros[1], 1, 148] {
+                w.bl(v);
+            }
+            (element(&w.bytes, 0, w.n + 64), w.n)
+        };
+        let (read, end) = element_of([0, 0]);
+        assert_eq!(read, Some(end));
+        assert_eq!(element_of([0, 1]).0, None);
+    }
 
     /// The seven tutorial site containers' recorded tables, bit for bit
     /// (the 2026-11-25/26 walk-map evidence pack, machine-verified by the
