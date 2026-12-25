@@ -6743,7 +6743,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.write_block_visibility_parameter(obj)?
                 }
                 ObjectType::DynamicBlock(obj) => self.write_dynamic_block_object_dxf(obj)?,
-                ObjectType::Associative(obj) => self.write_associative_object_dxf(obj)?,
+                ObjectType::Associative(obj) => {
+                    let r2013 = self.dxf_version >= DxfVersion::AC1027;
+                    self.write_associative_object_dxf(&obj.for_version(document, r2013))?
+                }
                 ObjectType::ClassObject(obj) => self.write_class_object_dxf(obj)?,
                 ObjectType::DataObject(obj) => self.write_data_object_dxf(obj)?,
                 ObjectType::Field(obj) => self.write_field_object_dxf(obj)?,
