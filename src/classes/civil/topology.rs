@@ -514,7 +514,8 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 /// One element:
 ///
 /// ```text
-/// BL id, BL kind (1 a face, 2 a group, 0 a parcel-site interaction
+/// BL id, BL kind (1 a face, 2 a group, 5 two edges' crossing: its
+///   head's word and BD, then 4 x BL, see [`element_inner`]; 0 a parcel-site interaction
 ///   record — it opens `BL id, BL word` with the word unnamed; its tail
 ///   is unmapped, it refuses),
 /// BL id, BL flags, BD, 6 x BL,
@@ -587,6 +588,19 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
         return Some((bits.pos, None, None));
     }
     bits.bit_double()?;
+    if kind == 5 {
+        // Where two edges cross (a grading's daylight across another
+        // edge): `BL 0, BL 0`, then the two edges' ids, one element for
+        // each order (measured: 1 and 148, then 148 and 1, on four sites
+        // whose daylight crosses a pad's edge once, twice and at its
+        // corner).
+        // ponytail: the word (0x300) and the two zeros are read past
+        // unnamed.
+        for _ in 0..4 {
+            bits.bit_long()?;
+        }
+        return Some((bits.pos, None, None));
+    }
     let mut words = [0; 7];
     for w in &mut words {
         *w = bits.bit_long()?;
@@ -597,14 +611,23 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
         1 => {}
         _ => return None,
     }
-    (!bits.bit()? && !bits.bit()? && bits.bit_short()? == 2).then_some(())?;
-    let body: Vec<u8> = {
-        let mut copy = Bits::new(data, bits.pos, end);
-        (0..copy.remaining() / 8).map(|_| copy.raw_short_byte()).collect::<Option<_>>()?
+    // A first bit set: a face with no modeler body (measured: the faces
+    // beside a daylight crossing another edge, which also lists the
+    // crossing's elements, kind 5).
+    let solid = match bits.bit()? {
+        true => None,
+        false => {
+            (!bits.bit()? && bits.bit_short()? == 2).then_some(())?;
+            let body: Vec<u8> = {
+                let mut copy = Bits::new(data, bits.pos, end);
+                (0..copy.remaining() / 8).map(|_| copy.raw_short_byte()).collect::<Option<_>>()?
+            };
+            let body_at = bits.pos;
+            let (_, used) = SabReader::read_with_consumed(&body).ok()?;
+            bits.skip(used.checked_mul(8)?)?;
+            Some((body_at, used))
+        }
     };
-    let body_at = bits.pos;
-    let (_, used) = SabReader::read_with_consumed(&body).ok()?;
-    bits.skip(used.checked_mul(8)?)?;
     for want in [3, 0, 0, 1, 0] {
         (bits.bit_long()? == want).then_some(())?;
     }
@@ -618,7 +641,7 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     }
     bits.bit_double()?;
     bits.bit_double()?;
-    Some((bits.pos, Some((body_at, used)), Some(head)))
+    Some((bits.pos, solid, Some(head)))
 }
 
 /// How many edges and faces the own graph of the face element at `pos`
