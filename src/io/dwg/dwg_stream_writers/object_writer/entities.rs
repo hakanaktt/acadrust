@@ -5734,6 +5734,8 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_modeler_block(&mut self, extra: &AcisData) {
+        let older = extra.for_version(self.dxf_version).ok().flatten();
+        let extra = older.as_ref().unwrap_or(extra);
         self.writer.write_bit(false);
         if extra.is_binary && !extra.sab_data.is_empty() {
             self.writer.write_bit_short(2);
@@ -5872,6 +5874,8 @@ impl<'a> DwgObjectWriter<'a> {
     /// Modeler data stored inline as a SAB that ends itself, with no wires or
     /// materials after it.
     pub(super) fn write_inline_acis_data(&mut self, acis: &AcisData) {
+        let older = acis.for_version(self.dxf_version).ok().flatten();
+        let acis = older.as_ref().unwrap_or(acis);
         let converted;
         let acis = if acis.is_binary && !acis.sab_data.is_empty() {
             acis
@@ -5899,6 +5903,8 @@ impl<'a> DwgObjectWriter<'a> {
         silhouettes: &[Silhouette],
         inline: bool,
     ) -> bool {
+        let older = acis.for_version(self.dxf_version).ok().flatten();
+        let acis = older.as_ref().unwrap_or(acis);
         if self.version.r2004_plus() && !acis.is_binary && !acis.sat_data.is_empty() {
             if let Ok(sat) = acis::SatDocument::parse(&acis.sat_data) {
                 let mut binary = acis.clone();

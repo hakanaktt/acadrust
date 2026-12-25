@@ -226,6 +226,7 @@ impl SabWriter {
         // carry); measured: 21800 bodies are rejected with 0/1/4/8 and
         // restored with 12, 22300 bodies restore with 12 too.
         let mut history: u32 = if header.has_history { 1 } else { 0 };
+        history |= super::release::header_bits(header);
         if Self::is_asm(header) {
             history |= 12;
         }
@@ -2031,7 +2032,7 @@ mod tests {
             ["no_rotate", "no_reflect", "no_shear"]
         );
         let text = roundtrip.to_sat_string();
-        assert!(text.starts_with("21200 2 1 1\n"));
+        assert!(text.starts_with("21200 2 1 26\n"));
         assert!(text.contains(" forward double out #\n"));
         assert!(text.contains(" no_rotate no_reflect no_shear #\n"));
     }

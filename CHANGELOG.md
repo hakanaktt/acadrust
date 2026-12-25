@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Modeler data is written in the release of the drawing's version** - release 215 for R2010, 212 for R2007 and 208 for R2004, in a DWG and a DXF. AutoCAD left a solid with later data out of an R2010 DXF. Spline geometry is converted for R2010 only; `AcisData::for_version` says what cannot be (#1852).
 - **A NURBS surface is a plain surface before R2013** - the entity NURBSURFACE, with which AutoCAD refuses an older DWG, is written as a SURFACE, as AutoCAD writes it (#1848).
 - **Associative actions are written in the form of the version** - before R2013 an action's body holds and owns its parameters and values, from then on the action does. Only an array's was converted, so AutoCAD refused an R2010 or older DWG with a surface's or centre mark's action of a later drawing. A DXF is converted too (#1846).
 - **DXF: the content record of a table keeps its own fields and a broken table's rows** - before a DXF was written, the record a table already had was replaced by the table: a cell's field there became the table's own, which AutoCAD then took from its owner (two audit errors for each), and a broken table kept only the rows of its first part (#1844).
