@@ -107,17 +107,20 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         reactors_by_handle: _,
         block_entity_handles: _,
         dwg_source_version: _,
+        source_hatch_links: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
         r12_table_usage: _,
         r12_block_tags: _,
+        r12_paper_markers: _,
         raw_records: _,
         original_objects: _,
         raw_record_owners: _,
         raw_acds_fingerprint: _,
         dwg_data_store_handles: _,
         civil_session_edges: _,
+        civil_session_graded: _,
         civil_session_crossed: _,
         section_view_style: _,
         view_rep_refs: _,
@@ -198,7 +201,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(*k);
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-    for k in d.r12_block_tags.keys() {
+    for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]

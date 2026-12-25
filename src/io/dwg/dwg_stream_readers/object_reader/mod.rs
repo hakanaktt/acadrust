@@ -29,7 +29,7 @@ use crate::io::dwg::dwg_version::DwgVersion;
 use crate::io::dwg::mesh_budget::MeshFaceBudget;
 use crate::types::{Color, DxfVersion, Transparency};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::handle_reader::HandleMap;
 
@@ -90,6 +90,9 @@ pub struct EntityCommonData {
     pub linetype_handle: u64,
     /// AcDbColor object handle for a color-book color — R2004+
     pub color_book_handle: Option<u64>,
+    /// The R2004+ colour word as stored (0 before R2004): a true colour's
+    /// word can keep a colour index in its low bits.
+    pub color_word: u16,
     /// Previous entity handle (pre-R2004)
     pub prev_entity_handle: Option<u64>,
     /// Next entity handle (pre-R2004)
@@ -144,8 +147,10 @@ pub struct DwgObjectReader {
     handle_map: HandleMap,
     /// Document code page used by pre-R2007 object strings.
     encoding: crate::io::dxf::code_page::LegacyEncoding,
-    /// Faces and face-corner indices retained from one MESH record.
-    mesh_budget: MeshFaceBudget,
+    /// Faces and face-corner indices retained from one MESH record. Sampled
+    /// from the system when first asked for: readers are also made for one
+    /// record at a time, and the sample is far slower than most records.
+    mesh_budget: OnceLock<MeshFaceBudget>,
 }
 
 /// Entity visibility in the DWG common-entity bit-short.
@@ -201,7 +206,7 @@ impl DwgObjectReader {
             dxf_version,
             handle_map,
             encoding: encoding.into(),
-            mesh_budget: MeshFaceBudget::from_system(),
+            mesh_budget: OnceLock::new(),
         })
     }
 
@@ -210,12 +215,12 @@ impl DwgObjectReader {
     /// [`DwgReader`](crate::DwgReader) sets this from [`DwgReadOptions`](crate::DwgReadOptions).
     /// [`Self::new`] otherwise keeps [`MeshFaceBudget::from_system`].
     pub fn set_mesh_budget(&mut self, budget: MeshFaceBudget) {
-        self.mesh_budget = budget;
+        self.mesh_budget = budget.into();
     }
 
     /// Faces and face-corner indices retained from one MESH record.
     pub fn mesh_budget(&self) -> MeshFaceBudget {
-        self.mesh_budget
+        *(self.mesh_budget).get_or_init(MeshFaceBudget::from_system)
     }
 
     /// Read only the type prefix of an object record.
@@ -589,10 +594,10 @@ impl DwgObjectReader {
         }
 
         // Color
-        let (color, transparency, has_color_handle) = if self.version.r2000_plus() {
-            reader.read_en_color()
+        let (color_word, color, transparency, has_color_handle) = if self.version.r2000_plus() {
+            reader.read_en_color_word()
         } else {
-            (reader.read_cm_color(), Transparency::default(), false)
+            (0, reader.read_cm_color(), Transparency::default(), false)
         };
 
         // R2004+: Color book color handle (hard pointer) — only if flagged
@@ -617,13 +622,15 @@ impl DwgObjectReader {
                 xdictionary_handle,
                 color,
                 transparency,
-                line_weight: 0,
+                // R13 and R14 store no lineweight. Index zero means explicit zero.
+                line_weight: crate::types::LineWeight::ByLayer.to_dwg_index(),
                 linetype_scale,
                 invisible,
                 layer_handle,
                 linetype_flags,
                 linetype_handle,
                 color_book_handle,
+                color_word,
                 prev_entity_handle,
                 next_entity_handle,
                 material_flags: 0,
@@ -720,6 +727,7 @@ impl DwgObjectReader {
             linetype_flags,
             linetype_handle,
             color_book_handle,
+            color_word,
             prev_entity_handle,
             next_entity_handle,
             material_flags,

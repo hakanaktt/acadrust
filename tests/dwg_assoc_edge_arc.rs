@@ -43,7 +43,10 @@ fn encode(version: DxfVersion, edge: &AssocEdgeActionParam) -> Vec<u8> {
 }
 
 fn round_trip(version: DxfVersion, edge: &AssocEdgeActionParam) {
-    let decoded = DwgReader::from_stream(Cursor::new(encode(version, edge)))
+    // An action parameter starts with 1 from R2013 on and 0 before.
+    let mut expected = edge.clone();
+    expected.single_dependency.action_param.is_r2013 = i16::from(version >= DxfVersion::AC1027);
+    let decoded = DwgReader::from_stream(Cursor::new(encode(version, &expected)))
         .read_with_stats()
         .expect("read synthetic edge");
     assert_eq!(decoded.stats.recovered_errors, 0, "{:?}", decoded.stats);
@@ -63,7 +66,7 @@ fn round_trip(version: DxfVersion, edge: &AssocEdgeActionParam) {
             }) => Some(value),
             _ => None,
         });
-    assert_eq!(actual, Some(edge));
+    assert_eq!(actual, Some(&expected));
 }
 
 #[test]

@@ -275,6 +275,18 @@ impl ProfileEntity {
     }
 }
 
+/// The slots of `parts` as its links visit them: each tangent, then the
+/// curve that leaves it if one does.
+fn in_link_order(parts: &[(i32, i32, i32, Part)]) -> Vec<usize> {
+    let is_curve = |i: usize| matches!(parts[i].3, Part::Curve { .. });
+    let mut out = Vec::with_capacity(parts.len());
+    for tangent in (0..parts.len()).filter(|i| !is_curve(*i)) {
+        out.push(tangent);
+        out.extend((0..parts.len()).find(|i| is_curve(*i) && parts[*i].1 == parts[tangent].0));
+    }
+    out
+}
+
 /// The entities through `pvis`: the tangents (ids 1..n in station order)
 /// then a curve per inner PVI that has one (ids after the tangents), as
 /// `(id, previous, next, part)`, linked along the profile.
@@ -356,7 +368,8 @@ struct Carry {
     feature: u64,
     check_set: u64,
     criteria: [bool; 10],
-    curves: Vec<CurveCarry>,
+    /// One per inner PVI, `None` where it had no curve.
+    curves: Vec<Option<CurveCarry>>,
 }
 
 impl Default for Carry {
@@ -515,8 +528,10 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
     let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     // A profile of an alignment on a site is a member of the site's
     // container: it names the container in place of a companion and
-    // holds its edge id as an alignment does (WC64, WC65).
+    // holds its edge id as an alignment does (WC64, WC65). One that is a
+    // member keeps both as stored.
     let site = match super::site::site_container_of(doc, alignment) {
+        Some(c) if carry.slot.is_some() && carry.feature == c.value() => None,
         Some(c) => Some((c, super::site::join_profile(doc, c, common.handle)?)),
         None => None,
     };
@@ -689,21 +704,8 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
                         ok && count == l.len()
                     }
             });
-            // The links visit tangent i, the curve at inner PVI i + 1,
-            // tangent i + 1: a chain position's slot in `parts`.
-            let n_t = parts.iter().filter(|p| !matches!(p.3, Part::Curve { .. })).count();
-            let chain_part: Vec<usize> = {
-                let mut out = Vec::with_capacity(parts.len());
-                let mut c = n_t;
-                for t in 0..n_t {
-                    out.push(t);
-                    if c < parts.len() {
-                        out.push(c);
-                        c += 1;
-                    }
-                }
-                out
-            };
+            // A chain position's slot in `parts`.
+            let chain_part: Vec<usize> = in_link_order(parts);
             // Each stored slot's chain position (the geometry it keeps).
             let slot_geometry: Vec<usize> = match stored {
                 Some(l) => {
@@ -822,7 +824,8 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
                             // update carries the record's opener, crest
                             // word and minimum-K values of the curve this
                             // PVI had.
-                            let carry = (previous > 0).then(|| carry.curves.get(previous as usize - 1)).flatten();
+                            let pvi = parts[slot_geometry[j]].1 - 1;
+                            let carry = usize::try_from(pvi).ok().and_then(|pvi| carry.curves.get(pvi)).and_then(Option::as_ref);
                             let opener = carry.and_then(|c| c.opener).unwrap_or(matches!(curve, VerticalCurve::Parabola(_)) as i32);
                             w.write_bit_long(opener);
                             match curve {
@@ -1013,6 +1016,8 @@ fn write_helpers(doc: &mut CadDocument, profile: Handle) -> Result<[Handle; 7], 
 /// profile writers: every curve reaches (its values pass) and its
 /// stations before and after its PVI fit on its tangents.
 pub(super) fn check_curves_fit(pvis: &[Vector2], curves: &[VerticalCurve]) -> Result<(), DxfError> {
+    // A curve may fill its tangent, whose stored stations are rounded.
+    const ROUNDING: f64 = 1e-6;
     let grade = |i: usize| (pvis[i + 1].y - pvis[i].y) / (pvis[i + 1].x - pvis[i].x);
     let mut reach = Vec::with_capacity(curves.len());
     for (j, c) in curves.iter().enumerate() {
@@ -1025,7 +1030,7 @@ pub(super) fn check_curves_fit(pvis: &[Vector2], curves: &[VerticalCurve]) -> Re
     for j in 0..curves.len() {
         let before = if j == 0 { 0.0 } else { reach[j - 1].1 };
         let after = reach.get(j + 1).map_or(0.0, |r| r.0);
-        if reach[j].0 + before > pvis[j + 1].x - pvis[j].x || reach[j].1 + after > pvis[j + 2].x - pvis[j + 1].x {
+        if reach[j].0 + before > pvis[j + 1].x - pvis[j].x + ROUNDING || reach[j].1 + after > pvis[j + 2].x - pvis[j + 1].x + ROUNDING {
             return Err(invalid("a curve does not fit on its tangents"));
         }
     }
@@ -1412,11 +1417,12 @@ fn key_texts(a: &crate::classes::ToolsetEntity, keys: Option<&[(u32, super::supe
 /// station (a tangent of no length: WC68) when neither has a curve.
 ///
 /// Only a layout profile of the free-curve form is rewritten: the record
-/// must be a kind-0 design profile without stored stations (a static
-/// copy's are kept), without a surface (a sampled chain is the surface
+/// must be a kind-0 design profile, without a surface (a sampled chain is the surface
 /// walk) and without an offset block, with the seventeen references of a
 /// layout profile (a curb return profile names two offset profiles
-/// more). The curves must fit on the tangents (see
+/// more). A profile that stores its start and end station keeps them as
+/// they are, and its ends must keep their stations.
+/// The curves must fit on the tangents (see
 /// [`add_profile_with_curves`]): a curve needs positive values or a
 /// point it can pass, the grades it joins must differ, and its stations
 /// must reach along its tangents. The record's geometry stamp, feature
@@ -1447,10 +1453,15 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     if header.form() != crate::classes::civil::ProfileForm::Design {
         return Err(invalid("only a layout profile is rewritten"));
     }
-    // A static copy keeps its start and end station with its entities;
-    // rewriting it would drop them.
-    if header.start_station != 0.0 || header.end_station != 0.0 {
-        return Err(invalid("a static copy (its stations are kept in the record) is not rewritten"));
+    // A profile the application drew keeps its start and end station with
+    // its entities: they stand as long as its ends do.
+    let extent = (header.start_station, header.end_station);
+    if extent != (0.0, 0.0) {
+        let before = a.profile_pvis();
+        let ends = |s: f64, e: f64| s == pvis[0].x && e == pvis[pvis.len() - 1].x;
+        if !matches!((before.first(), before.last()), (Some(s), Some(e)) if ends(s.point.x, e.point.x)) {
+            return Err(invalid("a profile that keeps its stations keeps its ends"));
+        }
     }
     let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
     if refs.len() != 17 || refs[13] != 0 {
@@ -1476,7 +1487,7 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     // chain of the new entity count whose kinds line up with the new
     // records' (tangent stays tangent, curve stays curve).
     let records = super::super::profile::records(data, start, end).unwrap_or_default();
-    let mut curves_carry: Vec<CurveCarry> = Vec::new();
+    let mut curves_carry: Vec<Option<CurveCarry>> = Vec::new();
     let mut layout: Option<Vec<(i32, i32, i32)>> = None;
     let by_id: std::collections::HashMap<i32, &super::super::profile::Record> = records.iter().map(|r| (r.id, r)).collect();
     if let Some(head) = records.iter().find(|r| r.previous == 0) {
@@ -1489,22 +1500,15 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
         }
         if chain.len() == records.len() {
             let canonical = parts(pvis, curves);
-            let n_t = canonical.iter().filter(|p| !matches!(p.3, Part::Curve { .. })).count();
-            let mut chain_part: Vec<bool> = Vec::new(); // true: a curve
-            let mut c = n_t;
-            for _t in 0..n_t {
-                chain_part.push(false);
-                if c < canonical.len() {
-                    chain_part.push(true);
-                    c += 1;
-                }
-            }
+            let chain_part: Vec<bool> = in_link_order(&canonical).iter().map(|i| matches!(canonical[*i].3, Part::Curve { .. })).collect(); // true: a curve
             let kinds_line_up = chain.iter().zip(&chain_part).all(|(r, curve)| matches!(r.entity, super::super::profile::Entity::Curve(_)) == *curve);
             if kinds_line_up && chain_part.len() == canonical.len() {
-                for r in &chain {
-                    if matches!(r.entity, super::super::profile::Entity::Curve(_)) {
-                        curves_carry.push(CurveCarry { opener: Some(r.opener), crest: r.crest.map(|c| if c { 0x1001 } else { 0x1000 }), form_bits: r.form_bits.clone(), minimum_k: r.minimum_k });
-                    }
+                let curve = |r: &super::super::profile::Record| matches!(r.entity, super::super::profile::Entity::Curve(_));
+                for joined in chain.windows(2).filter(|joined| !curve(joined[0])) {
+                    curves_carry.push(curve(joined[1]).then(|| {
+                        let r = joined[1];
+                        CurveCarry { opener: Some(r.opener), crest: r.crest.map(|c| if c { 0x1001 } else { 0x1000 }), form_bits: r.form_bits.clone(), minimum_k: r.minimum_k }
+                    }));
                 }
                 layout = Some(records.iter().map(|r| (r.id, r.previous, r.next)).collect());
             }
@@ -1531,7 +1535,7 @@ pub fn set_profile_pvis(doc: &mut CadDocument, profile: Handle, pvis: &[Vector2]
     };
     let common = x.common.clone();
     let helpers: [Handle; 7] = std::array::from_fn(|i| Handle::new(refs[i]));
-    write_profile(doc, common, &name, &parts(pvis, curves), &helpers, refs[11], Handle::new(refs[12]), &id, &carry)?;
+    write_profile_of(doc, common, &name, &parts(pvis, curves), &helpers, refs[11], Handle::new(refs[12]), &id, None, None, extent, None, &carry)?;
     Ok(())
 }
 
@@ -2027,6 +2031,54 @@ mod tests {
         let tangent = &free[1].1;
         assert!((tangent[0].x - 22.102416604041473).abs() < 1e-9 && (tangent[tangent.len() - 1].x - 134.74121986472957).abs() < 1e-9);
     }
+/// A profile laid out by its PVIs that stores `extent` as its stations.
+fn with_stored_stations(extent: (f64, f64)) -> (CadDocument, Handle) {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], None).unwrap();
+    let laid = parts(&[v(5.0, 10.0), v(100.0, 20.0), v(200.0, 12.0)], &[VerticalCurve::Parabola(40.0)]);
+    let p = write_entity_profile(&mut doc, al, "FG", &laid, None, extent).unwrap();
+    (doc, p)
+}
+
+/// A profile that stores its start and end station keeps them as they are
+/// when its PVIs move, come or go, where they are not its ends too.
+#[test]
+fn an_update_keeps_the_stored_stations() {
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let curve = VerticalCurve::Parabola(40.0);
+    let edits = [
+        (vec![v(5.0, 11.0), v(120.0, 25.0), v(200.0, 13.0)], vec![curve]),
+        (vec![v(5.0, 10.0), v(60.0, 14.0), v(120.0, 25.0), v(200.0, 12.0)], vec![VerticalCurve::None, curve]),
+        (vec![v(5.0, 10.0), v(200.0, 12.0)], vec![]),
+    ];
+    for extent in [(5.0, 200.0), (0.0, 300.0)] {
+        for (pvis, curves) in &edits {
+            let (mut doc, p) = with_stored_stations(extent);
+            set_profile_pvis(&mut doc, p, pvis, curves).unwrap();
+            let back = DwgReader::from_stream(std::io::Cursor::new(DwgWriter::write_to_vec(&doc).unwrap())).read().unwrap();
+            for doc in [&doc, &back] {
+                let a = arch(doc, p);
+                assert_eq!(&a.profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), pvis);
+                assert_eq!(&a.profile_vertical_curves().unwrap(), curves);
+                let header = a.profile_header().unwrap();
+                assert_eq!((header.start_station, header.end_station), extent);
+            }
+        }
+    }
+}
+
+/// The stored stations would no longer fit a profile whose ends moved.
+#[test]
+fn an_update_refuses_to_move_the_ends_of_stored_stations() {
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let (mut doc, p) = with_stored_stations((5.0, 200.0));
+    for (start, end) in [(0.0, 200.0), (5.0, 210.0)] {
+        let moved = set_profile_pvis(&mut doc, p, &[v(start, 10.0), v(100.0, 20.0), v(end, 12.0)], &[VerticalCurve::Parabola(40.0)]);
+        assert!(moved.unwrap_err().to_string().contains("keeps its ends"));
+    }
+}
+
 /// An update rewrites the record: the PVIs and curves read back as
 /// given, after a file roundtrip too.
 #[test]
@@ -2088,6 +2140,129 @@ fn an_update_with_the_same_pvis_keeps_the_record() {
     let curves = stored.profile_vertical_curves().unwrap();
     set_profile_pvis(&mut doc, p, &pvis, &curves).unwrap();
     assert_eq!(bits_of(&doc), before);
+}
+
+/// A layout profile through four PVIs, its entities stored under `layout`:
+/// (id, previous, next) of the three tangents, then of the curves.
+fn numbered(curves: &[VerticalCurve], layout: &[(i32, i32, i32)]) -> (CadDocument, Handle, Vec<Vector2>) {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(400.0, 0.0)], None).unwrap();
+    let pvis = vec![v(0.0, 10.0), v(100.0, 20.0), v(200.0, 12.0), v(300.0, 24.0)];
+    let p = add_profile_with_curves(&mut doc, al, "FG", &pvis, curves, None).unwrap();
+    let a = arch(&doc, p);
+    let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
+    let common = doc.get_entity(p).unwrap().common().clone();
+    let helpers: [Handle; 7] = std::array::from_fn(|i| Handle::new(refs[i]));
+    let id = identifier(&doc, p.value()).unwrap();
+    let entities: Vec<(i32, i32, i32, Part)> = layout.iter().zip(parts(&pvis, curves)).map(|(l, p)| (l.0, l.1, l.2, p.3)).collect();
+    write_profile(&mut doc, common, "FG", &entities, &helpers, refs[11], al, &id, &Carry::default()).unwrap();
+    (doc, p, pvis)
+}
+
+/// The numbers of a profile's entities say nothing of their order (Civil 3D
+/// numbers them as they are made): the links do.
+#[test]
+fn a_profiles_curves_are_read_along_its_links() {
+    let (k, length) = (VerticalCurve::ParabolaK(1.5), VerticalCurve::Parabola(30.0));
+    let bits_of = |doc: &CadDocument, h: Handle| {
+        let a = arch(doc, h);
+        let (data, start, end) = a.main_stream().unwrap();
+        (start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1).collect::<Vec<_>>()
+    };
+    let layouts = [
+        // A curve numbered right after the tangent it was put behind.
+        [(1, 0, 3), (2, 3, 5), (4, 5, 0), (3, 1, 2), (5, 2, 4)],
+        // Numbers that start past 1.
+        [(2, 0, 7), (4, 7, 6), (5, 6, 0), (7, 2, 4), (6, 4, 5)],
+        // Tangents numbered against the stations.
+        [(3, 0, 5), (2, 5, 4), (1, 4, 0), (5, 3, 2), (4, 2, 1)],
+    ];
+    for layout in &layouts {
+        let (mut doc, p, mut pvis) = numbered(&[k, length], layout);
+        let a = arch(&doc, p);
+        assert_eq!(a.profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), pvis);
+        assert_eq!(a.profile_vertical_curves(), Some(vec![k, length]), "{layout:?}");
+        let before = bits_of(&doc, p);
+        set_profile_pvis(&mut doc, p, &pvis, &[k, length]).unwrap();
+        assert_eq!(bits_of(&doc, p), before, "its own points change nothing");
+        pvis[1].y += 1.0;
+        set_profile_pvis(&mut doc, p, &pvis, &[k, length]).unwrap();
+        let a = arch(&doc, p);
+        assert_eq!(a.profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), pvis);
+        assert_eq!(a.profile_vertical_curves(), Some(vec![k, length]));
+        let ids: Vec<_> = a.profile_stored_entities().unwrap().iter().map(|e| (e.id, e.previous, e.next)).collect();
+        assert_eq!(ids, layout, "the entities keep their numbers");
+    }
+    // One curve, at the second inner PVI.
+    let (mut doc, p, pvis) = numbered(&[VerticalCurve::None, k], &[(2, 0, 5), (5, 2, 3), (4, 3, 0), (3, 5, 4)]);
+    assert_eq!(arch(&doc, p).profile_vertical_curves(), Some(vec![VerticalCurve::None, k]));
+    let before = bits_of(&doc, p);
+    set_profile_pvis(&mut doc, p, &pvis, &[VerticalCurve::None, k]).unwrap();
+    assert_eq!(bits_of(&doc, p), before);
+}
+
+/// A profile's name stands after the texts of its class keys, in whatever
+/// language those label its points.
+#[test]
+fn a_profiles_name_is_read_whatever_its_labels_language() {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], None).unwrap();
+    let pvis = [v(0.0, 10.0), v(100.0, 20.0), v(200.0, 12.0)];
+    let p = add_profile(&mut doc, al, "Greide 1", &pvis, &[40.0], None).unwrap();
+    assert_eq!(arch(&doc, p).profile_name().as_deref(), Some("Greide 1"));
+    let a = arch(&doc, p);
+    let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
+    let (data, start, end) = a.main_stream().unwrap();
+    let keys = crate::classes::civil::profile::keys_with_values(data, start, end);
+    let texts: Vec<String> = key_texts(&a, keys.as_deref()).iter().map(|t| if t == "PVI" { "PIV".into() } else { t.clone() }).collect();
+    assert!(texts.iter().any(|t| t == "PIV"));
+    let common = doc.get_entity(p).unwrap().common().clone();
+    let id = identifier(&doc, p.value()).unwrap();
+    let carry = Carry { keys, texts, helpers: refs[..7].to_vec(), ..Carry::default() };
+    let helpers: [Handle; 7] = std::array::from_fn(|i| Handle::new(refs[i]));
+    write_profile(&mut doc, common, "Greide 1", &parts(&pvis, &[VerticalCurve::Parabola(40.0)]), &helpers, refs[11], al, &id, &carry).unwrap();
+    assert_eq!(arch(&doc, p).profile_name().as_deref(), Some("Greide 1"));
+    set_profile_pvis(&mut doc, p, &pvis, &[VerticalCurve::Parabola(50.0)]).unwrap();
+    let a = arch(&doc, p);
+    assert_eq!(a.profile_name().as_deref(), Some("Greide 1"));
+    assert!(a.decode().strings.iter().any(|t| t == "PIV"), "the labels stay");
+}
+
+/// A curve may take all of a tangent; stations Civil 3D worked out leave it
+/// a hair short.
+#[test]
+fn an_update_takes_a_curve_that_fills_its_tangent() {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(700.0, 0.0)], None).unwrap();
+    let p = add_profile(&mut doc, al, "FG", &[v(200.0, 42.0), v(300.0, 41.0), v(500.0, 50.0)], &[60.0], None).unwrap();
+    let full = [v(200.0000000001683, 42.0), v(230.0000000001101, 41.0), v(500.0, 50.0)];
+    set_profile_pvis(&mut doc, p, &full, &[VerticalCurve::Parabola(60.0)]).unwrap();
+    assert!(set_profile_pvis(&mut doc, p, &full, &[VerticalCurve::Parabola(60.01)]).is_err());
+}
+
+/// A profile that is on its alignment's site already stays as the site has
+/// it, whether or not this crate can write that site.
+#[test]
+fn an_update_leaves_the_site_of_a_profile_alone() {
+    let mut doc = drawing();
+    let v = |x: f64, y: f64| Vector2::new(x, y);
+    let site = crate::classes::civil::add_site(&mut doc, "Site 1", "").unwrap();
+    let al = crate::classes::civil::add_alignment_on_site(&mut doc, site, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], &[], None).unwrap();
+    let p = add_profile(&mut doc, al, "FG", &[v(0.0, 10.0), v(100.0, 20.0), v(200.0, 12.0)], &[40.0], None).unwrap();
+    let container = crate::classes::civil::create::site::site_container_of(&doc, al).unwrap();
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get_mut(&container) else { panic!("the container is a civil object") };
+    // One this crate cannot read.
+    o.raw_dwg_data.as_mut().unwrap().truncate(8);
+    let (objects, refs) = (doc.objects.clone(), arch(&doc, p).typed_handles());
+    let moved = [v(0.0, 10.0), v(120.0, 25.0), v(200.0, 12.0)];
+    set_profile_pvis(&mut doc, p, &moved, &[VerticalCurve::Parabola(40.0)]).unwrap();
+    let a = arch(&doc, p);
+    assert_eq!(a.profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), moved);
+    assert_eq!(a.typed_handles(), refs);
+    assert_eq!(doc.objects.get(&container), objects.get(&container));
 }
 
 /// The forms the writer refuses.

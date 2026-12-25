@@ -499,6 +499,30 @@ pub(crate) fn read_document(
     }
     document.synchronize_handle_allocator();
     document.dwg_source_version = Some(DxfVersion::AC1009);
+    // A native paper space row may point to a numbered BLOCK marker.
+    // The DXF bridge exposes the marker as the definition name. Keep the
+    // association by native address rather than inferring a numeric suffix.
+    for row in &table_records[0] {
+        if !row.string(2).eq_ignore_ascii_case("*PAPER_SPACE") || !row.has(90) {
+            continue;
+        }
+        let offset = row.integer(90, 0) as u32 & 0x3fff_ffff;
+        let Some(address) = header.layout.blocks_start.checked_add(offset) else {
+            continue;
+        };
+        let Some(marker) = blocks
+            .iter()
+            .find(|b| b.kind == "BLOCK" && b.native_address == Some(address))
+        else {
+            continue;
+        };
+        if let Some(definition) = document.block_records.get(marker.string(2)) {
+            document.r12_paper_markers.insert(
+                definition.handle,
+                (definition.name.clone(), row.string(2).to_owned()),
+            );
+        }
+    }
     document.r12_header_raw = Some(header.raw);
     document.r12_table_usage = table_usage;
     document.r12_block_tags = table_records[0]
@@ -684,7 +708,15 @@ fn complete_table_records(document: &CadDocument, records: &mut DxfRecords) {
         let Ok(handle) = u64::from_str_radix(record.string(5), 16) else {
             continue;
         };
-        record.native_block_tag = document.r12_block_tags.get(&Handle::new(handle)).copied();
+        let handle = Handle::new(handle);
+        record.native_block_tag = document.r12_block_tags.get(&handle).copied();
+        if let Some((_, original)) = document
+            .r12_paper_markers
+            .get(&handle)
+            .filter(|(name, _)| name == record.string(2))
+        {
+            record.native_block_name = Some(original.clone());
+        }
     }
     let system_space = |name: &str| {
         name.eq_ignore_ascii_case("*MODEL_SPACE") || name.eq_ignore_ascii_case("*PAPER_SPACE")

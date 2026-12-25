@@ -10,6 +10,7 @@
 use crate::entities::multileader::LeaderLineBreakInfo;
 use crate::entities::*;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
 use crate::types::{Color, Handle, LineWeight, Vector2, Vector3};
 
 use super::common;
@@ -33,6 +34,40 @@ pub(super) struct ArchitectureRecordBody {
     /// a byte boundary. Kept on re-encode so an unchanged record's last
     /// byte is reproduced exactly.
     pub(super) final_pad: Option<(u8, u32)>,
+    /// What the record's own header stored beyond the entity model.
+    pub(super) stored_header: super::StoredHeader,
+}
+
+/// What an entity record's header stores beyond the entity model: the form
+/// of each header reference and the index its true colour keeps (see
+/// [`super::StoredHeader`]). The header's references open the handle
+/// stream, so a second reader over the same record reads them first, up to
+/// where the header reading left the handle stream.
+fn entity_stored_header(
+    objects: &crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader,
+    raw: &[u8],
+    handle_bits: i64,
+    common: &crate::io::dwg::dwg_stream_readers::object_reader::EntityCommonData,
+    header_end: i64,
+) -> super::StoredHeader {
+    // A true colour's word (0x8000, no book colour) can keep an index.
+    let true_color_index = (common.color_word & 0xC000 == 0x8000
+        && common.color_word & 0x1FFF != 0)
+        .then(|| (common.color, common.color_word & 0x1FFF));
+    let mut handles = Vec::new();
+    if let Ok((_, mut reader)) = objects.read_raw_record(raw, handle_bits) {
+        reader.set_ref_handle(common.common.handle);
+        while reader.handle_remaining_bits() > header_end && !reader.has_error() {
+            let (named, _, form) = reader.read_typed_handle_formed();
+            if let Some(form) = form {
+                handles.push((named, form));
+            }
+        }
+        if reader.has_error() || reader.handle_remaining_bits() != header_end {
+            handles.clear();
+        }
+    }
+    super::StoredHeader { handles, true_color_index }
 }
 
 impl<'a> DwgObjectWriter<'a> {
@@ -54,9 +89,12 @@ impl<'a> DwgObjectWriter<'a> {
         let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits)?;
         let common = objects.read_common_entity_data(&mut reader, type_code);
         reader.check_error()?;
+        let stored_header =
+            entity_stored_header(&objects, raw, data.dwg_handle_bits, &common, reader.handle_remaining_bits());
         let (payload, text, references, reference_forms) =
             read_proxy_payload_formed(&mut reader, common.common.handle);
         reader.check_error()?;
+        let left_after_references = reader.handle_remaining_bits();
         let reference_forms = if reference_forms.len() == references.len() {
             reference_forms
         } else {
@@ -69,7 +107,13 @@ impl<'a> DwgObjectWriter<'a> {
             text,
             references,
             reference_forms,
-            final_pad: super::native_architecture::final_pad_bits(raw, data.dwg_handle_bits),
+            final_pad: super::native_architecture::record_final_pad(
+                raw,
+                data.dwg_handle_bits,
+                version,
+                left_after_references,
+            ),
+            stored_header,
         })
     }
 
@@ -87,8 +131,9 @@ impl<'a> DwgObjectWriter<'a> {
     ) {
         let body = Self::architecture_record_body(data, self.dxf_version)
             .expect("Arch class record was validated before writing");
-        let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
+        let type_code = self.toolset_type_code(&data.dxf_name, &data.cpp_class_name, body.type_code);
         self.pending_has_ds_data = body.has_ds_data;
+        self.pending_stored_header = Some(body.stored_header);
         self.entity_preamble(type_code, &entity.common);
         // The opaque class body is independent of the common entity header.
         // Decode its handle stream so relative references survive a new
@@ -263,7 +308,7 @@ impl<'a> DwgObjectWriter<'a> {
                     if self.raw_passthrough_compatible(version)
                         && !self.raw_excluded_handles.contains(&e.common.handle.value())
                     {
-                        self.register_raw_object(e.common.handle, raw, handle_bits);
+                        self.register_raw_entity(e.common.handle, raw, handle_bits);
                         return;
                     }
                 }
@@ -274,7 +319,7 @@ impl<'a> DwgObjectWriter<'a> {
                 // source encoding family; otherwise drop rather than corrupt.
                 if let Some(ref raw_data) = e.raw_dwg_data {
                     if self.raw_passthrough_compatible(e.dwg_source_version) {
-                        self.register_raw_object(e.common.handle, raw_data, e.dwg_handle_bits);
+                        self.register_raw_entity(e.common.handle, raw_data, e.dwg_handle_bits);
                     }
                 }
             }
@@ -283,7 +328,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Helper: write entity preamble â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    fn entity_preamble(&mut self, type_code: i16, c: &EntityCommon) {
+    pub(super) fn entity_preamble(&mut self, type_code: i16, c: &EntityCommon) {
         self.write_common_entity_data(
             type_code,
             c.handle,
@@ -335,7 +380,13 @@ impl<'a> DwgObjectWriter<'a> {
             ExtendedEntityData::PointCloudEx(_) => {
                 self.class_type_code("POINTCLOUDEX", common::OBJ_POINTCLOUDEX)
             }
-            ExtendedEntityData::Proxy(_) => common::OBJ_PROXY_ENTITY,
+            // Data in DXF format (70 1) is not a class body.
+            ExtendedEntityData::Proxy(data) if data.from_dxf || !data.dxf_data.is_empty() => {
+                common::OBJ_PROXY_ENTITY
+            }
+            ExtendedEntityData::Proxy(data) => self
+                .revived_proxy_class(data.class_id, data.dwg_version, true)
+                .unwrap_or(common::OBJ_PROXY_ENTITY),
             ExtendedEntityData::OleFrame(_) => common::OBJ_OLEFRAME,
             ExtendedEntityData::LayoutPrintConfig(_) => {
                 self.class_type_code("LAYOUTPRINTCONFIG", 0)
@@ -501,14 +552,16 @@ impl<'a> DwgObjectWriter<'a> {
                 self.write_point_cloud_ex_data(data);
             }
             ExtendedEntityData::Proxy(data) => {
-                self.write_proxy_fields(
-                    common::OBJ_PROXY_ENTITY,
-                    data.class_id,
-                    &data.dxf_subclass,
-                    data.dwg_version,
-                    data.maintenance_version,
-                    data.from_dxf,
-                );
+                if type_code == common::OBJ_PROXY_ENTITY {
+                    self.write_proxy_fields(
+                        common::OBJ_PROXY_ENTITY,
+                        data.class_id,
+                        &data.dxf_subclass,
+                        data.dwg_version,
+                        data.maintenance_version,
+                        data.from_dxf,
+                    );
+                }
                 let payload = data.payload.data();
                 for bit_index in 0..data.payload.bit_count as usize {
                     let byte = payload.get(bit_index / 8).copied().unwrap_or(0);
@@ -1058,16 +1111,16 @@ impl<'a> DwgObjectWriter<'a> {
             // annotative and column fields, and AutoCAD rejects the entity); some
             // BricsCAD records carry scale, color and transparency there and
             // BricsCAD refuses the drawing without them. The reader notes which one
-            // it took in `frame_fill_properties`; a frame read in the payload layout
-            // is written in it, a new one gets AutoCAD's. Fill (0x01) and window
-            // color (0x02) always carry the properties.
-            // Pre-R2018 layouts carry fill properties only on bit 0x01.
-            let fill_present = if self.version.r2018_plus(self.dxf_version) {
-                (e.background_fill_flags & 0x03) != 0
-                    || (e.background_fill_flags & 0x10 != 0 && e.frame_fill_properties)
-            } else {
-                (e.background_fill_flags & 0x01) != 0
-            };
+            // it took in `frame_fill_properties`. The window colour selector
+            // alone has no payload. A framed window colour does carry one (#646).
+            const FILL: i32 = 0x01;
+            const WINDOW: i32 = 0x02;
+            const FRAME: i32 = 0x10;
+            let flags = e.background_fill_flags;
+            let fill_present = flags & FILL != 0
+                || (self.version.r2018_plus(self.dxf_version)
+                    && flags & FRAME != 0
+                    && (flags & WINDOW != 0 || e.frame_fill_properties));
             if fill_present {
                 // Background scale factor BD 45
                 self.writer.write_bit_double(e.background_scale);
@@ -2042,26 +2095,14 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Hatch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    fn hatch_common_for_write(&self, e: &Hatch) -> EntityCommon {
-        let mut common = e.common.clone();
-        if e.stored_pattern_origin().is_some() {
-            if let Some(app) = self.document.app_ids.get("ACAD") {
-                common
-                    .extended_data
-                    .raw_dwg_eed
-                    .retain(|(handle, _)| *handle != app.handle.value());
-            }
-        }
-        common
-    }
-
     fn write_hatch(&mut self, e: &Hatch) {
         if e.is_mpolygon {
             self.write_mpolygon(e);
             return;
         }
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(common::OBJ_HATCH, &common);
+        // The shared EED writer compares decoded records with their original
+        // bytes. Keep the ACAD origin in its slot unless it was edited.
+        self.entity_preamble(common::OBJ_HATCH, &e.common);
 
         // Gradient color data (R2004+)
         if self.version.r2004_plus() {
@@ -2162,8 +2203,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_mpolygon(&mut self, e: &Hatch) {
         let type_code = self.class_type_code("MPOLYGON", common::OBJ_MPOLYGON);
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(type_code, &common);
+        self.entity_preamble(type_code, &e.common);
         // Object version: 1 in every file read so far.
         self.writer.write_bit_short(1);
 
@@ -2687,8 +2727,12 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_dimension_ordinate(&mut self, d: &DimensionOrdinate) {
+        // The stored figure carries the style's linear factor, so it is kept;
+        // one never set follows the geometry.
         let mut base = d.base.clone();
-        base.actual_measurement = d.measurement();
+        if base.actual_measurement == 0.0 {
+            base.actual_measurement = d.measurement();
+        }
         self.write_common_dimension_data(common::OBJ_DIMENSION_ORDINATE, &base);
         self.writer.write_3bit_double(d.definition_point);
         self.writer.write_3bit_double(d.feature_location);
@@ -2801,7 +2845,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &LineWeight::ByLayer,
+            &e.seqend_line_weight,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -2837,7 +2881,7 @@ impl<'a> DwgObjectWriter<'a> {
             parent.handle,
             &parent.layer,
             &parent.color,
-            &LineWeight::ByLayer,
+            &v.line_weight,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -3588,9 +3632,9 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(border.double_spacing);
     }
 
-    fn write_table_cell_style(&mut self, style: Option<&CellStyle>) {
+    fn write_table_cell_style(&mut self, style: Option<&CellStyle>, empty_type: Option<i32>) {
         let Some(style) = style else {
-            self.writer.write_bit_long(0);
+            self.writer.write_bit_long(empty_type.unwrap_or_default());
             self.writer.write_bit_short(0);
             return;
         };
@@ -3721,7 +3765,7 @@ impl<'a> DwgObjectWriter<'a> {
         for content in &cell.contents {
             self.write_table_cell_content(content);
         }
-        self.write_table_cell_style(cell.style.as_ref());
+        self.write_table_cell_style(cell.style.as_ref(), cell.empty_style_type);
         self.writer.write_bit_long(cell.style_id);
         let geometries: Vec<CellContentGeometry> = if !cell.geometries.is_empty() {
             cell.geometries.clone()
@@ -3773,7 +3817,7 @@ impl<'a> DwgObjectWriter<'a> {
             for data in &col.custom_data_items {
                 self.write_table_custom_data(data);
             }
-            self.write_table_cell_style(col.style.as_ref());
+            self.write_table_cell_style(col.style.as_ref(), col.empty_style_type);
             self.writer.write_bit_long(col.style_id);
             self.writer.write_bit_double(col.width);
         }
@@ -3804,7 +3848,7 @@ impl<'a> DwgObjectWriter<'a> {
             for data in &row.custom_data_items {
                 self.write_table_custom_data(data);
             }
-            self.write_table_cell_style(row.style.as_ref());
+            self.write_table_cell_style(row.style.as_ref(), row.empty_style_type);
             self.writer.write_bit_long(style_id);
             self.writer.write_bit_double(row.height);
         }
@@ -3813,7 +3857,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, handle.value());
         }
-        self.write_table_cell_style(e.base_style.as_ref());
+        self.write_table_cell_style(e.base_style.as_ref(), e.empty_base_style_type);
         self.writer.write_bit_long(e.merged_ranges.len() as i32);
         for range in &e.merged_ranges {
             self.writer.write_bit_long(range.top_row as i32);
@@ -4178,8 +4222,9 @@ impl<'a> DwgObjectWriter<'a> {
                     }
                 }
             }
-            self.writer.write_bit(e.legacy_style_override.is_some());
-            if let Some(value) = &e.legacy_style_override {
+            let style_override = e.older_style_override();
+            self.writer.write_bit(style_override.is_some());
+            if let Some(value) = &style_override {
                 self.write_legacy_table_style_override(value);
             }
             self.writer.write_bit(e.legacy_border_colors.is_some());
@@ -4243,64 +4288,25 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_raster_image(&mut self, e: &RasterImage) {
         // UNLISTED entity type — always use DXF class number (500+)
-        let type_code = self.class_type_code("IMAGE", common::OBJ_IMAGE);
+        // An image read under another class (an embedded raster image)
+        // goes back under it while the drawing still registers the class.
+        let stored = e
+            .stored_class
+            .as_deref()
+            .filter(|class| self.document.classes.get_by_name(&class.dxf_name).is_some());
+        let type_code = match stored {
+            Some(class) => self.source_class_type_code(&class.dxf_name, class.type_code),
+            None => self.class_type_code("IMAGE", common::OBJ_IMAGE),
+        };
         self.entity_preamble(type_code, &e.common);
-
-        self.writer.write_bit_long(e.class_version);
-        self.writer.write_3bit_double(e.insertion_point);
-        self.writer.write_3bit_double(e.u_vector);
-        self.writer.write_3bit_double(e.v_vector);
-        self.writer.write_2raw_double(e.size);
-        self.writer.write_bit_short(e.flags.bits());
-        self.writer.write_bit(e.clipping_enabled);
-        self.writer.write_byte(e.brightness);
-        self.writer.write_byte(e.contrast);
-        self.writer.write_byte(e.fade);
-
-        if self.version.r2010_plus() {
-            self.writer.write_bit(false); // clip is inverted
+        let forms = stored.map_or([None, None], |class| class.reference_forms);
+        write_raster_image_body(&mut self.writer, self.version.r2010_plus(), e, forms);
+        for &bit in stored.map_or(&[][..], |class| &class.tail[..]) {
+            self.writer.write_bit(bit);
         }
-
-        // Clip boundary
-        self.write_clip_boundary(&e.clip_boundary);
-
-        // Image def handle
-        let def = e.definition_handle.unwrap_or(Handle::NULL);
-        self.writer
-            .write_handle(DwgReferenceType::HardPointer, def.value());
-
-        // Image def reactor handle
-        let reactor = e.definition_reactor_handle.unwrap_or(Handle::NULL);
-        self.writer
-            .write_handle(DwgReferenceType::HardPointer, reactor.value());
-
         self.register_object(e.common.handle);
     }
 
-    fn write_clip_boundary(&mut self, clip: &ClipBoundary) {
-        self.writer.write_bit_short(clip.clip_type as i16);
-
-        match clip.clip_type {
-            ClipType::Rectangular => {
-                // Rectangular clips: exactly 2 vertices, no count written
-                if clip.vertices.len() >= 2 {
-                    self.writer.write_2raw_double(clip.vertices[0]);
-                    self.writer.write_2raw_double(clip.vertices[1]);
-                } else {
-                    // Default to origin
-                    self.writer.write_2raw_double(Vector2::ZERO);
-                    self.writer.write_2raw_double(Vector2::ZERO);
-                }
-            }
-            ClipType::Polygonal => {
-                // Polygonal clips: count + vertices
-                self.writer.write_bit_long(clip.vertices.len() as i32);
-                for v in &clip.vertices {
-                    self.writer.write_2raw_double(*v);
-                }
-            }
-        }
-    }
 
     // â”€â”€ Wipeout â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -5856,6 +5862,12 @@ impl<'a> DwgObjectWriter<'a> {
             self.write_acis_data(Vector3::ZERO, acis, &[], &[]);
             return;
         }
+        self.write_inline_acis_data(acis);
+    }
+
+    /// Modeler data stored inline as a SAB that ends itself, with no wires or
+    /// materials after it.
+    pub(super) fn write_inline_acis_data(&mut self, acis: &AcisData) {
         let converted;
         let acis = if acis.is_binary && !acis.sab_data.is_empty() {
             acis
@@ -6097,6 +6109,70 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit(wire.has_rotation);
             self.writer.write_bit(wire.has_reflection);
             self.writer.write_bit(wire.has_shear);
+        }
+    }
+}
+
+/// The class body of an IMAGE record, after the common entity data. An
+/// embedded raster image of the raster toolset writes the same body.
+/// `forms` are the forms the definition and reactor references take, the
+/// writer's own choice where `None`.
+pub(crate) fn write_raster_image_body(
+    writer: &mut DwgMergedWriter,
+    r2010_plus: bool,
+    e: &RasterImage,
+    forms: [Option<crate::io::dwg::dwg_reference_type::HandleRefForm>; 2],
+) {
+    writer.write_bit_long(e.class_version);
+    writer.write_3bit_double(e.insertion_point);
+    writer.write_3bit_double(e.u_vector);
+    writer.write_3bit_double(e.v_vector);
+    writer.write_2raw_double(e.size);
+    writer.write_bit_short(e.flags.bits());
+    writer.write_bit(e.clipping_enabled);
+    writer.write_byte(e.brightness);
+    writer.write_byte(e.contrast);
+    writer.write_byte(e.fade);
+    if r2010_plus {
+        writer.write_bit(e.clip_boundary.clip_mode == ClipMode::Inside);
+    }
+    write_clip_boundary(writer, &e.clip_boundary);
+    let def = e.definition_handle.unwrap_or(Handle::NULL);
+    let reactor = e.definition_reactor_handle.unwrap_or(Handle::NULL);
+    for (handle, form) in [def, reactor].into_iter().zip(forms) {
+        match form {
+            Some(form) => writer.write_handle_with_form(
+                DwgReferenceType::HardPointer,
+                e.common.handle.value(),
+                handle.value(),
+                form,
+            ),
+            None => writer.write_handle(DwgReferenceType::HardPointer, handle.value()),
+        }
+    }
+}
+
+fn write_clip_boundary(writer: &mut DwgMergedWriter, clip: &ClipBoundary) {
+    writer.write_bit_short(clip.clip_type as i16);
+
+    match clip.clip_type {
+        ClipType::Rectangular => {
+            // Rectangular clips: exactly 2 vertices, no count written
+            if clip.vertices.len() >= 2 {
+                writer.write_2raw_double(clip.vertices[0]);
+                writer.write_2raw_double(clip.vertices[1]);
+            } else {
+                // Default to origin
+                writer.write_2raw_double(Vector2::ZERO);
+                writer.write_2raw_double(Vector2::ZERO);
+            }
+        }
+        ClipType::Polygonal => {
+            // Polygonal clips: count + vertices
+            writer.write_bit_long(clip.vertices.len() as i32);
+            for v in &clip.vertices {
+                writer.write_2raw_double(*v);
+            }
         }
     }
 }
@@ -6848,4 +6924,96 @@ fn photometric_lighting_units(document: &crate::document::CadDocument) -> bool {
         }),
         _ => false,
     })
+}
+
+#[cfg(test)]
+mod empty_table_format_tests {
+    use super::*;
+    use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
+    use crate::io::dwg::dwg_stream_readers::object_reader::entities::read_table_content;
+    use crate::io::dwg::DwgVersion;
+    use crate::types::DxfVersion;
+    use crate::CadDocument;
+
+    // A TABLECONTENT body with one column, one row and one empty cell.
+    // Each format has an independent BL type and a BS zero data flag.
+    fn source(version: DxfVersion, types: [i32; 4]) -> DwgMergedWriter {
+        let mut w = DwgMergedWriter::new(DwgVersion::from_dxf_version(version).unwrap(), version);
+        w.write_variable_text("schedule");
+        w.write_variable_text("");
+        w.write_bit_long(1); // columns
+        w.write_variable_text("A");
+        w.write_bit_long(0); // custom data
+        w.write_bit_long(0); // custom items
+        w.write_bit_long(types[0]);
+        w.write_bit_short(0);
+        w.write_bit_long(0); // style id
+        w.write_bit_double(10.);
+        w.write_bit_long(1); // rows
+        w.write_bit_long(1); // cells
+        w.write_bit_long(0); // state
+        w.write_variable_text("");
+        w.write_bit_long(0); // custom data
+        w.write_bit_long(0); // custom items
+        w.write_bit_long(0); // links
+        w.write_bit_long(0); // contents
+        w.write_bit_long(types[1]);
+        w.write_bit_short(0);
+        w.write_bit_long(0); // style id
+        w.write_bit_long(0); // geometry
+        w.write_bit_long(0); // row custom data
+        w.write_bit_long(0); // custom items
+        w.write_bit_long(types[2]);
+        w.write_bit_short(0);
+        w.write_bit_long(2); // row style id
+        w.write_bit_double(5.);
+        w.write_bit_long(0); // fields
+        w.write_bit_long(types[3]);
+        w.write_bit_short(0);
+        w.write_bit_long(0); // merged ranges
+        w.write_handle(DwgReferenceType::HardPointer, 0);
+        w
+    }
+
+    #[test]
+    fn empty_table_formats_retain_their_individual_types() {
+        for version in [
+            DxfVersion::AC1021,
+            DxfVersion::AC1024,
+            DxfVersion::AC1027,
+            DxfVersion::AC1032,
+        ] {
+            for types in [
+                [0; 4],
+                [3, 1, 2, 4],
+                [0, 0, 2, 0],
+                [3, 0, 0, 5],
+                [257, 0, -1, 0],
+            ] {
+                let mut input = source(version, types);
+                let bytes = input.merge();
+                let mut r = DwgMergedReader::new(bytes.clone(), version, input.handle_start_bits());
+                r.setup_text_and_handle(input.handle_start_bits());
+                let mut table = Table::new(Vector3::ZERO, 0, 0);
+                (
+                    table.name,
+                    table.description,
+                    table.columns,
+                    table.rows,
+                    table.field_handles,
+                    (table.base_style, table.empty_base_style_type),
+                    table.merged_ranges,
+                    _,
+                ) = read_table_content(&mut r, DwgVersion::from_dxf_version(version).unwrap());
+                assert!(table.columns[0].style.is_none());
+                assert!(table.rows[0].style.is_none());
+                assert!(table.rows[0].cells[0].style.is_none());
+                assert!(table.base_style.is_none());
+                let doc = CadDocument::with_version(version);
+                let mut output = DwgObjectWriter::new(&doc).unwrap();
+                output.write_table_content(&table);
+                assert_eq!(output.writer.merge(), bytes, "{version:?} {types:?}");
+            }
+        }
+    }
 }

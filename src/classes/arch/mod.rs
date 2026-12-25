@@ -28,6 +28,8 @@ mod geometry;
 mod host;
 mod metrics;
 pub mod mvblock;
+pub mod property_set;
+pub mod record;
 mod setters;
 
 pub use continuous::{
@@ -57,6 +59,9 @@ pub use metrics::{
 pub use mvblock::{
     add_mv_block_def, add_mv_block_ref, ClassBody, MvBlockDef, MvBlockRef, MvBlockView,
     MV_BLOCK_DEF_SCHEMA, MV_BLOCK_REF_SCHEMA,
+};
+pub use record::{
+    add_native_objects, convert_native_records, set_native_record, set_native_records, AecRecord, AecValue, NewObject,
 };
 pub use crate::classes::toolset::{ToolsetEntity, ToolsetObject};
 pub use setters::{

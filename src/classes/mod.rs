@@ -1,9 +1,10 @@
 //! DXF class definitions (CLASSES section)
 //!
-//! [`arch`] is the ACAD Arch (AEC) class catalog and the geometry
+//! `arch` is the ACAD Arch (AEC) class catalog and the geometry
 //! model used to read, write, build, and modify those entities and objects.
-//! [`civil`] names the Civil 3D classes and decodes their stored geometry.
-//! [`map3d`] names the Map 3D display-management objects.
+//! `civil` names the civil toolset classes and decodes their stored geometry.
+//! `map3d` names the map toolset display-management objects.
+//! `raster` reads and writes embedded raster images.
 //! [`toolset`] names the toolset of a registered class; each toolset module
 //! sits behind a cargo feature of the same name.
 
@@ -20,6 +21,8 @@ pub mod civil;
 #[cfg(feature = "map")]
 pub mod map3d;
 pub mod toolset;
+#[cfg(feature = "raster")]
+pub mod raster;
 
 pub use toolset::{toolset_of, Toolset, ToolsetEntity, ToolsetObject};
 
@@ -116,6 +119,18 @@ pub struct DxfClass {
 }
 
 impl DxfClass {
+    /// Whether an application other than the CAD program itself registered
+    /// the class. Its records are opaque here, and a drawing holds them under
+    /// the class number (DWG) or as binary proxies (DXF).
+    pub(crate) fn is_from_application(&self) -> bool {
+        let application = self.application_name.trim_start_matches(['"', '\\', ' ']);
+        !application.is_empty()
+            && !application
+                .get(..17)
+                .is_some_and(|start| start.eq_ignore_ascii_case("ObjectDBX Classes"))
+            && !self.dxf_name.to_ascii_uppercase().starts_with("ACAD_PROXY_")
+    }
+
     /// Create a new DXF class definition
     pub fn new(dxf_name: impl Into<String>, cpp_class_name: impl Into<String>) -> Self {
         Self {
@@ -170,6 +185,7 @@ impl DxfClassCollection {
         if let Some(&idx) = self.name_index.get(&key) {
             self.entries[idx].instance_count = class.instance_count;
         } else {
+            self.name_index.insert(key, self.entries.len());
             // A new entry is numbered by its position, whatever number it
             // brings: a class copied from another document (a block imported
             // with its graph) carries that document's number, which here may
@@ -188,9 +204,31 @@ impl DxfClassCollection {
             } else {
                 positional
             };
-            let idx = self.entries.len();
-            self.name_index.insert(key, idx);
             self.entries.push(class);
+        }
+    }
+
+    /// The class of this DXF name and this C++ name. Two classes of a
+    /// drawing may share the DXF name.
+    pub fn get_exact(&self, dxf_name: &str, cpp_class_name: &str) -> Option<&DxfClass> {
+        self.entries
+            .iter()
+            .find(|class| class.dxf_name.eq_ignore_ascii_case(dxf_name) && class.cpp_class_name == cpp_class_name)
+    }
+
+    /// Adds `class` unless the same class, by both its names, is there.
+    /// Unlike [`Self::add_or_update`] it stands beside another class of the
+    /// same DXF name.
+    pub fn add_exact(&mut self, class: DxfClass) {
+        if self.get_exact(&class.dxf_name, &class.cpp_class_name).is_some() {
+            return;
+        }
+        // The first class of a name keeps it.
+        let first = self.name_index.remove(&class.dxf_name.to_uppercase());
+        let key = class.dxf_name.to_uppercase();
+        self.add_or_update(class);
+        if let Some(first) = first {
+            self.name_index.insert(key, first);
         }
     }
 
@@ -553,6 +591,9 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("ACDBASSOCFACEACTIONPARAM", "AcDbAssocFaceActionParam", 0, "ObjectDBX Classes", false),
         ("ACDBASSOCVERTEXACTIONPARAM", "AcDbAssocVertexActionParam", 0, "ObjectDBX Classes", false),
         ("ACDBASSOCASMBODYACTIONPARAM", "AcDbAssocAsmBodyActionParam", 0, "ObjectDBX Classes", false),
+        ("ACDBASSOCTRIMMINGPATHACTIONPARAM", "AcDbAssocTrimmingPathActionParam", 1025, "ObjectDBX Classes", false),
+        ("ACDBASSOCTRIMMINGBODYACTIONPARAM", "AcDbAssocTrimmingBodyActionParam", 1025, "ObjectDBX Classes", false),
+        ("ACDBASSOCIMPLIEDSURFACEORSOLIACTIONBODY", "AcDbAssocImpliedSurfaceOrSolidActionBody", 1025, "ObjectDBX Classes", false),
         ("ACDBASSOCDIMDEPENDENCYBODY", "AcDbAssocDimDependencyBody", 0, "ObjectDBX Classes", false),
         ("ACDBASSOCPLANESURFACEACTIONBODY", "AcDbAssocPlaneSurfaceActionBody", 0, "ObjectDBX Classes", false),
         ("ACDBASSOCEXTENDSURFACEACTIONBODY", "AcDbAssocExtendSurfaceActionBody", 0, "ObjectDBX Classes", false),
@@ -594,6 +635,7 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("ACSH_PYRAMID_CLASS", "AcDbShPyramid", 0, "ObjectDBX Classes", false),
         ("ACSH_REVOLVE_CLASS", "AcDbShRevolve", 0, "ObjectDBX Classes", false),
         ("ACSH_SPHERE_CLASS", "AcDbShSphere", 0, "ObjectDBX Classes", false),
+        ("ACSH_SUBENT_COLOR_CLASS", "AcDbShSubentColor", 0, "ObjectDBX Classes", false),
         ("ACSH_SWEEP_CLASS", "AcDbShSweep", 0, "ObjectDBX Classes", false),
         ("ACSH_TORUS_CLASS", "AcDbShTorus", 0, "ObjectDBX Classes", false),
         ("ACSH_WEDGE_CLASS", "AcDbShWedge", 0, "ObjectDBX Classes", false),

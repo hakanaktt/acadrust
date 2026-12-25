@@ -37,6 +37,8 @@ pub struct View {
     pub front_clipping: bool,
     #[cfg_attr(feature = "serde", serde(default))]
     pub back_clipping: bool,
+    /// DXF group 71 bit 16: the front clip is *not* at the eye, despite the
+    /// name of the field. A DWG stores the opposite bit.
     #[cfg_attr(feature = "serde", serde(default))]
     pub front_clip_at_eye: bool,
     #[cfg_attr(feature = "serde", serde(default))]

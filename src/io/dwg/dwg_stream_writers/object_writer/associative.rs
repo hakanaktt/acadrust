@@ -101,11 +101,11 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_assoc_action_param(&mut self, value: &AssocActionParam) {
-        // Before R2013 the word is 0 (AutoCAD 2010 files); a parameter
-        // authored for R2013 (1) is written so, or the reader rejects it.
+        // The word is 0 before R2013 and 1 from R2013 on. A parameter read
+        // from an older file takes the 1 too, or AutoCAD refuses the drawing.
         let r2013 = self.version.r2013_plus(self.dxf_version);
         self.writer
-            .write_bit_short(if r2013 { value.is_r2013 } else { 0 });
+            .write_bit_short(if r2013 { value.is_r2013.max(1) } else { 0 });
         if r2013 {
             self.writer.write_bit_long(value.version);
         }
@@ -128,10 +128,6 @@ impl<'a> DwgObjectWriter<'a> {
         self.write_assoc_handles(DwgReferenceType::HardOwnership, &value.dependencies);
         self.writer.write_bit_long(value.marker);
         self.writer.write_bit_long(value.values.len() as i32);
-        if value.values.is_empty() {
-            self.writer.write_bit_long(value.empty_value_marker);
-            self.write_assoc_handle(DwgReferenceType::HardPointer, value.dependency);
-        }
         self.write_assoc_values(&value.values);
     }
 
@@ -145,7 +141,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(value.surface_body.marker);
         self.writer.write_bit(value.surface_body.is_semi_override);
         self.writer.write_bit_short(value.surface_body.grip_status);
-        if value.kind != AssocSurfaceActionKind::Offset {
+        if value.kind.is_path_based() {
             self.writer.write_bit_long(value.path_status);
         }
         match value.kind {
@@ -190,7 +186,13 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit_short(version);
             self.write_assoc_handle(DwgReferenceType::HardPointer, dependency);
         } else {
-            self.write_assoc_parameter_body(&value.older_body());
+            let body = value.older_body();
+            self.write_assoc_parameter_body(&body);
+            // The annotation's own version and dependency.
+            if body.values.is_empty() {
+                self.writer.write_bit_long(body.empty_value_marker);
+                self.write_assoc_handle(DwgReferenceType::HardPointer, body.dependency);
+            }
         }
     }
 
@@ -239,6 +241,15 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(value.dependency_class_version);
         self.write_assoc_handle(DwgReferenceType::SoftPointer, value.dependency);
         self.writer.write_bit_long(value.class_version);
+    }
+
+    fn write_assoc_asm_body(&mut self, value: &AssocAsmBodyActionParam) {
+        self.write_assoc_single_dependency(&value.single_dependency);
+        // Whether the parameter keeps a body of its own.
+        self.writer.write_bit(value.acis_data.has_data());
+        if value.acis_data.has_data() {
+            self.write_inline_acis_data(&value.acis_data);
+        }
     }
 
     fn write_assoc_compound(&mut self, value: &AssocCompoundActionParam) {
@@ -878,19 +889,20 @@ impl<'a> DwgObjectWriter<'a> {
                 self.write_assoc_dependency(&value.dependency);
                 self.writer.write_bit_short(value.class_version);
                 self.writer.write_bit(value.enabled);
-                let subent = &value.persistent_subent;
-                if self.version.r2013_plus(self.dxf_version) {
+                let r2013_plus = self.version.r2013_plus(self.dxf_version);
+                let subent = value.persistent_subent.for_version(r2013_plus);
+                if r2013_plus {
                     self.writer.write_bit(subent.leading_flag);
                     self.writer.write_bit_long(
                         AssocPersistentSubentId::code_for_class_name(&subent.class_name)
                             .unwrap_or(subent.class_code),
                     );
-                    for item in &subent.values {
-                        self.writer.write_bit_long(*item);
-                    }
                 } else {
                     self.writer
                         .write_variable_text(subent.resolved_class_name());
+                }
+                for item in &subent.values {
+                    self.writer.write_bit_long(*item);
                 }
                 self.writer.write_bit(subent.dependent_on_compound_object);
             }
@@ -920,6 +932,22 @@ impl<'a> DwgObjectWriter<'a> {
                 self.writer.write_bit_long(value.class_version);
                 for marker in value.markers {
                     self.writer.write_bit_long(marker);
+                }
+                self.writer.write_bit_long(value.last_id);
+                self.writer.write_bit_long(value.steps.len() as i32);
+                for step in &value.steps {
+                    self.writer.write_bit_long(step.kind);
+                    self.writer.write_bit_long(step.status);
+                    for list in [&step.ids, &step.integers] {
+                        self.writer.write_bit_long(list.len() as i32);
+                        for item in list {
+                            self.writer.write_bit_long(*item);
+                        }
+                    }
+                    self.writer.write_bit_long(step.reals.len() as i32);
+                    for item in &step.reals {
+                        self.writer.write_bit_double(*item);
+                    }
                 }
                 for item in &value.values {
                     self.writer.write_bit_long(*item);
@@ -1061,30 +1089,32 @@ impl<'a> DwgObjectWriter<'a> {
             }
             AssociativeData::FaceActionParam(value) => {
                 self.write_assoc_single_dependency(&value.single_dependency);
+                self.writer.write_bit(false); // no body of its own
+                self.writer.write_bit_long(value.class_version);
                 self.writer.write_bit_long(value.index);
             }
             AssociativeData::VertexActionParam(value) => {
                 self.write_assoc_single_dependency(&value.single_dependency);
                 self.writer.write_3bit_double(value.point);
             }
-            AssociativeData::AsmBodyActionParam(value) => {
-                self.write_assoc_single_dependency(&value.single_dependency);
-                // Whether the parameter keeps a body of its own. Without one
-                // the record ends after this bit.
-                let has_body =
-                    !value.acis_data.sat_data.is_empty() || !value.acis_data.sab_data.is_empty();
-                self.writer.write_bit(has_body);
-                if has_body {
-                    self.write_acis_data(
-                        value.point_of_reference,
-                        &value.acis_data,
-                        &value.wires,
-                        &value.silhouettes,
-                    );
-                    if value.acis_data.is_binary {
-                        self.write_assoc_handle(DwgReferenceType::SoftPointer, value.history);
-                    }
-                }
+            AssociativeData::AsmBodyActionParam(value) => self.write_assoc_asm_body(value),
+            AssociativeData::TrimmingPathActionParam(value) => {
+                self.write_assoc_compound(&value.path.compound);
+                self.writer.write_bit_long(value.path.version);
+                self.writer.write_bit_long(value.class_version);
+                self.writer.write_3bit_double(value.direction);
+                self.writer.write_byte(value.option);
+            }
+            AssociativeData::TrimmingBodyActionParam(value) => {
+                self.write_assoc_asm_body(&value.body);
+                self.writer.write_bit_long(value.face_class_version);
+                self.writer.write_bit_long(value.index);
+                self.writer.write_bit_long(value.class_version);
+                self.writer.write_byte(value.option);
+            }
+            AssociativeData::ImpliedSurfaceActionBody(value) => {
+                self.write_assoc_action_body(&value.action_body);
+                self.writer.write_bit_long(value.class_version);
             }
             AssociativeData::ArrayParameters(value) => self.write_assoc_array_parameters(value),
             AssociativeData::ArrayActionBody(value) => {

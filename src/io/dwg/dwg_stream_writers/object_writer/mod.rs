@@ -22,10 +22,12 @@ pub mod common;
 pub mod data_objects;
 pub mod dynamic_block;
 pub mod entities;
+mod entity_chain;
 pub mod field;
-mod native_architecture;
+pub(crate) mod native_architecture;
 pub mod objects;
 
+use crate::io::dwg::dwg_reference_type::HandleRefForm;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::document::CadDocument;
@@ -93,7 +95,37 @@ fn dwg_block_name<'a>(
     &record.name
 }
 
+/// The block records BLOCK_CONTROL lists, in its order: all but the model
+/// space and the active paper space, which it names apart.
+fn control_order(document: &CadDocument, active: Handle) -> impl Iterator<Item = &BlockRecord> {
+    document
+        .block_records
+        .iter()
+        .filter(move |record| !record.name.eq_ignore_ascii_case("*Model_Space") && record.handle != active)
+}
+
 // ── Public struct ───────────────────────────────────────────────────
+
+
+/// What a re-encoded record's own header stored beyond the entity model:
+/// the form of each header reference, with the handle it named, and the
+/// colour index its true colour kept. A reference to a handle still listed
+/// is written in that form, a colour that is still that true colour keeps
+/// its index; anything else takes the crate's choice.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StoredHeader {
+    pub(crate) handles: Vec<(u64, HandleRefForm)>,
+    pub(crate) true_color_index: Option<(crate::types::Color, u16)>,
+}
+
+impl StoredHeader {
+    /// The stored form of the first listed reference to `handle`, taken
+    /// off the list.
+    fn take_form(&mut self, handle: u64) -> Option<HandleRefForm> {
+        let index = self.handles.iter().position(|(named, _)| *named == handle)?;
+        Some(self.handles.remove(index).1)
+    }
+}
 
 /// Writes all DWG object records (entities + table entries + objects)
 /// into a contiguous byte stream, tracking handle→offset pairs for
@@ -132,6 +164,10 @@ pub struct DwgObjectWriter<'a> {
     /// section. `write_common_entity_data` consumes and clears it, so every
     /// other entity writes `false`.
     pub(super) pending_has_ds_data: bool,
+    /// What a re-encoded record's own header stored beyond the entity
+    /// model (see [`StoredHeader`]). `write_common_entity_data` consumes
+    /// and clears it.
+    pub(super) pending_stored_header: Option<StoredHeader>,
     /// Tracks which object handles have already been written to prevent duplicates.
     pub(super) visited_objects: HashSet<Handle>,
     /// Number of emitted records for every class-based type code.
@@ -145,6 +181,9 @@ pub struct DwgObjectWriter<'a> {
     /// from more than one path): a duplicate handle is a hard DWG integrity
     /// error that strict audits reject, so register_* skips repeats.
     pub(super) registered_handles: HashSet<u64>,
+    /// Each block record's place in BLOCK_CONTROL, which numbers the
+    /// anonymous ones.
+    pub(super) block_ordinals: std::sync::Arc<HashMap<Handle, usize>>,
     /// Records selected for serialization by the raw-all exclusion filter.
     /// Shared with parallel entity writers so their passthrough decisions agree.
     pub(super) raw_excluded_handles: std::sync::Arc<HashSet<u64>>,
@@ -310,6 +349,7 @@ impl<'a> DwgObjectWriter<'a> {
             model_space_extents: None,
             sab_entries: Vec::new(),
             pending_has_ds_data: false,
+            pending_stored_header: None,
             visited_objects: HashSet::new(),
             class_instance_counts: HashMap::new(),
             pending_type_code: None,
@@ -324,6 +364,12 @@ impl<'a> DwgObjectWriter<'a> {
                 paper_space_block_handle(document),
             )),
             live_handles: std::sync::Arc::new(Self::build_live_handles(document)),
+            block_ordinals: std::sync::Arc::new(
+                control_order(document, paper_space_block_handle(document))
+                    .enumerate()
+                    .map(|(ordinal, record)| (record.handle, ordinal))
+                    .collect(),
+            ),
         })
     }
 
@@ -368,8 +414,13 @@ impl<'a> DwgObjectWriter<'a> {
             .copied()
             .filter(|h| self.live_handles.contains(&h.value()))
             .collect();
+        // The stored entries stay as they are (a repeat included); an insert
+        // found in the drawing is added once. A set beside the list keeps the
+        // check linear: a search of the list made the inserts of one block
+        // quadratic to write (#1781).
+        let mut listed: HashSet<Handle> = out.iter().copied().collect();
         for h in self.block_users.get(&record.handle).into_iter().flatten() {
-            if !out.contains(h) {
+            if listed.insert(*h) {
                 out.push(*h);
             }
         }
@@ -727,10 +778,9 @@ impl<'a> DwgObjectWriter<'a> {
         for br in self.document.block_records.iter() {
             if br.name.eq_ignore_ascii_case("*Model_Space") {
                 ms_handle = br.handle;
-            } else if br.handle != ps_handle {
-                regular.push(br.handle);
             }
         }
+        regular.extend(control_order(self.document, ps_handle).map(|br| br.handle));
 
         // Count excludes model/paper space
         self.writer.write_bit_long(regular.len() as i32);
@@ -899,15 +949,19 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_layer(&mut self, layer: &crate::tables::Layer) {
         let transparency_app = self.document.app_ids.get("AcCmTransparency");
-        let had_transparency_eed = self
+        let source_alpha = self
             .existing_xdata_values(layer.handle, "AcCmTransparency")
-            .is_some_and(|values| {
-                values
-                    .iter()
-                    .any(|value| matches!(value, crate::xdata::XDataValue::Integer32(_)))
-            });
+            .and_then(|values| values.into_iter().find_map(|value| match value {
+                crate::xdata::XDataValue::Integer32(alpha) => Some(alpha),
+                _ => None,
+            }));
         let transparency_eed = transparency_app.and_then(|app| {
-            (!layer.transparency.is_opaque() || had_transparency_eed).then(|| {
+            // Packed zero and explicit opaque are distinct source representations.
+            // An unchanged record already goes through the ordinary XDATA path.
+            let unchanged = source_alpha.and_then(|alpha| {
+                crate::types::Transparency::from_layer_alpha_value(alpha as u32)
+            }) == Some(layer.transparency);
+            (!unchanged && (!layer.transparency.is_opaque() || source_alpha.is_some())).then(|| {
                 let mut bytes = vec![71];
                 bytes.extend_from_slice(&layer.transparency.to_dxf_value().to_le_bytes());
                 (app.handle.value(), bytes)
@@ -922,19 +976,19 @@ impl<'a> DwgObjectWriter<'a> {
             .app_ids
             .get(crate::tables::layer::LAYER_DESCRIPTION_APP)
             .and_then(|app| {
-                let had_description = self
+                let source_description = self
                     .existing_xdata_values(
                         layer.handle,
                         crate::tables::layer::LAYER_DESCRIPTION_APP,
                     )
-                    .is_some_and(|values| {
-                        values
-                            .iter()
-                            .filter(|value| matches!(value, crate::xdata::XDataValue::String(_)))
-                            .count()
-                            >= 2
+                    .and_then(|values| {
+                        values.into_iter().filter_map(|value| match value {
+                            crate::xdata::XDataValue::String(text) => Some(text),
+                            _ => None,
+                        }).nth(1)
                     });
-                (!layer.description.is_empty() || had_description).then(|| {
+                // Replacing an unchanged block moves it behind the verbatim ones.
+                (source_description.as_deref().unwrap_or_default() != layer.description).then(|| {
                     let code_page = crate::io::dxf::code_page::dwg_code_page_index(
                         &self.document.header.code_page,
                     );
@@ -1221,7 +1275,8 @@ impl<'a> DwgObjectWriter<'a> {
                     };
                     let terminator_len = if unicode_text { 2 } else { 1 };
                     if text_cursor + bytes.len() + terminator_len <= area.len() {
-                        shape_number = text_cursor as i16;
+                        // R2007+ counts the offset in UTF-16 code units, earlier versions in bytes
+                        shape_number = (if unicode_text { text_cursor / 2 } else { text_cursor }) as i16;
                         area[text_cursor..text_cursor + bytes.len()].copy_from_slice(&bytes);
                         text_cursor += bytes.len() + terminator_len;
                     } else {
@@ -1307,7 +1362,8 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit(view.perspective);
         self.writer.write_bit(view.front_clipping);
         self.writer.write_bit(view.back_clipping);
-        self.writer.write_bit(view.front_clip_at_eye);
+        // Set when the front clip is at the eye: the opposite of DXF bit 16.
+        self.writer.write_bit(!view.front_clip_at_eye);
 
         if self.version.r2000_plus() {
             self.writer.write_byte(view.render_mode.to_value() as u8);
@@ -2255,6 +2311,7 @@ impl<'a> DwgObjectWriter<'a> {
             model_space_extents: None,
             sab_entries: Vec::new(),
             pending_has_ds_data: false,
+            pending_stored_header: None,
             visited_objects: HashSet::new(),
             class_instance_counts: HashMap::new(),
             pending_type_code: None,
@@ -2265,6 +2322,7 @@ impl<'a> DwgObjectWriter<'a> {
             block_users: std::sync::Arc::clone(&self.block_users),
             entity_modes: std::sync::Arc::clone(&self.entity_modes),
             live_handles: std::sync::Arc::clone(&self.live_handles),
+            block_ordinals: std::sync::Arc::clone(&self.block_ordinals),
             owner_overrides: HashMap::new(),
             linetype_handles: HashMap::new(),
             entity_layer_handles: foldhash::HashMap::default(),
@@ -2562,13 +2620,20 @@ impl<'a> DwgObjectWriter<'a> {
 
         // An anonymous header stores the bare name (`*U`); its marker keeps the
         // number (`*U2`), as AutoCAD writes them, so readers that name a
-        // definition after its marker can tell the definitions apart.
-        let marker_name = if record.flags.anonymous && record.name.starts_with('*') {
-            record.name.as_str()
-        } else {
-            dwg_block_name(self.document, record, self.paper_space_block_handle)
+        // definition after its marker can tell the definitions apart. The
+        // number is the definition's place in BLOCK_CONTROL, which readers
+        // count again: a definition removed before it moves it down.
+        let stored = dwg_block_name(self.document, record, self.paper_space_block_handle);
+        let marker_name = match self.block_ordinals.get(&record.handle) {
+            Some(ordinal) if stored != record.name && stored.len() == 2 => {
+                std::borrow::Cow::Owned(format!("{stored}{ordinal}"))
+            }
+            _ if record.flags.anonymous && record.name.starts_with('*') => {
+                std::borrow::Cow::Borrowed(record.name.as_str())
+            }
+            _ => std::borrow::Cow::Borrowed(stored),
         };
-        self.writer.write_variable_text(marker_name);
+        self.writer.write_variable_text(&marker_name);
 
         self.register_object(common.handle);
     }
@@ -3054,6 +3119,93 @@ mod registered_class_proxy_tests {
                 class_number(&doc, OBJECT_CLASS.0),
                 "{version:?}: the proxy object names no class"
             );
+        }
+    }
+}
+
+/// The view mode of a VIEW record. A DWG stores four bits of DXF group 71,
+/// the last one (front clip at the eye) as the opposite of DXF bit 16 (front
+/// clip not at the eye).
+#[cfg(test)]
+mod view_mode_tests {
+    use super::*;
+    use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+    use crate::tables::View;
+    use crate::DxfWriter;
+
+    /// The four view mode bits written for the view `handle`.
+    fn dwg_bits(doc: &CadDocument, handle: Handle) -> [bool; 4] {
+        let (output, handles, _, _) = DwgObjectWriter::new(doc).unwrap().write();
+        let offsets: HashMap<u64, i64> = handles
+            .iter()
+            .map(|(handle, offset)| (*handle, i64::from(*offset)))
+            .collect();
+        let offset = usize::try_from(offsets[&handle.value()]).unwrap();
+        let reader = DwgObjectReader::new(output, doc.version, offsets).unwrap();
+        let (type_code, mut record) = reader.read_record_at(offset).unwrap();
+        assert_eq!(type_code, common::OBJ_VIEW);
+        reader.read_common_non_entity_data(&mut record, type_code);
+        assert_eq!(record.read_variable_text(), "V1");
+        if reader.version().r2007_plus() {
+            record.read_bit_short(); // xref resolved
+        } else {
+            record.read_bit(); // xref referenced
+            record.read_bit_short(); // xref index
+            record.read_bit(); // xref dependent
+        }
+        record.read_bit_double(); // height
+        record.read_bit_double(); // width
+        record.read_2raw_double(); // center
+        record.read_3bit_double(); // target
+        record.read_3bit_double(); // direction
+        for _ in 0..4 {
+            record.read_bit_double(); // twist, lens length, front and back clip
+        }
+        std::array::from_fn(|_| record.read_bit())
+    }
+
+    /// Group 71 of the only VIEW record in the DXF of `doc`.
+    fn dxf_view_mode(doc: &CadDocument) -> i32 {
+        let dxf = DxfWriter::new(doc).write_to_vec().unwrap();
+        let text = String::from_utf8(dxf).unwrap();
+        let mut lines = text.lines().map(str::trim);
+        let mut in_view = false;
+        while let Some(code) = lines.next() {
+            let value = lines.next().expect("a value for each code");
+            if code == "0" {
+                in_view = value == "VIEW";
+            } else if in_view && code == "71" {
+                return value.parse().unwrap();
+            }
+        }
+        panic!("no VIEW record with a group 71");
+    }
+
+    #[test]
+    fn the_front_clip_bit_is_the_opposite_of_dxf_bit_16() {
+        for version in [
+            DxfVersion::AC1015,
+            DxfVersion::AC1018,
+            DxfVersion::AC1024,
+            DxfVersion::AC1032,
+        ] {
+            for (front_clipping, bit_16) in [(false, false), (true, false), (true, true)] {
+                let mut doc = CadDocument::with_version(version);
+                let mut view = View::new("V1");
+                view.handle = doc.allocate_handle();
+                view.front_clipping = front_clipping;
+                view.front_clip_at_eye = bit_16;
+                let handle = view.handle;
+                doc.views.add(view).unwrap();
+
+                let mode = i32::from(front_clipping) * 2 + i32::from(bit_16) * 16;
+                assert_eq!(dxf_view_mode(&doc), mode, "{version:?}");
+                assert_eq!(
+                    dwg_bits(&doc, handle),
+                    [false, front_clipping, false, !bit_16],
+                    "{version:?}: DXF 71 = {mode}"
+                );
+            }
         }
     }
 }

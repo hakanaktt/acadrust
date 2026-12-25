@@ -363,7 +363,7 @@ fn construct(
             #[expect(clippy::unreachable, reason = "`construct` is called for walls, doors and windows only")]
             _ => unreachable!(),
         }
-        entity_tail(w, kind, common.handle);
+        entity_tail(w, kind);
     });
     let mut data = ToolsetEntity::from_parts(name, cpp, common.graphic_data.as_deref());
     data.dwg_type_code = type_code;
@@ -404,6 +404,24 @@ fn register_class(
         class.maintenance_version = 3;
     }
     document.classes.add_or_update(class);
+    document
+        .classes
+        .get_by_name(name)
+        .map(|class| class.class_number)
+        .ok_or_else(|| invalid("Arch class was not registered"))
+}
+
+/// The class number of an object class of the base application, registered as
+/// that application does when the drawing does not know the class yet.
+pub(super) fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str) -> Result<i16, DxfError> {
+    if !document.classes.contains(name) {
+        let mut class = DxfClass::new(name, cpp);
+        class.application_name = APPLICATION.replacen("AecArchBase80", "AecBase80", 1);
+        class.proxy_flags = ProxyFlags(129);
+        class.dwg_version = 23;
+        class.maintenance_version = 3;
+        document.classes.add_or_update(class);
+    }
     document
         .classes
         .get_by_name(name)
@@ -667,7 +685,6 @@ fn entity_prefix(w: &mut DwgMergedWriter, schema: i16, location: Vector3, direct
     w.write_byte(1);
     w.write_bit(false);
     marker(w);
-    text(w, "");
     for vector in [
         location,
         direction,
@@ -723,7 +740,7 @@ fn opening_body(w: &mut DwgMergedWriter, kind: ArchKind, width: f64, height: f64
         w.write_bit(true);
     }
 }
-fn entity_tail(w: &mut DwgMergedWriter, kind: ArchKind, handle: Handle) {
+fn entity_tail(w: &mut DwgMergedWriter, kind: ArchKind) {
     class_tag(w, 45);
     empty_group(w, 1);
     class_tag(w, 196);
@@ -732,7 +749,6 @@ fn entity_tail(w: &mut DwgMergedWriter, kind: ArchKind, handle: Handle) {
     marker(w);
     marker(w);
     bs(w, 2);
-    w.write_handle(DwgReferenceType::SoftPointer, handle.value());
     for _ in 0..if kind == ArchKind::Wall { 2 } else { 4 } {
         marker(w);
     }

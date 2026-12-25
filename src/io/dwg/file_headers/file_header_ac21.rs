@@ -449,6 +449,8 @@ pub struct DwgFileHeaderWriterAC21 {
     version: DxfVersion,
     /// Maintenance release used by this file and its auxiliary header.
     pub(crate) maintenance_version: u8,
+    /// Declared DWG code page, independent of the UTF-16 string encoding.
+    pub(crate) code_page: u16,
     /// Section info records, keyed by section name.
     sections: Vec<AC21SectionInfo>,
     /// Page map: all pages written so far.
@@ -481,6 +483,7 @@ impl DwgFileHeaderWriterAC21 {
                 crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_maintenance_version(
                     version,
                 ) as u8,
+            code_page: crate::io::dxf::code_page::dwg_code_page_index("ANSI_1252"),
             sections: Vec::new(),
             page_records: Vec::new(),
             crc_seed: 0,
@@ -1278,7 +1281,7 @@ impl DwgFileHeaderWriterAC21 {
             cursor.write_all(&[self.maintenance_version])?;
 
             // 0x13: Codepage (2 bytes)
-            cursor.write_u16::<LittleEndian>(30)?; // ANSI_1252
+            cursor.write_u16::<LittleEndian>(self.code_page)?;
 
             // 0x15: 3 zero bytes
             cursor.write_all(&[0u8; 3])?;

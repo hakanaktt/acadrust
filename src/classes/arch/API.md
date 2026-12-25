@@ -17,9 +17,14 @@ properties, including handle, layer, color, and visibility. Cloning an entity
 assigns its new identity while preserving the targets of relative references.
 Writing an opaque class body into a different DWG version is unsupported.
 
-DXF export requires native DXF codes for every Arch entity and object.
-DWG-only AEC payloads produce an error before output is written. This prevents
-an apparently successful export that silently loses Arch geometry.
+A DXF export writes an Arch record with stored DXF codes as that class.
+One read from DWG goes out as a standard proxy (`ACAD_PROXY_ENTITY` or
+`ACAD_PROXY_OBJECT`) carrying its cached graphics and its class-body data,
+strings, and references. Reading that DXF and saving it to DWG in the version
+the proxy was filed by writes each such proxy back as its own class, with the
+same class body. A record with neither graphics nor a readable body, or whose
+body refers to a record the DXF leaves out, is omitted and reported by
+`DxfWriter::omitted_architecture_records`.
 `ToolsetObject::new` provides class identity only; a native body is required to
 write that object to DWG.
 
@@ -82,6 +87,39 @@ if let Some(placement) = decoded.placement {
 let _schema = decoded.schema;
 let _labels = decoded.strings;
 ```
+
+## Reading and writing every field
+
+`ToolsetEntity::native_record` and `ToolsetObject::native_record` read a whole
+class body into an [`AecRecord`](crate::classes::arch::AecRecord): the values
+of every class level in stored order, with the objects it owns. Known fields
+have names (`width`, `style`, `views`); the others are there without one. A
+record is returned only when its layout accounts for every bit, text and
+reference. Otherwise the call is an error and the record stays as stored.
+
+`set_native_record` writes an edited record back, for a record stored in the
+document's DWG version. Adding or removing members of an array needs its count
+field changed too; a record that does not read back the same is refused.
+Cached graphics are kept as they are. `set_native_records` writes several at
+once, all or none: a door that slides along its wall and the anchor that holds
+it there, or everything a move changes.
+
+```rust
+use acadrust::classes::arch::{set_native_record, AecValue};
+
+let mut record = data.native_record()?;
+if let Some(door) = record.body_mut() {
+    door.set("open_percent", AecValue::Real(90.0));
+}
+set_native_record(&mut document, handle, &record)?;
+```
+
+`convert_native_records` stores the records that came from another DWG version
+in the version of the document, which the writer asks for: set
+`document.version`, convert, write. It returns how many it had to leave.
+
+The layouts of the classes are in `records.txt`, described in the
+[`record`](crate::classes::arch::record) module.
 
 ## Geometry and Editing
 

@@ -333,7 +333,12 @@ pub(crate) fn object_class_names(object: &ObjectType) -> Vec<std::borrow::Cow<'_
                 Cow::Owned(format!("ACDB{canonical}")),
             ];
         }
-        _ => return Vec::new(),
+        // An application's record keeps its class: without it the number it
+        // is written with names another class, or none.
+        other => match other.toolset_record() {
+            Some((_, record)) => &record.dxf_name,
+            None => return Vec::new(),
+        },
     };
     vec![Cow::Borrowed(name)]
 }
@@ -832,21 +837,27 @@ impl DwgObjectWriter<'_> {
     }
 
     fn write_proxy_object(&mut self, value: &ProxyObject) {
+        // Data in DXF format (70 1) is not a class body.
+        let revived = (!value.from_dxf && value.dxf_data.is_empty())
+            .then(|| self.revived_proxy_class(value.class_id, value.dwg_version, false))
+            .flatten();
         self.write_common_non_entity_data(
-            common::OBJ_PROXY_OBJECT,
+            revived.unwrap_or(common::OBJ_PROXY_OBJECT),
             value.handle,
             value.owner,
             &value.reactors,
             &value.xdictionary_handle,
         );
-        self.write_proxy_fields(
-            common::OBJ_PROXY_OBJECT,
-            value.class_id,
-            &value.dxf_subclass,
-            value.dwg_version,
-            value.maintenance_version,
-            value.from_dxf,
-        );
+        if revived.is_none() {
+            self.write_proxy_fields(
+                common::OBJ_PROXY_OBJECT,
+                value.class_id,
+                &value.dxf_subclass,
+                value.dwg_version,
+                value.maintenance_version,
+                value.from_dxf,
+            );
+        }
         let payload = value.payload.data();
         for bit_index in 0..value.payload.bit_count as usize {
             let byte = payload.get(bit_index / 8).copied().unwrap_or(0);
@@ -1676,11 +1687,21 @@ impl DwgObjectWriter<'_> {
         // only strip the newer roots during an actual down-conversion.
         let preserve_source_schema = self.version.r13_14_only()
             && self.document.dwg_source_version == Some(self.dxf_version);
+        // The reader keeps explicit null slots, including repeated empty
+        // names. Preserve their positions on modern same-version rewrites.
+        let preserve_null = self.version.r2000_plus()
+            && self.document.dwg_source_version == Some(self.dxf_version);
         let entries: Vec<&(String, Handle)> = if self.version.r2000_plus() || preserve_source_schema
         {
             dict.entries
                 .iter()
-                .filter(|(_, h)| !h.is_null() && self.is_writable_object(h))
+                .filter(|(_, h)| {
+                    if h.is_null() {
+                        preserve_null
+                    } else {
+                        self.is_writable_object(h)
+                    }
+                })
                 .collect()
         } else {
             dict.entries

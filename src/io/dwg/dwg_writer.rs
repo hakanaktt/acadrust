@@ -73,7 +73,10 @@ impl DwgWriter {
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
-        prepare_database_references(&mut prepared);
+        prepare_references(
+            &mut prepared,
+            document.dwg_source_version == Some(document.version),
+        );
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
@@ -176,7 +179,10 @@ impl DwgWriter {
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
-        prepare_database_references(&mut prepared);
+        prepare_references(
+            &mut prepared,
+            document.dwg_source_version == Some(document.version),
+        );
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
@@ -693,6 +699,10 @@ fn prepare_book_colors(document: &mut std::borrow::Cow<'_, CadDocument>) -> Resu
 /// The caller's document stays unchanged; corrections exist only in the output
 /// copy.
 pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    prepare_references(document, false);
+}
+
+fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_version_dwg: bool) {
     use crate::entities::EntityType;
     use crate::objects::ObjectType;
     use std::collections::{HashMap, HashSet};
@@ -714,7 +724,19 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
                     .iter()
                     .flat_map(|path| path.boundary_handles.iter().copied())
                     .collect();
-                if boundaries.is_empty()
+                // A normal save need not repair a pre-existing one-way link.
+                // Keep the repair for new links and deleted boundaries.
+                let source = document
+                    .source_hatch_links
+                    .get(&hatch.common.handle)
+                    .filter(|links| {
+                        same_version_dwg
+                            && links
+                                .paths
+                                .iter()
+                                .eq(hatch.paths.iter().map(|p| &p.boundary_handles))
+                    });
+                if (boundaries.is_empty() && source.is_none())
                     || boundaries
                         .iter()
                         .any(|handle| document.get_entity(*handle).is_none())
@@ -723,6 +745,9 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
                     continue;
                 }
                 for boundary_handle in boundaries {
+                    if source.is_some_and(|links| links.missing.contains(&boundary_handle)) {
+                        continue;
+                    }
                     if document
                         .get_entity(boundary_handle)
                         .is_some_and(|boundary| {
@@ -1045,13 +1070,15 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
 
 /// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
 /// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
-/// those back (#1525), so the writer must split them again.
+/// those back (#1525), so the writer must split them again. What the reader
+/// kept for that and no line took back is left out.
 fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if document.version < DxfVersion::AC1032
         && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
     {
         crate::io::dxf::multiline_attributes::split(document.to_mut());
     }
+    crate::io::dxf::multiline_attributes::drop_line_dictionaries(document);
 }
 
 /// An INSERT's SEQEND is written under a handle no other record of the drawing has.
@@ -1342,6 +1369,22 @@ fn objects_in_handle_order(document: &CadDocument) -> Vec<(Handle, &crate::objec
 /// class, and readers refuse the proxy (ODA: "No ClassId").
 fn prepare_legacy_classes(document: &mut CadDocument) {
     let proxies = proxy_classes(document);
+    // The classes of toolset records can share a DXF name.
+    let entities = document.entities().filter_map(|entity| match entity {
+        crate::entities::EntityType::Extended(entity) => {
+            entity.data.toolset_record().map(|(_, data)| (&data.dxf_name, &data.cpp_class_name))
+        }
+        _ => None,
+    });
+    let objects = objects_in_handle_order(document)
+        .into_iter()
+        .filter_map(|(_, object)| object.toolset_record().map(|(_, data)| (&data.dxf_name, &data.cpp_class_name)));
+    let mut named = std::collections::HashSet::new();
+    let toolsets: Vec<_> = entities
+        .chain(objects)
+        .filter(|names| named.insert(*names))
+        .filter_map(|(dxf_name, cpp_class_name)| document.classes.get_exact(dxf_name, cpp_class_name).cloned())
+        .collect();
     let entity_classes = document.entities().map(entity_class_name);
     let object_classes = objects_in_handle_order(document)
         .into_iter()
@@ -1375,6 +1418,7 @@ fn prepare_legacy_classes(document: &mut CadDocument) {
             document.classes.add_or_update(class);
         }
     }
+    toolsets.into_iter().for_each(|class| document.classes.add_exact(class));
 
     for (proxy, class) in proxies {
         let Some(number) = document
@@ -1909,6 +1953,39 @@ fn prepare_header(
             });
         if !is_default_name || !handle_is_valid_custom {
             h.current_dimstyle_handle = s.handle;
+        }
+    }
+    // The current linetype and multiline style ($CELTYPE, $CMLSTYLE) in the same way.
+    if let Some(lt) = document
+        .line_types
+        .iter()
+        .find(|lt| lt.name.eq_ignore_ascii_case(&h.current_linetype_name))
+    {
+        let is_default_name = h.current_linetype_name.eq_ignore_ascii_case("ByLayer");
+        let handle_is_valid_custom = !h.current_linetype_handle.is_null()
+            && document.line_types.iter().any(|t| {
+                t.handle == h.current_linetype_handle && !t.name.eq_ignore_ascii_case("ByLayer")
+            });
+        if !is_default_name || !handle_is_valid_custom {
+            h.current_linetype_handle = lt.handle;
+        }
+    }
+    // A handle that names no style gets Standard's below.
+    if !h.multiline_style.eq_ignore_ascii_case("Standard") {
+        let named = document
+            .objects
+            .values()
+            .filter_map(|object| match object {
+                crate::objects::ObjectType::MLineStyle(s)
+                    if s.name.eq_ignore_ascii_case(&h.multiline_style) && !s.handle.is_null() =>
+                {
+                    Some(s.handle)
+                }
+                _ => None,
+            })
+            .min_by_key(|handle| handle.value());
+        if let Some(handle) = named {
+            h.current_multiline_style_handle = handle;
         }
     }
 
@@ -2494,6 +2571,7 @@ fn write_ac21_impl<W: Write + Seek>(
         fhw.maintenance_version = document.maintenance_version;
     }
     let maint = fhw.maintenance_version;
+    fhw.code_page = crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page);
     fhw.skip_lz77 = skip_lz77;
 
     // ── Phase 1: Compute objects FIRST to get handle map ──
@@ -3653,6 +3731,73 @@ mod tests {
         assert!(by_name("ACDBASSOCCOMPOUNDACTIONPARAM").was_zombie);
         assert!(by_name("ACDBASSOCOSNAPPOINTREFACTIONPARAM").was_zombie);
         assert!(by_name("ACDBDICTIONARYWDFLT").instance_count > 0);
+    }
+
+    #[test]
+    fn imported_hatch_links_survive_unrelated_edits() {
+        use crate::entities::{BoundaryPath, Circle, EntityType, Hatch, Line};
+        use crate::DwgReader;
+        let mut d = CadDocument::with_version(DxfVersion::AC1015);
+        let edge = d.add_entity(EntityType::Circle(Circle::new())).unwrap();
+        let mut add = |source: Option<Handle>| {
+            let mut hatch = Hatch::solid();
+            hatch.is_associative = true;
+            let mut path = BoundaryPath::new();
+            path.boundary_handles.extend(source);
+            hatch.paths.push(path);
+            d.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap()
+        };
+        let empty = add(None);
+        let linked = add(Some(edge));
+        // Encode the source state without the public writer's repair pass.
+        let mut out = Cursor::new(Vec::new());
+        write_ac15(&mut out, &d, d.version).unwrap();
+        let mut read = DwgReader::from_stream(Cursor::new(out.into_inner()))
+            .read()
+            .unwrap();
+        let check = |doc: &CadDocument| {
+            let Some(EntityType::Hatch(h)) = doc.get_entity(empty) else {
+                panic!("missing hatch")
+            };
+            let Some(EntityType::Hatch(other)) = doc.get_entity(linked) else {
+                panic!("missing hatch")
+            };
+            assert_eq!(other.paths[0].boundary_handles, [edge]);
+            assert_eq!(
+                (
+                    h.is_associative,
+                    doc.get_entity(edge).unwrap().common().reactors.clone()
+                ),
+                (true, vec![])
+            );
+        };
+        check(&read);
+        read.add_entity(EntityType::Line(Line::from_coords(
+            0., 0., 0., 100., 0., 0.,
+        )))
+        .unwrap();
+        let bytes = DwgWriter::write_to_vec(&read).unwrap();
+        check(&DwgReader::from_stream(Cursor::new(bytes)).read().unwrap());
+
+        // A changed source list is a new association, and a removed
+        // boundary must not leave a dangling link.
+        if let Some(EntityType::Hatch(h)) = read.get_entity_mut(empty) {
+            h.paths[0].boundary_handles.push(edge);
+        }
+        let mut prepared = std::borrow::Cow::Borrowed(&read);
+        prepare_references(&mut prepared, true);
+        assert_eq!(
+            prepared.get_entity(edge).unwrap().common().reactors,
+            [empty]
+        );
+        read.remove_entity(edge).unwrap();
+        let mut prepared = std::borrow::Cow::Borrowed(&read);
+        prepare_references(&mut prepared, true);
+        let Some(EntityType::Hatch(h)) = prepared.get_entity(linked) else {
+            panic!("missing hatch")
+        };
+        assert!(!h.is_associative);
+        assert!(h.paths[0].boundary_handles.is_empty());
     }
 
     #[test]

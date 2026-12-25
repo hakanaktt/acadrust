@@ -15,7 +15,10 @@ mod catchment;
 mod catchment_label;
 mod catchment_label_edit;
 mod corridor;
+mod corridor_build;
 mod corridor_feature_lines;
+mod corridor_record;
+pub(super) use corridor_record::name_built as name_built_corridor;
 mod default_styles;
 mod depth_label_edit;
 mod elevation_ranges;
@@ -135,6 +138,7 @@ pub use corridor::{
     add_corridor, add_corridor_with, add_corridor_with_style, remove_corridor,
     set_corridor_region_stations, set_corridor_region_targets,
 };
+pub use corridor_build::{set_built_corridor, set_corridor_definition, CorridorBuild, CorridorLine};
 pub use corridor_feature_lines::{
     add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry,
     CorridorFeatureLineEntry, CorridorFeatureLineSite,
@@ -220,8 +224,8 @@ pub use grading_edit::{
     grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings,
     set_grading_tools_criteria, GradingCriteriaUpdate,
 };
-pub use grading_add::{add_grading_to_distance, grade_to_distance_of, remove_grading_to_distance, GradeToDistance};
-pub use grading_entity::{add_grading_minimal, add_grading_pool_head, grading_anchor, GradingSkeleton};
+pub use grading_add::{add_grading_to_distance, grade_to_distance_of, remove_grading_to_distance, set_grading_styles, GradeTarget, GradeToDistance};
+pub use grading_entity::{add_grading_minimal, add_grading_pool_head, grading_anchor, grading_second_anchor, GradingSkeleton};
 pub use grid::{
     add_dem_grid_surface, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface,
     add_tin_volume_surface_bounded, dem_grid, VolumeBoundary,
@@ -270,7 +274,7 @@ pub use parcel_style::{
 };
 pub use paste::{
     add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface,
-    set_tin_surface_definitions, set_tin_surface_triangles,
+    set_tin_surface_definitions, set_tin_surface_stored_triangles, set_tin_surface_triangles,
 };
 pub use pipe_section_labels::{
     add_pipe_section_label, remove_pipe_section_label, set_pipe_section_label,
@@ -326,7 +330,7 @@ pub use site::{
     LotLineOptions, LotLinePiece, ParcelInfo, ParcelProperties, ParcelStyleChoices, SiteSettings,
     StyleInfo, PARCEL_NUMBER, PARCEL_STYLE_NAME,
 };
-pub use site::{feature_line_breaks, site_geometry, site_gradings, SiteGeometry, SiteGrading};
+pub use site::{feature_line_breaks, grading_face_rings, site_geometry, site_grading_styles, site_gradings, SiteGeometry, SiteGrading};
 pub use station_elevation_labels::{
     add_profile_view_depth_label, add_station_elevation_label, remove_profile_view_depth_label,
     remove_station_elevation_label, set_profile_view_depth_label, set_station_elevation_label,

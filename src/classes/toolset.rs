@@ -402,6 +402,70 @@ pub(crate) fn point_is_finite(point: Vector3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
 
+/// A merged reader over an entity record's class body, after its common
+/// entity data.
+#[cfg(any(feature = "arch", feature = "raster"))]
+pub(crate) fn open_entity(
+    data: &ToolsetEntity,
+) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
+    open_entity_encoded(data, encoding_rs::WINDOWS_1252.into())
+}
+
+/// [`open_entity`] with the encoding that texts before AC1021 are in.
+#[cfg(any(feature = "arch", feature = "raster"))]
+pub(crate) fn open_entity_encoded(
+    data: &ToolsetEntity,
+    encoding: crate::io::dxf::code_page::LegacyEncoding,
+) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
+    let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
+        crate::error::DxfError::Parse("toolset entity has no DWG body".into())
+    })?;
+    let version = data.dwg_source_version.unwrap_or(DxfVersion::AC1032);
+    let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::with_encoding(
+        Vec::new(),
+        version,
+        Default::default(),
+        encoding,
+    )?;
+    let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits)?;
+    let common = objects.read_common_entity_data(&mut reader, type_code);
+    reader.set_ref_handle(common.common.handle);
+    reader.check_error()?;
+    Ok(reader)
+}
+
+/// A merged reader over a dictionary object record's class body, after its
+/// common object data.
+#[cfg(any(feature = "arch", feature = "raster"))]
+pub(crate) fn open_object(
+    object: &ToolsetObject,
+) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
+    open_object_encoded(object, encoding_rs::WINDOWS_1252.into())
+}
+
+/// [`open_object`] with the encoding that texts before AC1021 are in.
+#[cfg(any(feature = "arch", feature = "raster"))]
+pub(crate) fn open_object_encoded(
+    object: &ToolsetObject,
+    encoding: crate::io::dxf::code_page::LegacyEncoding,
+) -> crate::error::Result<crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader> {
+    let raw = object.raw_dwg_data.as_deref().ok_or_else(|| {
+        crate::error::DxfError::Parse("toolset object has no DWG body".into())
+    })?;
+    let version = object.raw_dwg_version.unwrap_or(DxfVersion::AC1032);
+    let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::with_encoding(
+        Vec::new(),
+        version,
+        Default::default(),
+        encoding,
+    )?;
+    let (type_code, mut reader) = objects.read_raw_record(raw, object.raw_dwg_handle_bits)?;
+    reader.set_ref_handle(object.handle.value());
+    objects.read_common_non_entity_data(&mut reader, type_code);
+    reader.check_error()?;
+    Ok(reader)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

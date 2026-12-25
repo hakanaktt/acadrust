@@ -2802,38 +2802,159 @@ pub struct SiteGrading {
     pub end_edge: i32,
 }
 
-/// The gradings site container `container` keeps (see [`SiteGrading`]);
-/// empty when it keeps none or its elements cannot be read.
-pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+/// The gradings site container `container` lists, each as its grading
+/// (null for an erased one's block), cut style and fill style (null:
+/// none), read from the container's references alone (see
+/// [`SiteGrading`]): it holds when the container's elements do not read.
+pub fn site_grading_styles(doc: &CadDocument, container: Handle) -> Vec<[u64; 3]> {
     let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
-    let Some(heads) = o.element_heads() else { return Vec::new() };
     let is = |h: u64, name: &str| match doc.objects.get(&Handle::new(h)) {
         Some(crate::objects::ObjectType::Civil(a)) => a.dxf_name == name,
         _ => false,
     };
     let grading = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING"));
-    let refs = o.decode().handles;
-    let runs: Vec<[u64; 3]> = refs
+    o.decode()
+        .handles
         .windows(4)
-        .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && grading(w[3]))
+        // A group whose grading was erased keeps its block, its grading null.
+        .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && (w[3] == 0 || grading(w[3])))
         .map(|w| [w[3], w[0], w[1]])
-        .collect();
-    let groups = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100);
+        .collect()
+}
+
+/// The gradings site container `container` keeps (see [`SiteGrading`]);
+/// empty when it keeps none or its elements cannot be read.
+pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
+    let Some(heads) = o.element_heads() else { return Vec::new() };
+    let runs = site_grading_styles(doc, container);
+    let groups: Vec<_> = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100).collect();
+    // An erased grading's block keeps a group of its own, or (measured: the
+    // first grading of a site erased, s0) a `0x100` group: there the block
+    // has no group in the list above, and pairing it would give each later
+    // grading the group of the one before it.
+    let runs: Vec<[u64; 3]> = match groups.len() == runs.len() {
+        true => runs,
+        false => runs.into_iter().filter(|[g, _, _]| *g != 0).collect(),
+    };
     groups
+        .into_iter()
         .zip(runs)
+        .filter(|(_, [g, _, _])| *g != 0)
         .filter_map(|(group, [g, cut, fill])| {
-            let face = heads.iter().find(|h| h.kind == 1 && h.parent == group.id)?;
+            // A grading split into faces (cut and fill, measured on a
+            // grading to a surface) keeps its start projection on its first
+            // face, its end projection on its last.
+            let faces: Vec<_> = heads.iter().filter(|h| h.kind == 1 && h.parent == group.id).collect();
+            let face = faces.first()?;
+            let word = |i: usize| faces.iter().map(|f| f.words[i]).find(|w| *w != 0).unwrap_or(0);
             Some(SiteGrading {
                 grading: Handle::new(g),
                 cut_style: Handle::new(cut),
                 fill_style: Handle::new(fill),
                 daylight_edge: face.words[2],
                 footprint_edge: face.words[3],
-                start_edge: face.words[4],
-                end_edge: face.words[5],
+                start_edge: word(4),
+                end_edge: word(5),
             })
         })
         .collect()
+}
+
+/// The faces a site grading keeps in its container, each as the rings
+/// of 3D points bounding it: of the faces beside its daylight line, the
+/// ones whose every boundary segment lies on the grading's own edges (its
+/// daylight line, footprint and end projections; see [`SiteGrading`]) or
+/// between two such faces.
+/// Read from the container's
+/// topology, so it holds for any form a grading takes, the ones
+/// [`super::grade_to_distance_of`] does not read too. `None` when the
+/// record is no site's grading or its container's topology cannot be
+/// read.
+/// A ring is its nodes in order, the first again at its end, each with the
+/// bulge (`tan(sweep / 4)`, positive to the left) of the segment that
+/// starts there as the topology keeps it, 0 for a straight one. The caller
+/// cuts an arc into points.
+// ponytail: a face beside the daylight line that also meets another
+// record's edge (other than lying on one of its own) is left out; walk
+// the face elements if those faces need to reach a surface.
+pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<([f64; 3], f64)>>> {
+    let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
+        site_gradings(doc, *h).into_iter().find(|x| x.grading == grading).map(|x| (*h, x))
+    })?;
+    let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return None };
+    let t = o.topology()?;
+    let own: Vec<i32> = [site.daylight_edge, site.footprint_edge, site.start_edge, site.end_edge].into_iter().filter(|e| *e != 0).collect();
+    // Every segment: its edge, its end nodes and points, its two faces.
+    let mut segments = Vec::new();
+    for (k, edge) in t.edges.iter().enumerate() {
+        let id = t.edge_ids.get(k).copied().unwrap_or(0);
+        for w in edge.windows(2) {
+            let point = |v: &crate::classes::civil::TopologyVertex| [v.point.x, v.point.y, v.z];
+            segments.push((id, (w[0].node, point(&w[0])), (w[1].node, point(&w[1])), w[0].faces, w[0].bulge));
+        }
+    }
+    type Segment = (i32, FaceNode, FaceNode, (i32, i32), f64);
+    let on = |f: i32, s: &Segment| f != 0 && (s.3 .0 == f || s.3 .1 == f);
+    // The faces beside its daylight line (a grading whose daylight line
+    // collapsed keeps none: beside its end projections).
+    let seeds: Vec<i32> = match site.daylight_edge {
+        0 => [site.start_edge, site.end_edge].into_iter().filter(|e| *e != 0).collect(),
+        d => vec![d],
+    };
+    let mut faces: Vec<i32> = segments.iter().filter(|s| seeds.contains(&s.0)).flat_map(|s| [s.3 .0, s.3 .1]).filter(|f| *f > 1).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let mut rings = Vec::new();
+    // A segment between two faces beside the daylight line (the zero
+    // length projection splitting a face into cut and fill, measured on a
+    // grading to a surface) bounds its faces too.
+    // So does another record's segment lying on one of its own (measured:
+    // a grading inside a closed footprint, its start projection along the
+    // footprint, s1).
+    let doubled = |s: &Segment| segments.iter().any(|o| own.contains(&o.0) && ((o.1 .0, o.2 .0) == (s.1 .0, s.2 .0) || (o.1 .0, o.2 .0) == (s.2 .0, s.1 .0)));
+    let kept = |s: &Segment| own.contains(&s.0) || (faces.contains(&s.3 .0) && faces.contains(&s.3 .1)) || doubled(s);
+    // A grading without a daylight line between both its end projections
+    // (measured: one graded onto another feature line, its far side that
+    // line's edge) keeps the face between them, whatever else bounds it.
+    let between = |f: i32| site.daylight_edge == 0 && seeds.len() == 2 && seeds.iter().all(|e| segments.iter().any(|s| s.0 == *e && on(f, s)));
+    for f in faces.iter().copied().filter(|f| between(*f) || segments.iter().filter(|s| on(*f, s)).all(kept)) {
+        // Each segment run with the face on its same side, so a node many
+        // segments meet at (a zero length projection's) is left the right
+        // way.
+        let mut sides: Vec<(FaceNode, FaceNode, f64)> = Vec::new();
+        for side in segments.iter().filter(|s| on(f, s)).map(|s| if s.3 .0 == f { (s.1, s.2, s.4) } else { (s.2, s.1, -s.4) }) {
+            // A segment lying on another is one side.
+            if !sides.iter().any(|t| (t.0 .0, t.1 .0) == (side.0 .0, side.1 .0)) {
+                sides.push(side);
+            }
+        }
+        rings.extend(joined(sides));
+    }
+    Some(rings)
+}
+
+/// A node of a face's boundary and its point.
+type FaceNode = (i32, [f64; 3]);
+
+/// The rings `sides` make, end to start by their nodes: each side from a
+/// node to a node with its bulge, each ring's nodes with the bulge of the
+/// side that starts there.
+fn joined(mut sides: Vec<(FaceNode, FaceNode, f64)>) -> Vec<Vec<([f64; 3], f64)>> {
+    let mut rings = Vec::new();
+    while let Some((a, b, bulge)) = sides.pop() {
+        let mut ring = vec![(a.1, bulge)];
+        let mut end = b;
+        while end.0 != a.0 {
+            let Some(i) = sides.iter().position(|(p, _, _)| p.0 == end.0) else { break };
+            let (_, q, bulge) = sides.swap_remove(i);
+            ring.push((end.1, bulge));
+            end = q;
+        }
+        ring.push((end.1, 0.0));
+        rings.push(ring);
+    }
+    rings
 }
 
 /// The vertices of a Civil 3D feature line: the points of its edge in
@@ -7572,3 +7693,19 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod face_ring_tests {
+    use super::joined;
+
+    /// Sides given in any order come out as a closed ring, each node with
+    /// the bulge of the side that starts there; a second loop is a ring of
+    /// its own.
+    #[test]
+    fn a_ring_keeps_the_bulge_of_each_side() {
+        let p = |n: i32, x: f64, y: f64| (n, [x, y, f64::from(n)]);
+        let (a, b, c, d) = (p(1, 0.0, 0.0), p(2, 10.0, 0.0), p(3, 0.0, 10.0), p(4, 50.0, 0.0));
+        let (e, f) = (p(5, 60.0, 0.0), p(6, 50.0, 10.0));
+        let rings = joined(vec![(d, e, 0.0), (e, f, -0.2), (f, d, 0.0), (b, c, 0.41), (c, a, 0.0), (a, b, 0.0)]);
+        assert_eq!(rings, vec![vec![(a.1, 0.0), (b.1, 0.41), (c.1, 0.0), (a.1, 0.0)], vec![(f.1, 0.0), (d.1, 0.0), (e.1, -0.2), (f.1, 0.0)]]);
+    }
+}

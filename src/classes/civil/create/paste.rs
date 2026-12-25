@@ -10,9 +10,10 @@
 
 use super::elevation_ranges::{kept_ranges, put_ranges};
 use super::merge::source_triangles;
-use super::support::invalid;
-use super::tin::{add_tin_surface_with, default_style, rebuild, write_surface};
-use crate::classes::civil::{CivilKind, TinCrossingElevation, TinDefinition, TinOperation};
+use super::network::typed;
+use super::support::{invalid, put_entity, Body};
+use super::tin::{add_tin_surface_with, default_style, rebuild, stored_triangulation, triangulation, write_surface};
+use crate::classes::civil::{CivilKind, TinCrossingElevation, TinDefinition, TinOperation, TinSurface};
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::types::{Handle, Vector3};
@@ -220,6 +221,44 @@ pub fn set_tin_surface_triangles(doc: &mut CadDocument, surface: Handle, geometr
     if !ranges.is_empty() {
         put_ranges(doc, surface, &ranges)?;
     }
+    Ok(())
+}
+
+/// Gives a TIN surface whose definitions are kept elsewhere (a corridor's
+/// surface) the triangulation `tin`, as the caller works it out. Its
+/// triangulation block alone is written; every other bit of the record
+/// stays. Refused when the surface is not a TIN surface whose definitions
+/// are read, when one of them is a snapshot (it holds a triangulation of
+/// its own), or when `tin` has no triangles or no bounding corners.
+pub fn set_tin_surface_stored_triangles(doc: &mut CadDocument, surface: Handle, tin: &TinSurface) -> Result<(), DxfError> {
+    let unread = || invalid("not a TIN surface whose definitions are read");
+    let (own, _) = definitions_of(doc, surface).ok_or_else(unread)?;
+    if own.iter().any(|d| matches!(d.operation, TinOperation::Kind40(_))) {
+        return Err(invalid("the surface holds a snapshot"));
+    }
+    let (tin, hidden) = stored_triangulation(tin)?;
+    if tin.triangles.is_empty() {
+        return Err(invalid("the triangulation has no triangles"));
+    }
+    let Some(EntityType::Extended(x)) = doc.get_entity(surface) else { return Err(unread()) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(unread()) };
+    let (data, start, end) = a.main_stream().ok_or_else(unread)?;
+    let (from, to) = crate::classes::civil::tin::triangulation_span(data, start, end).ok_or_else(unread)?;
+    let part = |from: usize, to: usize| -> Vec<bool> { (from..to).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect() };
+    let (before, after) = (part(start, from), part(to, end));
+    let body = Body { refs: a.typed_handles().into_iter().map(typed).collect(), strings: a.decode().strings };
+    let common = x.common.clone();
+    put_entity(
+        doc,
+        "AECC_TIN_SURFACE",
+        common,
+        |w| {
+            before.iter().for_each(|b| w.write_bit(*b));
+            triangulation(w, &tin, &hidden);
+            after.iter().for_each(|b| w.write_bit(*b));
+        },
+        body,
+    )?;
     Ok(())
 }
 

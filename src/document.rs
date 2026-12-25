@@ -1279,7 +1279,8 @@ pub struct Preview {
 /// is the expression to evaluate (e.g. `\AcDiesel $(getvar,"cdate")`); for a
 /// *container* field it is the display template with `%<\_FldIdx N>%` markers
 /// that reference child fields. Child fields are the fields whose `owner` is
-/// this field's handle.
+/// this field's handle; `N` counts them in the order of the FIELD object's
+/// [`child_fields`](crate::objects::Field::child_fields).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FieldDef {
@@ -1355,6 +1356,12 @@ impl PartialEq for RecompositionTrace {
     fn eq(&self, _: &Self) -> bool {
         true
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceHatchLinks {
+    pub paths: Vec<Vec<Handle>>,
+    pub missing: HashSet<Handle>,
 }
 
 /// A CAD document containing all drawing data
@@ -1524,6 +1531,10 @@ pub struct CadDocument {
     /// `None` when not loaded from DWG (new/DXF).
     pub dwg_source_version: Option<DxfVersion>,
 
+    /// Source associations with an empty source list or missing reverse links.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
+
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
     /// empty preview when `None`. Not part of DXF.
@@ -1547,6 +1558,9 @@ pub struct CadDocument {
     /// synthetic handle assigned to each imported row.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_block_tags: HashMap<Handle, u32>,
+    /// Original paper-space marker and table names keyed by the imported definition.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) r12_paper_markers: HashMap<Handle, (String, String)>,
     /// Debug aid: every record of the source DWG, verbatim, keyed by handle
     /// (type code, bytes). Only filled when `ACADRUST_RAW_ALL` is set in the
     /// environment; the writer then re-emits these instead of re-serialising
@@ -1576,6 +1590,13 @@ pub struct CadDocument {
     /// which the application marks once another member joins.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) civil_session_edges: HashSet<(u64, i32)>,
+
+    /// The site container edges (container handle, edge id) the grading
+    /// writer added in this session: a later grading in the same session
+    /// marks them as the application does within one, not as edges read
+    /// with the file.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_graded: HashSet<(u64, i32)>,
 
     /// The site container edges the file came with that a change in this
     /// session split (0x80): they keep the mark through later changes,
@@ -1764,17 +1785,20 @@ impl CadDocument {
             reactors_by_handle: SeededMap::default(),
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
+            source_hatch_links: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,
             r12_table_usage: HashMap::new(),
             r12_block_tags: HashMap::new(),
+            r12_paper_markers: HashMap::new(),
             raw_records: SeededMap::default(),
             original_objects: SeededMap::default(),
             raw_record_owners: SeededMap::default(),
             raw_acds_fingerprint: Vec::new(),
             dwg_data_store_handles: HashSet::new(),
             civil_session_edges: HashSet::new(),
+            civil_session_graded: HashSet::new(),
             civil_session_crossed: HashSet::new(),
             section_view_style: None,
             view_rep_refs: HashMap::new(),
@@ -7770,7 +7794,10 @@ fn valid_symbol_table_name(name: &str) -> bool {
 }
 
 /// Non-graphical objects whose owner chain reaches a handle `is_root` accepts.
-fn objects_owned_by(document: &CadDocument, is_root: impl Fn(Handle) -> bool) -> Vec<Handle> {
+pub(crate) fn objects_owned_by(
+    document: &CadDocument,
+    is_root: impl Fn(Handle) -> bool,
+) -> Vec<Handle> {
     document
         .objects
         .keys()
