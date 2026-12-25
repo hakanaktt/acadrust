@@ -6170,8 +6170,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_i16(72, attdef.horizontal_alignment.to_value())?;
 
-        // Alignment point (base code 11 → writes 11, 21, 31)
-        self.writer.write_point3d(11, attdef.alignment_point)?;
+        // Alignment point (base code 11 → writes 11, 21, 31), only of a
+        // justified one: AutoCAD takes the elevation from it.
+        if attdef.horizontal_alignment.to_value() != 0 || attdef.vertical_alignment.to_value() != 0 {
+            self.writer.write_point3d(11, attdef.alignment_point)?;
+        }
 
         // Normal
         self.writer.write_point3d(210, attdef.normal)?;
@@ -6352,8 +6355,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_i16(72, attrib.horizontal_alignment.to_value())?;
 
-        // Alignment point (base code 11 → writes 11, 21, 31)
-        self.writer.write_point3d(11, attrib.alignment_point)?;
+        // Alignment point (base code 11 → writes 11, 21, 31), only of a
+        // justified one: AutoCAD takes the elevation from it.
+        if attrib.horizontal_alignment.to_value() != 0 || attrib.vertical_alignment.to_value() != 0 {
+            self.writer.write_point3d(11, attrib.alignment_point)?;
+        }
 
         // Normal
         self.writer.write_point3d(210, attrib.normal)?;

@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF: an attribute above the XY plane stays there in AutoCAD** - an ATTDEF or ATTRIB that is not justified has no second point (11); the 0,0,0 written put it at height 0 (#1837).
 - **DXF: a vertex of width 0 in a wide POLYLINE keeps it** - the width was left out, which means the polyline's (#1833).
 - **DWG R2018: a framed MTEXT opens in AutoCAD again and keeps its scale** - the file header gives a maintenance version (328, as AutoCAD 2025's), by which AutoCAD decides whether a frame without a fill has a scale, color and transparency after its flags. It was 0, so a frame AutoCAD had made was refused when it was written back, and a new one came out with the default scale of 1.5. Such a frame is now always written with them (#1823).
 - **DXF: the angles of a POINT and a LIGHT are in degrees** - the turn of a POINT's figure (50) and the cone of a LIGHT (50, 51) were read and written as the radians the document holds (#1825).
