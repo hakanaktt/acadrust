@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Tables: the own values of a table from an R2010+ DWG reach a DXF and an older DWG** - its margins, the text heights of its title, header and data rows, that it has no title or header, the rotation and text style of a cell and the scale and fit of its block were lost, as the older record has them in other places. The first rows of a table of data rows only became a title and a header (#1842).
 - **DXF: an underlay AutoCAD wrote has its display values** - the flags (11), and the contrast (75) and fade (25) of a DWF or DGN underlay, are left out by AutoCAD when they are these, and were read as 2, 100 and 0 (#1839).
 - **DXF: an attribute above the XY plane stays there in AutoCAD** - an ATTDEF or ATTRIB that is not justified has no second point (11); the 0,0,0 written put it at height 0 (#1837).
 - **DXF: a vertex of width 0 in a wide POLYLINE keeps it** - the width was left out, which means the polyline's (#1833).
