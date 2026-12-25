@@ -14,7 +14,7 @@
 //! [`walk`]).
 
 use super::bits::Bits;
-use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
+use crate::io::dwg::dwg_stream_readers::bit_reader::TextList;
 use crate::types::Vector3;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -280,7 +280,7 @@ pub struct CorridorSection {
 /// not come out as counted, a link or a shape that names a member the
 /// subassembly does not hold, or a subassembly that hangs from one the
 /// station does not apply.
-pub(super) fn sections(data: &[u8], start: usize, end: usize, strings: &[String], refs: &[u64]) -> Option<Vec<CorridorSection>> {
+pub(super) fn sections(data: &[u8], start: usize, end: usize, strings: &TextList, refs: &[u64]) -> Option<Vec<CorridorSection>> {
     let mut w = walk(&mut Bits::new(data, start, end))?;
     if w.unbuilt {
         return Some(Vec::new());
@@ -289,7 +289,7 @@ pub(super) fn sections(data: &[u8], start: usize, end: usize, strings: &[String]
     let outlines = std::mem::take(&mut w.outline_lists);
     w.definition.boundaries = outlines.into_iter().flatten().collect();
     built_references(&mut w, refs);
-    let texts = |range: &Range<usize>| strings.get(range.clone()).map(<[String]>::to_vec);
+    let texts = |range: &Range<usize>| strings.range(range.clone());
     w.sections.iter().map(|raw| section(raw, &texts, refs)).collect()
 }
 
@@ -348,56 +348,35 @@ fn section(raw: &RawSection, texts: &impl Fn(&Range<usize>) -> Option<Vec<String
 }
 
 /// Return groups aligned to the record-wide point-code catalog.
-pub(super) fn aligned_baselines(
-    data: &[u8], start: usize, end: usize, open_text: impl FnOnce() -> Option<DwgMergedReader>,
-) -> Option<Vec<Groups>> {
+pub(super) fn aligned_baselines(data: &[u8], start: usize, end: usize, open_texts: impl FnOnce() -> Option<TextList>) -> Option<Vec<Groups>> {
     let found = walk(&mut Bits::new(data, start, end))?;
     if found.groups.iter().all(|groups| groups.is_empty() || groups.len() == found.codes) {
         return Some(found.groups);
     }
-    let mut text = open_text()?;
-    align_built_groups(found, &mut text)
+    align_built_groups(found, &open_texts()?)
 }
 
-fn read_corridor_text(reader: &mut DwgMergedReader) -> Option<String> {
-    let before = reader.text_remaining_bits();
-    let value = reader.try_read_variable_text()?;
-    reader.check_error().ok()?;
-    (reader.text_remaining_bits() < before).then_some(value)
-}
-
-fn align_built_groups(found: Walked, reader: &mut DwgMergedReader) -> Option<Vec<Groups>> {
+fn align_built_groups(found: Walked, texts: &TextList) -> Option<Vec<Groups>> {
     (found.built_code_texts.len() == found.groups.len()).then_some(())?;
-    let mut text_index = 4 + found.text_keys;
-    for _ in 0..text_index {
-        read_corridor_text(reader)?;
-    }
-    let catalog = (0..found.codes).map(|i| Some((read_corridor_text(reader)?, i)))
-        .collect::<Option<BTreeMap<_, _>>>()?;
+    (texts.whole() && texts.len() == found.built_text_end).then_some(())?;
+    let first = 4 + found.text_keys;
+    let mut text_index = first + found.codes;
+    let catalog: BTreeMap<String, usize> = texts.range(first..text_index)?.into_iter().zip(0..).collect();
     (catalog.len() == found.codes && !catalog.contains_key("")).then_some(())?;
-    text_index += found.codes;
 
     let mut aligned = Vec::with_capacity(found.groups.len());
     for (span, groups) in found.built_code_texts.into_iter().zip(found.groups) {
         (span.start >= text_index && span.len() == groups.len()).then_some(())?;
-        for _ in text_index..span.start {
-            read_corridor_text(reader)?;
-        }
+        text_index = span.end;
         let mut slots = vec![None; found.codes];
-        for group in groups {
-            let code = read_corridor_text(reader)?;
-            let index = *catalog.get(&code)?;
-            if slots[index].replace(group).is_some() {
+        for (code, group) in texts.range(span)?.iter().zip(groups) {
+            if slots[*catalog.get(code)?].replace(group).is_some() {
                 return None;
             }
         }
         aligned.push(slots.into_iter().map(Option::unwrap_or_default).collect());
-        text_index = span.end;
     }
-    for _ in text_index..found.built_text_end {
-        read_corridor_text(reader)?;
-    }
-    (reader.text_remaining_bits() == 0).then_some(aligned)
+    Some(aligned)
 }
 
 /// A corridor surface's head after its GUID:
@@ -1030,10 +1009,10 @@ fn target(bits: &mut Bits<'_>) -> Option<Option<(usize, bool)>> {
 ///             {subassembly, the one it hangs from or 0}, per target entry
 ///             {subassembly (hard), per target item its objects (soft)}}}
 /// ```
-fn name(w: &mut Walked, strings: &[String], refs: &[u64]) -> Option<()> {
+fn name(w: &mut Walked, strings: &TextList, refs: &[u64]) -> Option<()> {
     let taken = std::cell::Cell::new(0usize);
     let text = || {
-        let t = strings.get(taken.get()).cloned();
+        let t = strings.get(taken.get());
         taken.set(taken.get() + 1);
         t
     };
@@ -1130,7 +1109,7 @@ fn name(w: &mut Walked, strings: &[String], refs: &[u64]) -> Option<()> {
 
 /// The definition of a corridor. Names are filled for a corridor that holds
 /// no built station.
-pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &[String], refs: &[u64]) -> Option<CorridorDefinition> {
+pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &TextList, refs: &[u64]) -> Option<CorridorDefinition> {
     let mut w = walk(&mut Bits::new(data, start, end))?;
     // The surfaces' references open the stream in built records too.
     let first = 3 + w.codes;
@@ -1218,10 +1197,10 @@ pub(super) fn region_stations(data: &[u8], start: usize, end: usize) -> Option<R
 
 /// The corridor-wide point codes that have feature lines: the texts
 /// after the name, the description and one text per text key.
-pub(super) fn point_codes(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<Vec<String>> {
+pub(super) fn point_codes(data: &[u8], start: usize, end: usize, strings: &TextList) -> Option<Vec<String>> {
     let w = walk(&mut Bits::new(data, start, end))?;
     let from = 4 + w.text_keys;
-    strings.get(from..from + w.codes).map(<[String]>::to_vec)
+    strings.range(from..from + w.codes)
 }
 
 /// A region's block after its stations, returning the record count it gives

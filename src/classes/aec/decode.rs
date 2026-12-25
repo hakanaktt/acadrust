@@ -8,6 +8,8 @@
 
 use super::{ToolsetEntity, ToolsetObject};
 pub(crate) use crate::classes::toolset::{open_entity, open_entity_encoded, open_object, open_object_encoded};
+#[cfg(feature = "civil")]
+use crate::io::dwg::dwg_stream_readers::bit_reader::TextList;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use crate::types::{DxfVersion, Vector3};
@@ -139,19 +141,33 @@ pub(crate) fn entity_graphic_data(data: &ToolsetEntity) -> Option<Vec<u8>> {
 
 
 fn read_strings(reader: &DwgMergedReader) -> Vec<String> {
-    let mut reader = reader.clone();
-    let mut strings = Vec::new();
-    while reader.text_remaining_bits() > 0 {
-        let remaining = reader.text_remaining_bits();
-        let Some(text) = reader.try_read_variable_text() else {
-            break;
-        };
-        if reader.check_error().is_err() || reader.text_remaining_bits() >= remaining {
-            break;
-        }
-        strings.push(text);
+    reader.text_list().map(|texts| texts.all()).unwrap_or_default()
+}
+
+/// The class body of an entity's record with its texts and its references.
+#[cfg(feature = "civil")]
+pub(crate) struct Body<'a> {
+    /// The record, and where in it the class body starts and ends.
+    pub data: &'a [u8],
+    pub start: usize,
+    pub end: usize,
+    pub texts: TextList,
+    pub refs: Vec<(u64, u8)>,
+}
+
+#[cfg(feature = "civil")]
+impl Body<'_> {
+    pub fn handles(&self) -> Vec<u64> {
+        self.refs.iter().map(|r| r.0).collect()
     }
-    strings
+}
+
+#[cfg(feature = "civil")]
+pub(crate) fn entity_body(data: &ToolsetEntity) -> Option<Body<'_>> {
+    let reader = open_entity(data).ok()?;
+    let start = usize::try_from(reader.position_in_bits()).ok()?;
+    let len = usize::try_from(reader.main_remaining_bits()).ok()?;
+    Some(Body { data: data.raw_dwg_data.as_deref()?, start, end: start + len, texts: reader.text_list().unwrap_or_else(TextList::empty), refs: read_typed_handles(&reader) })
 }
 
 impl ToolsetObject {

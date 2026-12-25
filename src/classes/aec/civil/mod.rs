@@ -2643,7 +2643,7 @@ impl ToolsetEntity {
         }
         self.main_stream()
             .and_then(|(data, start, end)| corridor::aligned_baselines(data, start, end, || {
-                super::decode::open_entity(self).ok()
+                super::decode::entity_body(self).map(|b| b.texts)
             }))
             .unwrap_or_default()
     }
@@ -2656,10 +2656,8 @@ impl ToolsetEntity {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
         }
-        let refs: Vec<u64> = self.typed_handles().iter().map(|r| r.0).collect();
-        let strings = self.decode().strings;
-        self.main_stream()
-            .and_then(|(data, start, end)| corridor::sections(data, start, end, &strings, &refs))
+        super::decode::entity_body(self)
+            .and_then(|b| corridor::sections(b.data, b.start, b.end, &b.texts, &b.handles()))
             .unwrap_or_default()
     }
 
@@ -2669,9 +2667,8 @@ impl ToolsetEntity {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
         }
-        let strings = self.decode().strings;
-        self.main_stream()
-            .and_then(|(data, start, end)| corridor::point_codes(data, start, end, &strings))
+        super::decode::entity_body(self)
+            .and_then(|b| corridor::point_codes(b.data, b.start, b.end, &b.texts))
             .unwrap_or_default()
     }
 
@@ -2681,12 +2678,10 @@ impl ToolsetEntity {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return None;
         }
-        let refs: Vec<u64> = self.typed_handles().iter().map(|r| r.0).collect();
-        let strings = self.decode().strings;
-        let (data, start, end) = self.main_stream()?;
-        let mut definition = corridor::definition(data, start, end, &strings, &refs)?;
+        let body = super::decode::entity_body(self)?;
+        let mut definition = corridor::definition(body.data, body.start, body.end, &body.texts, &body.handles())?;
         if definition.baselines.iter().any(|b| b.built) {
-            create::name_built_corridor(self, &mut definition);
+            create::name_built_corridor(body, &mut definition);
         }
         Some(definition)
     }

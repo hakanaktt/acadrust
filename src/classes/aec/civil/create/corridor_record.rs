@@ -7,11 +7,13 @@
 use super::super::alignment::KeyValue;
 use super::super::bits::Bits;
 use super::super::corridor::{CorridorDefinition, TargetKind};
-use super::support::{invalid, put_entity, Body, Ref};
+use super::support::{invalid, put_entity, Ref};
+use crate::classes::aec::decode::{entity_body, Body};
 use crate::classes::ToolsetEntity;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_readers::bit_reader::TextList;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::types::Handle;
 use crate::CadDocument;
@@ -34,6 +36,12 @@ pub(super) trait Stream {
     fn other_references(&mut self, v: &mut Vec<Reference>) -> Option<()>;
     /// Bits kept as they are: `probe` says where they end.
     fn span(&mut self, v: &mut Vec<bool>, probe: fn(&mut Bits<'_>) -> Option<()>) -> Option<()>;
+    /// The built stations are passed over, not kept.
+    fn skips_stations(&self) -> bool {
+        false
+    }
+    /// Texts are passed over from here on, or read again.
+    fn skip_texts(&mut self, _: bool) {}
 
     fn guid(&mut self, v: &mut Guid) -> Option<()> {
         v.iter_mut().try_for_each(|b| self.byte(b))
@@ -53,8 +61,24 @@ pub(super) struct Reference(pub u64, pub u8);
 pub(super) struct Reader<'a> {
     bits: Bits<'a>,
     data: &'a [u8],
-    texts: std::vec::IntoIter<String>,
+    texts: TextList,
+    /// The text to read next.
+    text: usize,
     refs: std::vec::IntoIter<(u64, u8)>,
+    /// Built stations, nearly the whole of a record, are passed over.
+    skips_stations: bool,
+    skip_texts: bool,
+}
+
+impl<'a> Reader<'a> {
+    fn new(body: Body<'a>, at: usize, first_text: usize, first_reference: usize) -> Option<Self> {
+        let mut refs = body.refs.into_iter();
+        if first_reference > 0 {
+            refs.nth(first_reference - 1)?;
+        }
+        (first_text <= body.texts.len()).then_some(())?;
+        Some(Reader { bits: Bits::new(body.data, at, body.end), data: body.data, texts: body.texts, text: first_text, refs, skips_stations: false, skip_texts: false })
+    }
 }
 
 impl Stream for Reader<'_> {
@@ -83,7 +107,12 @@ impl Stream for Reader<'_> {
         Some(())
     }
     fn text(&mut self, v: &mut String) -> Option<()> {
-        *v = self.texts.next()?;
+        if self.skip_texts {
+            (self.text < self.texts.len()).then_some(())?;
+        } else {
+            *v = self.texts.get(self.text)?;
+        }
+        self.text += 1;
         Some(())
     }
     fn reference(&mut self, v: &mut Reference) -> Option<()> {
@@ -100,6 +129,12 @@ impl Stream for Reader<'_> {
         probe(&mut self.bits)?;
         *v = (from..self.bits.pos).map(|i| self.data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
         Some(())
+    }
+    fn skips_stations(&self) -> bool {
+        self.skips_stations
+    }
+    fn skip_texts(&mut self, skip: bool) {
+        self.skip_texts = skip;
     }
 }
 
@@ -149,7 +184,7 @@ impl Stream for Writer<'_> {
 }
 
 /// Lists the texts and the references.
-struct Lister(Body);
+struct Lister(super::support::Body);
 
 fn kind(code: u8) -> Option<DwgReferenceType> {
     [DwgReferenceType::SoftOwnership, DwgReferenceType::HardOwnership, DwgReferenceType::SoftPointer, DwgReferenceType::HardPointer].into_iter().find(|k| k.code() == code)
@@ -519,9 +554,16 @@ pub(super) struct Region {
 }
 
 fn region<S: Stream>(s: &mut S, v: &mut Region, count: usize, locked: bool) -> Option<()> {
-    v.stations.resize_with(count, Station::default);
-    for (i, x) in v.stations.iter_mut().enumerate() {
-        station(s, x, i == 0)?;
+    if s.skips_stations() {
+        s.skip_texts(true);
+        let mut passed = Station::default();
+        (0..count).try_for_each(|i| station(s, &mut passed, i == 0))?;
+        s.skip_texts(false);
+    } else {
+        v.stations.resize_with(count, Station::default);
+        for (i, x) in v.stations.iter_mut().enumerate() {
+            station(s, x, i == 0)?;
+        }
     }
     if count > 0 {
         s.bit(&mut v.lead)?;
@@ -869,10 +911,9 @@ pub(super) fn record<S: Stream>(s: &mut S, v: &mut Record) -> Option<()> {
 /// [`subassembly_parameters`](ToolsetEntity::subassembly_parameters) leaves
 /// out.
 pub(super) fn stored_parameters(a: &ToolsetEntity) -> Option<[Vec<Parameter>; 3]> {
-    let (data, start, end) = a.main_stream()?;
-    let strings = a.decode().strings;
-    let (at, first) = super::super::subassembly::parameters_at(data, start, end, &strings)?;
-    let mut s = Reader { bits: Bits::new(data, at, end), data, texts: strings.get(first..)?.to_vec().into_iter(), refs: Vec::new().into_iter() };
+    let body = entity_body(a)?;
+    let (at, first) = super::super::subassembly::parameters_at(body.data, body.start, body.end, &body.texts.all())?;
+    let mut s = Reader::new(body, at, first, 0)?;
     let mut v = Default::default();
     parameters(&mut s, &mut v)?;
     Some(v)
@@ -881,27 +922,29 @@ pub(super) fn stored_parameters(a: &ToolsetEntity) -> Option<[Vec<Parameter>; 3]
 /// The node groups in the record of an assembly: from the bit, the text and
 /// the reference they start at.
 pub(super) fn stored_groups(a: &ToolsetEntity, at: usize, first_text: usize, first_reference: usize) -> Option<Groups> {
-    let (data, _, end) = a.main_stream()?;
-    let texts = a.decode().strings.get(first_text..)?.to_vec().into_iter();
-    let refs = a.typed_handles().get(first_reference..)?.to_vec().into_iter();
     let mut v = Groups::default();
-    groups(&mut Reader { bits: Bits::new(data, at, end), data, texts, refs }, &mut v)?;
+    groups(&mut Reader::new(entity_body(a)?, at, first_text, first_reference)?, &mut v)?;
     Some(v)
 }
 
 /// The corridor record of `a`, `None` when it is not laid out as described.
 pub(super) fn read(a: &ToolsetEntity) -> Option<Record> {
-    let (data, start, end) = a.main_stream()?;
-    let mut v = Record::default();
-    let mut s = Reader { bits: Bits::new(data, start, end), data, texts: a.decode().strings.into_iter(), refs: a.typed_handles().into_iter() };
-    record(&mut s, &mut v)?;
-    (s.texts.len() == 0 && s.refs.len() == 0).then_some(v)
+    read_body(entity_body(a)?, false)
 }
 
-/// Fills the names in the definition of the built corridor `a`, which stay
-/// empty for a record that is not laid out as described.
-pub(in crate::classes::aec::civil) fn name_built(a: &ToolsetEntity, def: &mut CorridorDefinition) {
-    let Some(v) = read(a) else { return };
+fn read_body(body: Body<'_>, skips_stations: bool) -> Option<Record> {
+    let start = body.start;
+    let mut s = Reader::new(body, start, 0, 0)?;
+    s.skips_stations = skips_stations;
+    let mut v = Record::default();
+    record(&mut s, &mut v)?;
+    (s.text == s.texts.len() && s.refs.len() == 0).then_some(v)
+}
+
+/// Fills the names in the definition of a built corridor from its record's
+/// body; they stay empty for a record that is not laid out as described.
+pub(in crate::classes::aec::civil) fn name_built(body: Body<'_>, def: &mut CorridorDefinition) {
+    let Some(v) = read_body(body, true) else { return };
     let boundaries: Vec<(&String, &Boundary)> = v.outlines.iter().flat_map(|(s, list)| list.iter().map(move |b| (s, b))).collect();
     let regions = |b: usize| def.baselines[b].regions.len();
     if v.surfaces.len() != def.surfaces.len() || boundaries.len() != def.boundaries.len() || v.baselines.len() != def.baselines.len() || v.baselines.iter().enumerate().any(|(b, l)| l.regions.len() != regions(b)) {
@@ -937,7 +980,7 @@ pub(super) fn write(doc: &mut CadDocument, common: EntityCommon, v: &Record) -> 
     // The texts and the references are listed first: they are handed over
     // before the fields are written.
     let mut v = v.clone();
-    let mut listed = Lister(Body { refs: Vec::new(), strings: Vec::new() });
+    let mut listed = Lister(super::support::Body { refs: Vec::new(), strings: Vec::new() });
     record(&mut listed, &mut v).ok_or_else(|| invalid("the corridor is not one this crate writes"))?;
     put_entity(
         doc,
