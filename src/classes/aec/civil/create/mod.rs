@@ -78,6 +78,7 @@ mod stormwater_context;
 mod style_assign;
 mod style_choice;
 mod style_copy;
+mod style_display;
 mod support;
 mod surface_contour_label_group;
 mod surface_contour_label_group_edit;
@@ -187,6 +188,7 @@ pub use segment_label_edit::{remove_segment_label, set_segment_label, SegmentLab
 pub use segment_label_style::set_segment_label_line_style;
 pub use style_assign::{alignment_style, profile_style, set_alignment_style, set_profile_style};
 pub use style_choice::{civil_style_named, civil_styles, CivilStyleKind};
+pub use style_display::{set_style_display, style_display, StyleComponentEdit, StyleDisplay, StyleDisplayEdit};
 pub use style_copy::{copy_style_from, duplicate_style};
 pub use surface_labels::{
     add_spot_elevation_label, add_surface_slope_label, remove_spot_elevation_label,

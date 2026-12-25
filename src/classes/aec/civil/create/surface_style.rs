@@ -130,8 +130,10 @@ pub fn set_surface_elevations_in_3d(doc: &mut CadDocument, style: Handle, on: bo
 
 /// A value of a style's record.
 #[derive(Clone, Copy)]
-enum New {
+pub(super) enum New {
     Long(i32),
+    Short(i16),
+    Byte(u8),
     Double(f64),
     Bit(bool),
     Time(u64),
@@ -142,10 +144,7 @@ fn edit_style(doc: &mut CadDocument, style: Handle, values: &[(u32, New)], shown
     let bad = || invalid("not a surface style this crate writes");
     let o = object(doc, style).filter(|_| is_style(doc, style.value())).ok_or_else(bad)?;
     let (data, start, end) = o.main_stream().ok_or_else(bad)?;
-    let (_, fields, _) = fields_of(o).ok_or_else(bad)?;
     let s = spans(data, start, end).ok_or_else(bad)?;
-    let refs = refs_of(o).ok_or_else(bad)?;
-    let mut strings = o.decode().strings;
 
     // What replaces which bits of the record.
     let mut edits: Vec<(usize, usize, New)> = Vec::new();
@@ -163,6 +162,23 @@ fn edit_style(doc: &mut CadDocument, style: Handle, values: &[(u32, New)], shown
         }
         edits.push((b.pos, b.pos + 1, New::Bit(visible)));
     }
+    write_edits(doc, style, edits, &[], user, now)
+}
+
+/// Writes the style record `style` with `edits` in place of the bits they
+/// name and `ref_edits` (a reference's place and its new handle), the last
+/// modifier `user` at `now`; everything else of the record stays.
+pub(super) fn write_edits(doc: &mut CadDocument, style: Handle, mut edits: Vec<(usize, usize, New)>, ref_edits: &[(usize, u64)], user: &str, now: f64) -> Result<(), DxfError> {
+    let bad = || invalid("not a style this crate writes");
+    let o = object(doc, style).ok_or_else(bad)?;
+    let (data, start, end) = o.main_stream().ok_or_else(bad)?;
+    let (_, fields, _) = fields_of(o).ok_or_else(bad)?;
+    let s = spans(data, start, end).ok_or_else(bad)?;
+    let mut refs = refs_of(o).ok_or_else(bad)?;
+    for &(at, to) in ref_edits {
+        refs.get_mut(at).ok_or_else(bad)?.1 = to;
+    }
+    let mut strings = o.decode().strings;
     if let Some(k) = s.keys.iter().find(|k| k.0 == MODIFIED_AT && k.3 >= k.2 + 64) {
         edits.push((k.2, k.2 + 64, New::Time(((now + 11_644_473_600.0) * 1e7).round() as u64)));
     }
@@ -187,6 +203,8 @@ fn edit_style(doc: &mut CadDocument, style: Handle, values: &[(u32, New)], shown
                 raw[at..*from].iter().for_each(|b| w.write_bit(*b));
                 match *new {
                     New::Long(v) => w.write_bit_long(v),
+                    New::Short(v) => w.write_bit_short(v),
+                    New::Byte(v) => bits(w, &format!("{v:08b}")),
                     New::Double(v) => w.write_bit_double(v),
                     New::Bit(v) => w.write_bit(v),
                     New::Time(t) => t.to_le_bytes().iter().for_each(|b| bits(w, &format!("{b:08b}"))),

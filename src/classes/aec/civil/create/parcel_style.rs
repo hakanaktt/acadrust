@@ -101,7 +101,7 @@ pub fn parcel_style_settings(doc: &CadDocument, style: Handle) -> Option<ParcelS
 }
 
 /// The CMC color word of a component record.
-fn color_word(c: Color) -> u32 {
+pub(super) fn color_word(c: Color) -> u32 {
     match c {
         Color::ByLayer => 0xC000_0000,
         Color::ByBlock => 0xC100_0000,
