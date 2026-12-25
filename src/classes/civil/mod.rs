@@ -3206,8 +3206,10 @@ impl ToolsetObject {
         // lines each followed by a null; the tutorial's Grading-8: 4 edges,
         // 4 feature lines; a site graded at a feature line's corner: two
         // such pairs). The members are the last references that a null
-        // follows, one per edge, before those pairs.
-        let Some(edges) = self.topology().map(|t| t.edge_ids.len()) else {
+        // follows, one per edge, before those pairs. (The edge count from
+        // the drawing-only graph: an element not read yet leaves the graph
+        // whole.)
+        let Some(edges) = self.drawn_topology().map(|t| t.edge_ids.len()) else {
             return members;
         };
         if members.len() <= edges {
