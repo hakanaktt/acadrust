@@ -67,3 +67,18 @@ fn do_not_replay_renamed_or_new_unresolved_entries() {
     dict.entries.push(("New".into(), absent));
     assert_eq!(entries(&save(&doc), owner), [("Live".to_owned(), live)]);
 }
+
+#[test]
+fn do_not_replay_an_absent_slot_on_version_conversion_or_handle_reuse() {
+    let (mut doc, owner, [absent, live, _]) = fixture(DxfVersion::AC1021);
+    doc.version = DxfVersion::AC1032;
+    assert_eq!(entries(&save(&doc), owner), [("Live".to_owned(), live)]);
+
+    doc.version = DxfVersion::AC1021;
+    let ObjectType::XRecord(mut new_record) = doc.objects[&live].clone() else {
+        panic!("expected an XRECORD")
+    };
+    new_record.handle = absent;
+    doc.objects.insert(absent, ObjectType::XRecord(new_record));
+    assert_eq!(entries(&save(&doc), owner), [("Live".to_owned(), live)]);
+}

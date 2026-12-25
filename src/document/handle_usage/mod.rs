@@ -108,6 +108,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         block_entity_handles: _,
         dwg_source_version: _,
         source_hatch_links: _,
+        unresolved_dictionary_slots: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
@@ -134,6 +135,9 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     }
     if !d.raw_records.is_empty() {
         return Err(u.unsupported("raw_records"));
+    }
+    if !d.unresolved_dictionary_slots.is_empty() {
+        return Err(u.unsupported("unresolved_dictionary_slots"));
     }
     if !d.original_objects.is_empty() {
         return Err(u.unsupported("original_objects"));
