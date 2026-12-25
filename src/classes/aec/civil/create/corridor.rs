@@ -11,6 +11,7 @@ use super::profile::new_identifier;
 use super::site::default_style_of;
 use super::label_group_edit::same_record_bits;
 use super::support::*;
+use crate::classes::aec::decode::entity_body;
 use crate::classes::ToolsetEntity;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -722,11 +723,9 @@ pub fn set_corridor_region_stations(doc: &mut CadDocument, corridor: Handle, reg
         if a.dxf_name != "AECC_CORRIDOR" {
             return Err(invalid("the record is not a corridor"));
         }
-        let strings = a.decode().strings;
-        let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
-        let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
-        let map = super::super::corridor::region_stations(data, start, end).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
-        let def = super::super::corridor::definition(data, start, end, &strings, &refs).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+        let body = entity_body(a).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+        let map = super::super::corridor::region_stations(body.data, body.start, body.end).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+        let def = super::super::corridor::definition(body.data, body.start, body.end, &body.texts, &body.handles()).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
         (a.raw_dwg_data.clone(), map, def.baselines.iter().flat_map(|b| &b.regions).cloned().collect::<Vec<_>>())
     };
     if regions.is_empty() {

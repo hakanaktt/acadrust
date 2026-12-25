@@ -534,6 +534,12 @@ impl DwgMergedReader {
             .unwrap_or(0)
     }
 
+    /// The texts left in the separate R2007+ text stream, none without one.
+    #[cfg(feature = "aec")]
+    pub(crate) fn text_list(&self) -> Option<super::bit_reader::TextList> {
+        self.text.as_ref().map(DwgBitReader::text_list)
+    }
+
     /// Read one bit from the separate R2007+ text stream.
     pub fn read_text_bit(&mut self) -> bool {
         self.text
