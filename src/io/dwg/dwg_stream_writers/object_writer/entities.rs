@@ -2095,26 +2095,14 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Hatch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    fn hatch_common_for_write(&self, e: &Hatch) -> EntityCommon {
-        let mut common = e.common.clone();
-        if e.stored_pattern_origin().is_some() {
-            if let Some(app) = self.document.app_ids.get("ACAD") {
-                common
-                    .extended_data
-                    .raw_dwg_eed
-                    .retain(|(handle, _)| *handle != app.handle.value());
-            }
-        }
-        common
-    }
-
     fn write_hatch(&mut self, e: &Hatch) {
         if e.is_mpolygon {
             self.write_mpolygon(e);
             return;
         }
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(common::OBJ_HATCH, &common);
+        // The shared EED writer compares decoded records with their original
+        // bytes. Keep the ACAD origin in its slot unless it was edited.
+        self.entity_preamble(common::OBJ_HATCH, &e.common);
 
         // Gradient color data (R2004+)
         if self.version.r2004_plus() {
@@ -2215,8 +2203,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_mpolygon(&mut self, e: &Hatch) {
         let type_code = self.class_type_code("MPOLYGON", common::OBJ_MPOLYGON);
-        let common = self.hatch_common_for_write(e);
-        self.entity_preamble(type_code, &common);
+        self.entity_preamble(type_code, &e.common);
         // Object version: 1 in every file read so far.
         self.writer.write_bit_short(1);
 
