@@ -158,3 +158,16 @@ fn preexisting_empty_recompose_record_survives_without_new_targets() {
         saved = through_dxf(&saved);
     }
 }
+
+#[test]
+fn changed_targets_are_not_mistaken_for_a_permutation() {
+    let (mut doc, targets) = drawing();
+    let key = doc.named_objects_dictionary().unwrap().get(KEY).unwrap();
+    let Some(ObjectType::XRecord(record)) = doc.objects.get_mut(&key) else {
+        panic!("missing recompose record")
+    };
+    record.add_entry(XRecordEntry::handle(330, targets[0]));
+    record.synchronize_object_references();
+    doc.remove_entity(targets[1]);
+    assert_eq!(listed(&through_dxf(&doc)), Some(vec![targets[0]]));
+}
