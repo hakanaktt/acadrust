@@ -2739,6 +2739,7 @@ impl DwgDocumentBuilder {
                 }
                 // The original offset map distinguishes a missing source record
                 // from a filtered object or one deleted after loading.
+                #[expect(clippy::iter_over_hash_type, reason = "each slot is keyed by owner and source ordinal")]
                 for (handle, object) in chunk.output.objects.drain() {
                     if let crate::objects::ObjectType::Dictionary(dict) = &object {
                         for (index, entry) in dict.entries.iter().enumerate() {
