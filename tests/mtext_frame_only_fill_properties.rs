@@ -65,3 +65,23 @@ fn fill_and_window_colour_always_carry_them() {
         assert_eq!(back.background_scale, 2.0, "flags {flags:#x}");
     }
 }
+
+#[test]
+fn standalone_window_colour_preserves_non_annotative_dynamic_columns() {
+    let mut text = MText::with_value("column", Vector3::new(1.0, 2.0, 0.0));
+    text.background_fill_flags = 0x02;
+    text.is_annotative = false;
+    text.column_data.column_type = 2;
+    text.column_data.column_count = 1;
+    text.column_data.auto_height = false;
+    text.column_data.width = 40.0;
+    text.column_data.gutter = 2.5;
+    text.column_data.heights = vec![30.0];
+    let expected = text.column_data.clone();
+    for _ in 0..2 {
+        text = after_dwg_save(text);
+        assert_eq!(text.background_fill_flags, 0x02);
+        assert!(!text.is_annotative);
+        assert_eq!(text.column_data, expected);
+    }
+}
