@@ -2861,7 +2861,7 @@ pub fn site_grading_faces(doc: &CadDocument, container: Handle) -> Vec<SiteGradi
 }
 
 /// Each grading of a site (its edges left 0) with its faces' heads.
-fn grading_faces(doc: &CadDocument, container: Handle) -> Vec<(SiteGrading, Vec<crate::classes::civil::ElementHead>)> {
+fn grading_faces(doc: &CadDocument, container: Handle) -> Vec<(SiteGrading, Vec<crate::classes::aec::civil::ElementHead>)> {
     let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };
     let Some(heads) = o.element_heads() else { return Vec::new() };
     let runs = site_grading_styles(doc, container);
