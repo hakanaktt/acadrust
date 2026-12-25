@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **A NURBS surface is a plain surface before R2013** - the entity NURBSURFACE, with which AutoCAD refuses an older DWG, is written as a SURFACE, as AutoCAD writes it (#1848).
 - **Associative actions are written in the form of the version** - before R2013 an action's body holds and owns its parameters and values, from then on the action does. Only an array's was converted, so AutoCAD refused an R2010 or older DWG with a surface's or centre mark's action of a later drawing. A DXF is converted too (#1846).
 - **DXF: the content record of a table keeps its own fields and a broken table's rows** - before a DXF was written, the record a table already had was replaced by the table: a cell's field there became the table's own, which AutoCAD then took from its owner (two audit errors for each), and a broken table kept only the rows of its first part (#1844).
 - **Tables: the own values of a table from an R2010+ DWG reach a DXF and an older DWG** - its margins, the text heights of its title, header and data rows, that it has no title or header, the rotation and text style of a cell and the scale and fit of its block were lost, as the older record has them in other places. The first rows of a table of data rows only became a title and a header (#1842).
