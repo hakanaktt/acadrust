@@ -433,7 +433,11 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         let i = topology.edge_ids.iter().position(|e| *e == id)?;
         Some(topology.edges.get(i)?.iter().map(|v| crate::types::Vector3::new(v.point.x, v.point.y, v.z)).collect::<Vec<_>>())
     };
-    let (foot, day) = (points(site.footprint_edge)?, points(site.daylight_edge)?);
+    let foot = points(site.footprint_edge)?;
+    let day = match shared_daylight(doc, container, grading, &topology) {
+        Some(day) => day,
+        None => points(site.daylight_edge)?,
+    };
     let (a, b, d0) = (foot.first()?, foot.get(1)?, day.first()?);
     let left = (b.x - a.x) * (d0.y - a.y) - (b.y - a.y) * (d0.x - a.x) > 0.0;
     Some(GradeToDistance {
@@ -454,6 +458,71 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         second_anchor: super::grading_entity::grading_second_anchor(doc, grading),
         range: range_of(&parsed, fp, site.daylight_edge),
     })
+}
+
+/// The daylight of a grading that keeps more than one face (its daylight
+/// line runs into another grading's): its own daylight pieces and, of the
+/// other grading's daylight line, the stretch between the nodes its own
+/// edges reach (a piece's ends, a projection's far end; measured: w1, v2),
+/// joined end to end and run to its end projection's far end. `None` for
+/// a grading with one face.
+fn shared_daylight(doc: &CadDocument, container: Handle, grading: Handle, topology: &crate::classes::aec::civil::Topology) -> Option<Vec<crate::types::Vector3>> {
+    let all = super::site::site_grading_faces(doc, container);
+    let faces: Vec<_> = all.iter().filter(|f| f.grading == grading).collect();
+    if faces.len() < 2 {
+        return None;
+    }
+    let edge = |id: i32| topology.edge_ids.iter().position(|e| *e == id && id != 0).map(|i| &topology.edges[i]);
+    let shared = |d: i32| all.iter().any(|f| f.grading != grading && f.daylight_edge == d);
+    let mut pieces: Vec<Vec<&crate::classes::aec::civil::TopologyVertex>> = Vec::new();
+    let mut reached = Vec::new();
+    for f in &faces {
+        for p in [f.start_edge, f.end_edge] {
+            if let Some(v) = edge(p).and_then(|e| e.last()) {
+                reached.push(v.node);
+            }
+        }
+        if f.daylight_edge != 0 && !shared(f.daylight_edge) {
+            let e = edge(f.daylight_edge)?;
+            reached.extend([e.first()?.node, e.last()?.node]);
+            pieces.push(e.iter().collect());
+        }
+    }
+    for f in faces.iter().filter(|f| f.daylight_edge != 0 && shared(f.daylight_edge)) {
+        let e = edge(f.daylight_edge)?;
+        let at: Vec<usize> = e.iter().enumerate().filter(|(_, v)| reached.contains(&v.node)).map(|(i, _)| i).collect();
+        let (from, to) = (*at.iter().min()?, *at.iter().max()?);
+        if to > from {
+            pieces.push(e[from..=to].iter().collect());
+        }
+    }
+    // Joined end to end, from the piece no other runs into.
+    let end = faces.iter().find_map(|f| edge(f.end_edge).and_then(|e| e.last()).map(|v| v.node));
+    let mut line: Vec<&crate::classes::aec::civil::TopologyVertex> = pieces.pop()?;
+    while !pieces.is_empty() {
+        let (first, last) = (line.first()?.node, line.last()?.node);
+        let k = pieces.iter().position(|p| [p.first().map(|v| v.node), p.last().map(|v| v.node)].iter().any(|n| *n == Some(first) || *n == Some(last)))?;
+        let mut p = pieces.remove(k);
+        if p.first()?.node == last {
+            line.extend(p.into_iter().skip(1));
+        } else if p.last()?.node == last {
+            p.reverse();
+            line.extend(p.into_iter().skip(1));
+        } else if p.last()?.node == first {
+            p.pop();
+            p.extend(line);
+            line = p;
+        } else {
+            p.reverse();
+            p.pop();
+            p.extend(line);
+            line = p;
+        }
+    }
+    if end.is_some_and(|n| line.first().is_some_and(|v| v.node == n)) {
+        line.reverse();
+    }
+    Some(line.into_iter().map(|v| crate::types::Vector3::new(v.point.x, v.point.y, v.z)).collect())
 }
 
 /// A grading's range along its footprint, when it grades part of it:
