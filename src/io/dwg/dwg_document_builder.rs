@@ -2864,6 +2864,16 @@ impl DwgDocumentBuilder {
                             e.seqend_handle = Some(handle);
                             e.seqend_line_weight = weight;
                         }
+                        // Every vertex of a DWG states its widths. Once one has a width,
+                        // a non-zero default would only widen the vertices without one;
+                        // the DXF reader clears it in the same case.
+                        if e.vertices
+                            .iter()
+                            .any(|v| v.start_width != 0.0 || v.end_width != 0.0)
+                        {
+                            e.start_width = 0.0;
+                            e.end_width = 0.0;
+                        }
                     }
                     EntityType::Polyline3D(ref mut e) => {
                         e.seqend_handle = pending.seqends.get(&poly_handle).map(|p| p.0);
