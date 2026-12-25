@@ -51,3 +51,25 @@ fn filtering_invalid_source_handles_still_clears_the_flag() {
         assert_empty_sources(&read(writer.write_to_vec().unwrap()), false);
     }
 }
+
+#[test]
+fn explicit_detachment_and_new_empty_associations_are_not_preserved() {
+    for flag in [false, true] {
+        let mut doc = source(u8::from(flag));
+        let Some(EntityType::Hatch(hatch)) = doc.get_entity_mut(Handle::new(0xAB)) else {
+            panic!("missing HATCH");
+        };
+        hatch.is_associative = !flag;
+        assert_empty_sources(&read(DxfWriter::new(&doc).write_to_vec().unwrap()), false);
+    }
+}
+
+#[test]
+fn empty_source_exception_does_not_follow_a_version_conversion() {
+    let doc = source(1);
+    let bytes = DxfWriter::new(&doc)
+        .with_version(acadrust::DxfVersion::AC1021)
+        .write_to_vec()
+        .unwrap();
+    assert_empty_sources(&read(bytes), false);
+}

@@ -435,6 +435,30 @@ impl DxfReader {
         // An annotative object saved down to an older format is stored as
         // one copy per scale; rebuild it as AutoCAD does on open.
         crate::io::recompose_annotative_objects(&mut document, &[]);
+        // Remember group 71 independently of the per-path source counts.
+        // A later edit must not turn a newly emptied list into a source fact.
+        document.source_hatch_links = document
+            .entities()
+            .filter_map(|entity| {
+                let EntityType::Hatch(hatch) = entity else {
+                    return None;
+                };
+                if hatch.is_mpolygon
+                    || !hatch.is_associative
+                    || hatch.paths.is_empty()
+                    || hatch.paths.iter().any(|p| !p.boundary_handles.is_empty())
+                {
+                    return None;
+                }
+                Some((
+                    hatch.common.handle,
+                    crate::document::SourceHatchLinks {
+                        paths: vec![Vec::new(); hatch.paths.len()],
+                        missing: Default::default(),
+                    },
+                ))
+            })
+            .collect();
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
