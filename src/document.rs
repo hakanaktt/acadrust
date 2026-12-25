@@ -1558,6 +1558,9 @@ pub struct CadDocument {
     /// synthetic handle assigned to each imported row.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_block_tags: HashMap<Handle, u32>,
+    /// Original paper-space marker and table names keyed by the imported definition.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) r12_paper_markers: HashMap<Handle, (String, String)>,
     /// Debug aid: every record of the source DWG, verbatim, keyed by handle
     /// (type code, bytes). Only filled when `ACADRUST_RAW_ALL` is set in the
     /// environment; the writer then re-emits these instead of re-serialising
@@ -1788,6 +1791,7 @@ impl CadDocument {
             r12_header_raw: None,
             r12_table_usage: HashMap::new(),
             r12_block_tags: HashMap::new(),
+            r12_paper_markers: HashMap::new(),
             raw_records: SeededMap::default(),
             original_objects: SeededMap::default(),
             raw_record_owners: SeededMap::default(),
