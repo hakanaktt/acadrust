@@ -42,6 +42,11 @@ jobs:
         run: cargo test --no-default-features
       - name: Check sequential mode with optional features
         run: cargo check --all-targets --no-default-features --features serde,import
+      - name: Check render-compile and export without render
+        run: |
+          cargo check --all-targets --no-default-features --features render-compile
+          cargo check --all-targets --no-default-features --features export
+          cargo test --lib --no-default-features --features render-compile render::
       - name: Test all features
         run: cargo test --all-features
 

@@ -1705,6 +1705,7 @@ fn truetype_text_run_carries_the_decoded_string() {
     assert_eq!(scene.glyphs[0].text, "Ø25");
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn truetype_text_underline_is_a_stroke_under_the_span() {
     // The glyphs stay a TrueType run; the underline is a scene stroke beside
@@ -3849,6 +3850,7 @@ fn arc_text_characters_follow_the_circle() {
     assert!((anchors[1].position.y - anchors[0].position.x).abs() < 1e-5);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_bmp_image_keeps_its_pixel_and_its_frame() {
     let dir = std::env::temp_dir().join(format!("acadrust-image-{}", std::process::id()));
