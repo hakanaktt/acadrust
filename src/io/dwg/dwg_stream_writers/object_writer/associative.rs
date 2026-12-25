@@ -4,7 +4,7 @@ use crate::types::Handle;
 
 use super::DwgObjectWriter;
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     fn write_assoc_handle(&mut self, kind: DwgReferenceType, value: Handle) {
         self.writer.write_handle(kind, value.value());
     }
@@ -270,90 +270,9 @@ impl<'a> DwgObjectWriter<'a> {
         }
     }
 
-    /// The parameter section of the array body `body`, when it is one.
-    fn array_parameters_of(&self, body: Handle) -> Option<&'a AssocParamBasedActionBody> {
-        let document = self.document;
-        match document.objects.get(&body)? {
-            ObjectType::Associative(object) => match &object.data {
-                AssociativeData::ArrayActionBody(value) => Some(&value.parameter_body),
-                AssociativeData::ArrayModifyActionBody(value) => Some(&value.body.parameter_body),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The action `owner` of an array body.
-    fn array_action_of(&self, owner: Handle) -> Option<&'a AssocAction> {
-        let document = self.document;
-        match document.objects.get(&owner)? {
-            ObjectType::Associative(AssociativeObject {
-                data: AssociativeData::Action(action),
-                ..
-            }) => Some(action),
-            _ => None,
-        }
-    }
-
-    /// An array's action. Before R2013 an array action is class version 1
-    /// and its value parameters and owned action parameters live in the
-    /// body's parameter section; R2013 moved them onto the action (class
-    /// version 2). An action authored in one layout is written in the
-    /// target version's (the body side is in `write_assoc_array_body`).
-    fn write_assoc_array_action(&mut self, value: &AssocAction) {
-        let r2013 = self.version.r2013_plus(self.dxf_version);
-        match self.array_parameters_of(value.action_body) {
-            Some(_) if !r2013 && value.class_version > 1 => {
-                self.write_assoc_action(&AssocAction {
-                    class_version: 1,
-                    owned_parameters: Vec::new(),
-                    values: Vec::new(),
-                    ..value.clone()
-                })
-            }
-            Some(body)
-                if r2013
-                    && value.class_version < 2
-                    && !(body.values.is_empty() && body.dependencies.is_empty()) =>
-            {
-                self.write_assoc_action(&AssocAction {
-                    class_version: 2,
-                    owned_parameters: body.dependencies.clone(),
-                    values: body.values.clone(),
-                    ..value.clone()
-                })
-            }
-            _ => self.write_assoc_action(value),
-        }
-    }
-
-    fn write_assoc_array_body(&mut self, value: &AssocArrayActionBody, owner: Handle) {
-        let r2013 = self.version.r2013_plus(self.dxf_version);
-        let action = self.array_action_of(owner);
-        match action {
-            // Before R2013: the action's parameters, in the body (version 1).
-            Some(action) if !r2013 && action.class_version > 1 => {
-                self.write_assoc_action_body(&AssocActionBody {
-                    version: value.action_body.version.min(1),
-                });
-                self.write_assoc_parameter_body(&AssocParamBasedActionBody {
-                    dependencies: action.owned_parameters.clone(),
-                    values: action.values.clone(),
-                    ..value.parameter_body.clone()
-                });
-            }
-            // From R2013 the body is version 2 and its parameters are on the
-            // action (`write_assoc_array_action`); the section is not written.
-            Some(action) if r2013 && action.class_version < 2 => {
-                self.write_assoc_action_body(&AssocActionBody {
-                    version: value.action_body.version.max(2),
-                });
-            }
-            _ => {
-                self.write_assoc_action_body(&value.action_body);
-                self.write_assoc_parameter_body(&value.parameter_body);
-            }
-        }
+    fn write_assoc_array_body(&mut self, value: &AssocArrayActionBody) {
+        self.write_assoc_action_body(&value.action_body);
+        self.write_assoc_parameter_body(&value.parameter_body);
         self.writer.write_bit_long(value.version);
         self.writer.write_variable_text(&value.parameter_block);
         self.writer.write_bit_long(value.item_list_version);
@@ -850,6 +769,8 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     pub(super) fn write_associative_object(&mut self, object: &AssociativeObject) {
+        let r2013 = self.version.r2013_plus(self.dxf_version);
+        let object = &*object.for_version(self.document, r2013);
         let canonical = associative_canonical_name(&object.dxf_name);
         let prefixed = format!("ACDB{canonical}");
         let type_code = self
@@ -907,7 +828,7 @@ impl<'a> DwgObjectWriter<'a> {
                 self.writer.write_bit(subent.dependent_on_compound_object);
             }
             AssociativeData::SurfaceActionBody(value) => self.write_assoc_surface(value),
-            AssociativeData::Action(value) => self.write_assoc_array_action(value),
+            AssociativeData::Action(value) => self.write_assoc_action(value),
             AssociativeData::Network(value) => {
                 self.write_assoc_action(&value.action);
                 self.writer.write_bit_short(value.network_version);
@@ -1117,11 +1038,9 @@ impl<'a> DwgObjectWriter<'a> {
                 self.writer.write_bit_long(value.class_version);
             }
             AssociativeData::ArrayParameters(value) => self.write_assoc_array_parameters(value),
-            AssociativeData::ArrayActionBody(value) => {
-                self.write_assoc_array_body(value, object.owner)
-            }
+            AssociativeData::ArrayActionBody(value) => self.write_assoc_array_body(value),
             AssociativeData::ArrayModifyActionBody(value) => {
-                self.write_assoc_array_body(&value.body, object.owner);
+                self.write_assoc_array_body(&value.body);
                 self.writer.write_bit_short(value.status);
                 self.writer
                     .write_bit_long(value.item_locations.len() as i32);
