@@ -62,18 +62,25 @@ pub fn set_surface_style(doc: &mut CadDocument, surface: Handle, style: Handle) 
     if surface_style(doc, surface).is_none() {
         return Err(invalid("not a surface with a style this crate reads"));
     }
-    let bad = || invalid("the surface's record does not read");
-    let a = aec_entity(doc, surface).ok_or_else(bad)?;
+    let at = aec_entity(doc, surface).and_then(|a| style_at(doc, &a.typed_handles())).ok_or_else(|| invalid("the surface's record does not read"))?;
+    refer_to(doc, surface, at, style.value())
+}
+
+/// Writes the reference `at` of the civil object `entity` as `to`; every
+/// other reference, value and text of its record stays.
+pub(super) fn refer_to(doc: &mut CadDocument, entity: Handle, at: usize, to: u64) -> Result<(), DxfError> {
+    let bad = || invalid("the object's record does not read");
+    let a = aec_entity(doc, entity).ok_or_else(bad)?;
     let mut refs = a.typed_handles();
-    let at = style_at(doc, &refs).ok_or_else(bad)?;
-    if refs[at].0 == style.value() {
+    let held = refs.get_mut(at).ok_or_else(bad)?;
+    if held.0 == to {
         return Ok(());
     }
-    refs[at].0 = style.value();
+    held.0 = to;
     let (data, start, end) = a.main_stream().ok_or_else(bad)?;
     let body: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let (dxf, strings) = (a.dxf_name.clone(), a.decode().strings);
-    let common = doc.get_entity(surface).ok_or_else(bad)?.common().clone();
+    let common = doc.get_entity(entity).ok_or_else(bad)?.common().clone();
     put_entity(doc, &dxf, common, |w| body.iter().for_each(|b| w.write_bit(*b)), Body { refs: refs.into_iter().map(typed).collect(), strings }).map(|_| ())
 }
 
@@ -123,8 +130,10 @@ pub fn set_surface_elevations_in_3d(doc: &mut CadDocument, style: Handle, on: bo
 
 /// A value of a style's record.
 #[derive(Clone, Copy)]
-enum New {
+pub(super) enum New {
     Long(i32),
+    Short(i16),
+    Byte(u8),
     Double(f64),
     Bit(bool),
     Time(u64),
@@ -135,10 +144,7 @@ fn edit_style(doc: &mut CadDocument, style: Handle, values: &[(u32, New)], shown
     let bad = || invalid("not a surface style this crate writes");
     let o = object(doc, style).filter(|_| is_style(doc, style.value())).ok_or_else(bad)?;
     let (data, start, end) = o.main_stream().ok_or_else(bad)?;
-    let (_, fields, _) = fields_of(o).ok_or_else(bad)?;
     let s = spans(data, start, end).ok_or_else(bad)?;
-    let refs = refs_of(o).ok_or_else(bad)?;
-    let mut strings = o.decode().strings;
 
     // What replaces which bits of the record.
     let mut edits: Vec<(usize, usize, New)> = Vec::new();
@@ -156,6 +162,23 @@ fn edit_style(doc: &mut CadDocument, style: Handle, values: &[(u32, New)], shown
         }
         edits.push((b.pos, b.pos + 1, New::Bit(visible)));
     }
+    write_edits(doc, style, edits, &[], user, now)
+}
+
+/// Writes the style record `style` with `edits` in place of the bits they
+/// name and `ref_edits` (a reference's place and its new handle), the last
+/// modifier `user` at `now`; everything else of the record stays.
+pub(super) fn write_edits(doc: &mut CadDocument, style: Handle, mut edits: Vec<(usize, usize, New)>, ref_edits: &[(usize, u64)], user: &str, now: f64) -> Result<(), DxfError> {
+    let bad = || invalid("not a style this crate writes");
+    let o = object(doc, style).ok_or_else(bad)?;
+    let (data, start, end) = o.main_stream().ok_or_else(bad)?;
+    let (_, fields, _) = fields_of(o).ok_or_else(bad)?;
+    let s = spans(data, start, end).ok_or_else(bad)?;
+    let mut refs = refs_of(o).ok_or_else(bad)?;
+    for &(at, to) in ref_edits {
+        refs.get_mut(at).ok_or_else(bad)?.1 = to;
+    }
+    let mut strings = o.decode().strings;
     if let Some(k) = s.keys.iter().find(|k| k.0 == MODIFIED_AT && k.3 >= k.2 + 64) {
         edits.push((k.2, k.2 + 64, New::Time(((now + 11_644_473_600.0) * 1e7).round() as u64)));
     }
@@ -180,6 +203,8 @@ fn edit_style(doc: &mut CadDocument, style: Handle, values: &[(u32, New)], shown
                 raw[at..*from].iter().for_each(|b| w.write_bit(*b));
                 match *new {
                     New::Long(v) => w.write_bit_long(v),
+                    New::Short(v) => w.write_bit_short(v),
+                    New::Byte(v) => bits(w, &format!("{v:08b}")),
                     New::Double(v) => w.write_bit_double(v),
                     New::Bit(v) => w.write_bit(v),
                     New::Time(t) => t.to_le_bytes().iter().for_each(|b| bits(w, &format!("{b:08b}"))),
