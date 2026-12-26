@@ -126,7 +126,10 @@ pub(crate) fn prepare_vertex_ids(document: &mut Cow<'_, CadDocument>, version: D
             };
             let handle = polyline.common.handle;
             let mut ids: Vec<i32> = Vec::new();
-            if older && polyline.vertices.iter().any(|vertex| vertex.vertex_id != 0) {
+            if older {
+                if polyline.vertices.iter().all(|vertex| vertex.vertex_id == 0) {
+                    return None; // a record it has stays
+                }
                 ids.extend(polyline.vertices.iter().map(|vertex| vertex.vertex_id));
             }
             let entries = document
