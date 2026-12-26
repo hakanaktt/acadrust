@@ -26,13 +26,11 @@ fn a_removed_viewport_leaves_the_list_of_its_layout() {
     let mut document = CadDocument::new();
     let mut add = |id| document.add_entity_to_layout(viewport(id), "Layout1").unwrap();
     let (sheet, kept, first, second) = (add(1), add(2), add(3), add(4));
-    for object in document.objects.values_mut() {
-        if let ObjectType::Layout(layout) = object {
-            if layout.name == "Layout1" {
-                layout.viewport = second;
-            }
-        }
-    }
+    let sheet_layout = document.objects.values_mut().find_map(|object| match object {
+        ObjectType::Layout(layout) if layout.name == "Layout1" => Some(layout),
+        _ => None,
+    });
+    sheet_layout.expect("the layout").viewport = second;
     let before = listed(&document).0;
     assert!([sheet, kept, first, second].iter().all(|handle| before.contains(handle)));
 
