@@ -7,7 +7,7 @@ use acadrust::entities::{EntityType, Light, Surface, SurfaceKind};
 use acadrust::objects::{DynamicBlockObject, ObjectType};
 use acadrust::types::{DxfVersion, Handle};
 use acadrust::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
-use acadrust::{CadDocument, DwgReader, DwgWriter};
+use acadrust::{CadDocument, DwgReader, DwgWriter, DxfWriter};
 use std::io::Cursor;
 
 fn through_dwg(doc: &CadDocument) -> CadDocument {
@@ -114,4 +114,84 @@ fn an_extrusion_or_a_sweep_in_a_solids_history_is_marked_before_r2007() {
         assert_eq!(history(name, DxfVersion::AC1021), NONE, "{name}");
     }
     assert_eq!(history("ACSH_BOX_CLASS", DxfVersion::AC1018), NONE);
+}
+
+/// A drawing with a light, an extruded surface and an extrusion in a history,
+/// read from an R2004 DWG: each has the mark, and a value of its own after it.
+fn read_from_r2004() -> (CadDocument, [Handle; 3]) {
+    use acadrust::objects::{DynamicBlockData, SolidHistoryOperation, SolidHistorySweep};
+    let mut own = ExtendedDataRecord::new("ACAD");
+    own.values = vec![XDataValue::String("own".into())];
+    let mut doc = CadDocument::with_version(DxfVersion::AC1018);
+    let surface = EntityType::Surface(Box::new(Surface::new(SurfaceKind::Extruded)));
+    let [light, surface] = [light(), surface].map(|mut entity| {
+        entity.common_mut().extended_data.add_record(own.clone());
+        doc.add_entity(entity).unwrap()
+    });
+    let mut object = DynamicBlockObject::new("ACSH_EXTRUSION_CLASS", "AcDbShExtrusion");
+    let history = doc.allocate_handle();
+    object.handle = history;
+    object.owner = doc.header.named_objects_dict_handle;
+    object.data = DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Extrusion(Box::<
+        SolidHistorySweep,
+    >::default()));
+    doc.objects
+        .insert(history, ObjectType::DynamicBlock(object));
+    let mut data = ExtendedData::new();
+    data.add_record(own);
+    doc.object_xdata.insert(history, data);
+    (through_dwg(&doc), [light, surface, history])
+}
+
+fn acad_of(doc: &CadDocument, handle: Handle) -> Vec<XDataValue> {
+    match doc.get_entity(handle) {
+        Some(entity) => acad(Some(&entity.common().extended_data)),
+        None => acad(doc.object_xdata.get(&handle)),
+    }
+}
+
+fn own() -> Vec<XDataValue> {
+    vec![XDataValue::String("own".into())]
+}
+
+fn marked_own() -> Vec<XDataValue> {
+    [mark(), own()].concat()
+}
+
+/// AutoCAD 2025 takes the pair out when it saves an R2004 drawing as R2018.
+#[test]
+fn the_mark_goes_when_the_record_is_written_in_its_new_form() {
+    let (mut doc, handles) = read_from_r2004();
+    assert_eq!(handles.map(|h| acad_of(&doc, h)), [(); 3].map(|()| marked_own()));
+    doc.version = DxfVersion::AC1021;
+    let back = through_dwg(&doc);
+    // the record of a light changed with R2010, the two others with R2007
+    assert_eq!(handles.map(|h| acad_of(&back, h)), [marked_own(), own(), own()]);
+    doc.version = DxfVersion::AC1032;
+    let back = through_dwg(&doc);
+    assert_eq!(handles.map(|h| acad_of(&back, h)), [(); 3].map(|()| own()));
+}
+
+#[test]
+fn a_dxf_in_the_new_form_has_no_mark() {
+    let (mut doc, _) = read_from_r2004();
+    doc.version = DxfVersion::AC1032;
+    let dxf = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
+    assert!(!dxf.contains("AcDbSavedByObjectVersion"));
+    assert!(dxf.contains("own"));
+    doc.version = DxfVersion::AC1018;
+    let dxf = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
+    assert!(dxf.contains("AcDbSavedByObjectVersion"));
+}
+
+/// ACAD data that an entity has only as the bytes read from the file stays.
+#[test]
+fn the_mark_keeps_values_held_only_as_bytes() {
+    let (mut doc, [light, surface, _]) = read_from_r2004();
+    for handle in [light, surface] {
+        let entity = doc.get_entity_mut(handle).unwrap();
+        entity.common_mut().extended_data.remove_record("ACAD");
+    }
+    let back = through_dwg(&doc);
+    assert_eq!([light, surface].map(|h| acad_of(&back, h)), [marked_own(), marked_own()]);
 }
