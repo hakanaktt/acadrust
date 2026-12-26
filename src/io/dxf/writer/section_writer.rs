@@ -3046,7 +3046,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.writer.write_double(140, value.angle)?;
                     self.writer
                         .write_bool(280, value.orientation_on_both_grips)?;
-                    self.write_dynamic_value_set_dxf(&value.value_set, 96, 128, 175, 307)?;
+                    self.write_dynamic_value_set_dxf(&value.value_set, 96, 141, 175, 307)?;
                 } else if let Some(cpp_name) = data.entity_cpp_name() {
                     self.writer.write_subclass(cpp_name)?;
                 }
@@ -3383,7 +3383,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_string(306, &value.expression_description)?;
         self.writer.write_double(140, value.value)?;
-        self.write_dynamic_value_set_dxf(&value.value_set, 96, 128, 175, 307)?;
+        self.write_dynamic_value_set_dxf(&value.value_set, 96, 141, 175, 307)?;
         Ok(())
     }
 
@@ -3733,8 +3733,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
             }
             DynamicBlockData::ProxyNode(value) => {
+                // AutoCAD refuses a marker of its own class here.
                 self.write_dynamic_eval_dxf(value)?;
-                self.writer.write_subclass("AcDbDynamicBlockProxyNode")?;
             }
             DynamicBlockData::GripLocationComponent(value) => {
                 self.write_dynamic_eval_dxf(&value.eval)?;
@@ -3774,11 +3774,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             DynamicBlockData::PolarGrip(value)
             | DynamicBlockData::RotationGrip(value)
             | DynamicBlockData::VisibilityGrip(value)
-            | DynamicBlockData::XYGrip(value)
-            | DynamicBlockData::PropertiesTableGrip(value) => {
+            | DynamicBlockData::XYGrip(value) => {
                 self.write_dynamic_grip_dxf(value)?;
                 self.writer.write_subclass(&object.cpp_class_name)?;
             }
+            // AutoCAD refuses a marker of its own class here.
+            DynamicBlockData::PropertiesTableGrip(value) => self.write_dynamic_grip_dxf(value)?,
             DynamicBlockData::AlignmentParameter(value) => {
                 self.write_dynamic_two_point_dxf(&value.parameter)?;
                 self.writer.write_subclass("AcDbBlockAlignmentParameter")?;
@@ -3895,7 +3896,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_double(140, value.angle)?;
                 self.writer
                     .write_bool(280, value.orientation_on_both_grips)?;
-                self.write_dynamic_value_set_dxf(&value.value_set, 96, 128, 175, 307)?;
+                self.write_dynamic_value_set_dxf(&value.value_set, 96, 141, 175, 307)?;
             }
             DynamicBlockData::DiametricConstraintParameter(value)
             | DynamicBlockData::RadialConstraintParameter(value) => {
@@ -3905,7 +3906,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer
                     .write_string(306, &value.expression_description)?;
                 self.writer.write_double(140, value.distance)?;
-                self.write_dynamic_value_set_dxf(&value.value_set, 96, 128, 175, 307)?;
+                self.write_dynamic_value_set_dxf(&value.value_set, 96, 141, 175, 307)?;
             }
             DynamicBlockData::AlignedConstraintParameter(value)
             | DynamicBlockData::LinearConstraintParameter(value)

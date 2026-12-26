@@ -166,7 +166,8 @@ fn a_value_set_in_the_former_groups_is_read() {
                 _ => {}
             }
         }
-        let back = read(&(older.join("\r\n") + "\r\n"), handle);
+        older.push(String::new());
+        let back = read(&older.join("\r\n"), handle);
         assert_eq!(value_set(&back), &values(), "{name}");
     }
 }
