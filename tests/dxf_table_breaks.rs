@@ -4,9 +4,9 @@
 
 use acadrust::entities::table::{BreakFlowDirection, BreakOptionFlags};
 use acadrust::entities::{EntityType, Table, TableBreakData, TableBreakRange};
-use acadrust::objects::XRecordEntry;
+use acadrust::objects::{ObjectType, XRecordEntry};
 use acadrust::types::{DxfVersion, Handle, Vector3};
-use acadrust::{CadDocument, DxfReader, DxfWriter};
+use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
 use std::io::Cursor;
 
 /// Ten rows: a part of six and one of four, 2 apart, the first 30 high.
@@ -149,7 +149,7 @@ fn a_row_deleted_from_a_broken_table_stays_away() {
     let back = through_dxf(&read);
     assert_eq!(table(&back, handle).rows.len(), 9);
     let rows = back.objects.values().find_map(|object| match object {
-        acadrust::objects::ObjectType::TableContent(content) => Some(content.rows.len()),
+        ObjectType::TableContent(content) => Some(content.rows.len()),
         _ => None,
     });
     assert_eq!(rows, Some(9));
@@ -169,4 +169,76 @@ fn a_whole_table_has_no_breaks() {
     let back = through_dxf(&document);
     assert!(table(&back, handle).break_options.is_empty());
     assert_eq!(values(&back, handle)[0], XRecordEntry::int16(70, 2));
+}
+
+/// As in AutoCAD's files: the table holds the first part's six rows, and a further table that the record lists
+/// draws the other four.
+fn in_two_tables() -> (CadDocument, Handle) {
+    let (document, handle) = drawing(broken());
+    let mut document = through_dxf(&document);
+    let further = Table::new(Vector3::new(19.0, 0.0, 0.0), 4, 2);
+    let part = document
+        .add_entity(EntityType::Table(Box::new(further)))
+        .unwrap();
+    list_part(&mut document, handle, Some(part));
+    (document, handle)
+}
+
+/// Leaves six rows in the table and lists the further table, or none, at the end of its record.
+fn list_part(document: &mut CadDocument, handle: Handle, part: Option<Handle>) {
+    let record = document
+        .xrecord(handle, "ACAD_XREC_ROUNDTRIP")
+        .unwrap()
+        .handle;
+    let Some(ObjectType::XRecord(record)) = document.objects.get_mut(&record) else {
+        panic!("the record is lost");
+    };
+    if let Some(part) = part {
+        let count = record.entries.iter().rposition(|entry| entry.code == 90);
+        let listed = [XRecordEntry::int32(90, 1), XRecordEntry::handle(330, part)];
+        record
+            .entries
+            .splice(count.unwrap()..=count.unwrap(), listed);
+    }
+    let Some(EntityType::Table(table)) = document.get_entity_mut(handle) else {
+        panic!("the table is lost");
+    };
+    table.rows.truncate(6);
+}
+
+/// No break of the table names a row that it does not have.
+fn assert_consistent(document: &CadDocument, handle: Handle) {
+    let table = table(document, handle);
+    assert_eq!(table.rows.len(), 6);
+    assert!(table.break_options.is_empty());
+    assert!(table.break_data.is_empty());
+    let last = table.break_ranges.iter().map(|range| range.end_row).max();
+    assert!(last.unwrap_or(0) < 6, "{:?}", table.break_ranges);
+}
+
+#[test]
+fn a_part_drawn_by_a_further_table_gives_no_breaks_to_the_first() {
+    let (document, handle) = in_two_tables();
+    let record = values(&document, handle);
+    let read = through_dxf(&document);
+    assert_consistent(&read, handle);
+    assert_eq!(values(&read, handle), record);
+    let again = through_dxf(&read);
+    assert_consistent(&again, handle);
+    assert_eq!(values(&again, handle), record);
+
+    let bytes = DwgWriter::write_to_vec(&read).unwrap();
+    let dwg = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    assert_consistent(&dwg, handle);
+}
+
+#[test]
+fn a_range_past_the_last_row_gives_no_breaks() {
+    let (document, handle) = drawing(broken());
+    let mut document = through_dxf(&document);
+    list_part(&mut document, handle, None);
+    let record = values(&document, handle);
+    let read = through_dxf(&document);
+    assert_consistent(&read, handle);
+    assert_eq!(values(&read, handle), record);
 }
