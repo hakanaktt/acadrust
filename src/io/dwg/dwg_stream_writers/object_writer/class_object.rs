@@ -401,6 +401,26 @@ impl DwgObjectWriter<'_> {
                 // lets the host rebuild it from the semantic object list.
                 self.writer.write_bit_long(0);
             }
+            ClassObjectData::VisualLispData(value) => {
+                let text = self.writer.encode_legacy_text(&value.text);
+                self.writer.write_bit_long(value.flags);
+                self.writer.write_bit_long(text.len() as i32);
+                self.writer.write_bit_long(value.values.len() as i32);
+                for value in &value.values {
+                    match value {
+                        VisualLispValue::Object(handle) => {
+                            self.writer.write_byte(1);
+                            self.writer
+                                .write_handle(DwgReferenceType::HardPointer, handle.value());
+                        }
+                        VisualLispValue::Real(real) => {
+                            self.writer.write_byte(2);
+                            self.writer.write_bit_double(*real);
+                        }
+                    }
+                }
+                self.writer.write_bytes(&text);
+            }
             ClassObjectData::LayerFilter(value) => {
                 self.writer.write_bit_long(value.names.len() as i32);
                 for name in &value.names {

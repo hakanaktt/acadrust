@@ -50,6 +50,7 @@ pub use class_object::{
     ViewRepGuid, ViewRepModelGeometry, ViewRepModelSpaceSource, ViewRepModelSpaceViewSelectionSet,
     ViewRepObjectPath, ViewRepOrientation, ViewRepSectionDefinition, ViewRepSketch,
     ViewRepSketchGeometry, ViewRepSketchReference, ViewRepSourceManager, ViewRepStandard,
+    VisualLispData, VisualLispValue,
 };
 pub use data_objects::{
     BreakData, BreakPointReference, CellStyleMap, DataObject, DataObjectData, IdBuffer, Index,
