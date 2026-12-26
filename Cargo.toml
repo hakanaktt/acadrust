@@ -75,6 +75,7 @@ serde_json = { version = "1", optional = true, features = ["preserve_order", "fl
 bitflags = "2.4"
 once_cell = "1.19"
 web-time = "1"
+sha2 = "0.10"
 
 # Fast number formatting
 itoa = "1"

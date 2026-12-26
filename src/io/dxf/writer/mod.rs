@@ -310,6 +310,7 @@ pub struct DxfWriter<'a> {
     /// Decimal places of the real values of an ASCII file; `None` writes
     /// as many as round-trip.
     precision: Option<u8>,
+    xref_layer_links: bool,
 }
 
 impl<'a> DxfWriter<'a> {
@@ -320,6 +321,7 @@ impl<'a> DxfWriter<'a> {
             binary: false,
             version: None,
             precision: None,
+            xref_layer_links: false,
         }
     }
 
@@ -330,7 +332,18 @@ impl<'a> DxfWriter<'a> {
             binary: true,
             version: None,
             precision: None,
+            xref_layer_links: false,
         }
+    }
+
+    /// Preserve dependent layers' external block handles in a private XRECORD
+    /// (ASCII or binary DXF, R2000 and later). Off by default. Pair with
+    /// [`DxfReader::with_xref_layer_links`](super::DxfReader::with_xref_layer_links).
+    /// Other editors can ignore or discard this record. Invalid targets and a
+    /// pre-existing reserved key cause an error before the destination is opened.
+    pub fn with_xref_layer_links(mut self) -> Self {
+        self.xref_layer_links = true;
+        self
     }
 
     /// Write the document as `version` instead of its own version.
@@ -429,17 +442,27 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to a file
     pub fn write_to_file<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        self.validate_aec_records()?;
-        let file = File::create(path)?;
-        let writer = BufWriter::new(file);
-        self.write_to_writer(writer)
+        self.write_with(|| Ok(BufWriter::new(File::create(path)?)))
     }
 
     /// Write to any writer
     pub fn write_to_writer<W: Write>(&self, writer: W) -> Result<()> {
+        self.write_with(|| Ok(writer))
+    }
+
+    fn write_with<W: Write>(&self, open: impl FnOnce() -> Result<W>) -> Result<()> {
         self.validate_aec_records()?;
+        let output_version = self.output_version();
+        if self.xref_layer_links
+            && (self.version == Some(crate::types::DxfVersion::AC1009)
+                || output_version < crate::types::DxfVersion::AC1015)
+        {
+            return Err(crate::error::DxfError::UnsupportedVersion(
+                "XREF layer links require R2000 or later DXF output".into(),
+            ));
+        }
         if self.version == Some(crate::types::DxfVersion::AC1009) {
-            return self.write_r12(writer);
+            return self.write_r12(open()?);
         }
         for (handle, object) in crate::document::in_key_order(&self.document.objects) {
             if let ObjectType::Unknown {
@@ -461,7 +484,10 @@ impl<'a> DxfWriter<'a> {
         // accepted as R2010 binary DXF, whose strings are UTF-8.  Keep this
         // compatibility promotion local to binary output; ASCII and DWG
         // continue to preserve the requested legacy version and code page.
-        let output_version = self.output_version();
+        // Validate the optional record before truncating a file or writing a
+        // binary sentinel. Both encodings share the same prepared document.
+        let prepared = self.prepare_dxf(output_version)?;
+        let writer = open()?;
         let encoding = if output_version < crate::types::DxfVersion::AC1021 {
             crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
         } else {
@@ -472,7 +498,7 @@ impl<'a> DxfWriter<'a> {
             if let Some(encoding) = encoding {
                 stream_writer.set_encoding(encoding);
             }
-            self.write_dxf(&mut stream_writer, output_version)?;
+            self.write_prepared_dxf(&mut stream_writer, &prepared, output_version)?;
             stream_writer.flush()?;
         } else {
             let mut stream_writer = DxfTextWriter::new(writer);
@@ -484,7 +510,7 @@ impl<'a> DxfWriter<'a> {
             } else if output_version < crate::types::DxfVersion::AC1021 {
                 stream_writer.set_legacy_utf8();
             }
-            self.write_dxf(&mut stream_writer, output_version)?;
+            self.write_prepared_dxf(&mut stream_writer, &prepared, output_version)?;
             stream_writer.flush()?;
         }
         Ok(())
@@ -526,12 +552,10 @@ impl<'a> DxfWriter<'a> {
         Ok(buffer)
     }
 
-    /// Write DXF content to a stream writer
-    fn write_dxf<W: DxfStreamWriter>(
+    fn prepare_dxf(
         &self,
-        writer: &mut W,
         output_version: crate::types::DxfVersion,
-    ) -> Result<()> {
+    ) -> Result<std::borrow::Cow<'_, CadDocument>> {
         let mut prepared = crate::io::loft_parameters::prepared(self.document);
         // DXF and DWG share the same ownership graph. Repair table-backed
         // entities before either writer snapshots handles, otherwise an
@@ -567,7 +591,10 @@ impl<'a> DxfWriter<'a> {
             super::multiline_attributes::split(prepared.to_mut());
         }
         super::multiline_attributes::drop_line_dictionaries(&mut prepared);
-        self.write_prepared_dxf(writer, prepared.as_ref(), output_version)
+        if self.xref_layer_links {
+            super::xref_layer_links::prepare(&mut prepared)?;
+        }
+        Ok(prepared)
     }
 
     fn write_prepared_dxf<W: DxfStreamWriter>(
