@@ -108,6 +108,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         block_entity_handles: _,
         dwg_source_version: _,
         source_hatch_links: _,
+        folded_records: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
@@ -203,6 +204,14 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for (child, info) in &d.folded_records {
+        u.protect(*child);
+        u.protect(info.owner);
+        if let Some((_, Some(handle))) = &info.linetype {
+            u.protect(*handle);
+        }
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {

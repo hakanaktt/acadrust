@@ -1364,6 +1364,33 @@ pub(crate) struct SourceHatchLinks {
     pub missing: HashSet<Handle>,
 }
 
+/// Independent graphic and stroke overrides of a DWG child record folded into
+/// a compound parent (`OBJ_VERTEX_2D`, `OBJ_VERTEX_3D`, `OBJ_SEQEND`).
+///
+/// Only fields that differ from what the writer derives from the parent (or
+/// its fixed child default) are populated, so ordinary polylines allocate no
+/// entries and parent edits still propagate to unoverridden children.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FoldedRecord {
+    pub owner: Handle,
+    pub kind: i16,
+    pub color: Option<Color>,
+    pub invisible: Option<bool>,
+    pub linetype_scale: Option<f64>,
+    pub line_weight: Option<crate::types::LineWeight>,
+    pub linetype: Option<(String, Option<Handle>)>,
+}
+
+impl FoldedRecord {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.color.is_none()
+            && self.invisible.is_none()
+            && self.linetype_scale.is_none()
+            && self.line_weight.is_none()
+            && self.linetype.is_none()
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1534,6 +1561,11 @@ pub struct CadDocument {
     /// Source associations with an empty source list or missing reverse links.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
+
+    /// Independent DWG display and stroke overrides of folded child records,
+    /// keyed by the original child handle.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) folded_records: SeededMap<Handle, FoldedRecord>,
 
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
@@ -1786,6 +1818,7 @@ impl CadDocument {
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
             source_hatch_links: SeededMap::default(),
+            folded_records: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,
