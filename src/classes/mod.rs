@@ -692,6 +692,7 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("BLOCKPROPERTIESTABLEGRIP", "AcDbBlockPropertiesTableGrip", 0, "ObjectDBX Classes", false),
         ("SPATIAL_INDEX", "AcDbSpatialIndex", 0, "ObjectDBX Classes", false),
         ("LAYERFILTER", "AcDbLayerFilter", 0, "ObjectDBX Classes", false),
+        ("VLO-VL", "vlo_VL", 129, "VL|AutoLISP based application", false),
         ("PARTIAL_VIEWING_INDEX", "OdDbPartialViewingIndex", 0, "ObjectDBX Classes", false),
         ("VBA_PROJECT", "AcDbVbaProject", 0, "ObjectDBX Classes", false),
         ("SECTION_MANAGER", "AcDbSectionManager", 0, "ObjectDBX Classes", false),
