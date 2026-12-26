@@ -1671,9 +1671,12 @@ impl DwgObjectWriter<'_> {
     fn write_dictionary(&mut self, dict: &Dictionary) {
         // A pre-R2000 source can legitimately carry newer class-based objects
         // and their NOD entries. Preserve them on a same-version round trip;
-        // only strip the newer roots during an actual down-conversion.
-        let preserve_source_schema = self.version.r13_14_only()
-            && self.document.dwg_source_version == Some(self.dxf_version);
+        // only strip the newer roots during an actual down-conversion to R13.
+        // AutoCAD keeps them in its own R14 files, and its AUDIT finds each
+        // layout missing from a drawing without `ACAD_LAYOUT`.
+        let preserve_source_schema = self.dxf_version == DxfVersion::AC1014
+            || self.version.r13_14_only()
+                && self.document.dwg_source_version == Some(self.dxf_version);
         // The reader keeps explicit null slots, including repeated empty
         // names. Preserve their positions on modern same-version rewrites.
         let preserve_null = self.version.r2000_plus()

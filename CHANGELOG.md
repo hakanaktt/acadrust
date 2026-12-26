@@ -2,6 +2,9 @@
 
 ### Unreleased
 
+- **DWG and DXF before R2010: a polyline keeps its vertex ids** - by which constraints name its edges: they go into the `ACAD_XREC_ROUNDTRIP` record, as AutoCAD writes them, and are read from it. AutoCAD's AUDIT found an error for each constrained edge of an older file (#1907).
+- **DWG R14: a drawing keeps its layout dictionary and page setups** - `ACAD_LAYOUT` and the dictionaries of the page setups, plot styles, materials, colors and visual styles were left out of the named object dictionary when a later drawing was saved as R14, and AutoCAD's AUDIT found every layout missing. AutoCAD keeps them there (#1905).
+- **Constraint groups: the nodes go by id from R2013 on** - an R2010 file lists them in any order, and AutoCAD hangs on an R2013 or later DWG that keeps it, and refuses such a DXF (#1903).
 - **DWG: lights, extruded and swept surfaces are marked in an older version** - a light before R2010, and an extruded or swept surface and the extrusion or sweep in a solid's history before R2007, has the ACAD pair `AcDbSavedByObjectVersion`, 0, as AutoCAD writes it. AutoCAD refused an R2004 DWG without it. In the newer form, in a DWG and a DXF, the pair is taken out again (#1850).
 - **DXF: an oblique dimension opens in AutoCAD** - the oblique angle (52) is no longer written: AutoCAD refuses the file with it, and its own has none (#1831).
 - **DWG: the DIMSTYLE control object keeps its extra pointers** - from R2000 on it can name some of the dimension styles a second time after its entries. They were skipped on reading and written as none; they are in `HeaderVariables::dimstyle_control_pointers` (#1892).

@@ -940,6 +940,11 @@ impl AssociativeObject {
             }
             AssociativeData::ConstraintGroup(value) => {
                 value.action = value.action.for_version(document, r2013).into_owned();
+                // An R2010 file lists the nodes in any order; from R2013 on
+                // AutoCAD hangs unless they go by id.
+                if r2013 {
+                    value.nodes.sort_by_key(|node| node.node_id);
+                }
             }
             AssociativeData::Variable(value) => {
                 value.action = value.action.for_version(document, r2013).into_owned();

@@ -144,6 +144,7 @@ pub use block_graph::BlockGraph;
 mod dynamic_properties;
 mod explode;
 mod mirror;
+pub(crate) mod vertex_ids;
 pub use dynamic_properties::DynamicBlockProperty;
 
 #[cfg(feature = "serde")]
@@ -4799,10 +4800,9 @@ impl CadDocument {
 
     /// Complete the root dictionary's `ACAD_LAYOUT` registration.
     ///
-    /// Pre-R2000 DWG files carry no `ACAD_LAYOUT` entry in the root
-    /// dictionary: the R13/R14 writer strips it (that named-object-dictionary
-    /// reference does not exist in the R14 format) while the layout
-    /// dictionary itself survives as a regular object owned by the root.
+    /// An R13 DWG carries no `ACAD_LAYOUT` entry in the root dictionary: the
+    /// writer strips it, as it once did for R14, while the layout dictionary
+    /// itself survives as a regular object owned by the root.
     /// Loading such a file used to leave the model non-canonical — the
     /// layout dictionary reachable only through its own `owner` back-link —
     /// so every later save (DXF or DWG, any version) serialized it as an
@@ -4811,21 +4811,35 @@ impl CadDocument {
     /// This is the entry-side mirror of the owner completion for ownerless
     /// layout-dictionary members: when the layout dictionary exists but the
     /// root lost its entry, complete the registration and re-point the
-    /// header handle. Idempotent — a document whose root carries any
-    /// `ACAD_LAYOUT` entry is left untouched.
+    /// header handle. Idempotent — of a document whose root carries an
+    /// `ACAD_LAYOUT` entry only a null header handle is completed: an R14
+    /// header has none.
     fn ensure_layout_dictionary_registration(&mut self) {
         let root = self.header.named_objects_dict_handle;
 
         // Any root entry, even an ambiguous or dangling one, is the reader's
-        // to resolve; only a stripped entry is completed here.
-        let registered = match self.objects.get(&root) {
-            Some(ObjectType::Dictionary(dict)) => {
-                dict.entries.iter().any(|(name, _)| name == "ACAD_LAYOUT")
-            }
-            _ => true,
-        };
-        if registered {
+        // to resolve; only a stripped entry is completed here, and the null
+        // header handle beside the one entry that names a dictionary.
+        let Some(ObjectType::Dictionary(dict)) = self.objects.get(&root) else {
             return;
+        };
+        let mut entries = dict
+            .entries
+            .iter()
+            .filter(|(name, _)| name == "ACAD_LAYOUT")
+            .map(|(_, handle)| *handle);
+        match (entries.next(), entries.next()) {
+            (None, _) => {}
+            (Some(entry), None) => {
+                if self.header.acad_layout_dict_handle.is_null()
+                    && entry != root
+                    && matches!(self.objects.get(&entry), Some(ObjectType::Dictionary(_)))
+                {
+                    self.header.acad_layout_dict_handle = entry;
+                }
+                return;
+            }
+            _ => return,
         }
 
         // Resolve the layout dictionary: the header pointer, then the
@@ -6314,9 +6328,11 @@ impl CadDocument {
     ///
     /// Drawing formats before R2010 cannot store LWPOLYLINE vertex ids, but
     /// associative edge constraints already persist their endpoints as vertex
-    /// id pairs. A document read from such a format therefore carries
+    /// id pairs, and AutoCAD keeps the ids in a round-trip record. A document
+    /// read from such a format therefore carries
     /// resolvable constraint references into a polyline that has no ids at
-    /// all, and re-encoding to R2010+ leaves those references dangling. Each
+    /// all, and re-encoding to R2010+ leaves those references dangling. A
+    /// polyline with such a record takes its ids from it. Each other
     /// constrained polyline whose vertices are all unnumbered is renumbered
     /// along the edge chain described by its constraints; polylines that
     /// already carry ids, that no constraint references, or whose edge chain
@@ -6324,6 +6340,29 @@ impl CadDocument {
     /// renumbered polylines.
     pub fn restore_constraint_vertex_ids(&mut self) -> usize {
         use std::collections::BTreeSet;
+
+        let mut assigned = 0;
+        let owned = self.owned_dictionaries();
+        let stored: Vec<(Handle, Vec<i32>)> = self
+            .entities()
+            .filter_map(|entity| match entity {
+                EntityType::LwPolyline(polyline)
+                    if polyline.vertices.iter().all(|vertex| vertex.vertex_id == 0) =>
+                {
+                    let ids = self.stored_vertex_ids(polyline.common.handle, &owned)?;
+                    (ids.len() == polyline.vertices.len()).then_some((polyline.common.handle, ids))
+                }
+                _ => None,
+            })
+            .collect();
+        for (handle, ids) in stored {
+            if let Some(EntityType::LwPolyline(polyline)) = self.get_entity_mut(handle) {
+                for (vertex, id) in polyline.vertices.iter_mut().zip(ids) {
+                    vertex.vertex_id = id;
+                }
+                assigned += 1;
+            }
+        }
 
         // Directed edge endpoints referenced by geometric dependencies, keyed
         // by the host entity handle.
@@ -6346,10 +6385,9 @@ impl CadDocument {
                 .push((subent.values[1], subent.values[2]));
         }
         if edges.is_empty() {
-            return 0;
+            return assigned;
         }
 
-        let mut assigned = 0;
         for entity in self.entities_mut() {
             let EntityType::LwPolyline(polyline) = entity else {
                 continue;
