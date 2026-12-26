@@ -7,7 +7,7 @@
 //! decode proved equal to P4's minus the label: the stages' edits
 //! moved only the label's own record, and the restyle's style object
 //! is no model-space entity) and removing the label `0x2031` through
-//! [`remove_flow_path_label`](acadrust::classes::civil::create::remove_flow_path_label)
+//! [`remove_flow_path_label`](acadrust::classes::aec::civil::create::remove_flow_path_label)
 //! leaves the same file shape: zero flow path labels, the census equal
 //! to P4's, the catchment `0x202F`'s record byte-identical to P0's, and
 //! no entity naming the deleted label back — on either side. The crate
@@ -16,7 +16,7 @@
 //! the test fails against an empty folder. Skipped without
 //! `FPUD_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::create::remove_flow_path_label;
+use acadrust::classes::aec::civil::create::remove_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};

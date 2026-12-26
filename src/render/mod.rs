@@ -19,6 +19,7 @@
 #![doc = include_str!("stroke_advances.md")]
 
 mod annotation;
+#[cfg(feature = "render")]
 mod bitmap;
 mod clip;
 mod compile;

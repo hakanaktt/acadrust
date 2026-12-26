@@ -14,7 +14,7 @@
 //! Runs only when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{LabelDimensionAnchor, SectionGradeBreakGroup};
+use acadrust::classes::aec::civil::{LabelDimensionAnchor, SectionGradeBreakGroup};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 
@@ -121,7 +121,7 @@ fn every_corpus_grade_break_group_reads_by_its_fields() {
 }
 
 /// Whether `record`'s bits re-encode from the decoded record exactly.
-fn reencodes(data: &[u8], record: &acadrust::classes::civil::LabelGroupRecord, start: usize, end: usize) -> bool {
+fn reencodes(data: &[u8], record: &acadrust::classes::aec::civil::LabelGroupRecord, start: usize, end: usize) -> bool {
     let out = record.encoded();
     let nbits = end - start;
     out.len() * 8 >= nbits

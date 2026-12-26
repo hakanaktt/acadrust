@@ -33,8 +33,8 @@
 //! No captured byte ships in the tree.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{remove_surface_contour_label_group, set_surface_contour_label_group_style};
-use acadrust::classes::civil::LabelGroupRecord;
+use acadrust::classes::aec::civil::create::{remove_surface_contour_label_group, set_surface_contour_label_group_style};
+use acadrust::classes::aec::civil::LabelGroupRecord;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

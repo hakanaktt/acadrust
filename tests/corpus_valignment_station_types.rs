@@ -9,7 +9,7 @@
 //! `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::CivilKind;
+use acadrust::classes::aec::civil::CivilKind;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

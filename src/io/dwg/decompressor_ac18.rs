@@ -5,7 +5,8 @@
 //! ## Encoding format
 //!
 //! The compressed stream consists of:
-//! - **Initial literal run** (length prefix 0x01–0x0F or 0x00+extended)
+//! - **Initial literal run** (length prefix 0x01–0x0F or 0x00+extended, or a
+//!   first byte above 0x11: that byte less 0x11 literals)
 //! - **Match references** interleaved with trailing literals:
 //!   - Short match (0x40–0xFF): offset ≤ 0x400, length 3–14
 //!   - Medium match (0x20–0x3F): offset ≤ 0x4000
@@ -48,6 +49,10 @@ pub fn decompress_ac18(source: &[u8], decompressed_size: usize) -> Vec<u8> {
     } else if first < 0x10 {
         // Short literal length: opcode + 3
         first as usize + 3
+    } else if first > 0x11 {
+        // Only as the very first byte: opcode - 0x11 literals (as in LZO1X).
+        // A match here would have nothing to refer to.
+        first as usize - 0x11
     } else {
         // Not a literal prefix — put back and read as opcode
         si -= 1;
@@ -430,7 +435,27 @@ mod tests {
 
     #[test]
     fn a_match_with_nothing_before_it_emits_zeros() {
-        assert_eq!(decompress_ac18(&[0x70, 0x00], 64), [0u8; 6]);
+        // A long match is the one kind a first byte can still start.
+        assert_eq!(decompress_ac18(&[0x10, 0x01, 0x00, 0x00], 64), [0u8; 10]);
+    }
+
+    #[test]
+    fn a_first_byte_above_0x11_is_a_literal_run() {
+        // A whole stream of one run, as the page map of a small drawing has it.
+        let data: Vec<u8> = (0..120).collect();
+        let mut source = vec![0x89];
+        source.extend_from_slice(&data);
+        source.extend_from_slice(&[0x11, 0x00, 0x00]);
+        assert_eq!(decompress_ac18(&source, 120), data);
+
+        // The shortest run, then a match of six bytes one back.
+        assert_eq!(decompress_ac18(&[0x12, b'a', 0x70, 0x00], 64), b"aaaaaaa");
+
+        // Later in the stream the same byte is a match.
+        assert_eq!(
+            decompress_ac18(&[0x01, b'a', b'b', b'c', b'd', 0x89, 0x00], 64),
+            b"abcdbcdbcdb"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@
 //! (`<[167804933(...)]> : <[16809985]>` — style name, number).
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::parcel_name;
+use acadrust::classes::aec::civil::parcel_name;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::Handle;
 use acadrust::DwgReader;
@@ -78,9 +78,9 @@ fn a_parcels_stored_name_reads_directly() {
 #[test]
 fn a_styleless_default_parcels_name_reads_none() {
     let mut doc = acadrust::CadDocument::new();
-    acadrust::classes::civil::ensure_civil(&mut doc).unwrap();
-    let site = acadrust::classes::civil::add_site(&mut doc, "S", "").unwrap();
-    let parcel = acadrust::classes::civil::add_parcel(
+    acadrust::classes::aec::civil::ensure_civil(&mut doc).unwrap();
+    let site = acadrust::classes::aec::civil::add_site(&mut doc, "S", "").unwrap();
+    let parcel = acadrust::classes::aec::civil::add_parcel(
         &mut doc,
         site,
         &[acadrust::types::Vector2::new(0.0, 0.0), acadrust::types::Vector2::new(100.0, 0.0), acadrust::types::Vector2::new(100.0, 100.0)],

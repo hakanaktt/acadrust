@@ -29,7 +29,7 @@ fn app_drawing(name: &str) -> Option<acadrust::CadDocument> {
     Some(DwgReader::from_file(&path).unwrap().read().unwrap())
 }
 
-fn surface(name: &str) -> Option<acadrust::classes::civil::TinSurface> {
+fn surface(name: &str) -> Option<acadrust::classes::aec::civil::TinSurface> {
     let doc = app_drawing(name)?;
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
@@ -44,7 +44,7 @@ fn surface(name: &str) -> Option<acadrust::classes::civil::TinSurface> {
 /// The live vertex count: vertices referenced by at least one drawn
 /// triangle (the application's `TinSurface.Vertices` denominator).
 fn drawn_vertices(
-    tin: &acadrust::classes::civil::TinSurface,
+    tin: &acadrust::classes::aec::civil::TinSurface,
 ) -> HashSet<u32> {
     tin.triangles
         .iter()

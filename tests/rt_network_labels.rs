@@ -11,7 +11,7 @@
 //! set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::NetworkPartLabel;
+use acadrust::classes::aec::civil::NetworkPartLabel;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 

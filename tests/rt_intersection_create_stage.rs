@@ -3,12 +3,12 @@
 //! the create mints the location label with the intersection. Skipped
 //! without `EW_STAGED_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::{add_alignment, add_intersection_with, add_profile, IntersectionOffsets};
+use acadrust::classes::aec::civil::{add_alignment, add_intersection_with, add_profile, IntersectionOffsets};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::{DxfVersion, Vector2};
 
-fn arch_census(doc: &acadrust::CadDocument) -> Vec<(String, usize)> {
+fn aec_census(doc: &acadrust::CadDocument) -> Vec<(String, usize)> {
     let mut counts = std::collections::BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
@@ -54,7 +54,7 @@ fn staged_create_drawing() {
     // are there (the app-leg's registered census is pinned from this
     // dump BEFORE the leg runs).
     let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-    println!("CENSUS-DUMP {:?}", arch_census(&back));
+    println!("CENSUS-DUMP {:?}", aec_census(&back));
     let EntityType::Extended(x) = back.get_entity(i).unwrap() else { panic!("the intersection is missing") };
     let ExtendedEntityData::Civil(ix) = &x.data else { panic!("the intersection is not a civil record") };
     assert_eq!(ix.dxf_name, "AECC_INTERSECTION");

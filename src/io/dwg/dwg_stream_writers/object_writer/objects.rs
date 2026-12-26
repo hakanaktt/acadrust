@@ -482,33 +482,37 @@ impl DwgObjectWriter<'_> {
             }
             ObjectType::DgnLineStyle(value) => self.write_dgn_line_style_object(value),
             ObjectType::ProxyObject(value) => self.write_proxy_object(value),
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => {
+                self.write_aec_object(value);
+            }
             #[cfg(feature = "arch")]
             ObjectType::Arch(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "mep")]
             ObjectType::Mep(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "civil")]
             ObjectType::Civil(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "mechanical")]
             ObjectType::Mechanical(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "plant")]
             ObjectType::Plant(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "map")]
             ObjectType::Map(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             #[cfg(feature = "raster")]
             ObjectType::Raster(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
             }
             ObjectType::VisualStyle(v) => self.write_visual_style(v),
             ObjectType::Material(m) => self.write_material(m),
@@ -1605,6 +1609,11 @@ impl DwgObjectWriter<'_> {
                 ObjectType::TableStyle(_) => {
                     self.document.classes.get_by_name("TABLESTYLE").is_some()
                 }
+                #[cfg(feature = "aec")]
+                ObjectType::Aec(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
                 #[cfg(feature = "arch")]
                 ObjectType::Arch(value) => {
                     value.raw_dwg_data.is_some()
@@ -1669,11 +1678,29 @@ impl DwgObjectWriter<'_> {
         // only strip the newer roots during an actual down-conversion.
         let preserve_source_schema = self.version.r13_14_only()
             && self.document.dwg_source_version == Some(self.dxf_version);
+        // The reader keeps explicit null slots, including repeated empty
+        // names. Preserve their positions on modern same-version rewrites.
+        let preserve_null = self.version.r2000_plus()
+            && self.document.dwg_source_version == Some(self.dxf_version);
         let entries: Vec<&(String, Handle)> = if self.version.r2000_plus() || preserve_source_schema
         {
             dict.entries
                 .iter()
-                .filter(|(_, h)| !h.is_null() && self.is_writable_object(h))
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    let h = entry.1;
+                    let keep = if h.is_null() {
+                        preserve_null
+                    } else if self.document.unresolved_dictionary_slots.get(&(dict.handle, index))
+                        == Some(entry)
+                    {
+                        // Handle reuse must not attach an unrelated new entity.
+                        preserve_null && !self.live_handles.contains(&h.value())
+                    } else {
+                        self.is_writable_object(&h)
+                    };
+                    keep.then_some(entry)
+                })
                 .collect()
         } else {
             dict.entries
@@ -1728,8 +1755,8 @@ impl DwgObjectWriter<'_> {
             self.writer
                 .write_handle(DwgReferenceType::SoftOwnership, handle.value());
 
-            // Enqueue referenced objects
-            if !handle.is_null() {
+            // An unresolved slot has no object to serialize.
+            if !handle.is_null() && self.is_writable_object(handle) {
                 self.object_queue.push_back(*handle);
             }
         }

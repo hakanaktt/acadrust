@@ -1364,6 +1364,33 @@ pub(crate) struct SourceHatchLinks {
     pub missing: HashSet<Handle>,
 }
 
+/// Independent graphic and stroke overrides of a DWG child record folded into
+/// a compound parent (`OBJ_VERTEX_2D`, `OBJ_VERTEX_3D`, `OBJ_SEQEND`).
+///
+/// Only fields that differ from what the writer derives from the parent (or
+/// its fixed child default) are populated, so ordinary polylines allocate no
+/// entries and parent edits still propagate to unoverridden children.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FoldedRecord {
+    pub owner: Handle,
+    pub kind: i16,
+    pub color: Option<Color>,
+    pub invisible: Option<bool>,
+    pub linetype_scale: Option<f64>,
+    pub line_weight: Option<crate::types::LineWeight>,
+    pub linetype: Option<(String, Option<Handle>)>,
+}
+
+impl FoldedRecord {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.color.is_none()
+            && self.invisible.is_none()
+            && self.linetype_scale.is_none()
+            && self.line_weight.is_none()
+            && self.linetype.is_none()
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1535,6 +1562,22 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
 
+    /// Only non-null dictionary slots whose target had no source record.
+    /// The ordinal disambiguates repeated names and repeated handles.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) unresolved_dictionary_slots: SeededMap<(Handle, usize), (String, Handle)>,
+
+    /// Imported `XRecord` objects whose owner record was already absent from
+    /// the source DWG handle map, kept so an unchanged orphan preserves its
+    /// original owner reactor on same-version saves.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_orphan_xrecords: SeededMap<Handle, crate::objects::XRecord>,
+
+    /// Independent DWG display and stroke overrides of folded child records,
+    /// keyed by the original child handle.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) folded_records: SeededMap<Handle, FoldedRecord>,
+
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
     /// empty preview when `None`. Not part of DXF.
@@ -1558,6 +1601,9 @@ pub struct CadDocument {
     /// synthetic handle assigned to each imported row.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_block_tags: HashMap<Handle, u32>,
+    /// Original paper-space marker and table names keyed by the imported definition.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) r12_paper_markers: HashMap<Handle, (String, String)>,
     /// Debug aid: every record of the source DWG, verbatim, keyed by handle
     /// (type code, bytes). Only filled when `ACADRUST_RAW_ALL` is set in the
     /// environment; the writer then re-emits these instead of re-serialising
@@ -1783,11 +1829,15 @@ impl CadDocument {
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
             source_hatch_links: SeededMap::default(),
+            unresolved_dictionary_slots: SeededMap::default(),
+            source_orphan_xrecords: SeededMap::default(),
+            folded_records: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,
             r12_table_usage: HashMap::new(),
             r12_block_tags: HashMap::new(),
+            r12_paper_markers: HashMap::new(),
             raw_records: SeededMap::default(),
             original_objects: SeededMap::default(),
             raw_record_owners: SeededMap::default(),
@@ -4286,9 +4336,9 @@ impl CadDocument {
                 if !seen.insert(handle) {
                     continue;
                 }
-                #[cfg(feature = "arch")]
-                if crate::classes::arch::is_architecture_entity(self, handle) {
-                    queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+                #[cfg(feature = "aec")]
+                if crate::classes::aec::is_aec_entity(self, handle) {
+                    queue.extend(crate::classes::aec::entities_anchored_to(self, handle));
                 }
                 doomed.push(handle);
             }
@@ -4954,7 +5004,7 @@ impl CadDocument {
             ObjectType::Unknown { owner, .. } => Some(*owner),
             ObjectType::UnderlayDefinition(_) => None,
             #[cfg_attr(
-                not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+                not(any(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
                 expect(unreachable_patterns, reason = "without a toolset feature every variant has its arm")
             )]
             other => other.toolset_record().map(|(_, value)| value.owner),
@@ -7790,7 +7840,10 @@ fn valid_symbol_table_name(name: &str) -> bool {
 }
 
 /// Non-graphical objects whose owner chain reaches a handle `is_root` accepts.
-fn objects_owned_by(document: &CadDocument, is_root: impl Fn(Handle) -> bool) -> Vec<Handle> {
+pub(crate) fn objects_owned_by(
+    document: &CadDocument,
+    is_root: impl Fn(Handle) -> bool,
+) -> Vec<Handle> {
     document
         .objects
         .keys()

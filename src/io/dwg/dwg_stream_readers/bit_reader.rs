@@ -1259,6 +1259,41 @@ impl DwgBitReader {
         }
     }
 
+    /// Where the texts from the current text-stream cursor on are, up to the
+    /// first one that is not whole.
+    #[cfg(feature = "aec")]
+    pub(crate) fn text_list(&self) -> TextList {
+        let mut at = Vec::new();
+        let mut pos = self.text_stream_pos;
+        while self.text_stream_remaining_bits() > 0 && pos < self.text_stream_end_pos {
+            let left = self.end_bit.saturating_sub(pos);
+            let byte = |bit: i64| i64::from(byte_at(&self.data, (pos + bit) as usize));
+            // BS: the number of UTF-16 units.
+            let (units, head) = match left {
+                ..=1 => break,
+                _ => match byte(0) >> 6 {
+                    0 if left >= 18 => (i64::from((byte(2) | byte(10) << 8) as i16), 18),
+                    1 if left >= 10 => (byte(2), 10),
+                    2 => (0, 2),
+                    3 => (256, 2),
+                    _ => break,
+                },
+            };
+            let units = units.max(0);
+            if left - head < units * 16 {
+                break;
+            }
+            at.push(((pos + head) as u64, units as u32));
+            pos += head + units * 16;
+        }
+        TextList {
+            data: Arc::clone(&self.data),
+            at,
+            #[cfg(feature = "civil")]
+            whole: pos >= self.text_stream_end_pos,
+        }
+    }
+
     /// Read one opaque bit from the current text-stream cursor.
     pub fn read_text_stream_bit(&mut self) -> bool {
         if self.text_stream_pos < 0 {
@@ -1371,6 +1406,42 @@ mod tests {
         let dwg = writer.version();
         let data = writer.into_bytes();
         DwgBitReader::new(data, dwg, dxf)
+    }
+
+    /// The listed texts are those a reader takes one by one, from any bit on
+    /// and in a stream cut anywhere.
+    #[cfg(feature = "aec")]
+    #[test]
+    fn text_list_reads_what_the_reader_reads() {
+        let long = "x".repeat(300);
+        let one_word_count = "y".repeat(256);
+        let texts = ["Crown", "", "Pré-Misturado", "\u{1F6E3} road", "C:\\path", "\\M+193FA", "nul\0l", &long, &one_word_count, "Datum"];
+        for lead in 0..8 {
+            let mut w = make_writer(DxfVersion::AC1032);
+            (0..lead).for_each(|_| w.write_bit(true));
+            for text in texts {
+                let units: Vec<u16> = text.encode_utf16().collect();
+                w.write_bit_short(units.len() as i16);
+                units.iter().flat_map(|u| u.to_le_bytes()).for_each(|b| w.write_byte(b));
+            }
+            let mut whole = make_reader(w);
+            whole.text_stream_pos = lead;
+            let last = whole.end_bit;
+            for end in (last - 120..=last).chain((lead..last).step_by(97)) {
+                let mut r = whole.clone();
+                r.set_end_bit(end);
+                r.text_stream_end_pos = end;
+                let list = r.text_list();
+                let mut one_by_one = Vec::new();
+                while r.text_stream_remaining_bits() > 0 {
+                    let Some(text) = r.try_read_variable_text() else { break };
+                    one_by_one.push(text);
+                }
+                assert_eq!(list.all(), one_by_one, "from bit {lead} to {end}");
+            }
+            whole.text_stream_end_pos = last;
+            assert_eq!(whole.text_list().all()[..5], texts[..5]);
+        }
     }
 
     #[test]
@@ -1643,6 +1714,86 @@ mod tests {
         assert!(!reader.read_bit());
         assert_eq!(reader.position_in_bits(), position);
         assert!(reader.read_bytes(2).is_empty());
+    }
+}
+
+/// The eight bits of `data` from `bit` on, zeros past its end.
+#[cfg(feature = "aec")]
+fn byte_at(data: &[u8], bit: usize) -> u8 {
+    let held = |i: usize| u16::from(data.get(i).copied().unwrap_or(0));
+    ((held(bit / 8) << 8 | held(bit / 8 + 1)) >> (8 - bit % 8)) as u8
+}
+
+/// The texts of a record's R2007+ text stream, each decoded when asked for: a
+/// built corridor holds millions, and most of its readers need a few.
+#[cfg(feature = "aec")]
+pub(crate) struct TextList {
+    data: Arc<[u8]>,
+    /// The bit each text starts at and its number of UTF-16 units.
+    at: Vec<(u64, u32)>,
+    /// The texts reach the end of the stream.
+    #[cfg(feature = "civil")]
+    whole: bool,
+}
+
+#[cfg(feature = "aec")]
+impl TextList {
+    /// The list of a record without a text stream.
+    #[cfg(feature = "civil")]
+    pub(crate) fn empty() -> Self {
+        TextList { data: Arc::from([]), at: Vec::new(), whole: true }
+    }
+
+    #[cfg(feature = "civil")]
+    pub(crate) fn whole(&self) -> bool {
+        self.whole
+    }
+
+    #[cfg(feature = "civil")]
+    pub(crate) fn len(&self) -> usize {
+        self.at.len()
+    }
+
+    #[cfg(feature = "civil")]
+    pub(crate) fn get(&self, index: usize) -> Option<String> {
+        self.at.get(index).map(|&at| self.text(at))
+    }
+
+    /// The texts of a range, `None` when it is not whole.
+    #[cfg(feature = "civil")]
+    pub(crate) fn range(&self, range: std::ops::Range<usize>) -> Option<Vec<String>> {
+        Some(self.at.get(range)?.iter().map(|&at| self.text(at)).collect())
+    }
+
+    pub(crate) fn all(&self) -> Vec<String> {
+        self.at.iter().map(|&at| self.text(at)).collect()
+    }
+
+    fn text(&self, (bit, units): (u64, u32)) -> String {
+        let (bit, units) = (bit as usize, units as usize);
+        if units == 0 {
+            return String::new();
+        }
+        // ASCII, as nearly every text is, is copied as it is read.
+        let (first, shift) = (bit / 8, bit % 8);
+        if let Some(held) = self.data.get(first..first + 2 * units + 1) {
+            let mut plain = Vec::with_capacity(units);
+            let mut other = false;
+            for k in 0..units {
+                let bits = (u32::from(held[2 * k]) << 16 | u32::from(held[2 * k + 1]) << 8 | u32::from(held[2 * k + 2])) >> (8 - shift);
+                let (low, high) = ((bits >> 8) as u8, bits as u8);
+                // An escape and a null character are left to the reading below.
+                other |= high != 0 || !low.is_ascii() || low == 0 || low == b'\\';
+                plain.push(low);
+            }
+            if !other {
+                if let Ok(text) = String::from_utf8(plain) {
+                    return text;
+                }
+            }
+        }
+        let utf16: Vec<u16> = (0..units).map(|k| u16::from_le_bytes([byte_at(&self.data, bit + 16 * k), byte_at(&self.data, bit + 16 * k + 8)])).collect();
+        decode_mif(String::from_utf16_lossy(&utf16).replace('\0', ""))
     }
 }
 

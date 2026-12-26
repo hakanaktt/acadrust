@@ -422,11 +422,20 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
     }
 
     fn write_ltype_table(&mut self) -> Result<()> {
+        let mut seen = HashSet::new();
         let records: Vec<&crate::tables::LineType> = self
             .doc
             .line_types
             .iter()
-            .filter(|lt| !Self::is_pseudo_linetype(&lt.name))
+            .filter(|lt| {
+                !Self::is_pseudo_linetype(&lt.name)
+                    && seen.insert(
+                        self.linetypes
+                            .get(&lt.name)
+                            .unwrap_or("CONTINUOUS")
+                            .to_ascii_uppercase(),
+                    )
+            })
             .collect();
         let has_continuous = records
             .iter()
@@ -1358,7 +1367,8 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
         self.normal(p.normal)?;
         for v in &p.vertices {
             self.vertex_start(&p.common, paper, v.location)?;
-            if v.start_width != 0.0 || v.end_width != 0.0 {
+            // A vertex without them has the polyline's.
+            if (v.start_width, v.end_width) != (p.start_width, p.end_width) {
                 self.writer.write_double(40, v.start_width)?;
                 self.writer.write_double(41, v.end_width)?;
             }

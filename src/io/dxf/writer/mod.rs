@@ -104,7 +104,7 @@ pub(crate) fn application_object_streams(
 /// A toolset entity with no DXF class body, no cached proxy graphics, and no
 /// DWG body a proxy entity can carry to `target`. The DXF writer leaves it
 /// out and continues with the rest of the drawing.
-pub(crate) fn dxf_skips_arch_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
+pub(crate) fn dxf_skips_aec_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
     if let EntityType::RasterImage(image) = entity {
         return image.stored_class.is_some()
             && image.common.graphic_data.as_deref().is_none_or(|g| g.is_empty());
@@ -223,7 +223,7 @@ pub struct DxfOmission {
 /// that body refers to a record the DXF leaves out. Records with a stored DXF
 /// class body are written as that class. R12 has no proxy entity, so an R12
 /// save still fails while any toolset record remains.
-pub(crate) fn architecture_omissions(
+pub(crate) fn aec_omissions(
     document: &CadDocument,
     target: crate::types::DxfVersion,
 ) -> Vec<DxfOmission> {
@@ -258,7 +258,7 @@ pub(crate) fn architecture_omissions(
         omitted.push(DxfOmission {
             handle,
             name,
-            reason: reason(dxf_skips_arch_entity(entity, target)),
+            reason: reason(dxf_skips_aec_entity(entity, target)),
         });
     }
     for (handle, object) in crate::document::in_key_order(&document.objects) {
@@ -360,11 +360,11 @@ impl<'a> DxfWriter<'a> {
 
     /// Arch records a non-R12 save leaves out. Empty when the target is R12,
     /// because that save fails instead of omitting them.
-    pub fn omitted_architecture_records(&self) -> Vec<DxfOmission> {
+    pub fn omitted_aec_records(&self) -> Vec<DxfOmission> {
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return Vec::new();
         }
-        architecture_omissions(
+        aec_omissions(
             self.document,
             SectionWriter::<ClassCountWriter>::writable_version(self.version.unwrap_or(self.document.version)),
         )
@@ -429,7 +429,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to a file
     pub fn write_to_file<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        self.validate_architecture_records()?;
+        self.validate_aec_records()?;
         let file = File::create(path)?;
         let writer = BufWriter::new(file);
         self.write_to_writer(writer)
@@ -437,7 +437,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to any writer
     pub fn write_to_writer<W: Write>(&self, writer: W) -> Result<()> {
-        self.validate_architecture_records()?;
+        self.validate_aec_records()?;
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return self.write_r12(writer);
         }
@@ -490,7 +490,7 @@ impl<'a> DxfWriter<'a> {
         Ok(())
     }
 
-    fn validate_architecture_records(&self) -> Result<()> {
+    fn validate_aec_records(&self) -> Result<()> {
         if self.version != Some(crate::types::DxfVersion::AC1009) {
             return Ok(());
         }
@@ -566,6 +566,7 @@ impl<'a> DxfWriter<'a> {
         {
             super::multiline_attributes::split(prepared.to_mut());
         }
+        super::multiline_attributes::drop_line_dictionaries(&mut prepared);
         self.write_prepared_dxf(writer, prepared.as_ref(), output_version)
     }
 
@@ -606,6 +607,7 @@ impl<'a> DxfWriter<'a> {
         let mut section_writer = SectionWriter::new(writer, handle_start, handle_seed);
         section_writer.set_version(output_version);
         section_writer.build_valid_handles(document);
+        section_writer.keep_empty_hatch_flags(self.document);
         section_writer.gather_owned_dictionaries(document);
         if let Some(counts) = class_counts {
             section_writer.set_class_instance_counts(counts);

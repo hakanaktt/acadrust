@@ -648,3 +648,43 @@ fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
         }));
     }
 }
+
+#[test]
+fn decomposed_text_uses_paper_height_when_default_scale_is_not_one() {
+    let doc = fixture("annotative-mixed-2007.dwg");
+    let EntityType::Text(text) = entity(&doc, 0x2EE) else {
+        panic!("missing recomposed TEXT");
+    };
+    assert_eq!(scales(&doc, entity(&doc, 0x2EE)).len(), 3);
+    // The three model representations measure 50/20, 125/50 and 250/100.
+    assert_eq!(text.height, 2.5);
+}
+
+#[test]
+fn unrelated_recompose_entries_do_not_consume_handles_on_each_read() {
+    use acadrust::objects::{XRecord, XRecordEntry};
+
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let target = doc.add_entity(EntityType::MText(Box::new(acadrust::entities::MText::new()))).unwrap();
+    let key = "ACDB_RECOMPOSE_DATA";
+    let id = doc.allocate_handle();
+    let mut record = XRecord::named(key);
+    record.handle = id;
+    record.owner = doc.header.named_objects_dict_handle;
+    record.add_entry(XRecordEntry::int32(90, 1));
+    record.add_entry(XRecordEntry::handle(330, target));
+    record.synchronize_object_references();
+    doc.objects.insert(id, ObjectType::XRecord(record));
+    doc.named_objects_dictionary_mut().unwrap().add_entry(key, id);
+
+    let round_trip = |drawing: &CadDocument| {
+        let bytes = DwgWriter::write_to_vec(drawing).unwrap();
+        DwgReader::from_stream(Cursor::new(bytes)).read().unwrap()
+    };
+    let first = round_trip(&doc);
+    let second = round_trip(&first);
+    assert_eq!(recompose_list(&first), vec![target]);
+    assert_eq!(recompose_list(&second), vec![target]);
+    assert_eq!(second.header.handle_seed, first.header.handle_seed);
+    assert_eq!(second.next_handle(), first.next_handle());
+}

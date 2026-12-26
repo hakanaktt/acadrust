@@ -460,8 +460,10 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
 
     fn write_assoc_action_param(&mut self, value: &AssocActionParam) -> Result<()> {
         self.writer.write_subclass("AcDbAssocActionParam")?;
-        self.writer.write_i16(90, value.is_r2013)?;
-        if self.dxf_version >= crate::types::DxfVersion::AC1027 {
+        let r2013 = self.dxf_version >= crate::types::DxfVersion::AC1027;
+        self.writer
+            .write_i16(90, if r2013 { value.is_r2013.max(1) } else { 0 })?;
+        if r2013 {
             self.writer.write_i32(90, value.version)?;
         }
         self.writer.write_string(1, &value.name)?;
@@ -474,6 +476,9 @@ impl<W: DxfStreamWriter> SectionWriter<'_, W> {
     }
 
     fn write_assoc_parameter_body(&mut self, value: &AssocParamBasedActionBody) -> Result<()> {
+        if self.dxf_version >= crate::types::DxfVersion::AC1027 {
+            return Ok(());
+        }
         if value.version == 0
             && value.minor == 0
             && value.dependencies.is_empty()

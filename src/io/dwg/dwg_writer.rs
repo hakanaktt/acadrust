@@ -507,7 +507,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                         toolset.name(), data.dxf_name, entity.common.handle, document.version
                     )));
                 }
-                DwgObjectWriter::validate_architecture_record(
+                DwgObjectWriter::validate_aec_record(
                     data,
                     document.version,
                 )?;
@@ -562,7 +562,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                     toolset.name(), object.dxf_name, object.handle, document.version
                 )));
             }
-            DwgObjectWriter::validate_architecture_object(object, document.version)?;
+            DwgObjectWriter::validate_aec_object(object, document.version)?;
         }
         if let crate::objects::ObjectType::DynamicBlock(value) = object {
             if let crate::objects::DynamicBlockData::PropertiesTable(table) = &value.data {
@@ -1070,13 +1070,15 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
 
 /// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
 /// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
-/// those back (#1525), so the writer must split them again.
+/// those back (#1525), so the writer must split them again. What the reader
+/// kept for that and no line took back is left out.
 fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if document.version < DxfVersion::AC1032
         && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
     {
         crate::io::dxf::multiline_attributes::split(document.to_mut());
     }
+    crate::io::dxf::multiline_attributes::drop_line_dictionaries(document);
 }
 
 /// An INSERT's SEQEND is written under a handle no other record of the drawing has.
@@ -1951,6 +1953,39 @@ fn prepare_header(
             });
         if !is_default_name || !handle_is_valid_custom {
             h.current_dimstyle_handle = s.handle;
+        }
+    }
+    // The current linetype and multiline style ($CELTYPE, $CMLSTYLE) in the same way.
+    if let Some(lt) = document
+        .line_types
+        .iter()
+        .find(|lt| lt.name.eq_ignore_ascii_case(&h.current_linetype_name))
+    {
+        let is_default_name = h.current_linetype_name.eq_ignore_ascii_case("ByLayer");
+        let handle_is_valid_custom = !h.current_linetype_handle.is_null()
+            && document.line_types.iter().any(|t| {
+                t.handle == h.current_linetype_handle && !t.name.eq_ignore_ascii_case("ByLayer")
+            });
+        if !is_default_name || !handle_is_valid_custom {
+            h.current_linetype_handle = lt.handle;
+        }
+    }
+    // A handle that names no style gets Standard's below.
+    if !h.multiline_style.eq_ignore_ascii_case("Standard") {
+        let named = document
+            .objects
+            .values()
+            .filter_map(|object| match object {
+                crate::objects::ObjectType::MLineStyle(s)
+                    if s.name.eq_ignore_ascii_case(&h.multiline_style) && !s.handle.is_null() =>
+                {
+                    Some(s.handle)
+                }
+                _ => None,
+            })
+            .min_by_key(|handle| handle.value());
+        if let Some(handle) = named {
+            h.current_multiline_style_handle = handle;
         }
     }
 

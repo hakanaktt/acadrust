@@ -17,7 +17,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_alignment, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_alignment_with_curves, add_curb_return, add_curb_return_with, add_curb_return_with_profile, add_design_speeds, add_offset_alignment, add_offset_alignment_with_widenings, add_offset_profile, add_profile, add_profile_entities, add_profile_with_curves, add_station_equations, add_surface_profile, add_tin_surface, ensure_civil, display_station, AlignmentElement, AlignmentElementKind, AlignmentKind, BestFitPoint, BestFitRegression, AlignmentPiece, AlignmentType, CurbReturnCurve, CurbReturnProfile, DesignSpeed, ProfileEntity, ProfilePiece, StationEquation, VertexCurve, VerticalCurve, Widening,
 };
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -37,7 +37,7 @@ mod engine_support {
 }
 
 fn surface_engine() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
 }
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
@@ -106,7 +106,7 @@ fn rt_align_siteless_curves_and_kinds_round_trip() {
     let elements = a.alignment_elements().unwrap();
     assert_eq!(elements.iter().map(|e| (e.id, e.previous, e.next)).collect::<Vec<_>>(), [(1, 0, 4), (2, 4, 5), (3, 5, 0), (4, 1, 2), (5, 2, 3)]);
     assert_eq!(elements[3].kind, FreeArc { radius: arc_r });
-    assert_eq!(elements[4].kind, FreeSpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0, shape: acadrust::classes::civil::SpiralShape::Clothoid });
+    assert_eq!(elements[4].kind, FreeSpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0, shape: acadrust::classes::aec::civil::SpiralShape::Clothoid });
     let pieces = a.alignment_pieces();
     assert_eq!(pieces.iter().map(|p| p.0).collect::<Vec<_>>(), [
         AlignmentPiece::Line,
@@ -309,7 +309,7 @@ fn rt_align_curb_returns_round_trip() {
     let b = add_alignment(&mut doc, "AL2", &[v(100.0, -100.0), v(100.0, 100.0)], None).unwrap();
     let one = add_curb_return(&mut doc, "CR1", a, -10.0, b, -10.0, true, 10.0, (5.0, 5.0), None).unwrap();
     let three = add_curb_return_with(&mut doc, "CR2", a, -10.0, b, -10.0, true, CurbReturnCurve::ThreeCentered { first: (25.0, 6.0), middle: 10.0, last: (25.0, 6.0) }, (5.0, 5.0), None).unwrap();
-    let scs = add_curb_return_with(&mut doc, "CR3", a, -10.0, b, -10.0, true, CurbReturnCurve::SpiralCurveSpiral { spiral_in: 6.0, radius: 10.0, spiral_out: 6.0, shape: acadrust::classes::civil::SpiralShape::Clothoid }, (5.0, 5.0), None).unwrap();
+    let scs = add_curb_return_with(&mut doc, "CR3", a, -10.0, b, -10.0, true, CurbReturnCurve::SpiralCurveSpiral { spiral_in: 6.0, radius: 10.0, spiral_out: 6.0, shape: acadrust::classes::aec::civil::SpiralShape::Clothoid }, (5.0, 5.0), None).unwrap();
     let back = roundtrip(&doc, "curb");
 
     // One arc: a connected alignment of line, free arc (the given radius),
@@ -338,7 +338,7 @@ fn rt_align_curb_returns_round_trip() {
     let kinds: Vec<AlignmentPiece> = r.alignment_pieces().iter().map(|p| p.0).collect();
     assert_eq!(kinds, [AlignmentPiece::Line, AlignmentPiece::Spiral, AlignmentPiece::Curve, AlignmentPiece::Spiral, AlignmentPiece::Line]);
     match (&elements[2].kind, &elements[4].kind) {
-        (AlignmentElementKind::SpiralIn { length, radius, shape: acadrust::classes::civil::SpiralShape::Clothoid, .. }, AlignmentElementKind::SpiralOut { length: out, radius: r_out, shape: acadrust::classes::civil::SpiralShape::Clothoid, .. }) => {
+        (AlignmentElementKind::SpiralIn { length, radius, shape: acadrust::classes::aec::civil::SpiralShape::Clothoid, .. }, AlignmentElementKind::SpiralOut { length: out, radius: r_out, shape: acadrust::classes::aec::civil::SpiralShape::Clothoid, .. }) => {
             assert_eq!((length, radius), (&6.0, &10.0));
             assert_eq!((out, r_out), (&6.0, &10.0));
         }
@@ -838,7 +838,7 @@ fn rt_align_transitions_over_arcs_round_trip() {
     let crossing = &piece(o.transitions[1].element).kind;
     let AlignmentElementKind::Points { points } = crossing else { panic!() };
     let (first, last) = (points[0], points[points.len() - 1]);
-    let region_piece = |region: &acadrust::classes::civil::OffsetRegion, first_point: bool| {
+    let region_piece = |region: &acadrust::classes::aec::civil::OffsetRegion, first_point: bool| {
         let id = if first_point { region.first_element } else { region.last_element };
         match &piece(id).kind {
             AlignmentElementKind::FixedLine { start, end } => if first_point { *start } else { *end },

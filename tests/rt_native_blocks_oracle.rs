@@ -122,7 +122,7 @@ fn the_oracle_block_definitions_and_inserts_roundtrip() {
     }
 }
 
-#[cfg(feature = "arch")]
+#[cfg(feature = "aec")]
 /// The AEC records the same save writes back keep their stored bodies: the
 /// multi-view block references and definition survive byte for byte except
 /// the trailing pad byte of the handle stream (the crate zero-pads, the
@@ -137,7 +137,7 @@ fn the_aec_mv_block_records_survive_the_same_save() {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    acadrust::entities::ExtendedEntityData::Arch(a)
+                    acadrust::entities::ExtendedEntityData::Aec(a)
                         if a.dxf_name == "AEC_MVBLOCK_REF" =>
                     {
                         Some((x.common.handle.value(), a.raw_dwg_data.clone().unwrap_or_default()))
@@ -163,7 +163,7 @@ fn the_aec_mv_block_records_survive_the_same_save() {
         doc.objects
             .values()
             .find_map(|o| match o {
-                acadrust::objects::ObjectType::Arch(a) if a.dxf_name == "AEC_MVBLOCK_DEF" => {
+                acadrust::objects::ObjectType::Aec(a) if a.dxf_name == "AEC_MVBLOCK_DEF" => {
                     a.raw_dwg_data.clone()
                 }
                 _ => None,
