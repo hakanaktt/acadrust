@@ -74,6 +74,15 @@ impl CadDocument {
         }
     }
 
+    /// The extended data of compact DWG VERTEX and SEQEND records.
+    fn each_subentity_xdata(&self, note: &mut impl FnMut(&ExtendedData)) {
+        for (_, data) in self.entities().flat_map(super::subentity_records) {
+            if let Some(data) = data {
+                note(&data.extended_data);
+            }
+        }
+    }
+
     /// The extended-data application handles and names (upper case, with
     /// the name as written) the drawing's data refers to.
     fn app_usage(&self) -> (HashSet<u64>, BTreeMap<String, String>) {
@@ -88,6 +97,7 @@ impl CadDocument {
             }
         };
         self.each_entity_xdata(&mut note);
+        self.each_subentity_xdata(&mut note);
         #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for xdata in self.object_xdata.values() {
             note(xdata);

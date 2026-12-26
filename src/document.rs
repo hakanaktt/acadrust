@@ -18,7 +18,9 @@
 //! ```
 
 use crate::classes::DxfClassCollection;
-use crate::entities::{Dimension, EntityCommon, EntityType};
+use crate::entities::{
+    Dimension, EntityCommon, EntityType, SubentityData, Vertex2D, Vertex3DPolyline,
+};
 use crate::objects::{
     AssociativeData, BlockEvaluationEdge, BlockEvaluationGraph, BlockEvaluationNode,
     DataObjectData, DynamicBlockData, DynamicBlockObject, MaterialColor, MaterialTexture,
@@ -44,6 +46,40 @@ pub(crate) fn in_key_order<K: Ord, V, S>(map: &HashMap<K, V, S>) -> Vec<(&K, &V)
     let mut entries: Vec<_> = map.iter().collect();
     entries.sort_unstable_by_key(|(key, _)| *key);
     entries
+}
+
+/// The compact VERTEX and SEQEND records carried by a compound entity.
+pub(crate) fn subentity_records(
+    entity: &EntityType,
+) -> impl Iterator<Item = (Handle, Option<&SubentityData>)> {
+    let (vertices_2d, vertices_3d, handle, data): (&[Vertex2D], &[Vertex3DPolyline], _, _) =
+        match entity {
+            EntityType::Polyline2D(p) => {
+                (&p.vertices, &[], p.seqend_handle, p.seqend_data.as_deref())
+            }
+            EntityType::Polyline3D(p) => {
+                (&[], &p.vertices, p.seqend_handle, p.seqend_data.as_deref())
+            }
+            EntityType::PolyfaceMesh(p) => (&[], &[], p.seqend_handle, p.seqend_data.as_deref()),
+            EntityType::PolygonMesh(p) => (&[], &[], p.seqend_handle, p.seqend_data.as_deref()),
+            EntityType::Insert(p) => (&[], &[], p.seqend_handle, p.seqend_data.as_deref()),
+            _ => (&[], &[], None, None),
+        };
+    vertices_2d
+        .iter()
+        .map(|v| (v.handle, v.subentity.as_deref()))
+        .chain(vertices_3d.iter().map(|v| (v.handle, v.subentity.as_deref())))
+        .chain(
+            (handle.is_some() || data.is_some()).then_some((handle.unwrap_or(Handle::NULL), data)),
+        )
+}
+
+/// Drop the references belonging to a source record, leaving its extended data.
+pub(crate) fn clear_subentity_links(data: &mut Option<Box<SubentityData>>) {
+    if let Some(data) = data {
+        data.reactors.clear();
+        data.xdictionary_handle = None;
+    }
 }
 
 #[cfg(test)]
@@ -2106,6 +2142,8 @@ impl CadDocument {
                 _ => false,
             };
             raw || !e.common().extended_data.raw_dwg_eed.is_empty()
+                || subentity_records(e)
+                    .any(|(_, data)| data.is_some_and(|d| !d.extended_data.raw_dwg_eed.is_empty()))
         });
         raw_entities || self.eed_by_handle.values().any(|v| !v.is_empty())
     }

@@ -203,7 +203,7 @@ impl<'a> DwgObjectWriter<'a> {
             );
             // Compound entities own follow-up records (VERTEX…/ATTRIB…/SEQEND) that the
             // reader folded into them; the writer emits those alongside, so they must
-            // go through the normal path. An INSERT without attributes owns none, and
+            // go through the normal path. An INSERT without a sequence owns none, and
             // copying it keeps subclasses such as AcIdBlockReference intact.
             let compound = matches!(
                 entity,
@@ -212,7 +212,8 @@ impl<'a> DwgObjectWriter<'a> {
                     | EntityType::Polyline3D(_)
                     | EntityType::PolyfaceMesh(_)
                     | EntityType::PolygonMesh(_)
-            ) || matches!(entity, EntityType::Insert(i) if !i.attributes.is_empty() || i.seqend_handle.is_some());
+            ) || matches!(entity, EntityType::Insert(i)
+                if i.seqend_handle.is_some() || Self::insert_has_dwg_sequence(i));
             // Native frame-only records may contain the optional fill payload.
             // Normalize them to the R2018 layout when rewriting the drawing.
             let frame_only_mtext = self.version.r2018_plus(self.dxf_version)
@@ -1291,6 +1292,11 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Insert â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    fn insert_has_dwg_sequence(insert: &Insert) -> bool {
+        insert.has_attribute_sequence()
+            || insert.seqend_data.as_deref().is_some_and(|data| !data.is_empty())
+    }
+
     fn write_insert(&mut self, e: &Insert) {
         let is_minsert = e.is_minsert();
         let is_view_rep = e.view_rep_handle.is_some();
@@ -1344,11 +1350,12 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(e.rotation);
         // Extrusion 3BD 210
         self.writer.write_3bit_double(e.normal);
-        // Has ATTRIBs B 66
-        self.writer.write_bit(e.has_attribute_sequence());
+        // Has attribute sequence B 66
+        let has_sequence = Self::insert_has_dwg_sequence(e);
+        self.writer.write_bit(has_sequence);
 
         // R2004+: owned object count when has_attribs
-        let (attrib_handles, seqend_handle) = if e.has_attribute_sequence() {
+        let (attrib_handles, seqend_handle) = if has_sequence {
             // Preserve existing attribute handles and allocate only missing ones.
             let ahs: Vec<Handle> = e
                 .attributes
@@ -1399,7 +1406,7 @@ impl<'a> DwgObjectWriter<'a> {
         }
 
         // Attribute owned handles (if present)
-        if e.has_attribute_sequence() {
+        if has_sequence {
             if self.version.r13_15_only() {
                 // R13-R2000: first attrib, last attrib
                 let first = attrib_handles.first().copied().unwrap_or(Handle::NULL);
@@ -1422,7 +1429,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.register_object(e.common.handle);
 
         // Write child ATTRIB entities + SEQEND
-        if e.has_attribute_sequence() {
+        if has_sequence {
             let saved_prev = self.prev_handle.take();
             let saved_next = self.next_handle.take();
 

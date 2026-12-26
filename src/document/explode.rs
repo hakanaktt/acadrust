@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::CadDocument;
+use super::{clear_subentity_links, CadDocument};
 use crate::entities::{
     Block, BlockEnd, EntityCommon, EntityType, Insert, Line, MLine, MultiLeader,
 };
@@ -599,6 +599,7 @@ impl CadDocument {
                 }
                 nested.view_rep_handle = None;
                 nested.seqend_handle = nested.seqend_handle.map(|_| self.allocate_handle());
+                clear_subentity_links(&mut nested.seqend_data);
             }
         }
     }
@@ -748,6 +749,123 @@ mod tests {
             document.header.model_space_block_handle
         );
         assert_eq!(line.start, Vector3::new(10.0, 20.0, 0.0));
+    }
+
+    #[test]
+    fn context_explode_renews_a_nested_insert_marker_without_source_links() {
+        use crate::entities::SubentityData;
+        use crate::objects::Dictionary;
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let (mut document, insert, owner, reactor) = document_with_line();
+        let mut block = BlockRecord::new("NESTED");
+        block.handle = document.allocate_handle();
+        document.block_records.add(block).unwrap();
+
+        let marker = document.allocate_handle();
+        let dictionary_handle = document.allocate_handle();
+        let mut dictionary = Dictionary::new();
+        dictionary.handle = dictionary_handle;
+        dictionary.owner = marker;
+        document
+            .objects
+            .insert(dictionary_handle, ObjectType::Dictionary(dictionary));
+        let mut record = ExtendedDataRecord::new("MARKER_DATA");
+        record.add_value(XDataValue::Integer16(29));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let mut nested = Insert::new("NESTED", Vector3::UNIT_X);
+        nested.common.owner_handle = owner;
+        nested.seqend_handle = Some(marker);
+        nested.seqend_data = Some(Box::new(SubentityData {
+            extended_data: extended_data.clone(),
+            reactors: vec![reactor],
+            xdictionary_handle: Some(dictionary_handle),
+        }));
+        let source = document.add_entity(EntityType::Insert(nested)).unwrap();
+
+        let parts = document.explode_insert_with_context(&insert);
+        let nested = parts
+            .iter()
+            .find_map(|part| match part {
+                EntityType::Insert(nested) => Some(nested),
+                _ => None,
+            })
+            .expect("nested INSERT in the exploded parts");
+        assert_ne!(nested.common.handle, source);
+        let fresh_marker = nested.seqend_handle.expect("new marker handle");
+        assert!(fresh_marker.is_valid());
+        assert_ne!(fresh_marker, marker);
+        assert_ne!(fresh_marker, nested.common.handle);
+        let data = nested.seqend_data.as_ref().unwrap();
+        assert_eq!(data.extended_data, extended_data);
+        assert!(data.reactors.is_empty(), "nested marker kept source reactors");
+        assert_eq!(
+            data.xdictionary_handle, None,
+            "nested marker kept source dictionary"
+        );
+    }
+
+    #[test]
+    fn context_explode_preserves_vertex_and_end_data_without_source_links() {
+        use crate::entities::{Polyline2D, SubentityData, Vertex2D};
+        use crate::objects::Dictionary;
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let (mut document, insert, owner, reactor) = document_with_line();
+        let mut record = ExtendedDataRecord::new("DETACHED_DATA");
+        record.add_value(XDataValue::Integer16(7));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let mut make_data = |handle| {
+            let mut dictionary = Dictionary::new();
+            dictionary.handle = document.allocate_handle();
+            dictionary.owner = handle;
+            let dictionary_handle = dictionary.handle;
+            document
+                .objects
+                .insert(dictionary_handle, ObjectType::Dictionary(dictionary));
+            Box::new(SubentityData {
+                extended_data: extended_data.clone(),
+                reactors: vec![reactor],
+                xdictionary_handle: Some(dictionary_handle),
+            })
+        };
+
+        let mut polyline = Polyline2D::new();
+        polyline.common.owner_handle = owner;
+        let mut vertex = Vertex2D::new(Vector3::ZERO);
+        vertex.handle = Handle::new(0x100);
+        vertex.subentity = Some(make_data(vertex.handle));
+        polyline.add_vertex(vertex);
+        let marker = Handle::new(0x101);
+        polyline.seqend_handle = Some(marker);
+        polyline.seqend_data = Some(make_data(marker));
+        let source = document.add_entity(EntityType::Polyline2D(polyline)).unwrap();
+
+        let parts = document.explode_insert_with_context(&insert);
+        let copy = parts
+            .iter()
+            .find_map(|part| match part {
+                EntityType::Polyline2D(p) => Some(p),
+                _ => None,
+            })
+            .expect("exploded 2D polyline");
+        assert_ne!(copy.common.handle, source);
+        assert!(copy.vertices[0].handle.is_null());
+        assert_eq!(copy.seqend_handle, None);
+        for (slot, metadata) in [
+            ("VERTEX", copy.vertices[0].subentity.as_deref()),
+            ("SEQEND", copy.seqend_data.as_deref()),
+        ] {
+            let metadata = metadata.unwrap();
+            assert_eq!(metadata.extended_data, extended_data, "{slot} extended data");
+            assert!(metadata.reactors.is_empty(), "{slot} kept source reactors");
+            assert_eq!(
+                metadata.xdictionary_handle, None,
+                "{slot} kept source dictionary"
+            );
+        }
     }
 
     #[test]

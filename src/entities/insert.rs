@@ -1,5 +1,6 @@
 //! Insert entity (block reference)
 
+use crate::document::clear_subentity_links;
 use crate::entities::{Arc, Ellipse};
 use crate::entities::{AttributeEntity, Entity, EntityCommon, EntityType, SubentityData};
 use crate::types::{
@@ -442,11 +443,12 @@ impl Insert {
             }
             insert.view_rep_handle = None;
             insert.seqend_handle = None;
+            clear_subentity_links(&mut insert.seqend_data);
         }
     }
 
-    /// Drop a modeler copy's link to its source's solid history.  The
-    /// history graph is hard-owned by the member in the block definition, so
+    /// Drop source solid history and heavy-polyline record identities from a copy.
+    /// The history graph is hard-owned by the member in the block definition, so
     /// a copy naming it would share it: deleting the copy's history would
     /// delete the definition's, and both would claim it at DWG save time.
     pub(crate) fn detach_exploded_history(entity: &mut EntityType) {
@@ -463,17 +465,26 @@ impl Insert {
                     vertex.common.owner_handle = Handle::NULL;
                 }
                 mesh.seqend_handle = None;
+                clear_subentity_links(&mut mesh.seqend_data);
+            }
+            EntityType::PolyfaceMesh(mesh) => {
+                mesh.seqend_handle = None;
+                clear_subentity_links(&mut mesh.seqend_data);
             }
             EntityType::Polyline2D(polyline) => {
                 for vertex in &mut polyline.vertices {
                     vertex.handle = Handle::NULL;
+                    clear_subentity_links(&mut vertex.subentity);
                 }
                 polyline.seqend_handle = None;
+                clear_subentity_links(&mut polyline.seqend_data);
             }
             EntityType::Polyline3D(polyline) => {
                 polyline.seqend_handle = None;
+                clear_subentity_links(&mut polyline.seqend_data);
                 for vertex in &mut polyline.vertices {
                     vertex.handle = Handle::NULL;
+                    clear_subentity_links(&mut vertex.subentity);
                 }
             }
             _ => {}
@@ -873,6 +884,121 @@ mod tests {
     use crate::entities::{AttributeDefinition, Block, BlockEnd, Circle, Line};
     use crate::types::Transparency;
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    #[test]
+    fn detached_polygon_marker_keeps_extended_data_without_source_links() {
+        use crate::entities::PolygonMeshEntity;
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let marker = Handle::new(0x72);
+        let mut record = ExtendedDataRecord::new("MARKER_DATA");
+        record.add_value(XDataValue::Integer16(29));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let mut mesh = PolygonMeshEntity::new();
+        mesh.seqend_handle = Some(marker);
+        mesh.seqend_data = Some(Box::new(SubentityData {
+            extended_data: extended_data.clone(),
+            reactors: vec![Handle::new(0x70)],
+            xdictionary_handle: Some(Handle::new(0x71)),
+        }));
+        let mut copy = EntityType::PolygonMesh(mesh);
+        Insert::detach_exploded_identity(&mut copy);
+        let EntityType::PolygonMesh(copy) = copy else {
+            panic!("expected polygon mesh");
+        };
+        assert_eq!(copy.seqend_handle, None);
+        let marker = copy.seqend_data.unwrap();
+        assert_eq!(marker.extended_data, extended_data);
+        assert!(
+            marker.reactors.is_empty(),
+            "polygon marker kept source reactors"
+        );
+        assert_eq!(
+            marker.xdictionary_handle, None,
+            "polygon marker kept source dictionary"
+        );
+    }
+
+    #[test]
+    fn detached_insert_parts_keep_subrecord_data_but_not_source_links() {
+        use crate::entities::{PolyfaceMesh, Polyline2D, Polyline3D, Vertex2D, Vertex3DPolyline};
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let mut record = ExtendedDataRecord::new("DETACHED_DATA");
+        record.add_value(XDataValue::Integer16(7));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let data = SubentityData {
+            extended_data,
+            reactors: vec![Handle::new(0x70)],
+            xdictionary_handle: Some(Handle::new(0x71)),
+        };
+        let marker = Handle::new(0x72);
+        let corner = Handle::new(0x73);
+        let mut p2 = Polyline2D::new();
+        let mut v2 = Vertex2D::new(Vector3::ZERO);
+        v2.handle = corner;
+        v2.subentity = Some(Box::new(data.clone()));
+        p2.add_vertex(v2);
+        p2.seqend_handle = Some(marker);
+        p2.seqend_data = Some(Box::new(data.clone()));
+        let mut p3 = Polyline3D::new();
+        let mut v3 = Vertex3DPolyline::new(Vector3::ZERO);
+        v3.handle = corner;
+        v3.subentity = Some(Box::new(data.clone()));
+        p3.vertices.push(v3);
+        p3.seqend_handle = Some(marker);
+        p3.seqend_data = Some(Box::new(data.clone()));
+        let mut mesh = PolyfaceMesh::new();
+        mesh.seqend_handle = Some(marker);
+        mesh.seqend_data = Some(Box::new(data.clone()));
+        let mut insert = Insert::new("B", Vector3::ZERO);
+        insert.seqend_handle = Some(marker);
+        insert.seqend_data = Some(Box::new(data.clone()));
+
+        for (name, source) in [
+            ("2D polyline", EntityType::Polyline2D(p2)),
+            ("3D polyline", EntityType::Polyline3D(p3)),
+            ("polyface mesh", EntityType::PolyfaceMesh(mesh)),
+            ("insert", EntityType::Insert(insert)),
+        ] {
+            let mut copy = source.clone();
+            Insert::detach_exploded_identity(&mut copy);
+            let check = |slot: &str, handle: Handle, metadata: Option<&SubentityData>| {
+                let metadata = metadata.unwrap();
+                assert_eq!(
+                    metadata.extended_data, data.extended_data,
+                    "{name} {slot} extended data"
+                );
+                assert!(
+                    metadata.reactors.is_empty(),
+                    "{name} {slot} kept source reactors"
+                );
+                assert_eq!(
+                    metadata.xdictionary_handle, None,
+                    "{name} {slot} kept source dictionary"
+                );
+                assert!(handle.is_null(), "{name} {slot} kept source handle");
+            };
+            let (handle, metadata) = match &copy {
+                EntityType::Polyline2D(p) => {
+                    let v = &p.vertices[0];
+                    check("VERTEX", v.handle, v.subentity.as_deref());
+                    (p.seqend_handle, p.seqend_data.as_deref())
+                }
+                EntityType::Polyline3D(p) => {
+                    let v = &p.vertices[0];
+                    check("VERTEX", v.handle, v.subentity.as_deref());
+                    (p.seqend_handle, p.seqend_data.as_deref())
+                }
+                EntityType::PolyfaceMesh(p) => (p.seqend_handle, p.seqend_data.as_deref()),
+                EntityType::Insert(p) => (p.seqend_handle, p.seqend_data.as_deref()),
+                _ => panic!("unexpected source entity"),
+            };
+            check("SEQEND", handle.unwrap_or(Handle::NULL), metadata);
+        }
+    }
 
     #[test]
     fn huge_minsert_does_not_prereserve_full_array() {
