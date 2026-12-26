@@ -2492,7 +2492,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         if block_record.flags.has_attributes {
             flags |= 2; // has attribute definitions
         }
-        if block_record.flags.is_xref {
+        // An overlay needs both the xref bit and the overlay bit, even
+        // when the caller supplied only the latter.
+        let is_xref = block_record.flags.is_xref || block_record.flags.is_xref_overlay;
+        if is_xref {
             flags |= 4; // xref
         }
         if block_record.flags.is_xref_overlay {
@@ -2529,6 +2532,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_subclass("AcDbBlockBegin")?;
         self.writer.write_string(2, block_record.name())?;
         self.writer.write_i16(70, flags)?;
+        if is_xref && block_record.flags.is_xref_unloaded {
+            self.writer.write_i16(71, 1)?;
+        }
         self.writer.write_double(10, block_record.base_point.x)?;
         self.writer.write_double(20, block_record.base_point.y)?;
         self.writer.write_double(30, block_record.base_point.z)?;
@@ -2555,7 +2561,6 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // the next open. Skip the entity loop entirely, leaving only the
         // BLOCK/ENDBLK markers — matching the DWG writer (see
         // `DwgObjectWriter::write_block_entities`).
-        let is_xref = block_record.flags.is_xref || block_record.flags.is_xref_overlay;
         if !is_xref
             && !block_record.is_model_space()
             && !block_record.name().eq_ignore_ascii_case("*Paper_Space")

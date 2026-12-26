@@ -63,17 +63,18 @@ fn writes_unload_and_overlay_flags_on_block_markers() {
         .unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
     let lines: Vec<_> = text.lines().map(str::trim).collect();
-    let pairs: Vec<_> = lines.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+    let (pairs, remainder) = lines.as_chunks::<2>();
+    assert!(remainder.is_empty());
     let flags = |name: &str| {
         pairs
-            .split(|p| *p == ("0", "BLOCK"))
+            .split(|p| *p == ["0", "BLOCK"])
             .skip(1)
-            .map(|tail| tail.split(|p| p.0 == "0").next().unwrap())
-            .find(|row| row.contains(&("2", name)))
+            .map(|tail| tail.split(|p| p[0] == "0").next().unwrap())
+            .find(|row| row.contains(&["2", name]))
             .unwrap()
             .iter()
-            .filter(|p| matches!(p.0, "70" | "71"))
-            .copied()
+            .filter(|p| matches!(p[0], "70" | "71"))
+            .map(|&[code, value]| (code, value))
             .collect::<Vec<_>>()
     };
     assert_eq!(flags("Plain"), [("70", "0")]);
