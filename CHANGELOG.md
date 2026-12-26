@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF: dynamic blocks with constraint parameters or a block table open in AutoCAD** - the value set of a constraint parameter is written and read in groups 141 to 144, not 128 to 131, and the grip of a block table and the proxy node of a reference have no subclass marker of their own. AutoCAD refused the whole file (#1911).
 - **DWG: lights, extruded and swept surfaces are marked in an older version** - a light before R2010, and an extruded or swept surface and the extrusion or sweep in a solid's history before R2007, has the ACAD pair `AcDbSavedByObjectVersion`, 0, as AutoCAD writes it. AutoCAD refused an R2004 DWG without it. In the newer form, in a DWG and a DXF, the pair is taken out again (#1850).
 - **DXF: an oblique dimension opens in AutoCAD** - the oblique angle (52) is no longer written: AutoCAD refuses the file with it, and its own has none (#1831).
 - **DWG: the DIMSTYLE control object keeps its extra pointers** - from R2000 on it can name some of the dimension styles a second time after its entries. They were skipped on reading and written as none; they are in `HeaderVariables::dimstyle_control_pointers` (#1892).

@@ -1377,6 +1377,16 @@ fn dynamic_dxf_value_set(
     }
 }
 
+/// The value set of a constraint parameter. Older output of this crate has it
+/// in groups 128 to 131, which are read as well.
+fn dynamic_dxf_constraint_value_set(
+    fields: &DynamicDxfFields,
+    section: &str,
+) -> BlockParameterValueSet {
+    let older = !fields.values(section, 128).is_empty();
+    dynamic_dxf_value_set(fields, section, 96, if older { 128 } else { 141 }, 307)
+}
+
 fn dynamic_dxf_constraint(fields: &DynamicDxfFields) -> BlockConstraintParameter {
     BlockConstraintParameter {
         parameter: dynamic_dxf_two_point(fields),
@@ -1391,7 +1401,7 @@ fn dynamic_dxf_linear_constraint(fields: &DynamicDxfFields) -> BlockLinearConstr
         expression_name: fields.text(section, 305),
         expression_description: fields.text(section, 306),
         value: fields.f64(section, 140),
-        value_set: dynamic_dxf_value_set(fields, section, 96, 128, 307),
+        value_set: dynamic_dxf_constraint_value_set(fields, section),
     }
 }
 
@@ -5011,7 +5021,7 @@ impl<'a> SectionReader<'a> {
                     expression_description: fields.text(section, 306),
                     angle: fields.f64(section, 140),
                     orientation_on_both_grips: fields.bool(section, 280),
-                    value_set: dynamic_dxf_value_set(&fields, section, 96, 128, 307),
+                    value_set: dynamic_dxf_constraint_value_set(&fields, section),
                 }))
             }
             "BLOCKDIAMETRICCONSTRAINTPARAMETER" | "BLOCKRADIALCONSTRAINTPARAMETER" => {
@@ -5025,7 +5035,7 @@ impl<'a> SectionReader<'a> {
                     expression_name: fields.text(section, 305),
                     expression_description: fields.text(section, 306),
                     distance: fields.f64(section, 140),
-                    value_set: dynamic_dxf_value_set(&fields, section, 96, 128, 307),
+                    value_set: dynamic_dxf_constraint_value_set(&fields, section),
                 };
                 if dxf_name == "BLOCKDIAMETRICCONSTRAINTPARAMETER" {
                     DynamicBlockData::DiametricConstraintParameter(Box::new(value))
@@ -14506,10 +14516,10 @@ impl<'a> SectionReader<'a> {
                     280 => value.orientation_on_both_grips = pair.as_i16().unwrap_or(0) != 0,
                     307 => value.value_set.description = pair.value_string.clone(),
                     96 => value.value_set.flags = pair.as_i32().unwrap_or(0),
-                    128 => value.value_set.minimum = pair.as_double().unwrap_or(0.0),
-                    129 => value.value_set.maximum = pair.as_double().unwrap_or(0.0),
-                    130 => value.value_set.increment = pair.as_double().unwrap_or(0.0),
-                    131 => value.value_set.values.push(pair.as_double().unwrap_or(0.0)),
+                    128 | 141 => value.value_set.minimum = pair.as_double().unwrap_or(0.0),
+                    129 | 142 => value.value_set.maximum = pair.as_double().unwrap_or(0.0),
+                    130 | 143 => value.value_set.increment = pair.as_double().unwrap_or(0.0),
+                    131 | 144 => value.value_set.values.push(pair.as_double().unwrap_or(0.0)),
                     _ => {
                         self.try_read_common_entity_code(&pair, &mut common)?;
                     }
