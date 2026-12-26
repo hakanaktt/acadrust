@@ -42,6 +42,11 @@ fn wanted(layer: &str) -> Groups {
 
 /// A drawing with the object in a dictionary of its own, and the handle of its layer 0.
 fn drawing() -> (CadDocument, String) {
+    drawing_with(&wanted)
+}
+
+/// The same with other groups in the object, which are given the handle of the layer.
+fn drawing_with(groups: &dyn Fn(&str) -> Groups) -> (CadDocument, String) {
     let document = CadDocument::with_version(DxfVersion::AC1032);
     let layer = format!("{:X}", document.layers.get("0").unwrap().handle.value());
     let root = format!("{:X}", document.header.named_objects_dict_handle.value());
@@ -84,7 +89,7 @@ fn drawing() -> (CadDocument, String) {
         pair(330, "F00"),
         pair(100, "vlo_VL"),
     ];
-    objects.extend(wanted(&layer));
+    objects.extend(groups(&layer));
     let entry = vec![pair(3, "MYDICT"), pair(350, "F00")];
     add(
         &|lines, i| {
@@ -123,7 +128,7 @@ fn found(document: &CadDocument) -> Groups {
             let value = match code {
                 40 => lines[i + 1].trim().parse::<f64>().unwrap().to_string(),
                 90..=92 => lines[i + 1].trim().to_string(),
-                _ => lines[i + 1].to_string(),
+                _ => lines[i + 1].trim().to_string(),
             };
             (code, value)
         })
@@ -156,4 +161,44 @@ fn lisp_data_goes_through_a_dxf() {
     let (document, layer) = drawing();
     assert_eq!(found(&document), wanted(&layer));
     assert_eq!(found(&read_dxf(&dxf(&document))), wanted(&layer));
+}
+
+/// The text names the values by their number, so none may be left out: such a record stays as it is.
+#[test]
+fn a_value_of_another_kind_keeps_the_record_in_a_dxf() {
+    let other = |layer: &str| {
+        let mut groups = wanted(layer);
+        // The second value of the three.
+        groups[4] = (70, "7".into());
+        groups
+    };
+    let (document, layer) = drawing_with(&other);
+    assert_eq!(found(&document), other(&layer));
+    assert_eq!(found(&read_dxf(&dxf(&document))), other(&layer));
+}
+
+/// AutoCAD writes 90 alone where the text is longer than 255 bytes.
+#[test]
+fn a_record_without_its_text_stays_so_in_a_dxf() {
+    let short = |_: &str| -> Groups { vec![(90, "-64512".into())] };
+    let (document, layer) = drawing_with(&short);
+    assert_eq!(found(&document), short(&layer));
+    assert_eq!(found(&read_dxf(&dxf(&document))), short(&layer));
+}
+
+/// AutoCAD reads such a text from one group 300, and 91 is its length in UTF-8.
+#[test]
+fn a_long_text_and_letters_outside_ascii_go_through_a_dxf() {
+    let long = |_: &str| -> Groups {
+        let text = format!("\"{}\u{e4}\u{416}\u{4e2d}\"", "x".repeat(3000));
+        vec![
+            (90, "-64512".into()),
+            (91, text.len().to_string()),
+            (92, "0".into()),
+            (300, text),
+        ]
+    };
+    let (document, layer) = drawing_with(&long);
+    assert_eq!(found(&document), long(&layer));
+    assert_eq!(found(&read_dxf(&dxf(&document))), long(&layer));
 }
