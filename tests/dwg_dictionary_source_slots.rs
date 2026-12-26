@@ -89,7 +89,7 @@ fn do_not_replay_an_absent_slot_on_version_conversion_or_handle_reuse() {
 fn handle_reservation_protects_unresolved_dictionary_slots() {
     let mut source = CadDocument::with_version(DxfVersion::AC1032);
     let layer = source.layers.get("0").unwrap().handle;
-    let _live = source.ensure_xrecord(layer, "Live");
+    let live = source.ensure_xrecord(layer, "Live");
     let owner = source.extension_dictionary_handle(layer).unwrap();
     // Place the absent target above every other handle in the drawing so
     // handle reservation must see `unresolved_dictionary_slots` to avoid it.
@@ -121,11 +121,9 @@ fn handle_reservation_protects_unresolved_dictionary_slots() {
     builder.set_skip_roundtrip_data(true);
     builder.build(&mut doc);
 
-    for object in doc.objects.values_mut() {
-        if let ObjectType::XRecord(x) = object {
-            x.raw_dwg_data = None;
-            x.raw_dwg_handle_bits = 0;
-        }
+    if let Some(ObjectType::XRecord(x)) = doc.objects.get_mut(&live) {
+        x.raw_dwg_data = None;
+        x.raw_dwg_handle_bits = 0;
     }
     let reserved = doc.try_reserve_handles(2).unwrap();
     assert!(reserved.get(0).unwrap().value() > high_absent.value());
