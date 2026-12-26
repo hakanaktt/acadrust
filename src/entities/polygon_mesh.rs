@@ -1,6 +1,6 @@
 //! PolygonMesh entity — 3D polygon mesh (DXF POLYLINE with flag bit 16)
 
-use super::{Entity, EntityCommon};
+use super::{Entity, EntityCommon, SubentityData};
 use crate::types::{BoundingBox3D, Handle, Transform, Vector3};
 
 /// Smooth surface type for polygon meshes
@@ -137,6 +137,9 @@ pub struct PolygonMesh {
     pub vertices: Vec<PolygonMeshVertex>,
     /// Identity of the mesh's owned SEQEND, if assigned.
     pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl PolygonMesh {
@@ -154,6 +157,7 @@ impl PolygonMesh {
             normal: Vector3::UNIT_Z,
             vertices: Vec::new(),
             seqend_handle: None,
+            seqend_data: None,
         }
     }
 

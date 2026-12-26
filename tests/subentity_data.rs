@@ -357,3 +357,610 @@ macro_rules! attachment_test {
 
 version_tests!(r2000, AC1015, "fixtures/subentity-data/subentities-AC1015.dwg");
 version_tests!(r2018, AC1032, "fixtures/subentity-data/subentities-AC1032.dwg");
+
+#[cfg(feature = "serde")]
+#[test]
+fn reads_polyline_and_vertex_json_without_subentity_fields() {
+    use acadrust::{entities::Vertex2D, types::Vector3};
+
+    let mut polyline = Polyline2D::new();
+    polyline.add_vertex(Vertex2D::new(Vector3::new(1.0, 2.0, 3.0)));
+    let mut json = serde_json::to_value(&polyline).unwrap();
+    json.as_object_mut().unwrap().remove("seqend_data");
+    json["vertices"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("subentity");
+
+    let read: Polyline2D = serde_json::from_value(json).unwrap();
+    assert!(read.seqend_data.is_none());
+    assert!(read.vertices[0].subentity.is_none());
+}
+
+mod editing {
+    use super::*;
+    use acadrust::{
+        entities::{Line, Vertex2D, Vertex3DPolyline},
+        io::dwg::{dwg_stream_readers::bit_reader::DwgBitReader, DwgVersion},
+        types::Vector3,
+    };
+    use std::collections::BTreeSet;
+
+    const R2000: &[u8] = include_bytes!("fixtures/subentity-data/subentities-AC1015.dwg");
+    const R2018: &[u8] = include_bytes!("fixtures/subentity-data/subentities-AC1032.dwg");
+
+    fn read(bytes: &[u8]) -> CadDocument {
+        DwgReader::from_stream(Cursor::new(bytes)).read().unwrap()
+    }
+
+    fn assert_unique_handles(bytes: &[u8], records: &Records) {
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
+        let header = reader.read_file_header().unwrap();
+        let handles = reader.get_section_buffer("AcDb:Handles", &header).unwrap();
+        let version = DxfVersion::from_version_string(&header.version_string);
+        let mut bits = DwgBitReader::new(
+            handles,
+            DwgVersion::from_dxf_version(version).unwrap(),
+            version,
+        );
+        // Inspect the actual handle pairs: collecting them into a map would
+        // silently overwrite a duplicate.
+        let mut seen = BTreeSet::new();
+        loop {
+            let start = bits.position();
+            let size = u16::from_be_bytes([bits.read_byte(), bits.read_byte()]);
+            if size == 2 {
+                break;
+            }
+            assert!((3..=2048).contains(&size), "invalid handle chunk at {start}");
+            let end = start + usize::from(size);
+            let mut handle = 0;
+            while bits.position() < end {
+                handle += bits.read_modular_char();
+                assert!(seen.insert(handle), "duplicate handle {handle:X}");
+                bits.read_signed_modular_char();
+            }
+            assert_eq!(bits.position(), end, "handle pair crosses chunk boundary");
+            bits.advance(2); // CRC
+        }
+        assert_eq!(seen.len(), records.kinds.len());
+    }
+
+    #[derive(Clone, Copy)]
+    enum VertexEdit {
+        Delete,
+        Insert,
+    }
+
+    fn edit_vertices<V>(
+        vertices: &mut Vec<V>,
+        handle: impl Fn(&V) -> Handle,
+        new_vertex: impl FnOnce(Vector3) -> V,
+        edit: VertexEdit,
+        first: u64,
+        second: u64,
+    ) {
+        let find = |wanted| {
+            vertices
+                .iter()
+                .position(|v| handle(v).value() == wanted)
+                .unwrap_or_else(|| panic!("fixture is missing vertex {wanted:X}"))
+        };
+        let first_index = find(first);
+        match edit {
+            VertexEdit::Delete => {
+                vertices.remove(first_index);
+            }
+            VertexEdit::Insert => {
+                let second_index = find(second);
+                assert_eq!(first_index.abs_diff(second_index), 1, "fixture vertex order");
+                vertices.insert(
+                    first_index.max(second_index),
+                    new_vertex(Vector3::new(12.0, 34.0, 0.0)),
+                );
+            }
+        }
+    }
+
+    fn check_vertex_edit(edit: VertexEdit) {
+        for fixture in [R2000, R2018] {
+            let original = scan(fixture);
+            for (first, second, end) in [
+                (&CORNER_2D, &CORNER_2D_DATA, &END_2D),
+                (&CORNER_3D, &CORNER_3D_DATA, &END_3D),
+            ] {
+                let mut doc = read(fixture);
+                let owner = Handle::from(first.owner);
+                let entity = doc.get_entity_mut(owner).unwrap();
+                match entity {
+                    EntityType::Polyline2D(p) => edit_vertices(
+                        &mut p.vertices,
+                        |v| v.handle,
+                        Vertex2D::new,
+                        edit,
+                        first.handle,
+                        second.handle,
+                    ),
+                    EntityType::Polyline3D(p) => edit_vertices(
+                        &mut p.vertices,
+                        |v| v.handle,
+                        Vertex3DPolyline::new,
+                        edit,
+                        first.handle,
+                        second.handle,
+                    ),
+                    _ => panic!("fixture owner {owner} is not a polyline"),
+                }
+
+                let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+                let written = scan(&bytes);
+                assert_unique_handles(&bytes, &written);
+                for (&handle, record) in &original.subentities {
+                    if record.owner != first.owner {
+                        continue;
+                    }
+                    if matches!(edit, VertexEdit::Delete) && handle == first.handle {
+                        assert!(!written.kinds.contains_key(&handle), "deleted vertex {handle:X}");
+                    } else {
+                        assert_eq!(
+                            written.snapshot(handle), original.snapshot(handle),
+                            "attachments of surviving subentity {handle:X}",
+                        );
+                    }
+                }
+                check_attachment(end, &original, &written);
+
+                let mut added = written.subentities.iter().filter(|&(handle, record)| {
+                    record.owner == first.owner && !original.subentities.contains_key(handle)
+                });
+                if matches!(edit, VertexEdit::Insert) {
+                    let (&handle, record) = added.next().expect("inserted vertex must be written");
+                    assert!(
+                        !original.kinds.contains_key(&handle),
+                        "inserted handle was already used"
+                    );
+                    assert_eq!(
+                        written.identity(record),
+                        (first.kind, first.owner, Some(first.owner_kind))
+                    );
+                    assert_eq!(
+                        record.data,
+                        AttachedData {
+                            eed_raw: Vec::new(),
+                            reactors: Vec::new(),
+                            xdictionary_handle: None,
+                        },
+                        "new vertex inherited attachments"
+                    );
+                    let back = read(&bytes);
+                    let handles: Vec<_> = match back.get_entity(owner).unwrap() {
+                        EntityType::Polyline2D(p) => {
+                            p.vertices.iter().map(|v| v.handle.value()).collect()
+                        }
+                        EntityType::Polyline3D(p) => {
+                            p.vertices.iter().map(|v| v.handle.value()).collect()
+                        }
+                        _ => panic!("written owner {owner} is not a polyline"),
+                    };
+                    assert!(
+                        handles.windows(3).any(|w| {
+                            w == [first.handle, handle, second.handle]
+                                || w == [second.handle, handle, first.handle]
+                        }),
+                        "new vertex is not between the marked vertices: {handles:X?}"
+                    );
+                }
+                assert!(added.next().is_none(), "unexpected extra record for {owner}");
+            }
+        }
+    }
+
+    #[test]
+    fn deleting_a_vertex_preserves_the_surviving_attachments() {
+        check_vertex_edit(VertexEdit::Delete);
+    }
+
+    #[test]
+    fn inserting_a_vertex_does_not_move_attachments() {
+        check_vertex_edit(VertexEdit::Insert);
+    }
+
+    fn check_erased_targets(fixture: &[u8]) {
+        const REACTOR: u64 = 0x48;
+        let original = scan(fixture);
+        // Erase each kind separately, then both, while a second reactor
+        // on each record keeps its target in every case.
+        for (erase_reactor, erase_dictionary) in [(true, false), (false, true), (true, true)] {
+            let mut doc = read(fixture);
+            let live_reactor = doc
+                .add_entity(EntityType::Line(Line::from_points(
+                    Vector3::ZERO,
+                    Vector3::new(1.0, 0.0, 0.0),
+                )))
+                .unwrap();
+            let Some(EntityType::Polyline2D(polyline)) =
+                doc.get_entity_mut(Handle::from(CORNER_2D.owner))
+            else {
+                panic!("fixture is missing the 2D polyline");
+            };
+            let vertex = polyline
+                .vertices
+                .iter_mut()
+                .find(|vertex| vertex.handle.value() == CORNER_2D.handle)
+                .unwrap();
+            for data in [
+                vertex.subentity.as_deref_mut().unwrap(),
+                polyline.seqend_data.as_deref_mut().unwrap(),
+            ] {
+                assert_eq!(data.reactors, [Handle::from(REACTOR)]);
+                data.reactors.push(live_reactor);
+            }
+            if erase_reactor {
+                assert!(doc.objects.remove(&Handle::from(REACTOR)).is_some());
+            }
+            if erase_dictionary {
+                for record in [&CORNER_2D, &END_2D] {
+                    let dictionary = Handle::from(record.xdictionary.unwrap());
+                    assert!(doc.objects.remove(&dictionary).is_some());
+                }
+            }
+
+            let written = scan(&DwgWriter::write_to_vec(&doc).unwrap());
+            assert_eq!(written.kinds.contains_key(&REACTOR), !erase_reactor);
+            let live = live_reactor.value();
+            assert!(
+                written.kinds.contains_key(&live),
+                "live reactor target {live:X}"
+            );
+            let remaining_reactors = [&CORNER_2D, &END_2D].map(|record| {
+                let (identity, before) = original.snapshot(record.handle).unwrap();
+                let (after_identity, after) = written.snapshot(record.handle).unwrap();
+                let handle = record.handle;
+                let dictionary = record.xdictionary.unwrap();
+                assert_eq!(after_identity, identity, "record {handle:X}");
+                assert!(!before.eed_raw.is_empty());
+                assert_eq!(after.eed_raw, before.eed_raw, "extended data of {handle:X}");
+
+                assert_eq!(before.reactors, [REACTOR], "fixture reactors of {handle:X}");
+                assert_eq!(before.xdictionary_handle, Some(dictionary));
+                let kept_dictionary = (!erase_dictionary).then_some(dictionary);
+                assert_eq!(written.kinds.contains_key(&dictionary), !erase_dictionary);
+                assert_eq!(
+                    after.xdictionary_handle, kept_dictionary,
+                    "dictionary of {handle:X}"
+                );
+                after.reactors.as_slice()
+            });
+            let expected: &[u64] = if erase_reactor {
+                &[live]
+            } else {
+                &[REACTOR, live]
+            };
+            assert_eq!(
+                remaining_reactors, [expected; 2],
+                "reactors of VERTEX and SEQEND"
+            );
+        }
+    }
+
+    #[test]
+    fn erased_targets_are_filtered_in_r2000() {
+        check_erased_targets(R2000);
+    }
+
+    #[test]
+    fn erased_targets_are_filtered_in_r2018() {
+        check_erased_targets(R2018);
+    }
+}
+
+mod attachments {
+    use super::*;
+    use acadrust::{
+        entities::{Insert, Line, PolygonMeshEntity, SubentityData, Vertex2D, Vertex3DPolyline},
+        io::dwg::eed_codec::decode_values,
+        objects::{Dictionary, ObjectType},
+        tables::{AppId, BlockRecord},
+        types::Vector3,
+        xdata::{ExtendedData, ExtendedDataRecord, XDataValue},
+        HandleReservationError,
+    };
+
+    const APP: &str = "SUBENTITY_TEST";
+
+    fn xdata(value: XDataValue) -> ExtendedData {
+        let mut record = ExtendedDataRecord::new(APP);
+        record.add_value(value);
+        let mut data = ExtendedData::default();
+        data.add_record(record);
+        data
+    }
+
+    fn read(bytes: &[u8]) -> CadDocument {
+        DwgReader::from_stream(Cursor::new(bytes)).read().unwrap()
+    }
+
+    fn single_reference(
+        doc: &mut CadDocument,
+        owner: Handle,
+        reactor: Option<Handle>,
+    ) -> Box<SubentityData> {
+        let xdictionary_handle = reactor.is_none().then(|| {
+            let mut dictionary = Dictionary::new();
+            dictionary.handle = doc.allocate_handle();
+            dictionary.owner = owner;
+            let handle = dictionary.handle;
+            doc.objects.insert(handle, ObjectType::Dictionary(dictionary));
+            handle
+        });
+        Box::new(SubentityData {
+            reactors: reactor.into_iter().collect(),
+            xdictionary_handle,
+            ..SubentityData::default()
+        })
+    }
+
+    fn check_single_reference(reactor_only: bool) {
+        let mut doc = CadDocument::with_version(DxfVersion::AC1018);
+        let reactor = reactor_only.then(|| {
+            doc.add_entity(EntityType::Line(Line::from_points(
+                Vector3::ZERO,
+                Vector3::new(1.0, 0.0, 0.0),
+            )))
+            .unwrap()
+        });
+        let mut expected = Vec::new();
+        for is_3d in [false, true] {
+            let vertex = doc.allocate_handle();
+            let end = doc.allocate_handle();
+            let vertex_data = single_reference(&mut doc, vertex, reactor);
+            let end_data = single_reference(&mut doc, end, reactor);
+            let vertex_dictionary = vertex_data.xdictionary_handle;
+            let end_dictionary = end_data.xdictionary_handle;
+            let owner = if is_3d {
+                let mut p = Polyline3D::new();
+                let mut v = Vertex3DPolyline::new(Vector3::ZERO);
+                v.handle = vertex;
+                v.subentity = Some(vertex_data);
+                p.vertices.push(v);
+                p.seqend_handle = Some(end);
+                p.seqend_data = Some(end_data);
+                EntityType::Polyline3D(p)
+            } else {
+                let mut p = Polyline2D::new();
+                let mut v = Vertex2D::new(Vector3::ZERO);
+                v.handle = vertex;
+                v.subentity = Some(vertex_data);
+                p.add_vertex(v);
+                p.seqend_handle = Some(end);
+                p.seqend_data = Some(end_data);
+                EntityType::Polyline2D(p)
+            };
+            let owner = doc.add_entity(owner).unwrap();
+            expected.push((owner, vertex_dictionary, end_dictionary));
+        }
+        let back = read(&DwgWriter::write_to_vec(&doc).unwrap());
+        for (owner, vertex_dictionary, end_dictionary) in expected {
+            let (vertex_data, end_data) = match back.get_entity(owner).unwrap() {
+                EntityType::Polyline2D(p) => {
+                    (p.vertices[0].subentity.as_deref(), p.seqend_data.as_deref())
+                }
+                EntityType::Polyline3D(p) => {
+                    (p.vertices[0].subentity.as_deref(), p.seqend_data.as_deref())
+                }
+                _ => panic!("owner {owner} is not a polyline"),
+            };
+            for (slot, data, dictionary) in [
+                ("vertex", vertex_data, vertex_dictionary),
+                ("SEQEND", end_data, end_dictionary),
+            ] {
+                let data =
+                    data.unwrap_or_else(|| panic!("{slot} of {owner} lost its only reference"));
+                assert_eq!(data.reactors, reactor.as_slice(), "{slot} of {owner}");
+                assert_eq!(data.xdictionary_handle, dictionary, "{slot} of {owner}");
+                assert!(data.extended_data.is_empty() && data.extended_data.raw_dwg_eed.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn reactor_only_attachments_survive_read() {
+        check_single_reference(true);
+    }
+
+    #[test]
+    fn dictionary_only_attachments_survive_read() {
+        check_single_reference(false);
+    }
+
+    #[test]
+    fn every_empty_owner_keeps_its_seqend_data() {
+        let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+        doc.app_ids.add(AppId::new(APP)).unwrap();
+        let mut block = BlockRecord::new("EMPTY_SEQUENCE_BLOCK");
+        block.handle = doc.allocate_handle();
+        block.block_entity_handle = doc.allocate_handle();
+        block.block_end_handle = doc.allocate_handle();
+        doc.block_records.add(block).unwrap();
+        let owners = [
+            EntityType::Polyline2D(Polyline2D::new()),
+            EntityType::Polyline3D(Polyline3D::new()),
+            EntityType::PolyfaceMesh(PolyfaceMesh::new()),
+            EntityType::PolygonMesh(PolygonMeshEntity::new()),
+            EntityType::Insert(Insert::new("EMPTY_SEQUENCE_BLOCK", Vector3::ZERO)),
+        ];
+        let mut identities = Vec::new();
+        for (index, mut owner) in owners.into_iter().enumerate() {
+            let end = doc.allocate_handle();
+            let (handle, data) = match &mut owner {
+                EntityType::Polyline2D(p) => (&mut p.seqend_handle, &mut p.seqend_data),
+                EntityType::Polyline3D(p) => (&mut p.seqend_handle, &mut p.seqend_data),
+                EntityType::PolyfaceMesh(p) => (&mut p.seqend_handle, &mut p.seqend_data),
+                EntityType::PolygonMesh(p) => (&mut p.seqend_handle, &mut p.seqend_data),
+                EntityType::Insert(p) => (&mut p.seqend_handle, &mut p.seqend_data),
+                _ => panic!("expected a sequence owner"),
+            };
+            *handle = Some(end);
+            let value = i16::try_from(index).unwrap();
+            *data = Some(Box::new(SubentityData {
+                extended_data: xdata(XDataValue::Integer16(value)),
+                ..SubentityData::default()
+            }));
+            identities.push((doc.add_entity(owner).unwrap(), end, value));
+        }
+
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let written = scan(&bytes);
+        let back = read(&bytes);
+        let app_handle = back.app_ids.get(APP).unwrap().handle.value();
+        for (owner, end, expected) in identities {
+            let (identity, record) = written.snapshot(end.value()).unwrap();
+            assert_eq!(identity.0, OBJ_SEQEND);
+            assert_eq!(identity.1, owner.value());
+            assert!(
+                !record.eed_raw.is_empty(),
+                "SEQEND {end} was written without data"
+            );
+            let (handle, data) = match back.get_entity(owner).unwrap() {
+                EntityType::Polyline2D(p) if p.vertices.is_empty() => {
+                    (p.seqend_handle, &p.seqend_data)
+                }
+                EntityType::Polyline3D(p) if p.vertices.is_empty() => {
+                    (p.seqend_handle, &p.seqend_data)
+                }
+                EntityType::PolyfaceMesh(p) if p.vertices.is_empty() && p.faces.is_empty() => {
+                    (p.seqend_handle, &p.seqend_data)
+                }
+                EntityType::PolygonMesh(p) if p.vertices.is_empty() => {
+                    (p.seqend_handle, &p.seqend_data)
+                }
+                EntityType::Insert(p) if p.attributes.is_empty() => {
+                    (p.seqend_handle, &p.seqend_data)
+                }
+                _ => panic!("expected an empty owner for SEQEND {end}"),
+            };
+            assert_eq!(handle, Some(end));
+            let data = data
+                .as_deref()
+                .unwrap_or_else(|| panic!("SEQEND {end} of {owner} lost its data"));
+            assert_eq!(data.extended_data.raw_dwg_eed, record.eed_raw, "SEQEND {end}");
+            let [(app, payload)] = data.extended_data.raw_dwg_eed.as_slice() else {
+                panic!("expected one extended-data record on SEQEND {end}");
+            };
+            assert_eq!(*app, app_handle, "application on SEQEND {end}");
+            let values = decode_values(payload, true, |_| None).expect("valid SEQEND extended data");
+            assert_eq!(
+                values,
+                [XDataValue::Integer16(expected)],
+                "extended data on SEQEND {end} of {owner}"
+            );
+        }
+    }
+
+    fn reservation_cases(data: SubentityData, mut check: impl FnMut(&str, &mut CadDocument)) {
+        type Attach = fn(Box<SubentityData>) -> EntityType;
+        let slots: [(&str, Attach); 5] = [
+            ("2D vertex", |data| {
+                let mut p = Polyline2D::new();
+                let mut v = Vertex2D::new(Vector3::ZERO);
+                v.subentity = Some(data);
+                p.add_vertex(v);
+                EntityType::Polyline2D(p)
+            }),
+            ("3D vertex", |data| {
+                let mut p = Polyline3D::new();
+                let mut v = Vertex3DPolyline::new(Vector3::ZERO);
+                v.subentity = Some(data);
+                p.vertices.push(v);
+                EntityType::Polyline3D(p)
+            }),
+            ("2D SEQEND", |data| {
+                let mut p = Polyline2D::new();
+                p.seqend_data = Some(data);
+                EntityType::Polyline2D(p)
+            }),
+            ("3D SEQEND", |data| {
+                let mut p = Polyline3D::new();
+                p.seqend_data = Some(data);
+                EntityType::Polyline3D(p)
+            }),
+            ("INSERT SEQEND", |data| {
+                let mut p = Insert::new("*Model_Space", Vector3::ZERO);
+                p.seqend_data = Some(data);
+                EntityType::Insert(p)
+            }),
+        ];
+        for (name, attach) in slots {
+            let mut doc = CadDocument::new();
+            doc.add_entity(attach(Box::new(data.clone()))).unwrap();
+            check(name, &mut doc);
+        }
+    }
+
+    const REFERENCE: Handle = Handle::new(0x9000);
+
+    fn assert_reference_protected(data: SubentityData) {
+        reservation_cases(data, |slot, doc| {
+            let reserved = doc.try_reserve_handles(1).unwrap().get(0).unwrap();
+            assert!(
+                reserved > REFERENCE,
+                "{slot} reference {REFERENCE} was not protected"
+            );
+        });
+    }
+
+    #[test]
+    fn reservation_protects_subentity_reactor_handles() {
+        assert_reference_protected(SubentityData {
+            reactors: vec![REFERENCE],
+            ..SubentityData::default()
+        });
+    }
+
+    #[test]
+    fn reservation_protects_subentity_dictionary_handles() {
+        assert_reference_protected(SubentityData {
+            xdictionary_handle: Some(REFERENCE),
+            ..SubentityData::default()
+        });
+    }
+
+    #[test]
+    fn reservation_protects_subentity_xdata_handles() {
+        assert_reference_protected(SubentityData {
+            extended_data: xdata(XDataValue::Handle(REFERENCE)),
+            ..SubentityData::default()
+        });
+    }
+
+    #[test]
+    fn reservation_refuses_uninspectable_subentity_eed() {
+        let mut extended_data = ExtendedData::default();
+        extended_data.raw_dwg_eed.push((0x12, vec![1]));
+        reservation_cases(
+            SubentityData {
+                extended_data,
+                ..SubentityData::default()
+            },
+            |slot, doc| {
+                let next_handle = doc.next_handle();
+                let result = doc.try_reserve_handles(1);
+                assert!(
+                    matches!(&result, Err(HandleReservationError::UninspectableData { field_path, .. })
+                        if field_path.ends_with("extended_data.raw_dwg_eed")),
+                    "{slot} should refuse raw EED: {result:?}"
+                );
+                assert_eq!(doc.next_handle(), next_handle, "{slot} changed the handle seed");
+            },
+        );
+    }
+
+    #[test]
+    fn null_dictionary_does_not_make_subentity_data_nonempty() {
+        let data = SubentityData {
+            xdictionary_handle: Some(Handle::NULL),
+            ..SubentityData::default()
+        };
+        assert!(data.is_empty(), "a null dictionary is not an attachment");
+    }
+}

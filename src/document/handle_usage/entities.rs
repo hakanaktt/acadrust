@@ -91,6 +91,19 @@ fn common(c: &EntityCommon, u: &mut HandleUsage) -> Result<()> {
     u.optional(c.plotstyle_handle);
     xdata(&c.extended_data, u)
 }
+fn subentity(data: Option<&SubentityData>, u: &mut HandleUsage) -> Result<()> {
+    if let Some(SubentityData {
+        extended_data,
+        reactors,
+        xdictionary_handle,
+    }) = data
+    {
+        u.refs(reactors);
+        u.optional(*xdictionary_handle);
+        xdata(extended_data, u)?;
+    }
+    Ok(())
+}
 fn mtext(v: &MText, u: &mut HandleUsage) -> Result<()> {
     let MText {
         common: _,
@@ -419,17 +432,20 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 normal: _,
                 vertices: _,
                 seqend_handle: _,
+                seqend_data: _,
             } = v;
             for (index, p) in v.vertices.iter().enumerate() {
                 if !p.handle.is_null() {
                     u.primary(p.handle, &format!("polyline2d.vertices[{index}].handle"))?;
                 }
+                subentity(p.subentity.as_deref(), u)?;
             }
             if let Some(h) = v.seqend_handle {
                 if !h.is_null() {
                     u.primary(h, "polyline2d.seqend_handle")?;
                 }
             }
+            subentity(v.seqend_data.as_deref(), u)?;
         }
         EntityType::Polyline3D(v) => {
             let Polyline3D {
@@ -446,20 +462,24 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 normal: _,
                 vertices: _,
                 seqend_handle: _,
+                seqend_data: _,
             } = v;
             if let Some(h) = v.seqend_handle.filter(|h| !h.is_null()) {
                 u.primary(h, "polyline3d.seqend_handle")?;
             }
+            subentity(v.seqend_data.as_deref(), u)?;
             for (index, p) in v.vertices.iter().enumerate() {
                 let Vertex3DPolyline {
                     handle: _,
                     layer: _,
                     position: _,
                     flags: _,
+                    subentity: _,
                 } = p;
                 if !p.handle.is_null() {
                     u.primary(p.handle, &format!("polyline3d.vertices[{index}].handle"))?;
                 }
+                subentity(p.subentity.as_deref(), u)?;
             }
         }
         EntityType::LwPolyline(v) => {
@@ -551,6 +571,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                     u.primary(h, "insert.seqend_handle")?;
                 }
             }
+            subentity(v.seqend_data.as_deref(), u)?;
         }
         EntityType::Block(v) => {
             let Block {
@@ -877,6 +898,7 @@ const _: fn(&Vertex2D) = |v| {
         curve_tangent: _,
         id: _,
         handle: _,
+        subentity: _,
     } = v;
 };
 const _: fn(&Vertex3D) = |v| {

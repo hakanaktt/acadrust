@@ -1,6 +1,6 @@
 //! Polyline entities (2D and 3D polylines)
 
-use super::{Entity, EntityCommon};
+use super::{Entity, EntityCommon, SubentityData};
 use crate::types::{BoundingBox3D, Handle, Vector2, Vector3};
 
 /// Polyline flags (matches DXF group code 70)
@@ -148,6 +148,9 @@ pub struct Vertex2D {
     /// Handle of the VERTEX record (null: allocated when written)
     #[cfg_attr(feature = "serde", serde(default))]
     pub handle: Handle,
+    /// Extended data and references of the VERTEX record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub subentity: Option<Box<SubentityData>>,
 }
 
 impl Vertex2D {
@@ -161,6 +164,7 @@ impl Vertex2D {
             curve_tangent: 0.0,
             id: 0,
             handle: Handle::NULL,
+            subentity: None,
         }
     }
 
@@ -230,6 +234,9 @@ pub struct Polyline2D {
     /// Handle of the SEQEND record (None: allocated when written)
     #[cfg_attr(feature = "serde", serde(default))]
     pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl Polyline2D {
@@ -245,6 +252,7 @@ impl Polyline2D {
             normal: Vector3::new(0.0, 0.0, 1.0),
             vertices: Vec::new(),
             seqend_handle: None,
+            seqend_data: None,
         }
     }
 

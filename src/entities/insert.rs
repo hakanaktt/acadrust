@@ -1,7 +1,7 @@
 //! Insert entity (block reference)
 
 use crate::entities::{Arc, Ellipse};
-use crate::entities::{AttributeEntity, Entity, EntityCommon, EntityType};
+use crate::entities::{AttributeEntity, Entity, EntityCommon, EntityType, SubentityData};
 use crate::types::{
     BoundingBox3D, Color, Handle, LineWeight, Matrix3, Matrix4, Transform, Vector3,
 };
@@ -55,6 +55,9 @@ pub struct Insert {
     /// to the INSERT/ATTRIB handle chain. Preserve its source handle when the
     /// insert came from a file; newly created inserts leave it unset.
     pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl Insert {
@@ -83,6 +86,7 @@ impl Insert {
             attributes: Vec::new(),
             view_rep_handle: None,
             seqend_handle: None,
+            seqend_data: None,
         }
     }
 
@@ -858,6 +862,7 @@ impl Insert {
             attributes: _,
             view_rep_handle: _,
             seqend_handle: _,
+            seqend_data: _,
         } = self;
     }
 }

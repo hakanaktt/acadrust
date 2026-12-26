@@ -1441,6 +1441,8 @@ impl<'a> DwgObjectWriter<'a> {
             // Write SEQEND
             self.prev_handle = None;
             self.next_handle = None;
+            let empty = SubentityData::default();
+            let data = e.seqend_data.as_deref().unwrap_or(&empty);
             self.write_common_entity_data(
                 common::OBJ_SEQEND,
                 seqend_handle,
@@ -1453,9 +1455,9 @@ impl<'a> DwgObjectWriter<'a> {
                 1.0,
                 "ByLayer",
                 &None,
-                &crate::xdata::ExtendedData::default(),
-                &[],
-                &None,
+                &data.extended_data,
+                &data.reactors,
+                &data.xdictionary_handle,
                 None,
                 None,
                 0,
@@ -2852,6 +2854,8 @@ impl<'a> DwgObjectWriter<'a> {
         // Write SEQEND — last in polyline chain
         self.prev_handle = None;
         self.next_handle = None;
+        let empty = SubentityData::default();
+        let data = e.seqend_data.as_deref().unwrap_or(&empty);
         self.write_common_entity_data(
             common::OBJ_SEQEND,
             seqend_handle,
@@ -2864,9 +2868,9 @@ impl<'a> DwgObjectWriter<'a> {
             1.0,
             "ByLayer",
             &None,
-            &crate::xdata::ExtendedData::default(),
-            &[],
-            &None,
+            &data.extended_data,
+            &data.reactors,
+            &data.xdictionary_handle,
             None,
             None,
             0,
@@ -2888,6 +2892,8 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_vertex2d(&mut self, v: &Vertex2D, vertex_handle: Handle, parent: &EntityCommon) {
         // AUDIT requires a vertex to carry its polyline's linetype.
+        let empty = SubentityData::default();
+        let data = v.subentity.as_deref().unwrap_or(&empty);
         self.write_common_entity_data(
             common::OBJ_VERTEX_2D,
             vertex_handle,
@@ -2900,9 +2906,9 @@ impl<'a> DwgObjectWriter<'a> {
             1.0,
             &parent.linetype,
             &parent.linetype_handle,
-            &crate::xdata::ExtendedData::default(),
-            &[],
-            &None,
+            &data.extended_data,
+            &data.reactors,
+            &data.xdictionary_handle,
             None,
             None,
             0,
@@ -3013,6 +3019,8 @@ impl<'a> DwgObjectWriter<'a> {
         // Write SEQEND — last in polyline chain
         self.prev_handle = None;
         self.next_handle = None;
+        let empty = SubentityData::default();
+        let data = e.seqend_data.as_deref().unwrap_or(&empty);
         self.write_common_entity_data(
             common::OBJ_SEQEND,
             seqend_handle,
@@ -3025,9 +3033,9 @@ impl<'a> DwgObjectWriter<'a> {
             1.0,
             "ByLayer",
             &None,
-            &crate::xdata::ExtendedData::default(),
-            &[],
-            &None,
+            &data.extended_data,
+            &data.reactors,
+            &data.xdictionary_handle,
             None,
             None,
             0,
@@ -3055,6 +3063,8 @@ impl<'a> DwgObjectWriter<'a> {
     ) {
         // AUDIT requires a vertex to carry its polyline's linetype.
         let layer = v.layer_for_write(&parent.layer);
+        let empty = SubentityData::default();
+        let data = v.subentity.as_deref().unwrap_or(&empty);
         self.write_common_entity_data(
             common::OBJ_VERTEX_3D,
             vertex_handle,
@@ -3067,9 +3077,9 @@ impl<'a> DwgObjectWriter<'a> {
             1.0,
             &parent.linetype,
             &parent.linetype_handle,
-            &crate::xdata::ExtendedData::default(),
-            &[],
-            &None,
+            &data.extended_data,
+            &data.reactors,
+            &data.xdictionary_handle,
             None,
             None,
             0,
@@ -3209,6 +3219,8 @@ impl<'a> DwgObjectWriter<'a> {
         // Write SEQEND — last in polyface chain
         self.prev_handle = None;
         self.next_handle = None;
+        let empty = SubentityData::default();
+        let data = e.seqend_data.as_deref().unwrap_or(&empty);
         self.write_common_entity_data(
             common::OBJ_SEQEND,
             seqend_handle,
@@ -3221,9 +3233,9 @@ impl<'a> DwgObjectWriter<'a> {
             1.0,
             "ByLayer",
             &None,
-            &crate::xdata::ExtendedData::default(),
-            &[],
-            &None,
+            &data.extended_data,
+            &data.reactors,
+            &data.xdictionary_handle,
             None,
             None,
             0,
@@ -3322,6 +3334,8 @@ impl<'a> DwgObjectWriter<'a> {
         // Write SEQEND — last in polygon mesh chain
         self.prev_handle = None;
         self.next_handle = None;
+        let empty = SubentityData::default();
+        let data = e.seqend_data.as_deref().unwrap_or(&empty);
         self.write_common_entity_data(
             common::OBJ_SEQEND,
             seqend_handle,
@@ -3334,9 +3348,9 @@ impl<'a> DwgObjectWriter<'a> {
             1.0,
             "ByLayer",
             &None,
-            &crate::xdata::ExtendedData::default(),
-            &[],
-            &None,
+            &data.extended_data,
+            &data.reactors,
+            &data.xdictionary_handle,
             None,
             None,
             0,
@@ -5320,6 +5334,7 @@ impl<'a> DwgObjectWriter<'a> {
                 layer: e.common.layer.clone(),
                 position: v.location,
                 flags: v.flags.bits() as i32,
+                subentity: None,
             });
         }
         self.write_polyline3d(&p3d);

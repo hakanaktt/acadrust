@@ -379,37 +379,64 @@ fn read_hatch_scale_context_data(
 
 /// Pending vertex data collected during Pass 2, keyed by owner (parent polyline) handle.
 enum PendingVertex {
-    V2D(entities::Vertex2DData),
+    V2D(entities::Vertex2DData, Option<Box<SubentityData>>),
     V3D(entities::Vertex3DData, PendingVertexCommon),
     PfaceFace(entities::PfaceFaceData, Box<EntityCommon>),
 }
 
-/// The part of a pending vertex's entity record that its owner uses: a
-/// `Polyline3D` vertex takes only its layer, mesh and polyface vertices
-/// keep the whole record.
+/// A 3D polyline vertex keeps its layer and optional attachments.
+/// Mesh and polyface vertices keep their full entity record.
 enum PendingVertexCommon {
     Layer(String),
+    LayerWithData(String, Box<SubentityData>),
     Full(Box<EntityCommon>),
 }
 
+fn split_subentity_common(common: EntityCommon) -> (String, Option<Box<SubentityData>>) {
+    let EntityCommon {
+        layer,
+        extended_data,
+        reactors,
+        xdictionary_handle,
+        ..
+    } = common;
+    let data = SubentityData {
+        extended_data,
+        reactors,
+        xdictionary_handle,
+    };
+    (layer, (!data.is_empty()).then(|| Box::new(data)))
+}
+
 impl PendingVertexCommon {
-    fn layer(self) -> String {
+    fn into_layer_and_data(self) -> (String, Option<Box<SubentityData>>) {
         match self {
-            PendingVertexCommon::Layer(layer) => layer,
-            PendingVertexCommon::Full(common) => common.layer,
+            Self::Layer(layer) => (layer, None),
+            Self::LayerWithData(layer, data) => (layer, Some(data)),
+            Self::Full(common) => split_subentity_common(*common),
         }
     }
 
-    /// The vertex's entity record. A `VERTEX_3D` owned by a mesh or
-    /// polyface (malformed file) only has its handle and layer.
     fn into_common(self, handle: Handle) -> EntityCommon {
         match self {
-            PendingVertexCommon::Layer(layer) => EntityCommon {
-                handle,
-                layer,
-                ..EntityCommon::new()
-            },
-            PendingVertexCommon::Full(common) => *common,
+            Self::Full(common) => *common,
+            // A malformed file may give a VERTEX_3D to a mesh owner.
+            compact => {
+                let (layer, data) = compact.into_layer_and_data();
+                let SubentityData {
+                    extended_data,
+                    reactors,
+                    xdictionary_handle,
+                } = data.map(|data| *data).unwrap_or_default();
+                EntityCommon {
+                    handle,
+                    layer,
+                    extended_data,
+                    reactors,
+                    xdictionary_handle,
+                    ..EntityCommon::new()
+                }
+            }
         }
     }
 }
@@ -417,7 +444,7 @@ impl PendingVertexCommon {
 impl PendingVertex {
     fn handle(&self) -> Handle {
         match self {
-            PendingVertex::V2D(data) => data.handle,
+            PendingVertex::V2D(data, _) => data.handle,
             PendingVertex::V3D(data, _) => data.handle,
             PendingVertex::PfaceFace(data, _) => data.handle,
         }
@@ -517,13 +544,18 @@ fn vertex_chain_ranks(
     (ranks.len() == members.len()).then_some(ranks)
 }
 
+struct PendingSeqend {
+    handle: Handle,
+    data: Option<Box<SubentityData>>,
+}
+
 /// Pending polyline entities awaiting vertex assembly.
 #[derive(Default)]
 struct PendingPolylines {
     /// Vertex data keyed by owner (parent polyline) handle.
     vertices: HashMap<u64, Vec<PendingVertex>>,
-    /// SEQEND handle keyed by owner (parent polyline) handle.
-    seqends: HashMap<u64, Handle>,
+    /// SEQEND records keyed by their owner's handle.
+    seqends: HashMap<u64, PendingSeqend>,
     /// Owned vertex handles, in list order, keyed by owner (parent polyline) handle.
     vertex_order: HashMap<u64, Vec<u64>>,
     /// Polyline entities awaiting vertex assembly, keyed by their handle.
@@ -2560,13 +2592,9 @@ impl DwgDocumentBuilder {
                         chunk.pending.polylines.retain(|(h, _)| *h != handle);
                         #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                         for vertices in chunk.pending.vertices.values_mut() {
-                            vertices.retain(|vertex| match vertex {
-                                PendingVertex::V2D(data) => data.handle.value() != handle,
-                                PendingVertex::V3D(data, _) => data.handle.value() != handle,
-                                PendingVertex::PfaceFace(data, _) => data.handle.value() != handle,
-                            });
+                            vertices.retain(|vertex| vertex.handle_value() != handle);
                         }
-                        chunk.pending.seqends.retain(|_, h| h.value() != handle);
+                        chunk.pending.seqends.retain(|_, end| end.handle.value() != handle);
                         #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                         for attributes in chunk.pending_attributes.values_mut() {
                             attributes
@@ -2645,8 +2673,8 @@ impl DwgDocumentBuilder {
                         }
                     }
                     #[expect(clippy::iter_over_hash_type, reason = "each SEQEND has one owner")]
-                    for (&owner, handle) in &chunk.pending.seqends {
-                        document.raw_record_owners.insert(handle.value(), owner);
+                    for (&owner, end) in &chunk.pending.seqends {
+                        document.raw_record_owners.insert(end.handle.value(), owner);
                     }
                     #[expect(clippy::iter_over_hash_type, reason = "each attribute has one owner")]
                     for (&owner, attributes) in &chunk.pending_attributes {
@@ -2802,8 +2830,17 @@ impl DwgDocumentBuilder {
 
         // ── Post-pass: Assemble polyline vertices and add to document ──
         for (poly_handle, mut entity) in pending.polylines {
-            if let EntityType::PolygonMesh(mesh) = &mut entity {
-                mesh.seqend_handle = pending.seqends.get(&poly_handle).copied();
+            if let Some(end) = pending.seqends.remove(&poly_handle) {
+                let (handle, data) = match &mut entity {
+                    EntityType::Polyline2D(e) => (&mut e.seqend_handle, &mut e.seqend_data),
+                    EntityType::Polyline3D(e) => (&mut e.seqend_handle, &mut e.seqend_data),
+                    EntityType::PolyfaceMesh(e) => (&mut e.seqend_handle, &mut e.seqend_data),
+                    EntityType::PolygonMesh(e) => (&mut e.seqend_handle, &mut e.seqend_data),
+                    #[expect(clippy::unreachable, reason = "only the four polyline and mesh types are queued for vertex assembly")]
+                    _ => unreachable!("only polyline owners are queued"),
+                };
+                *handle = Some(end.handle);
+                *data = end.data;
             }
             if let Some(mut verts) = pending.vertices.remove(&poly_handle) {
                 order_pending_vertices(
@@ -2816,7 +2853,7 @@ impl DwgDocumentBuilder {
                         e.vertices = verts
                             .into_iter()
                             .filter_map(|v| {
-                                if let PendingVertex::V2D(d) = v {
+                                if let PendingVertex::V2D(d, subentity) = v {
                                     Some(Vertex2D {
                                         location: crate::types::Vector3::new(d.x, d.y, d.z),
                                         flags: VertexFlags::from_bits(
@@ -2828,6 +2865,7 @@ impl DwgDocumentBuilder {
                                         curve_tangent: d.tangent_dir,
                                         id: d.vertex_id,
                                         handle: d.handle,
+                                        subentity,
                                     })
                                 } else {
                                     None
@@ -2836,19 +2874,19 @@ impl DwgDocumentBuilder {
                             .collect();
                         // collect() reuses the larger pending buffer
                         e.vertices.shrink_to_fit();
-                        e.seqend_handle = pending.seqends.get(&poly_handle).copied();
                     }
                     EntityType::Polyline3D(ref mut e) => {
-                        e.seqend_handle = pending.seqends.get(&poly_handle).copied();
                         e.vertices = verts
                             .into_iter()
                             .filter_map(|v| {
                                 if let PendingVertex::V3D(d, ec) = v {
+                                    let (layer, subentity) = ec.into_layer_and_data();
                                     Some(Vertex3DPolyline {
                                         handle: d.handle,
-                                        layer: ec.layer(),
+                                        layer,
                                         position: d.position,
                                         flags: d.flags as i32,
+                                        subentity,
                                     })
                                 } else {
                                     None
@@ -2888,10 +2926,6 @@ impl DwgDocumentBuilder {
                         }
                         e.vertices.shrink_to_fit();
                         e.faces.shrink_to_fit();
-                        // Restore the seqend handle for this polyface mesh
-                        if let Some(sh) = pending.seqends.get(&poly_handle).copied() {
-                            e.seqend_handle = Some(sh);
-                        }
                     }
                     EntityType::PolygonMesh(ref mut e) => {
                         e.vertices = verts
@@ -2932,8 +2966,9 @@ impl DwgDocumentBuilder {
                     if let Some(attribs) = pending_attributes.remove(&insert_handle) {
                         ins.attributes = attribs;
                     }
-                    if let Some(seqend) = pending.seqends.get(&insert_handle).copied() {
-                        ins.seqend_handle = Some(seqend);
+                    if let Some(end) = pending.seqends.remove(&insert_handle) {
+                        ins.seqend_handle = Some(end.handle);
+                        ins.seqend_data = end.data;
                     }
                 }
             }
@@ -5626,13 +5661,13 @@ impl DwgDocumentBuilder {
                     document.push_entity(EntityType::BlockEnd(be));
                 }
                 OBJ_SEQEND => {
-                    // SEQEND terminates a polyline vertex or INSERT
-                    // attribute sequence. Store the seqend handle so
-                    // it can be preserved on the parent polyline.
+                    // SEQEND terminates a polyline vertex or INSERT attribute sequence.
                     entities::read_seqend(&mut reader);
+                    let handle = entity_common.handle;
+                    let (_, data) = split_subentity_common(entity_common);
                     pending
                         .seqends
-                        .insert(entity_data.owner_handle, entity_common.handle);
+                        .insert(entity_data.owner_handle, PendingSeqend { handle, data });
                 }
 
                 // ── Vertex child entities ──────────────────────────
@@ -5643,23 +5678,26 @@ impl DwgDocumentBuilder {
                 OBJ_VERTEX_2D => {
                     let mut data = entities::read_vertex2d(&mut reader, self.obj_reader.version());
                     data.handle = entity_common.handle;
+                    let (_, subentity) = split_subentity_common(entity_common);
                     pending
                         .vertices
                         .entry(entity_data.owner_handle)
                         .or_default()
-                        .push(PendingVertex::V2D(data));
+                        .push(PendingVertex::V2D(data, subentity));
                 }
                 OBJ_VERTEX_3D => {
                     let mut data = entities::read_vertex3d(&mut reader);
                     data.handle = entity_common.handle;
+                    let (layer, subentity) = split_subentity_common(entity_common);
+                    let common = match subentity {
+                        Some(data) => PendingVertexCommon::LayerWithData(layer, data),
+                        None => PendingVertexCommon::Layer(layer),
+                    };
                     pending
                         .vertices
                         .entry(entity_data.owner_handle)
                         .or_default()
-                        .push(PendingVertex::V3D(
-                            data,
-                            PendingVertexCommon::Layer(entity_common.layer),
-                        ));
+                        .push(PendingVertex::V3D(data, common));
                 }
                 OBJ_VERTEX_MESH | OBJ_VERTEX_PFACE => {
                     let mut data = entities::read_vertex3d(&mut reader);
