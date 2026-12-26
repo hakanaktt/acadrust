@@ -81,7 +81,7 @@ pub use dynamic_block::{
     SolidHistoryBox, SolidHistoryBrep, SolidHistoryChamfer, SolidHistoryCone, SolidHistoryCylinder,
     SolidHistoryFillet, SolidHistoryLoft, SolidHistoryLoftOptions, SolidHistoryLoftParameters,
     SolidHistoryNodeBase, SolidHistoryOperation, SolidHistoryPyramid, SolidHistoryRevolve,
-    SolidHistorySphere, SolidHistorySubentColor, SolidHistorySweep, SolidHistoryTorus,
+    SolidHistorySphere, SolidHistorySubentColor, SolidHistorySubentMaterial, SolidHistorySweep, SolidHistoryTorus,
     SolidHistoryTree,
 };
 pub use field::{Field, FieldChildValue, FieldList};

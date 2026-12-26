@@ -58,6 +58,7 @@ pub mod table;
 pub mod text;
 pub mod tolerance;
 pub mod underlay;
+pub mod online_map;
 pub mod unknown_entity;
 pub mod view_border;
 pub mod viewport;
@@ -155,6 +156,7 @@ pub use underlay::{
     DgnUnderlay, DgnUnderlayDefinition, DwfUnderlay, DwfUnderlayDefinition, PdfUnderlay,
     PdfUnderlayDefinition, Underlay, UnderlayDefinition, UnderlayDisplayFlags, UnderlayType,
 };
+pub use online_map::OnlineMap;
 pub use unknown_entity::UnknownEntity;
 pub use view_border::ViewBorder;
 pub use viewport::{GridFlags, StandardView, Viewport, ViewportRenderMode, ViewportStatusFlags};

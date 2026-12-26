@@ -84,7 +84,7 @@ pub use segment_labels::{
 };
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
-pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis};
+pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis, ViewDirection};
 pub use subassembly::{AssemblyLayout, Attachment, SubassemblyShape};
 pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SectionSheetFrame, SheetGeometry, ViewFrame, ViewFrameGeometry};
@@ -3279,6 +3279,18 @@ impl ToolsetObject {
             .unwrap_or_default()
     }
 
+    /// The [display components](Self::display_components) of a style for one
+    /// view direction, empty when the class draws nothing in it.
+    pub fn display_components_in(&self, view: ViewDirection) -> Vec<DisplayComponent> {
+        if self.civil_kind() != Some(CivilObjectKind::Style) {
+            return Vec::new();
+        }
+        let handles = self.decode().handles;
+        self.main_stream()
+            .map(|(data, start, end)| style::components_in(data, start, end, &handles, view))
+            .unwrap_or_default()
+    }
+
     /// Plotted fixed length and angle (radians, to the anchor's direction)
     /// of a Civil 3D label line component, read by its fields; `None` for a
     /// dragged-state copy that shows the copied component's values.
@@ -3320,13 +3332,25 @@ impl ToolsetObject {
     }
 
     /// Axis intervals, tick sizes and text heights of a Civil 3D profile
-    /// view style.
+    /// view or section view style.
     pub fn profile_view_axes(&self) -> Option<ViewAxes> {
-        if self.dxf_name != "AECC_PROFILE_VIEW_STYLE" {
+        if !matches!(self.dxf_name.as_str(), "AECC_PROFILE_VIEW_STYLE" | "AECC_SECTION_VIEW_STYLE") {
             return None;
         }
         let (data, start, end) = self.main_stream()?;
         style::view_axes(data, start, end)
+    }
+
+    /// The title and the axes (left, right, top, bottom) of a profile view
+    /// or section view style; text styles as handles.
+    pub fn view_texts(&self) -> Option<(ProfileViewTitle, [ProfileViewAxisStyle; 4])> {
+        let section = match self.dxf_name.as_str() {
+            "AECC_PROFILE_VIEW_STYLE" => false,
+            "AECC_SECTION_VIEW_STYLE" => true,
+            _ => return None,
+        };
+        let (data, start, end) = self.main_stream()?;
+        style::view_texts(data, start, end, &self.decode().handles, section)
     }
 
     /// The settings of a profile view style: the graph's title,
