@@ -83,6 +83,8 @@ pub struct SectionWriter<'a, W: DxfStreamWriter> {
     /// Set of all handles that will exist in the output DXF.
     /// Used to filter reactor/xdictionary references to non-existent objects.
     valid_handles: HashSet<Handle>,
+    /// Imported HATCH flags whose per-path source lists are still empty.
+    empty_hatch_flags: HashSet<Handle>,
     /// Handle of the ByLayer linetype (for defaults in MLeader etc.)
     bylayer_linetype_handle: Handle,
     /// Handle of the ByBlock linetype (treated as "unset" for MLeader etc.)
@@ -138,6 +140,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             writing_paper_space: false,
             paper_viewport_ids: HashMap::new(),
             valid_handles: HashSet::new(),
+            empty_hatch_flags: HashSet::new(),
             bylayer_linetype_handle: Handle::NULL,
             byblock_linetype_handle: Handle::NULL,
             model_space_handle: Handle::NULL,
@@ -192,6 +195,27 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// create get distinct handles.
     pub fn set_next_handle(&mut self, next: u64) {
         self.next_handle = next;
+    }
+
+    /// Consult the input before shared reference preparation clears invalid
+    /// associations on the output copy. Keep the flag, never invent a source.
+    pub(super) fn keep_empty_hatch_flags(&mut self, input: &CadDocument) {
+        if input.dwg_source_version.is_some() || self.dxf_version != input.version {
+            return;
+        }
+        for (&id, links) in crate::document::in_key_order(&input.source_hatch_links) {
+            let Some(EntityType::Hatch(hatch)) = input.get_entity(id) else {
+                continue;
+            };
+            if hatch.is_associative
+                && links
+                    .paths
+                    .iter()
+                    .eq(hatch.paths.iter().map(|p| &p.boundary_handles))
+            {
+                self.empty_hatch_flags.insert(id);
+            }
+        }
     }
 
     /// Build the set of all handles that will appear in the output DXF.
@@ -338,7 +362,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for r in document.layers.iter() {
             set.insert(r.handle());
         }
-        for r in document.line_types.iter() {
+        for r in Self::dxf_ltype_records(document) {
             set.insert(r.handle());
         }
         self.text_style_names.clear();
@@ -1458,12 +1482,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    fn dxf_ltype_records(document: &CadDocument) -> Vec<&LineType> {
+        let mut seen = HashSet::new();
+        document
+            .line_types
+            .iter()
+            .filter(|lt| seen.insert(normalize_name(&lt.name)))
+            .collect()
+    }
+
     /// Write LTYPE table
     fn write_ltype_table(&mut self, document: &CadDocument) -> Result<()> {
         let table_handle = document.line_types.handle();
-        self.write_table_header("LTYPE", document.line_types.len(), table_handle, document)?;
+        let records = Self::dxf_ltype_records(document);
+        self.write_table_header("LTYPE", records.len(), table_handle, document)?;
 
-        for ltype in document.line_types.iter() {
+        for ltype in records {
             self.write_ltype_entry(ltype, table_handle, document)?;
             self.write_table_xdata(document, ltype.handle, &[])?;
         }
@@ -5390,7 +5424,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_i16(70, if hatch.is_solid { 1 } else { 0 })?;
 
-        // Associative flag — clear if boundary handles are all missing / invalid
+        // An imported empty list is distinct from a list of invalid handles.
         let effective_associative = hatch.is_associative
             && hatch.paths.iter().any(|p| {
                 if self.valid_handles.is_empty() {
@@ -5401,8 +5435,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                         .any(|h| *h != Handle::NULL && self.valid_handles.contains(h))
                 }
             });
+        let keep_flag = self.empty_hatch_flags.contains(&hatch.common.handle);
         self.writer
-            .write_i16(71, if effective_associative { 1 } else { 0 })?;
+            .write_i16(71, i16::from(effective_associative || keep_flag))?;
 
         // Number of boundary paths
         self.writer.write_i32(91, hatch.paths.len() as i32)?;

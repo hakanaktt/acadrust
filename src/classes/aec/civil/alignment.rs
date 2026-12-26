@@ -411,6 +411,51 @@ impl SpiralShape {
         let (x, offset, slope) = offset_curve(self, length, radius);
         (Vector2::new(x, offset(x)), slope(x).atan())
     }
+
+    /// The signed heading change of a spiral of `length` between zero
+    /// curvature and `k`.
+    fn turn(self, length: f64, k: f64) -> f64 {
+        if length <= 1e-9 || k == 0.0 {
+            0.0
+        } else if self.along().is_some() {
+            // Every shape along the arc is symmetric about mid-length.
+            k * length / 2.0
+        } else {
+            k.signum() * self.end(length, 1.0 / k.abs()).1
+        }
+    }
+
+    /// The curvature at which spirals of `lengths` turn by `turn` together.
+    fn curvature_for(self, turn: f64, lengths: &[f64]) -> f64 {
+        let mut k = 2.0 * turn / lengths.iter().sum::<f64>();
+        if self.along().is_none() {
+            for _ in 0..60 {
+                k *= turn / lengths.iter().map(|l| self.turn(*l, k)).sum::<f64>();
+            }
+        }
+        k
+    }
+
+    /// The length at which a spiral between zero curvature and `k` turns
+    /// by `turn`.
+    fn length_for(self, turn: f64, k: f64) -> f64 {
+        let mut length = 2.0 * turn / k;
+        if self.along().is_none() && length > 0.0 {
+            for _ in 0..60 {
+                length *= turn / self.turn(length, k);
+            }
+        }
+        length
+    }
+
+    /// The shape an offset alignment's spiral is parallel to: the offset
+    /// definitions are the shapes' own codes from 1048576 on.
+    fn parent(self) -> Self {
+        match self {
+            Self::Other(code) if code > 0x10_0000 => Self::from_code(code - 0x10_0000),
+            shape => shape,
+        }
+    }
 }
 
 /// The coefficient `a` of the sine half-wave's `X = L - a L^3 / R^2`.
@@ -433,14 +478,6 @@ fn gauss(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
 /// zero-curvature end: its `X`, `y` and the slope `y'`.
 #[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
 fn offset_curve(shape: SpiralShape, length: f64, r: f64) -> (f64, Box<dyn Fn(f64) -> f64>, Box<dyn Fn(f64) -> f64>) {
-    // The value halving `[lo, hi]` finds where `f` rises through zero.
-    let halve = |f: &dyn Fn(f64) -> f64, mut lo: f64, mut hi: f64| {
-        for _ in 0..60 {
-            let mid = (lo + hi) / 2.0;
-            if f(mid) < 0.0 { lo = mid } else { hi = mid }
-        }
-        lo
-    };
     match shape {
         SpiralShape::JapaneseCubic => {
             // X + X^3 / (40 R^2) = L: increasing in X, solved by Newton
@@ -457,7 +494,16 @@ fn offset_curve(shape: SpiralShape, length: f64, r: f64) -> (f64, Box<dyn Fn(f64
         }
         SpiralShape::CubicParabola => {
             let slope = move |t: f64| t * t / (2.0 * r * length);
-            let x = halve(&|m| gauss(|t| (1.0 + slope(t).powi(2)).sqrt(), 0.0, m) - length, 0.5 * length, length);
+            // The arc length to x grows faster and faster, so Newton from
+            // x = L comes down to the root.
+            let mut x = length;
+            for _ in 0..100 {
+                let step = (gauss(|t| (1.0 + slope(t).powi(2)).sqrt(), 0.0, x) - length) / (1.0 + slope(x).powi(2)).sqrt();
+                x -= step;
+                if step.abs() <= 1e-14 * length {
+                    break;
+                }
+            }
             (x, Box::new(move |t| t.powi(3) / (6.0 * r * length)), Box::new(slope))
         }
         _ => {
@@ -1438,6 +1484,8 @@ fn chains(elements: &[AlignmentElement]) -> Vec<Vec<&AlignmentElement>> {
 }
 
 const STEP: f64 = 1.0;
+/// Three-point Gauss weights and nodes on a step.
+const GAUSS3: [(f64, f64); 3] = [(5.0 / 18.0, 0.112_701_665_379_258_3), (8.0 / 18.0, 0.5), (5.0 / 18.0, 0.887_298_334_620_741_7)];
 /// How far a solved element may miss the geometry it has to meet.
 const TOLERANCE: f64 = 0.01;
 
@@ -1520,14 +1568,12 @@ fn walk_points(start: Vector2, h: f64, k0: f64, k1: f64, length: f64) -> (Vec<Ve
     let mut p = start;
     let heading_at = |s: f64| h + k0 * s + (k1 - k0) * s * s / (2.0 * length);
     let spiral = (k1 - k0).abs() > 1e-12;
-    // Three-point Gauss weights and nodes on a step.
-    let gauss = [(5.0 / 18.0, (1.0 - (0.6f64).sqrt()) / 2.0), (8.0 / 18.0, 0.5), (5.0 / 18.0, (1.0 + (0.6f64).sqrt()) / 2.0)];
     for i in 0..n {
         let (s0, s1) = (i as f64 * ds, (i + 1) as f64 * ds);
         if spiral {
             // A spiral's step: its direction integrated (the chord along
             // the middle heading drifts 3e-4 over a 30 m spiral).
-            for (w, t) in gauss {
+            for (w, t) in GAUSS3 {
                 p = p + direction(heading_at(s0 + t * ds)) * (w * ds);
             }
         } else {
@@ -1593,6 +1639,44 @@ fn pieces(state: State, parts: &[(f64, f64, f64)]) -> (Vec<Vector2>, State) {
     }
     let point = *points.last().unwrap();
     (points, State { point, heading: h, curvature: k })
+}
+
+/// A part of a spiral of `shape` as its curvature away from the straight
+/// and whether it rises to it. `None` for one between two curvatures, whose
+/// form is only known for a clothoid, and where the shape has no geometry.
+fn shaped_part(k0: f64, k1: f64, length: f64, shape: SpiralShape) -> Option<(f64, bool)> {
+    let (k, inward) = if k0.abs() < 1e-12 {
+        (k1, true)
+    } else if k1.abs() < 1e-12 {
+        (k0, false)
+    } else {
+        return None;
+    };
+    (k.is_finite() && shape.length_ok(length, 1.0 / k.abs())).then_some((k, inward))
+}
+
+/// As [`pieces`], with the parts of changing curvature of `shape`.
+fn shaped_pieces(state: State, parts: &[(f64, f64, f64)], shape: SpiralShape) -> Option<(Vec<Vector2>, State)> {
+    if shape == SpiralShape::Clothoid {
+        return Some(pieces(state, parts));
+    }
+    shape.solved().then_some(())?;
+    let (mut points, mut s) = (vec![state.point], state);
+    for &(k0, k1, length) in parts {
+        if length > 1e-9 {
+            let (q, end) = if k0 == k1 {
+                pieces(s, &[(k0, k1, length)])
+            } else {
+                let (k, inward) = shaped_part(k0, k1, length, shape)?;
+                spiral(s, k, inward, length, shape)
+            };
+            // Later parts repeat their first point: that marks the join.
+            let skip = usize::from(points.len() == 1);
+            points.extend(q.into_iter().skip(skip));
+            s = end;
+        }
+    }
+    Some((points, s))
 }
 
 /// Solved polylines; a run breaks where an element cannot be solved.
@@ -1963,7 +2047,15 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                         | AlignmentElementKind::FreeSpiralLineSpiralCurves { .. }),
                     ) => match run.get(index + 1).map(|after| &after.kind) {
                         Some(AlignmentElementKind::FixedArc { start: a2, mid: m2, end: e2 }) => {
+                            // `A` is a clothoid's own parameter: a group stored
+                            // by it is not solved with another shape.
+                            let (shape, by_length) = match group {
+                                AlignmentElementKind::FreeSpiralLineSpiralCurves { spirals, shape, .. } => (*shape, spirals.is_some()),
+                                AlignmentElementKind::FreeSpiralSpiralCurves { shape, .. } => (*shape, false),
+                                _ => (SpiralShape::Clothoid, false),
+                            };
                             let parts = |k1: f64, k2: f64, value: f64| -> Option<Vec<(f64, f64, f64)>> {
+                                (by_length || shape == SpiralShape::Clothoid).then_some(())?;
                                 Some(match group {
                                     AlignmentElementKind::FreeSpiralSpiralCurves { ratio, .. } => {
                                         let a2 = value / ratio;
@@ -1986,7 +2078,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                                 }
                                 _ => &[10.0, 30.0, 100.0, 300.0, 1000.0, 3000.0],
                             };
-                            between_circles((*start, *mid, *end), (*a2, *m2, *e2), parts, seeds).and_then(
+                            between_circles((*start, *mid, *end), (*a2, *m2, *e2), parts, seeds, shape).and_then(
                                 |(from, q, arrive)| {
                                     let (mut all, ..) = arc_to_point(arc_start_state(*start, *mid, *end), from.point)?;
                                     all.extend(q);
@@ -2009,15 +2101,15 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                                 spiral_in,
                                 radius,
                                 end: to,
-                                ..
-                            } => reverse_from_circle((*start, *mid, *end), *spiral_out, *spiral_in, Some(*radius), *to, *to),
+                                shape,
+                            } => reverse_from_circle((*start, *mid, *end), *spiral_out, *spiral_in, Some(*radius), *to, *to, *shape),
                             AlignmentElementKind::FloatingReverseSpiralsThrough {
                                 spiral_out,
                                 spiral_in,
                                 through,
                                 end: to,
-                                ..
-                            } => reverse_from_circle((*start, *mid, *end), *spiral_out, *spiral_in, None, *through, *to),
+                                shape,
+                            } => reverse_from_circle((*start, *mid, *end), *spiral_out, *spiral_in, None, *through, *to, *shape),
                             _ => None,
                         };
                         solved.and_then(|(from, q, last)| {
@@ -2051,7 +2143,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     }),
                     (line, _) => {
                         pending = line;
-                        fitted_curve(&mut points, &mut pending, state, next, 0.0, *radius, 0.0)
+                        fitted_curve(&mut points, &mut pending, state, next, 0.0, *radius, 0.0, SpiralShape::Clothoid)
                     }
                 }
             }
@@ -2069,7 +2161,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 spiral_in,
                 radius,
                 spiral_out,
-                ..
+                shape,
             } => fitted_curve(
                 &mut points,
                 &mut pending,
@@ -2078,17 +2170,18 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 *spiral_in,
                 *radius,
                 *spiral_out,
+                *shape,
             ),
             AlignmentElementKind::FloatingSpiralCurve {
                 spiral,
                 radius,
                 arc_length,
                 clockwise,
-                ..
+                shape,
             } => {
                 attach(&mut points, &mut pending, &mut state);
                 let k = curvature(*radius, *clockwise);
-                state.map(|s| pieces(s, &[(s.curvature, k, *spiral), (k, k, *arc_length)]))
+                state.and_then(|s| shaped_pieces(s, &[(s.curvature, k, *spiral), (k, k, *arc_length)], *shape))
             }
             AlignmentElementKind::FloatingCurveSpiral { .. } => {
                 attach(&mut points, &mut pending, &mut state);
@@ -2098,20 +2191,21 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     })
                     .map(|(q, _, end)| (q, end))
             }
-            AlignmentElementKind::FreeSpiral { .. } => {
+            AlignmentElementKind::FreeSpiral { shape } => {
                 attach(&mut points, &mut pending, &mut state);
                 state.zip(next.and_then(line_carrier)).and_then(|(s, (b, v))| {
                     if s.curvature.abs() < 1e-12 {
                         return None;
                     }
-                    let length = 2.0 * normalize(heading(v) - s.heading) / s.curvature;
+                    let length = shape.length_for(normalize(heading(v) - s.heading), s.curvature);
                     (length > 0.0)
-                        .then(|| pieces(s, &[(s.curvature, 0.0, length)]))
+                        .then(|| shaped_pieces(s, &[(s.curvature, 0.0, length)], *shape))
+                        .flatten()
                         .filter(|(_, end)| cross(end.point - b, v).abs() < TOLERANCE)
                 })
             }
-            AlignmentElementKind::FreeSpiralSpiralCurves { .. }
-            | AlignmentElementKind::FreeSpiralLineSpiralCurves { .. } => {
+            AlignmentElementKind::FreeSpiralSpiralCurves { shape, .. }
+            | AlignmentElementKind::FreeSpiralLineSpiralCurves { shape, .. } => {
                 attach(&mut points, &mut pending, &mut state);
                 // What the spiral-line-spiral has to arrive at: the start of a
                 // curve-spiral built back from the line after it (solved
@@ -2127,7 +2221,8 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     _ => None,
                 });
                 match (state, target) {
-                    (Some(s), Some((begin, then))) => {
+                    // Solved with spirals of free lengths, as clothoids only.
+                    (Some(s), Some((begin, then))) if *shape == SpiralShape::Clothoid => {
                         spiral_line_spiral(s, begin).map(|(mut sls, sls_end)| match then {
                             Some((q, end)) => {
                                 index += 1;
@@ -2140,27 +2235,27 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     _ => None,
                 }
             }
-            AlignmentElementKind::FreeSpiralBetweenLines { length, incurve, .. } => {
-                slide_between_lines(&mut points, &mut pending, next, |turn| {
-                    let k = 2.0 * turn / length;
+            AlignmentElementKind::FreeSpiralBetweenLines { length, incurve, shape } => {
+                slide_between_lines(&mut points, &mut pending, next, *shape, |turn| {
+                    let k = shape.curvature_for(turn, &[*length]);
                     vec![if *incurve { (0.0, k, *length) } else { (k, 0.0, *length) }]
                 })
             }
-            AlignmentElementKind::FreeSpiralSpiralLines { spiral_in, spiral_out, .. } => {
-                slide_between_lines(&mut points, &mut pending, next, |turn| {
-                    let k = 2.0 * turn / (spiral_in + spiral_out);
+            AlignmentElementKind::FreeSpiralSpiralLines { spiral_in, spiral_out, shape } => {
+                slide_between_lines(&mut points, &mut pending, next, *shape, |turn| {
+                    let k = shape.curvature_for(turn, &[*spiral_in, *spiral_out]);
                     vec![(0.0, k, *spiral_in), (k, 0.0, *spiral_out)]
                 })
             }
-            AlignmentElementKind::FloatingSpiralCurveTo { spiral, radius, end, .. } => line_from(&pending, state)
-                .and_then(|(p, u)| spiral_curve_to(p, u, *spiral, *radius, *end))
+            AlignmentElementKind::FloatingSpiralCurveTo { spiral, radius, end, shape } => line_from(&pending, state)
+                .and_then(|(p, u)| spiral_curve_to(p, u, *spiral, *radius, *end, *shape))
                 .map(|(start, q, end)| {
                     close(&mut points, &mut pending, start);
                     (q, end)
                 }),
-            AlignmentElementKind::FloatingSpiralLine { spiral, line, .. } => {
+            AlignmentElementKind::FloatingSpiralLine { spiral, line, shape } => {
                 attach(&mut points, &mut pending, &mut state);
-                state.map(|s| pieces(s, &[(s.curvature, 0.0, *spiral), (0.0, 0.0, *line)]))
+                state.and_then(|s| shaped_pieces(s, &[(s.curvature, 0.0, *spiral), (0.0, 0.0, *line)], *shape))
             }
             AlignmentElementKind::CompoundSpiral {
                 start,
@@ -2169,7 +2264,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 length,
                 end_radius,
                 clockwise,
-                ..
+                shape,
             } => {
                 close(&mut points, &mut pending, *start);
                 let (k0, k1) = (curvature(*start_radius, *clockwise), curvature(*end_radius, *clockwise));
@@ -2178,7 +2273,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     heading: heading(*d),
                     curvature: k0,
                 };
-                Some(pieces(begin, &[(k0, k1, *length)]))
+                shaped_pieces(begin, &[(k0, k1, *length)], *shape)
             }
             AlignmentElementKind::PlacedSpiral {
                 end_radius,
@@ -2192,22 +2287,14 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 } else {
                     0.0
                 };
-                state.filter(|_| shape.solved()).map(|s| {
-                    if s.curvature.abs() < 1e-12 {
-                        spiral(s, k1, true, *length, *shape)
-                    } else if k1 == 0.0 {
-                        spiral(s, s.curvature, false, *length, *shape)
-                    } else {
-                        pieces(s, &[(s.curvature, k1, *length)])
-                    }
-                })
+                state.and_then(|s| shaped_pieces(s, &[(s.curvature, k1, *length)], *shape))
             }
             AlignmentElementKind::FreeArcThrough { through } => {
                 let radius = pending
                     .as_ref()
                     .zip(next.and_then(line_carrier))
                     .and_then(|(line, (b, v))| fillet_radius_through(line.start, line.direction, b, v, *through));
-                radius.and_then(|r| fitted_curve(&mut points, &mut pending, state, next, 0.0, r, 0.0))
+                radius.and_then(|r| fitted_curve(&mut points, &mut pending, state, next, 0.0, r, 0.0, SpiralShape::Clothoid))
             }
             AlignmentElementKind::FloatingArcThrough { end } => {
                 attach(&mut points, &mut pending, &mut state);
@@ -2277,7 +2364,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     Some(pieces(begin, &parts(c1.max(0.0), c2.max(0.0))))
                 })
             }
-            AlignmentElementKind::LineSpiralInto { start, spiral, .. } => {
+            AlignmentElementKind::LineSpiralInto { start, spiral, shape } => {
                 // The line meets the curve shifted out by the spiral's
                 // offset; the spiral starts its tangent offset before that.
                 let circle = open_circle(next.as_ref()).or_else(|| match next.map(|n| &n.kind) {
@@ -2289,15 +2376,13 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 });
                 circle.and_then(|(center, signed)| {
                     let r = signed.abs();
-                    let local = end_of(
-                        State {
-                            point: Vector2::new(0.0, 0.0),
-                            heading: 0.0,
-                            curvature: 0.0,
-                        },
-                        &[(0.0, 1.0 / r, *spiral)],
-                    );
-                    let theta = spiral / (2.0 * r);
+                    let origin = State {
+                        point: Vector2::new(0.0, 0.0),
+                        heading: 0.0,
+                        curvature: 0.0,
+                    };
+                    let local = shaped_end(origin, &[(0.0, 1.0 / r, *spiral)], *shape)?;
+                    let theta = local.heading;
                     let shift = local.point.y - r * (1.0 - theta.cos());
                     let along = local.point.x - r * theta.sin();
                     let (_, foot) = tangent_line(*start, 0.0, center, signed.signum() * (r + shift))?;
@@ -2309,7 +2394,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                         heading: heading(u),
                         curvature: 0.0,
                     };
-                    let (mut q, end) = pieces(begin, &[(0.0, 1.0 / signed, *spiral)]);
+                    let (mut q, end) = shaped_pieces(begin, &[(0.0, 1.0 / signed, *spiral)], *shape)?;
                     q.insert(0, *start);
                     Some((q, end))
                 })
@@ -2324,8 +2409,8 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 offset,
                 from,
                 to,
-                ..
-            } => parallel_spiral(*point, *d, *start_radius, *length, *end_radius, *clockwise, *offset, (*from, *to))
+                shape,
+            } => parallel_spiral(*point, *d, *start_radius, *length, *end_radius, *clockwise, *offset, (*from, *to), shape.parent())
                 .map(|(q, end)| {
                     close(&mut points, &mut pending, q[0]);
                     (q, end)
@@ -2389,17 +2474,17 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 spiral_in,
                 radius,
                 end,
-                ..
+                shape,
             } => {
                 attach(&mut points, &mut pending, &mut state);
                 state.and_then(|s| {
-                    let (out_points, at_zero) = pieces(s, &[(s.curvature, 0.0, *spiral_out)]);
+                    let (out_points, at_zero) = shaped_pieces(s, &[(s.curvature, 0.0, *spiral_out)], *shape)?;
                     // The reverse curve's turn is the one that reaches `end`.
                     [1.0, -1.0]
                         .into_iter()
                         .filter_map(|sign| {
                             let k = sign / radius;
-                            let (in_points, at_arc) = pieces(at_zero, &[(0.0, k, *spiral_in)]);
+                            let (in_points, at_arc) = shaped_pieces(at_zero, &[(0.0, k, *spiral_in)], *shape)?;
                             let (arc, arc_end, miss) = arc_to_point(at_arc, *end)?;
                             let mut all = out_points.clone();
                             all.extend(in_points);
@@ -2674,10 +2759,9 @@ fn spiral(s: State, k: f64, inward: bool, length: f64, shape: SpiralShape) -> (V
     let mut p = s.point;
     points.push(p);
     for i in 0..n {
-        let (h0, h1) = (heading_at(i as f64 * ds), heading_at((i + 1) as f64 * ds));
-        let half = (h1 - h0) / 2.0;
-        let chord = if half.abs() < 1e-12 { ds } else { ds * half.sin() / half };
-        p = p + direction(heading_at((i as f64 + 0.5) * ds)) * chord;
+        for (w, t) in GAUSS3 {
+            p = p + direction(heading_at((i as f64 + t) * ds)) * (w * ds);
+        }
         points.push(p);
     }
     let end = State {
@@ -2964,7 +3048,7 @@ fn curve_spiral_to_next(
         arc_length,
         spiral,
         clockwise,
-        ..
+        shape,
     } = &element.kind
     else {
         return None;
@@ -2977,7 +3061,7 @@ fn curve_spiral_to_next(
         heading: heading(v) + PI,
         curvature: 0.0,
     };
-    let (mut q, back_end) = pieces(back, &[(0.0, -k, *spiral), (-k, -k, *arc_length)]);
+    let (mut q, back_end) = shaped_pieces(back, &[(0.0, -k, *spiral), (-k, -k, *arc_length)], *shape)?;
     q.reverse();
     let start = State {
         point: back_end.point,
@@ -3049,8 +3133,12 @@ fn fitted_curve(
     spiral_in: f64,
     radius: f64,
     spiral_out: f64,
+    shape: SpiralShape,
 ) -> Option<(Vec<Vector2>, State)> {
     let (b, v) = line_carrier(next?)?;
+    // The shape's turn is asked for below.
+    let fits = |length: f64| length <= 1e-9 || shape.length_ok(length, radius);
+    (fits(spiral_in) && fits(spiral_out)).then_some(())?;
     if let Some(line) = pending.as_ref() {
         // Between two lines: slide along the first until the curve ends on
         // the second.
@@ -3058,7 +3146,7 @@ fn fitted_curve(
         let pi = intersect(line.start, u, b, v)?;
         let delta = normalize(heading(v) - heading(u));
         let k = delta.signum() / radius;
-        let arc = radius * (delta.abs() - (spiral_in + spiral_out) / (2.0 * radius));
+        let arc = radius * (delta.abs() - (shape.turn(spiral_in, k) + shape.turn(spiral_out, k)).abs());
         if arc < -1e-9 {
             return None;
         }
@@ -3067,7 +3155,7 @@ fn fitted_curve(
             heading: heading(u),
             curvature: 0.0,
         };
-        let (q, end) = pieces(origin, &[(0.0, k, spiral_in), (k, k, arc.max(0.0)), (k, 0.0, spiral_out)]);
+        let (q, end) = shaped_pieces(origin, &[(0.0, k, spiral_in), (k, k, arc.max(0.0)), (k, 0.0, spiral_out)], shape)?;
         let slide = cross(pi + end.point - b, v) / cross(u, v);
         let ts = pi - u * slide;
         let line = pending.take()?;
@@ -3089,9 +3177,10 @@ fn fitted_curve(
         .into_iter()
         .filter_map(|sign| {
             let k = sign / radius;
-            let spirals = (s.curvature + k) * spiral_in / 2.0 + k * spiral_out / 2.0;
-            let arc = (turn - spirals) / k;
-            (arc >= -1e-9).then(|| pieces(s, &[(s.curvature, k, spiral_in), (k, k, arc.max(0.0)), (k, 0.0, spiral_out)]))
+            // A compound spiral in is a clothoid; `shaped_pieces` refuses others.
+            let into = if s.curvature.abs() < 1e-12 { shape.turn(spiral_in, k) } else { (s.curvature + k) * spiral_in / 2.0 };
+            let arc = (turn - into - shape.turn(spiral_out, k)) / k;
+            (arc >= -1e-9).then(|| shaped_pieces(s, &[(s.curvature, k, spiral_in), (k, k, arc.max(0.0)), (k, 0.0, spiral_out)], shape))?
         })
         .find(|(_, end)| cross(end.point - b, v).abs() < TOLERANCE)
 }
@@ -4425,6 +4514,37 @@ fn end_of(state: State, parts: &[(f64, f64, f64)]) -> State {
     s
 }
 
+/// As [`end_of`], with the parts of changing curvature of `shape`.
+fn shaped_end(state: State, parts: &[(f64, f64, f64)], shape: SpiralShape) -> Option<State> {
+    if shape == SpiralShape::Clothoid {
+        return Some(end_of(state, parts));
+    }
+    shape.solved().then_some(())?;
+    let mut s = state;
+    for &(k0, k1, length) in parts {
+        if length <= 1e-9 {
+            continue;
+        }
+        if k0 == k1 {
+            s = end_of(s, &[(k0, k1, length)]);
+            continue;
+        }
+        let (k, inward) = shaped_part(k0, k1, length, shape)?;
+        let (local, turn) = shape.end(length, 1.0 / k.abs());
+        let heading = s.heading + k.signum() * turn;
+        // Seen from its straight end, a spiral running out turns the other
+        // way and is travelled backwards.
+        let (from, side, sense) = if inward { (s.heading, k.signum(), 1.0) } else { (heading + PI, -k.signum(), -1.0) };
+        let u = direction(from);
+        s = State {
+            point: s.point + (u * local.x + left(u) * (side * local.y)) * sense,
+            heading,
+            curvature: k1,
+        };
+    }
+    Some(s)
+}
+
 /// Points of an offset alignment's spiral and its end state.
 #[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 fn parallel_spiral(
@@ -4436,21 +4556,25 @@ fn parallel_spiral(
     clockwise: bool,
     offset: f64,
     (from, to): (f64, f64),
+    shape: SpiralShape,
 ) -> Option<(Vec<Vector2>, State)> {
+    // Only a clothoid's part is a spiral of the same kind.
+    (shape == SpiralShape::Clothoid || (from == 0.0 && to == 1.0)).then_some(())?;
     let k_of = |r: f64| if r.is_finite() && r > 0.0 && r < 1e12 { curvature(r, clockwise) } else { 0.0 };
     let (k0, k1) = (k_of(start_radius), k_of(end_radius));
     let h = heading(unit(d)?);
     // The parent's start: the stored point, or run back from it when it is
     // the straight end of a spiral running out.
     let start = if k1 == 0.0 && k0 != 0.0 {
-        let back = end_of(
+        let back = shaped_end(
             State {
                 point,
                 heading: h + PI,
                 curvature: 0.0,
             },
             &[(0.0, -k0, length)],
-        );
+            shape,
+        )?;
         State {
             point: back.point,
             heading: back.heading - PI,
@@ -4465,7 +4589,7 @@ fn parallel_spiral(
     };
     let k_at = |f: f64| k0 + (k1 - k0) * f;
     let begin = end_of(start, &[(k0, k_at(from), from * length)]);
-    let (q, end) = pieces(begin, &[(k_at(from), k_at(to), (to - from) * length)]);
+    let (q, end) = shaped_pieces(begin, &[(k_at(from), k_at(to), (to - from) * length)], shape)?;
     // Moved sideways along the normal at each point.
     let side = -offset;
     let n = q.len();
@@ -4543,6 +4667,7 @@ fn slide_between_lines(
     points: &mut Vec<Vector2>,
     pending: &mut Option<PendingLine>,
     next: Option<&AlignmentElement>,
+    shape: SpiralShape,
     parts_for: impl Fn(f64) -> Vec<(f64, f64, f64)>,
 ) -> Option<(Vec<Vector2>, State)> {
     let line = pending.as_ref()?;
@@ -4558,7 +4683,9 @@ fn slide_between_lines(
         heading: heading(u),
         curvature: parts.first()?.0,
     };
-    let (q, end) = pieces(begin, &parts);
+    let (q, end) = shaped_pieces(begin, &parts, shape)?;
+    // A shape that cannot turn this far does not end along the next line.
+    (normalize(end.heading - heading(v)).abs() < 1e-6).then_some(())?;
     let shift = u * (-cross(end.point - b, v) / den);
     close(points, pending, line.start + shift);
     shift_notes(&q, shift);
@@ -4585,7 +4712,7 @@ fn line_from(pending: &Option<PendingLine>, state: Option<State>) -> Option<(Vec
 /// `end`, slid along the line until the arc reaches `end`; of the
 /// positions that do, the one with the shorter arc. Returns where the
 /// spiral leaves the line.
-fn spiral_curve_to(p: Vector2, u: Vector2, spiral: f64, radius: f64, end: Vector2) -> Option<(Vector2, Vec<Vector2>, State)> {
+fn spiral_curve_to(p: Vector2, u: Vector2, spiral: f64, radius: f64, end: Vector2, shape: SpiralShape) -> Option<(Vector2, Vec<Vector2>, State)> {
     let mut best: Option<(f64, Vector2, Vec<Vector2>, State)> = None;
     for sign in [1.0, -1.0] {
         let k = sign / radius;
@@ -4594,7 +4721,7 @@ fn spiral_curve_to(p: Vector2, u: Vector2, spiral: f64, radius: f64, end: Vector
             heading: heading(u),
             curvature: 0.0,
         };
-        let (q, sc) = pieces(begin, &[(0.0, k, spiral)]);
+        let (q, sc) = shaped_pieces(begin, &[(0.0, k, spiral)], shape)?;
         let center = sc.point + left(direction(sc.heading)) * (1.0 / k);
         let w = end - center;
         let along = w.dot(&u);
@@ -4739,12 +4866,13 @@ fn between_circles(
     second: (Vector2, Vector2, Vector2),
     parts: impl Fn(f64, f64, f64) -> Option<Vec<(f64, f64, f64)>>,
     values: &[f64],
+    shape: SpiralShape,
 ) -> Option<(State, Vec<Vector2>, State)> {
     let (c1, k1, end_angle) = arc_circle(first.0, first.1, first.2)?;
     let (c2, k2, _) = arc_circle(second.0, second.1, second.2)?;
     let lay = |angle: f64, value: f64| -> Option<(State, Vec<Vector2>, State)> {
         let from = on_circle(c1, k1, angle);
-        let (q, end) = pieces(from, &parts(k1, k2, value)?);
+        let (q, end) = shaped_pieces(from, &parts(k1, k2, value)?, shape)?;
         Some((from, q, end))
     };
     let residual = |angle: f64, value: f64| {
@@ -4753,7 +4881,7 @@ fn between_circles(
         if parts.iter().map(|(a, b, l)| a.abs().max(b.abs()) * l).sum::<f64>() > 4.0 * TAU {
             return None;
         }
-        let end = end_of(on_circle(c1, k1, angle), &parts);
+        let end = shaped_end(on_circle(c1, k1, angle), &parts, shape)?;
         let miss = center_of(end) - c2;
         Some((miss.x, miss.y))
     };
@@ -4777,6 +4905,7 @@ fn reverse_from_circle(
     radius: Option<f64>,
     through: Vector2,
     end: Vector2,
+    shape: SpiralShape,
 ) -> Option<(State, Vec<Vector2>, State)> {
     let (c1, k1, end_angle) = arc_circle(arc.0, arc.1, arc.2)?;
     let parts = |r: f64| [(k1, 0.0, spiral_out), (0.0, -k1.signum() / r, spiral_in)];
@@ -4785,10 +4914,10 @@ fn reverse_from_circle(
             return None;
         }
         let from = on_circle(c1, k1, angle);
-        let (q, sc) = pieces(from, &parts(r));
+        let (q, sc) = shaped_pieces(from, &parts(r), shape)?;
         Some((from, q, sc))
     };
-    let sc_at = |angle: f64, r: f64| (r > 0.0).then(|| end_of(on_circle(c1, k1, angle), &parts(r)));
+    let sc_at = |angle: f64, r: f64| (r > 0.0).then(|| shaped_end(on_circle(c1, k1, angle), &parts(r), shape)).flatten();
     let seeds: Vec<(f64, f64)> = (-30..=30)
         .flat_map(|i| {
             [10.0, 50.0, 200.0, 1000.0, 5000.0]
@@ -5285,6 +5414,120 @@ mod tests {
             assert!(home.point.distance(&start.point) < 0.05, "{shape:?}: {:?}", home.point);
             assert!(normalize(home.heading - (start.heading + PI)).abs() < 1e-3, "{shape:?}");
         }
+    }
+
+    const DRAWN: [SpiralShape; 7] = [
+        SpiralShape::Clothoid,
+        SpiralShape::SineHalfWave,
+        SpiralShape::JapaneseCubic,
+        SpiralShape::Bloss,
+        SpiralShape::CubicParabola,
+        SpiralShape::Sinusoidal,
+        SpiralShape::Biquadratic,
+    ];
+
+    #[test]
+    fn a_shaped_end_is_where_the_drawn_points_end() {
+        let s = State { point: v(10.0, 20.0), heading: 0.3, curvature: 0.0 };
+        for shape in DRAWN {
+            for k in [1.0 / 150.0, -1.0 / 150.0] {
+                for parts in [[(0.0, k, 60.0), (k, k, 20.0)], [(k, 0.0, 60.0), (0.0, 0.0, 20.0)]] {
+                    let (_, drawn) = shaped_pieces(State { curvature: parts[0].0, ..s }, &parts, shape).unwrap();
+                    let end = shaped_end(State { curvature: parts[0].0, ..s }, &parts, shape).unwrap();
+                    assert!(drawn.point.distance(&end.point) < 1e-5, "{shape:?} {k}: {}", drawn.point.distance(&end.point));
+                    assert!((drawn.heading - end.heading).abs() < 1e-9, "{shape:?} {k}");
+                    assert_eq!(drawn.curvature, end.curvature);
+                }
+            }
+        }
+    }
+
+    /// The elements in order, linked.
+    fn chain(kinds: Vec<AlignmentElementKind>) -> Vec<AlignmentElement> {
+        let n = kinds.len() as i16;
+        kinds
+            .into_iter()
+            .zip(1..)
+            .map(|(kind, id)| AlignmentElement { id, previous: id - 1, next: if id == n { 0 } else { id + 1 }, kind })
+            .collect()
+    }
+
+    /// The one run the elements are drawn as, or `None` when it breaks.
+    fn one_run(kinds: Vec<AlignmentElementKind>) -> Option<Vec<Vector2>> {
+        let runs = raw_polylines(&chain(kinds));
+        let [run] = &runs[..] else { return None };
+        // No part starts away from the end of the one before it.
+        assert!(run.windows(2).all(|w| w.iter().all(|p| p.x.is_finite() && p.y.is_finite())));
+        Some(run.clone())
+    }
+
+    /// The spiral groups between fixed elements meet both of them, in the
+    /// shape they store; one of a shape not decoded is left out.
+    #[test]
+    fn spiral_groups_are_solved_with_their_own_shape() {
+        use AlignmentElementKind as K;
+        let turned = |a: f64| v(500.0, 0.0) + direction(a) * 400.0;
+        let into = K::FixedLine { start: v(0.0, 0.0), end: v(400.0, 0.0) };
+        let out = K::FixedLine { start: v(500.0, 0.0) + direction(0.4) * 100.0, end: turned(0.4) };
+        let groups: [fn(SpiralShape) -> K; 4] = [
+            |shape| K::FreeSpiralCurveSpiral { spiral_in: 60.0, radius: 300.0, spiral_out: 40.0, shape },
+            |shape| K::FreeSpiralSpiralLines { spiral_in: 60.0, spiral_out: 40.0, shape },
+            |shape| K::FreeSpiralBetweenLines { length: 80.0, incurve: true, shape },
+            |shape| K::FreeSpiralBetweenLines { length: 80.0, incurve: false, shape },
+        ];
+        for group in groups {
+            let mut middles = Vec::new();
+            for shape in DRAWN {
+                let run = one_run(vec![into.clone(), group(shape), out.clone()]).unwrap_or_else(|| panic!("{shape:?}"));
+                // It leaves along the first line and arrives on the second.
+                assert!(run[0].distance(&v(0.0, 0.0)) < 1e-9);
+                assert!(run.last().unwrap().distance(&turned(0.4)) < 1e-9, "{shape:?}");
+                let kinks = run.windows(3).filter(|w| w[0] != w[1] && w[1] != w[2]).map(|w| normalize(heading(w[2] - w[1]) - heading(w[1] - w[0])).abs());
+                assert!(kinks.fold(0.0, f64::max) < 0.02, "{shape:?}");
+                middles.push(run[run.len() / 2]);
+            }
+            assert!(middles[1..].iter().all(|m| m.distance(&middles[0]) > 1e-4), "drawn as a clothoid");
+            assert!(raw_polylines(&chain(vec![into.clone(), group(SpiralShape::Other(264)), out.clone()])).len() == 2);
+        }
+    }
+
+    /// A clothoid, whose groups were right already, and each other shape
+    /// between a fixed arc and what follows.
+    #[test]
+    fn spiral_groups_next_to_a_fixed_arc_are_solved_with_their_own_shape() {
+        use AlignmentElementKind as K;
+        let arc = K::FixedArc { start: v(0.0, 0.0), mid: v(300.0 * 0.2f64.sin(), 300.0 * (1.0 - 0.2f64.cos())), end: v(300.0 * 0.4f64.sin(), 300.0 * (1.0 - 0.4f64.cos())) };
+        let from = arc_start_state(v(0.0, 0.0), v(300.0 * 0.2f64.sin(), 300.0 * (1.0 - 0.2f64.cos())), v(300.0 * 0.4f64.sin(), 300.0 * (1.0 - 0.4f64.cos())));
+        let k = from.curvature;
+        for shape in DRAWN {
+            // A spiral out of the arc's end, then the line it runs into.
+            let (_, end) = shaped_pieces(end_of(from, &[(k, k, 0.4 * 300.0)]), &[(k, 0.0, 70.0)], shape).unwrap();
+            let line = K::FixedLine { start: end.point + direction(end.heading) * 5.0, end: end.point + direction(end.heading) * 90.0 };
+            let run = one_run(vec![arc.clone(), K::FreeSpiral { shape }, line]).unwrap_or_else(|| panic!("{shape:?}"));
+            assert!(run.iter().any(|p| p.distance(&end.point) < 1e-6), "{shape:?}");
+            // Reverse spirals onto the curve through a point, the arc cut
+            // where they leave it.
+            let (out, back) = ((k, 0.0, 40.0), (0.0, -1.0 / 200.0, 30.0));
+            let at = shaped_end(end_of(from, &[(k, k, 0.3 * 300.0)]), &[out, back, (-1.0 / 200.0, -1.0 / 200.0, 50.0)], shape).unwrap();
+            let group = K::FloatingSpiralSpiralCurve { spiral_out: 40.0, spiral_in: 30.0, radius: 200.0, end: at.point, shape };
+            let run = one_run(vec![arc.clone(), group]).unwrap_or_else(|| panic!("{shape:?}"));
+            assert!(run.last().unwrap().distance(&at.point) < TOLERANCE, "{shape:?}");
+        }
+        let compound = |shape| K::CompoundSpiral { start: v(0.0, 0.0), direction: v(1.0, 0.0), start_radius: 300.0, length: 50.0, end_radius: 100.0, clockwise: false, shape };
+        assert!(one_run(vec![compound(SpiralShape::Clothoid)]).is_some());
+        assert!(one_run(vec![compound(SpiralShape::Bloss)]).is_none(), "no other shape is known between two curvatures");
+    }
+
+    #[test]
+    fn an_offset_spiral_follows_its_parents_shape() {
+        use AlignmentElementKind as K;
+        let offset = |shape, from, to| K::OffsetSpiral { point: v(0.0, 0.0), direction: v(1.0, 0.0), start_radius: 0.0, length: 60.0, end_radius: 200.0, clockwise: false, offset: 5.0, from, to, shape };
+        let clothoid = one_run(vec![offset(SpiralShape::Clothoid, 0.0, 1.0)]).unwrap();
+        assert_eq!(one_run(vec![offset(SpiralShape::Other(1_048_832), 0.0, 1.0)]).unwrap(), clothoid);
+        let bloss = one_run(vec![offset(SpiralShape::Other(1_048_835), 0.0, 1.0)]).unwrap();
+        assert!(bloss.last().unwrap().distance(clothoid.last().unwrap()) > 0.1);
+        assert!(one_run(vec![offset(SpiralShape::Bloss, 0.2, 1.0)]).is_none());
+        assert!(one_run(vec![offset(SpiralShape::Other(264), 0.0, 1.0)]).is_none());
     }
 
     #[test]

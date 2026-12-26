@@ -219,6 +219,9 @@ impl<'a> SemanticInventoryV1<'a> {
             view_rep_refs: _,
             section_view_reps: _,
             source_hatch_links: _,
+            unresolved_dictionary_slots: _,
+            source_orphan_xrecords: _,
+            folded_records: _,
             next_handle: _,
         } = self.document;
 

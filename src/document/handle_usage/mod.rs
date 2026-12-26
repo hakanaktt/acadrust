@@ -108,6 +108,9 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         block_entity_handles: _,
         dwg_source_version: _,
         source_hatch_links: _,
+        unresolved_dictionary_slots: _,
+        source_orphan_xrecords: _,
+        folded_records: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
@@ -205,6 +208,19 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(*k);
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for ((owner, _), (_, target)) in &d.unresolved_dictionary_slots {
+        u.protect(*owner);
+        u.protect(*target);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for (child, info) in &d.folded_records {
+        u.protect(*child);
+        u.protect(info.owner);
+        if let Some((_, Some(handle))) = &info.linetype {
+            u.protect(*handle);
+        }
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {
         u.protect(Handle::new(*k));
         u.protect(Handle::new(*v));
@@ -217,6 +233,17 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(*h);
         entities::xdata(v, &mut u)?;
     }
+    for (h, v) in crate::document::in_key_order(&d.source_orphan_xrecords) {
+        u.location = AuditLocation::Object { handle: *h };
+        u.prefix = format!("source_orphan_xrecords[{h}].");
+        u.protect(*h);
+        u.protect(v.handle);
+        u.protect(v.owner);
+        u.refs(&v.reactors);
+        u.optional(v.xdictionary_handle);
+        objects::xrecord(v, &mut u)?;
+    }
+    u.location = AuditLocation::Document;
     u.prefix.clear();
     if d.entity_index.len() != d.entities.len() {
         return Err(u.bad("entity_index.length", None));

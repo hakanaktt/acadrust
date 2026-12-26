@@ -7031,3 +7031,7 @@ mod empty_table_format_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "folded_record_tests.rs"]
+mod folded_record_tests;
