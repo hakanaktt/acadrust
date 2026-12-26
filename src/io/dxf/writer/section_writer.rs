@@ -5278,10 +5278,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_subclass("AcDbAlignedDimension")?;
         self.writer.write_point3d(13, dim.first_point)?;
         self.writer.write_point3d(14, dim.second_point)?;
-        if dim.ext_line_rotation.abs() > 1e-12 {
-            self.writer
-                .write_double(52, super::degrees(dim.ext_line_rotation))?;
-        }
+        // No group 52 (the oblique angle): AutoCAD refuses the file with it and
+        // does not write it.
         Ok(())
     }
 
@@ -5293,10 +5291,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_point3d(14, dim.second_point)?;
         // DXF dimension-line rotation is in degrees.
         self.writer.write_double(50, super::degrees(dim.rotation))?;
-        if dim.ext_line_rotation.abs() > 1e-12 {
-            self.writer
-                .write_double(52, super::degrees(dim.ext_line_rotation))?;
-        }
+        // No group 52 (the oblique angle): AutoCAD refuses the file with it and
+        // does not write it.
         self.writer.write_subclass("AcDbRotatedDimension")?;
         Ok(())
     }
