@@ -1782,7 +1782,11 @@ impl SectionReader<'_> {
                 };
                 if canonical == "ASSOCARRAYMODIFYACTIONBODY" {
                     let mut cursor = AssocCursor::new(&record, "AcDbAssocArrayModifyActionBody");
-                    let status = cursor.i16(70);
+                    // Versions of this crate wrote the status under code 70.
+                    let status = match cursor.entries.first() {
+                        Some((70, _)) => cursor.i16(70),
+                        _ => cursor.i16(90),
+                    };
                     let count = cursor.i32(90).max(0).min(100_000);
                     let mut item_locations = Vec::with_capacity(count as usize);
                     for _ in 0..count {
