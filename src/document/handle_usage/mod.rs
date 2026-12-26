@@ -110,6 +110,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         source_hatch_links: _,
         unresolved_dictionary_slots: _,
         source_orphan_xrecords: _,
+        folded_records: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
@@ -210,6 +211,14 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     for ((owner, _), (_, target)) in &d.unresolved_dictionary_slots {
         u.protect(*owner);
         u.protect(*target);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for (child, info) in &d.folded_records {
+        u.protect(*child);
+        u.protect(info.owner);
+        if let Some((_, Some(handle))) = &info.linetype {
+            u.protect(*handle);
+        }
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {

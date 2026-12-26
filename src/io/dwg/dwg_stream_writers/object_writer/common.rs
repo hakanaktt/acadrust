@@ -446,6 +446,34 @@ impl DwgObjectWriter<'_> {
         face_visual_style_handle: &Option<Handle>,
         edge_visual_style_handle: &Option<Handle>,
     ) {
+        // Folded child records keep independent display or stroke overrides in
+        // `folded_records` only where they differed from the parent on read.
+        // New children, reused handles, edited parents and cross-version writes
+        // fall through to the caller's derived values.
+        let folded = if matches!(type_code, OBJ_VERTEX_2D | OBJ_VERTEX_3D | OBJ_SEQEND)
+            && self.document.dwg_source_version == Some(self.dxf_version)
+            && !handle.is_null()
+        {
+            self.document
+                .folded_records
+                .get(&handle)
+                .filter(|record| record.owner == owner_handle && record.kind == type_code)
+        } else {
+            None
+        };
+        let color = folded.and_then(|record| record.color.as_ref()).unwrap_or(color);
+        let line_weight = folded
+            .and_then(|record| record.line_weight.as_ref())
+            .unwrap_or(line_weight);
+        let invisible = folded.and_then(|record| record.invisible).unwrap_or(invisible);
+        let linetype_scale = folded
+            .and_then(|record| record.linetype_scale)
+            .unwrap_or(linetype_scale);
+        let (linetype, linetype_handle) = match folded.and_then(|record| record.linetype.as_ref()) {
+            Some((name, lt_handle)) if type_code == OBJ_SEQEND => (name.as_str(), lt_handle),
+            _ => (linetype, linetype_handle),
+        };
+
         // ── MAIN + HANDLE: shared preamble (type + handle + xdata) ──
         self.write_common_data(type_code, handle, xdata);
 
