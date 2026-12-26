@@ -324,6 +324,9 @@ then fails and names it.
 - [CADCraft](https://github.com/storytold/cadcraft) An open-source, AutoCAD-style drafting application written in Rust that uses acadrust for DWG read/write operations.
 - [LinceCAD](https://www.lincecad.com/) A commercial 2D and 3D CAD application for Windows and Linux that uses acadrust for native DWG/DXF reading and writing. Its changes to acadrust are published under the MPL-2.0 in [jac0161/acadrust](https://github.com/jac0161/acadrust/tree/cadfv).
 - [Maiyulao CAD](https://github.com/daugf2527/maiyulao-cad) An open-source (AGPLv3) headless CAD CLI and MCP server for AI agents (quantity takeoff, dimension audit, and DWG/DXF reading and editing) that uses acadrust as its core DWG/DXF engine and contributes round-trip fidelity fixes upstream.
+- [CADQuill](https://cadquill.com) ([GitHub](https://github.com/Erryb95/CADQuill)) A browser-based CAD app for DWG, DXF, and 3D parts with an AI assistant that compiles unmodified acadrust to WebAssembly for its DWG converter (attributed under MPL-2.0 in [licenses.txt](https://cadquill.com/licenses.txt)).
+- [BlackFox-CAD](https://github.com/davidsmavrov-debug/BlackFox-CAD) Open-source (GPLv3) CAD extensions (including the 3D DXF/DWG exporter for IngeTrazo) backed by [blackfox-dwg-converter](https://github.com/davidsmavrov-debug/blackfox-dwg-converter), a Rust DXF-to-DWG helper (MPL-2.0) built on acadrust.
+- [terrio](https://github.com/opengeos/terrio) A pure-Rust (MIT) geospatial raster, vector, and point-cloud toolkit (CLI, Python, and WebAssembly) by opengeos that depends on acadrust for native CAD codecs (see [Cargo.toml](https://github.com/opengeos/terrio/blob/main/Cargo.toml)).
 
 ## Support & Sponsorship
 
