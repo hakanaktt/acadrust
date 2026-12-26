@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG R2004 and later: a small drawing whose page map is one literal run opens** - the first byte of a compressed stream may be above 0x11, which is a run of that byte less 0x11 literals. It was read as a match with nothing before it, so the map came out wrong and the file was refused with "section map page not found" (#1896).
 - **Modeler data is written in the release of the drawing's version** - release 215 for R2010, 212 for R2007 and 208 for R2004, in a DWG and a DXF. AutoCAD left a solid with later data out of an R2010 DXF. Spline geometry is converted for R2010 only; `AcisData::for_version` says what cannot be (#1852).
 - **A NURBS surface is a plain surface before R2013** - the entity NURBSURFACE, with which AutoCAD refuses an older DWG, is written as a SURFACE, as AutoCAD writes it (#1848).
 - **Associative actions are written in the form of the version** - before R2013 an action's body holds and owns its parameters and values, from then on the action does. Only an array's was converted, so AutoCAD refused an R2010 or older DWG with a surface's or centre mark's action of a later drawing. A DXF is converted too (#1846).
