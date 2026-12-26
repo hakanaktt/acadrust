@@ -130,9 +130,9 @@ fn a_spiral_curve_spiral_is_drawn_in_its_own_shape() {
         let points = data.alignment_geometry_points();
         let at = |name: &str| points.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("{shape:?} has no {name}")).distance;
         assert!((at("TS") - 186.8510 - ts / 1000.0).abs() < 1.5e-4, "{shape:?} TS {}", at("TS"));
-        // The sine half-wave's X is a series cut short: its curve is 0.3 mm
-        // shorter than the length it is stored with, on each side.
-        let within = if shape == SpiralShape::SineHalfWave { 1e-3 } else { 1.5e-4 };
+        // The X of these two is a series cut short: their curve is a few
+        // tenths of a millimetre shorter than the length they are stored with.
+        let within = if matches!(shape, SpiralShape::SineHalfWave | SpiralShape::JapaneseCubic) { 1e-3 } else { 1.5e-4 };
         assert!((at("ST") - 319.3819 - st / 1000.0).abs() < within, "{shape:?} ST {}", at("ST"));
     }
     let undrawn = b13_as(264);
