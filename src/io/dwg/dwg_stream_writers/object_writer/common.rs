@@ -160,6 +160,26 @@ impl DwgObjectWriter<'_> {
         }
     }
 
+    fn entity_linetype(&self, name: &str, original: Option<Handle>) -> Option<Handle> {
+        let table = &self.document.line_types;
+        let original = original.filter(|h| !h.is_null());
+        let Some(named) = table.get(name) else {
+            return original;
+        };
+        // An explicit handle can select another record of the same name.
+        // A changed name still takes precedence over a stale handle.
+        if let Some(h) = original.filter(|h| *h != named.handle) {
+            if table.iter().any(|lt| {
+                lt.handle == h
+                    && crate::tables::normalize_name(&lt.name)
+                        == crate::tables::normalize_name(&named.name)
+            }) {
+                return Some(h);
+            }
+        }
+        (!named.handle.is_null()).then_some(named.handle)
+    }
+
     // ── register_object ─────────────────────────────────────────────
     /// Finalise the current object record in `self.writer` and append it
     /// to the output stream, recording the handle→offset mapping.
@@ -582,13 +602,7 @@ impl DwgObjectWriter<'_> {
             self.write_header_handle(DwgReferenceType::HardPointer, handle, layer_h.value(), &mut stored);
 
             let lt_lower = linetype.to_ascii_lowercase();
-            let resolved_linetype = self
-                .document
-                .line_types
-                .get(linetype)
-                .map(|lt| lt.handle)
-                .or(*linetype_handle)
-                .filter(|handle| !handle.is_null());
+            let resolved_linetype = self.entity_linetype(linetype, *linetype_handle);
             let has_preserved_handle = linetype_handle.filter(|handle| !handle.is_null()).is_some();
             let is_bylayer =
                 (lt_lower == "bylayer" || lt_lower.is_empty()) && !has_preserved_handle;
@@ -671,13 +685,7 @@ impl DwgObjectWriter<'_> {
         // ── MAIN: Linetype flags ──
         // 00 = bylayer, 01 = byblock, 10 = continuous, 11 = handle present
         let lt_lower = linetype.to_ascii_lowercase();
-        let resolved_linetype = self
-            .document
-            .line_types
-            .get(linetype)
-            .map(|lt| lt.handle)
-            .or(*linetype_handle)
-            .filter(|handle| !handle.is_null());
+        let resolved_linetype = self.entity_linetype(linetype, *linetype_handle);
         let has_preserved_handle = linetype_handle.filter(|handle| !handle.is_null()).is_some();
         let is_builtin = lt_lower == "bylayer"
             || lt_lower.is_empty()

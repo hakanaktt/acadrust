@@ -422,11 +422,20 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
     }
 
     fn write_ltype_table(&mut self) -> Result<()> {
+        let mut seen = HashSet::new();
         let records: Vec<&crate::tables::LineType> = self
             .doc
             .line_types
             .iter()
-            .filter(|lt| !Self::is_pseudo_linetype(&lt.name))
+            .filter(|lt| {
+                !Self::is_pseudo_linetype(&lt.name)
+                    && seen.insert(
+                        self.linetypes
+                            .get(&lt.name)
+                            .unwrap_or("CONTINUOUS")
+                            .to_ascii_uppercase(),
+                    )
+            })
             .collect();
         let has_continuous = records
             .iter()
