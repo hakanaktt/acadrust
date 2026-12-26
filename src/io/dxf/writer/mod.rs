@@ -558,6 +558,9 @@ impl<'a> DxfWriter<'a> {
             crate::objects::prepare_table_entity_roundtrip(&mut prepared);
         }
         crate::objects::prepare_table_recompose_data(&mut prepared);
+        if output_version >= crate::types::DxfVersion::AC1015 {
+            crate::document::vertex_ids::prepare_vertex_ids(&mut prepared, output_version);
+        }
         // Before R2018 a multiline attribute is written the way AutoCAD
         // down-saves it: one line per attribute plus an ACAD_MLATT record.
         if (crate::types::DxfVersion::AC1015..crate::types::DxfVersion::AC1032)
