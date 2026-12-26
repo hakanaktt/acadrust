@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG R14: a drawing keeps its layout dictionary and page setups** - `ACAD_LAYOUT` and the dictionaries of the page setups, plot styles, materials, colors and visual styles were left out of the named object dictionary when a later drawing was saved as R14, and AutoCAD's AUDIT found every layout missing. AutoCAD keeps them there (#1905).
 - **Civil alignments: spiral groups are drawn in the shape they store** - a spiral-curve-spiral, and every other group with a spiral definition, was laid out with clothoids whatever its shape, so a Bloss or sinusoidal one had its curve up to 26 cm off and wrong stations after it. A compound spiral or a group stored by its A is left undrawn with another shape than a clothoid, as is a shape that is not decoded (#1898).
 - **DWG: the vertices and SEQEND of a polyline keep their own display values** - color, visibility and linetype scale, the lineweight of a 3D vertex and the lineweight and linetype of a SEQEND were replaced by the polyline's. They are kept where they differ from it (#1758, #1765, #1772).
 - **DWG: linetype records of one name stay apart** - a second record with the name of another replaced it on reading, and an entity that uses it lost its reference. A DXF still gets one entry for each name (#1737).
