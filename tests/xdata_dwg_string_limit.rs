@@ -106,3 +106,22 @@ fn strings_the_format_holds_are_written_unchanged() {
         assert_eq!(description(&back), text, "{version:?}");
     }
 }
+
+#[test]
+fn a_description_shortened_after_the_read_is_written() {
+    let long = with_description(DxfVersion::AC1032, &"x".repeat(256));
+    let mut doc = save(&long).unwrap();
+    doc.layers.get_mut("WALLS").unwrap().description = "Walls".to_string();
+    doc.version = DxfVersion::AC1018;
+    assert_eq!(description(&save(&doc).unwrap()), "Walls");
+}
+
+/// Data read from a DWG is written back as it was, in the page it names itself.
+#[test]
+fn unedited_data_is_not_measured_in_another_code_page() {
+    let text = "é".repeat(255);
+    let mut doc = save(&with_xdata(DxfVersion::AC1018, &text)).unwrap();
+    doc.header.code_page = "ANSI_936".to_string();
+    let expected = vec![XDataValue::String(text), XDataValue::Integer16(7)];
+    assert_eq!(xdata(&save(&doc).unwrap()), Some(expected));
+}
