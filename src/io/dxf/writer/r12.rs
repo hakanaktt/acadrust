@@ -1511,6 +1511,8 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                 self.writer.write_point3d(13, x.first_point)?;
                 self.writer.write_point3d(14, x.second_point)?;
                 self.writer.write_double(50, degrees(x.rotation))?;
+                // AutoCAD 2025 takes the group in an AC1009 file and reads the
+                // angle; it refuses only the newer form of the record with it.
                 if x.ext_line_rotation != 0.0 {
                     self.writer.write_double(52, degrees(x.ext_line_rotation))?;
                 }

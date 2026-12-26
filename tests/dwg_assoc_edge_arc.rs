@@ -84,8 +84,11 @@ fn ellipse_and_lines_keep_their_layouts() {
         let mut edge = arc();
         edge.action_type = 17;
         edge.subcurve_kind = AssocSubcurveKind::Ellipse;
-        edge.curve
-            .extend([AssocCurveValue::Real(3.5), AssocCurveValue::Real(4.5)]);
+        edge.curve.push(AssocCurveValue::Real(3.5));
+        // The fifth real is stored from AC1027 on, as an arc's fourth is.
+        if version >= DxfVersion::AC1027 {
+            edge.curve.push(AssocCurveValue::Real(4.5));
+        }
         round_trip(version, &edge);
         for (kind, subcurve) in [
             (19, AssocSubcurveKind::Line),
@@ -190,7 +193,17 @@ fn incomplete_arcs_are_not_accepted_as_typed_edges() {
         assert_rejected(version, &two, "two scalars");
         assert_rejected(version, &one, "one scalar");
     }
+}
+
+/// An arc read from one version is saved as the other stores it: with a
+/// fourth scalar from AC1027 on, without it before.
+#[test]
+fn arcs_take_the_layout_of_the_version_they_are_saved_as() {
+    let three = arc();
+    let mut four = arc();
+    four.curve.push(AssocCurveValue::Real(0.0));
     for version in [DxfVersion::AC1027, DxfVersion::AC1032] {
-        assert_rejected(version, &arc(), "three scalars");
+        assert_eq!(decoded_edge(version, &three).expect("typed edge").curve, four.curve);
     }
+    assert_eq!(decoded_edge(DxfVersion::AC1024, &four).expect("typed edge").curve, three.curve);
 }

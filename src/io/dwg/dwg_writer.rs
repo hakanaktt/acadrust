@@ -1332,6 +1332,10 @@ fn entity_class_name(entity: &crate::entities::EntityType) -> &str {
         crate::entities::EntityType::Insert(insert) if insert.view_rep_handle.is_some() => {
             "ACDBVIEWREPBLOCKREFERENCE"
         }
+        crate::entities::EntityType::RasterImage(crate::entities::RasterImage {
+            stored_class: Some(class),
+            ..
+        }) => &class.dxf_name,
         _ => entity.as_entity().entity_type(),
     }
 }

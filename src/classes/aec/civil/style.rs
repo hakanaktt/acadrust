@@ -46,6 +46,15 @@ pub struct DisplayComponent {
     pub linetype_scale: f64,
 }
 
+/// A direction an object is seen from; its style has components for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ViewDirection {
+    Plan,
+    Model,
+    Profile,
+    Section,
+}
+
 /// A style record read up to the end of its component lists.
 struct Layout {
     keys: Vec<(u32, KeyValue)>,
@@ -292,6 +301,13 @@ pub(super) fn components(
         .collect()
 }
 
+/// Those of the [`components`] a style draws with when seen from `view`.
+pub(super) fn components_in(data: &[u8], start: usize, end: usize, handles: &[u64], view: ViewDirection) -> Vec<DisplayComponent> {
+    let lists = spans(data, start, end).map(|s| s.components).unwrap_or_default();
+    let all = components(data, start, end, handles);
+    all.into_iter().zip(lists).filter(|(_, at)| at.list == view as usize).map(|(c, _)| c).collect()
+}
+
 /// The `BD` value of setting `key`.
 pub(super) fn setting(data: &[u8], start: usize, end: usize, key: u32) -> Option<f64> {
     layout(data, start, end)?.keys.into_iter().find_map(|(k, value)| match value {
@@ -512,16 +528,14 @@ pub(super) mod view_key {
 /// references (the keys' references follow the header's, in key order).
 pub(super) fn view_style_settings(data: &[u8], start: usize, end: usize, refs: &[u64]) -> Option<ProfileViewStyleSettings> {
     let layout = layout(data, start, end)?;
-    let keys = &layout.keys;
-    view_settings_from(&|key| keys.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()), &|key| {
-        let k = keys.iter().filter(|(k, _)| KeyValue::has_reference(*k)).position(|(k, _)| *k == key)?;
-        refs.get(layout.header + k).copied()
-    })
+    with_settings(&layout, refs, view_settings_from)
 }
 
-/// [`ProfileViewStyleSettings`] from a style's settings: `get` a key's
-/// value, `reference` the record a reference key points to.
-pub(super) fn view_settings_from(get: &dyn Fn(u32) -> Option<KeyValue>, reference: &dyn Fn(u32) -> Option<u64>) -> Option<ProfileViewStyleSettings> {
+/// The title and the four axes (left, right, top, bottom) of a view style, a
+/// profile's or a section's, from its settings: `get` a key's value,
+/// `reference` the record a reference key points to. A section view style
+/// has no switches for the ticks and no geometry points.
+fn graph_texts(get: &dyn Fn(u32) -> Option<KeyValue>, reference: &dyn Fn(u32) -> Option<u64>, section: bool) -> Option<(ProfileViewTitle, [ProfileViewAxisStyle; 4])> {
     use view_key::*;
     let double = |key: u32| match get(key)? {
         KeyValue::Double(v) => Some(v),
@@ -560,8 +574,8 @@ pub(super) fn view_settings_from(get: &dyn Fn(u32) -> Option<KeyValue>, referenc
         let at = |ty: u32, i: usize| axis(ty, g, TITLE[i]);
         Some(ProfileViewAxisStyle {
             show_ticks_and_labels: match SHOW[g as usize - 1] {
-                Some(k) => flag(k)?,
-                None => true,
+                Some(k) if !section => flag(k)?,
+                _ => true,
             },
             title: ProfileViewAxisTitle {
                 text: text(at(0x18, 0))?,
@@ -573,29 +587,62 @@ pub(super) fn view_settings_from(get: &dyn Fn(u32) -> Option<KeyValue>, referenc
             },
             major: ticks(g, TICKS[0])?,
             minor: ticks(g, TICKS[1])?,
-            geometry: if g >= 3 { Some(ticks(g, TICKS[2])?) } else { None },
+            geometry: if g >= 3 && !section { Some(ticks(g, TICKS[2])?) } else { None },
         })
+    };
+    let title = ProfileViewTitle {
+        text: text(TITLE_TEXT)?,
+        text_style: reference(TITLE_STYLE)?,
+        text_height: double(TITLE_HEIGHT)?,
+        offset: point(TITLE_OFFSET)?,
+        location: long(TITLE_LOCATION)?,
+        justification: long(TITLE_JUSTIFICATION)?,
+        border: flag(TITLE_BORDER)?,
+        border_gap: double(TITLE_BORDER_GAP)?,
+    };
+    Some((title, [side(1)?, side(2)?, side(3)?, side(4)?]))
+}
+
+/// [`ProfileViewStyleSettings`] from a style's settings: `get` a key's
+/// value, `reference` the record a reference key points to.
+pub(super) fn view_settings_from(get: &dyn Fn(u32) -> Option<KeyValue>, reference: &dyn Fn(u32) -> Option<u64>) -> Option<ProfileViewStyleSettings> {
+    use view_key::*;
+    let double = |key: u32| match get(key)? {
+        KeyValue::Double(v) => Some(v),
+        _ => None,
+    };
+    let flag = |key: u32| match get(key)? {
+        KeyValue::Byte(v) => Some(v != 0),
+        _ => None,
     };
     let lines = |k: [u32; 3]| Some(ProfileViewGridLines { omit_in_padding: flag(k[0])?, clip_to_highest_profile: flag(k[1])?, clip: flag(k[2])? });
     let sides = |k: [u32; 4]| -> Option<[f64; 4]> { Some([double(k[0])?, double(k[1])?, double(k[2])?, double(k[3])?]) };
+    let (title, [left, right, top, bottom]) = graph_texts(get, reference, false)?;
     Some(ProfileViewStyleSettings {
         vertical_exaggeration: double(EXAGGERATION)?,
         right_to_left: flag(RIGHT_TO_LEFT)?,
-        title: ProfileViewTitle {
-            text: text(TITLE_TEXT)?,
-            text_style: reference(TITLE_STYLE)?,
-            text_height: double(TITLE_HEIGHT)?,
-            offset: point(TITLE_OFFSET)?,
-            location: long(TITLE_LOCATION)?,
-            justification: long(TITLE_JUSTIFICATION)?,
-            border: flag(TITLE_BORDER)?,
-            border_gap: double(TITLE_BORDER_GAP)?,
-        },
+        title,
         grid: ProfileViewGrid { padding: sides(PADDING)?, axis_offset: sides(AXIS_OFFSET)?, horizontal: lines(GRID_LINES[0])?, vertical: lines(GRID_LINES[1])? },
-        left: side(1)?,
-        right: side(2)?,
-        top: side(3)?,
-        bottom: side(4)?,
+        left,
+        right,
+        top,
+        bottom,
+    })
+}
+
+/// The title and the axes of a view style, a profile's or a section's: the
+/// left one, the right one, the top one and the bottom one.
+pub(super) fn view_texts(data: &[u8], start: usize, end: usize, refs: &[u64], section: bool) -> Option<(ProfileViewTitle, [ProfileViewAxisStyle; 4])> {
+    let layout = layout(data, start, end)?;
+    with_settings(&layout, refs, |get, reference| graph_texts(get, reference, section))
+}
+
+/// Reads `layout`'s settings by their key, the references among `refs`.
+fn with_settings<T>(layout: &Layout, refs: &[u64], read: impl FnOnce(&dyn Fn(u32) -> Option<KeyValue>, &dyn Fn(u32) -> Option<u64>) -> Option<T>) -> Option<T> {
+    let keys = &layout.keys;
+    read(&|key| keys.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()), &|key| {
+        let k = keys.iter().filter(|(k, _)| KeyValue::has_reference(*k)).position(|(k, _)| *k == key)?;
+        refs.get(layout.header + k).copied()
     })
 }
 

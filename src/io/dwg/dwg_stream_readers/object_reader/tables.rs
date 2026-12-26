@@ -10,7 +10,7 @@
 use super::safe_count;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_version::DwgVersion;
-use crate::types::{Color, DxfVersion, Vector2, Vector3};
+use crate::types::{Color, DxfVersion, Handle, Vector2, Vector3};
 
 // ════════════════════════════════════════════════════════════════════════
 //  Result structs for each table entry type
@@ -445,6 +445,27 @@ pub fn read_table_control(reader: &mut DwgMergedReader) -> TableControlData {
         entry_count,
         entry_handles,
     }
+}
+
+/// Read the DIMSTYLE_CONTROL body and return its additional pointers in order.
+pub(crate) fn read_dimstyle_control(
+    reader: &mut DwgMergedReader,
+    version: DwgVersion,
+) -> Vec<Handle> {
+    let entry_count = safe_count(reader.read_bit_long(), reader);
+    let pointer_count = if version.r2000_plus() {
+        reader.read_byte()
+    } else {
+        0
+    };
+
+    // The builder reads the dimension style records separately.
+    for _ in 0..entry_count {
+        reader.read_handle();
+    }
+    (0..pointer_count)
+        .map(|_| Handle::from(reader.read_handle()))
+        .collect()
 }
 
 /// Read VX_CONTROL (R13-R2000).

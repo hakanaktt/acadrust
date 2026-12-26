@@ -316,6 +316,9 @@ pub struct ImageStoredClass {
     /// The bits the class writes after the IMAGE body, as stored. Their
     /// layout is not known, so they are written back unchanged.
     pub tail: Vec<bool>,
+    /// The online map the image is a picture of.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub online_map: Option<Box<super::OnlineMap>>,
 }
 
 impl RasterImage {
@@ -793,6 +796,7 @@ mod tests {
             type_code: 512,
             reference_forms: [None, None],
             tail: vec![true, false],
+            online_map: None,
         }));
         assert_eq!(fields(&plain), fields(&classed));
     }

@@ -270,6 +270,15 @@ impl DwgObjectWriter<'_> {
                 self.writer.write_bit(value.enabled);
                 self.writer.write_cm_color(&value.color);
             }
+            SolidHistoryOperation::SubentMaterial(value) => {
+                self.write_solid_history_base(&value.base);
+                self.writer.write_bit_long(value.operation_major);
+                self.writer.write_bit_long(value.operation_minor);
+                self.writer.write_bit_long(value.ordinal);
+                self.writer.write_bit_long(value.operand);
+                self.writer
+                    .write_handle(DwgReferenceType::SoftPointer, value.material.value());
+            }
             SolidHistoryOperation::Boolean(value) => {
                 self.write_solid_history_base(&value.base);
                 self.writer.write_bit_long(value.operation_major);
@@ -387,12 +396,22 @@ impl DwgObjectWriter<'_> {
 
     pub(super) fn write_dynamic_block(&mut self, object: &DynamicBlockObject) {
         let type_code = self.class_type_code(&object.dxf_name, 500);
-        self.write_common_non_entity_data(
+        // The records of an extrusion and a sweep changed with R2007.
+        let mark = if matches!(
+            object.dxf_name.as_str(),
+            "ACSH_EXTRUSION_CLASS" | "ACSH_SWEEP_CLASS"
+        ) {
+            self.object_version_mark(object.handle, !self.version.r2007_plus())
+        } else {
+            Vec::new()
+        };
+        self.write_common_non_entity_data_replacing_eed(
             type_code,
             object.handle,
             object.owner,
             &object.reactors,
             &object.xdictionary_handle,
+            mark,
         );
         match &object.data {
             DynamicBlockData::Unknown => return,

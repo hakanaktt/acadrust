@@ -39,6 +39,24 @@ pub enum XDataValue {
     Integer32(i32),
 }
 
+/// An object whose record changed with a later version says in an older file
+/// that it is in the older form, by a label and its value in its ACAD data:
+/// without them AutoCAD refuses the drawing. They update the pair already
+/// there, or go in as one unit ahead of the object's own values. In the newer
+/// form the pair is taken out, as AutoCAD does.
+pub(crate) fn mark_object_version(values: &mut Vec<XDataValue>, older: bool) {
+    let label = XDataValue::String("AcDbSavedByObjectVersion".to_string());
+    let pair = values.windows(2).position(|pair| {
+        pair[0] == label && matches!(pair[1], XDataValue::Integer16(_))
+    });
+    match (pair, older) {
+        (Some(index), true) => values[index + 1] = XDataValue::Integer16(0),
+        (Some(index), false) => drop(values.drain(index..index + 2)),
+        (None, true) => drop(values.splice(0..0, [label, XDataValue::Integer16(0)])),
+        (None, false) => {}
+    }
+}
+
 /// Extended data record for a single application
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

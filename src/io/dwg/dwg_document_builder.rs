@@ -1223,6 +1223,7 @@ impl DwgDocumentBuilder {
             /// the file header's block handles are unreliable on some versions.
             BlockControl(u64, u64, Vec<u64>),
             LayerControl(Vec<u64>),
+            DimStyleControl(Vec<Handle>),
             VxControl(Vec<u64>),
         }
         let mut parsed_entries: Vec<ParsedEntry> = Vec::new();
@@ -1530,6 +1531,11 @@ impl DwgDocumentBuilder {
                             let data = tables::read_table_control(&mut reader);
                             Some(ParsedEntry::LayerControl(data.entry_handles))
                         }
+                        OBJ_DIMSTYLE_CONTROL => {
+                            let pointers =
+                                tables::read_dimstyle_control(&mut reader, self.obj_reader.version());
+                            Some(ParsedEntry::DimStyleControl(pointers))
+                        }
                         OBJ_BLOCK_CONTROL => {
                             // Capture the authoritative *Model_Space / *Paper_Space
                             // designation (hard-owner refs) so block-name dedup can
@@ -1587,9 +1593,9 @@ impl DwgDocumentBuilder {
                     }
                 }));
                 match table_result {
-                    Ok(Some(entry)) if reader.check_error().is_ok() => {
+                    Ok(Some(mut entry)) if reader.check_error().is_ok() => {
                         // Populate handle→name maps (needed by Pass 2)
-                        match &entry {
+                        match &mut entry {
                             ParsedEntry::Layer(h, data) => {
                                 let name = viewport_override_base_layer(&data.name)
                                     .map(str::to_owned)
@@ -1641,15 +1647,21 @@ impl DwgDocumentBuilder {
                                     }
                                 }
                             }
+                            ParsedEntry::DimStyleControl(pointers) => {
+                                document.header.dimstyle_control_pointers = std::mem::take(pointers);
+                            }
                             ParsedEntry::VxControl(handles) => {
                                 document.vx_control_entries =
                                     handles.iter().copied().map(Handle::from).collect();
                             }
                         }
-                        // The block control is not a table record — don't store it.
+                        // Control records are consumed here, not stored as table entries.
                         if !matches!(
                             entry,
-                            ParsedEntry::BlockControl(..) | ParsedEntry::LayerControl(..) | ParsedEntry::VxControl(..)
+                            ParsedEntry::BlockControl(..)
+                                | ParsedEntry::LayerControl(..)
+                                | ParsedEntry::DimStyleControl(..)
+                                | ParsedEntry::VxControl(..)
                         ) {
                             parsed_entries.push(entry);
                         } else {
@@ -2402,9 +2414,11 @@ impl DwgDocumentBuilder {
                     record.legacy_previous_entry_index = data.legacy_previous_entry_index;
                     document.vx_table.add_allow_duplicate(record);
                 }
-                // Block control is consumed during Pass 1 (header seeding); it is
-                // never stored as a parsed table entry.
-                ParsedEntry::BlockControl(..) | ParsedEntry::LayerControl(..) | ParsedEntry::VxControl(..) => {}
+                // Control records are consumed during Pass 1.
+                ParsedEntry::BlockControl(..)
+                | ParsedEntry::LayerControl(..)
+                | ParsedEntry::DimStyleControl(..)
+                | ParsedEntry::VxControl(..) => {}
             }
         }
 
@@ -4105,6 +4119,11 @@ impl DwgDocumentBuilder {
                 }
                 if document.header.current_dimstyle_handle.value() == old {
                     document.header.current_dimstyle_handle = new_h;
+                }
+                for handle in &mut document.header.dimstyle_control_pointers {
+                    if handle.value() == old {
+                        *handle = new_h;
+                    }
                 }
                 if document.header.dim_text_style_handle.value() == old {
                     document.header.dim_text_style_handle = new_h;
@@ -6474,13 +6493,28 @@ impl DwgDocumentBuilder {
                                     }
                                 }
                             } else {
-                                let mut e = UnknownEntity::new(name);
-                                e.common = entity_common;
-                                e.dwg_type_code = type_code;
-                                e.dwg_handle_bits = reader.get_handle_bits();
-                                e.raw_dwg_data = Some(reader.raw_merged_data());
-                                e.dwg_source_version = Some(document.version);
-                                document.push_entity(EntityType::Unknown(e));
+                                let map = (name == online_map::ONLINE_MAP)
+                                    .then(|| {
+                                        let cpp = class_names.cpp.get(&type_code).cloned();
+                                        online_map::read(
+                                            &mut reader.clone(),
+                                            &entity_common,
+                                            cpp.unwrap_or_default(),
+                                            type_code,
+                                        )
+                                    })
+                                    .flatten();
+                                if let Some(map) = map {
+                                    document.push_entity(EntityType::RasterImage(map));
+                                } else {
+                                    let mut e = UnknownEntity::new(name);
+                                    e.common = entity_common;
+                                    e.dwg_type_code = type_code;
+                                    e.dwg_handle_bits = reader.get_handle_bits();
+                                    e.raw_dwg_data = Some(reader.raw_merged_data());
+                                    e.dwg_source_version = Some(document.version);
+                                    document.push_entity(EntityType::Unknown(e));
+                                }
                             }
                         }
                     }

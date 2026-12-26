@@ -4299,6 +4299,11 @@ impl<'a> DwgObjectWriter<'a> {
             None => self.class_type_code("IMAGE", common::OBJ_IMAGE),
         };
         self.entity_preamble(type_code, &e.common);
+        if let Some(map) = stored.and_then(|class| class.online_map.as_deref()) {
+            online_map::write(&mut self.writer, self.version.r2010_plus(), e, map);
+            self.register_object(e.common.handle);
+            return;
+        }
         let forms = stored.map_or([None, None], |class| class.reference_forms);
         write_raster_image_body(&mut self.writer, self.version.r2010_plus(), e, forms);
         for &bit in stored.map_or(&[][..], |class| &class.tail[..]) {
@@ -4403,7 +4408,8 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_light(&mut self, e: &Light) {
         let type_code = self.class_type_code("LIGHT", common::OBJ_LIGHT);
-        self.entity_preamble(type_code, &e.common);
+        let marked = self.entity_version_mark(&e.common, !self.version.r2010_plus());
+        self.entity_preamble(type_code, &marked);
         self.writer.write_bit_long(e.class_version);
         self.writer.write_variable_text(&e.name);
         self.writer.write_bit_long(e.light_type);
@@ -5502,7 +5508,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.kind
         };
         let type_code = self.class_type_code(kind.dxf_name(), common::OBJ_SURFACE);
-        self.entity_preamble(type_code, &e.common);
+        // The records of these two kinds changed with R2007.
+        if matches!(e.kind, SurfaceKind::Extruded | SurfaceKind::Swept) {
+            let marked = self.entity_version_mark(&e.common, !self.version.r2007_plus());
+            self.entity_preamble(type_code, &marked);
+        } else {
+            self.entity_preamble(type_code, &e.common);
+        }
 
         let acds = self.needs_acds_section();
         let tail_written = if acds {
