@@ -7327,7 +7327,9 @@ impl<'a> SectionReader<'a> {
                                 .objects
                                 .insert(object.handle, ObjectType::Associative(object));
                         }
-                        name if is_class_object_name(name) => {
+                        name if is_class_object_name(name)
+                            && (name != "VLO-VL" || self.visual_lisp_data_is_known()?) =>
+                        {
                             let object = self.read_class_object_dxf(name, document.version)?;
                             if let ClassObjectData::SectionViewStyle(style) = &object.data {
                                 use crate::entities::SectionViewStyle;
@@ -9913,6 +9915,39 @@ impl<'a> SectionReader<'a> {
             }
         }
         Ok(value)
+    }
+
+    /// Whether the record ahead has the text and as many values of a known kind as
+    /// it says. The text names them by their number: with another kind of value
+    /// the record is kept as it is.
+    fn visual_lisp_data_is_known(&mut self) -> Result<bool> {
+        let mut pairs = Vec::new();
+        while let Some(pair) = self.reader.read_pair()? {
+            let end = pair.code == 0;
+            pairs.push(pair);
+            if end {
+                break;
+            }
+        }
+        let own = pairs
+            .iter()
+            .skip_while(|pair| pair.code != 100)
+            .skip(1)
+            .take_while(|pair| pair.code != 0 && pair.code < 1000);
+        let (mut values, mut said, mut text, mut known) = (0, None, false, true);
+        for pair in own {
+            match pair.code {
+                40 | 340 => values += 1,
+                92 => said = pair.value_string.trim().parse::<usize>().ok(),
+                300 => text = true,
+                90 | 91 => {}
+                _ => known = false,
+            }
+        }
+        while let Some(pair) = pairs.pop() {
+            self.reader.push_back(pair);
+        }
+        Ok(known && text && said == Some(values))
     }
 
     /// Read an unknown object, capturing handle, owner and all group-code pairs
