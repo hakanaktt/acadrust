@@ -2397,6 +2397,10 @@ impl DwgDocumentBuilder {
                 ParsedEntry::AppId(h, data) => {
                     let mut app = crate::tables::AppId::new(&data.name);
                     app.handle = Handle::from(*h);
+                    app.xref_dependent = data.xref_dependent;
+                    app.xref_resolved = data.xref_resolved;
+                    app.xref_reference = data.xref_reference;
+                    app.xref_block_record_handle = Handle::from(data.xref_handle);
                     document.app_ids.add_last(app);
                 }
                 ParsedEntry::Vx(h, data) => {

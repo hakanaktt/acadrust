@@ -651,7 +651,15 @@ pub(super) fn visit(d: &CadDocument, u: &mut HandleUsage) -> Result<()> {
             handle: v.handle(),
         };
         u.primary(v.handle(), "app_ids.handle")?;
-        let AppId { handle: _, name: _ } = v;
+        let AppId {
+            handle: _,
+            name: _,
+            xref_dependent: _,
+            xref_resolved: _,
+            xref_reference: _,
+            xref_block_record_handle: _,
+        } = v;
+        u.protect(v.xref_block_record_handle);
     }
     u.location = AuditLocation::Document;
     d.views.reservation_fields();
@@ -921,6 +929,16 @@ mod slot_tests {
     const HIGH: u64 = (1u64 << 53) + 17;
     #[test]
     fn all_table_reference_fields_protect_dangling_targets() {
+        {
+            let mut d = CadDocument::new();
+            let mut v = AppId::new("sentinel");
+            v.handle = Handle::new(700);
+            v.xref_block_record_handle = Handle::new(HIGH);
+            d.app_ids.add(v).unwrap();
+            let mut u = HandleUsage::new();
+            visit(&d, &mut u).unwrap();
+            assert_eq!(u.max, HIGH, "AppId.xref_block_record_handle");
+        }
         {
             let mut d = CadDocument::new();
             let mut v = Layer::new("sentinel");

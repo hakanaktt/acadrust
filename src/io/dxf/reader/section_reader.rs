@@ -11036,6 +11036,13 @@ impl<'a> SectionReader<'a> {
                     }
                 }
                 2 => appid.name = pair.value_string.clone(),
+                70 => {
+                    if let Some(flags) = pair.as_i16() {
+                        appid.xref_dependent = (flags & 0x10) != 0;
+                        appid.xref_resolved = (flags & 0x20) != 0;
+                        appid.xref_reference = (flags & 0x40) != 0;
+                    }
+                }
                 _ => {}
             }
         }

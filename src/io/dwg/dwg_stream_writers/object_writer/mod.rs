@@ -1654,9 +1654,9 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_appid_entries(&mut self) {
-        let mut entries: Vec<_> = self.document.app_ids.iter().map(|a| a.clone()).collect();
+        let mut entries: Vec<_> = self.document.app_ids.iter().collect();
         entries.sort_by_key(|app| !app.name.eq_ignore_ascii_case("ACAD"));
-        for app in &entries {
+        for app in entries {
             self.write_appid(app);
         }
     }
@@ -1670,37 +1670,20 @@ impl<'a> DwgObjectWriter<'a> {
             &None,
         );
 
-        // Sanitize name: strip control chars and forbidden symbol table characters
-        let name: String = app
-            .name
-            .chars()
-            .filter(|c| {
-                !c.is_control()
-                    && !matches!(
-                        c,
-                        '<' | '>'
-                            | '/'
-                            | '\\'
-                            | '"'
-                            | ':'
-                            | ';'
-                            | '?'
-                            | '*'
-                            | '|'
-                            | ','
-                            | '='
-                            | '`'
-                    )
-            })
-            .collect();
-        self.writer.write_variable_text(&name);
-        self.write_xref_dependant_bit();
+        self.writer.write_variable_text(&app.file_name());
+        self.write_xref_table_flags(app.xref_reference, app.xref_resolved, app.xref_dependent);
 
         // Unknown byte (group 71)
         self.writer.write_byte(0);
 
-        // External reference block handle
-        self.writer.write_handle(DwgReferenceType::HardPointer, 0);
+        // A detached block must not leave a dangling hard pointer.
+        let block = app.xref_block_record_handle.value();
+        let target = if block != 0 && self.live_handles.contains(&block) {
+            block
+        } else {
+            0
+        };
+        self.writer.write_handle(DwgReferenceType::HardPointer, target);
 
         self.register_object(app.handle);
     }
