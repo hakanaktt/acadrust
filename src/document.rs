@@ -1535,6 +1535,12 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
 
+    /// Imported `XRecord` objects whose owner record was already absent from
+    /// the source DWG handle map, kept so an unchanged orphan preserves its
+    /// original owner reactor on same-version saves.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_orphan_xrecords: SeededMap<Handle, crate::objects::XRecord>,
+
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
     /// empty preview when `None`. Not part of DXF.
@@ -1786,6 +1792,7 @@ impl CadDocument {
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
             source_hatch_links: SeededMap::default(),
+            source_orphan_xrecords: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,

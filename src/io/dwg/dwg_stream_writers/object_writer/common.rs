@@ -1092,16 +1092,26 @@ impl DwgObjectWriter<'_> {
         };
 
         // Only the original orphan case, never a deleted or newly added link.
-        // Debug raw-all snapshots also include live records, so exclude those.
         let source_orphan = reactors_to_write == [owner_handle]
             && !owner_handle.is_null()
-            && !self.document.raw_records.contains_key(&handle.value())
-            && matches!(self.document.original_objects.get(&handle),
-                Some(crate::objects::ObjectType::XRecord(x))
-                    if x.owner == owner_handle && x.reactors == reactors_to_write
-                        && x.raw_dwg_version == Some(self.dxf_version)
-                        && self.document.original_objects.get(&handle)
-                            == self.document.objects.get(&handle));
+            && matches!(
+                (
+                    self.document.source_orphan_xrecords.get(&handle),
+                    self.document.objects.get(&handle),
+                ),
+                (Some(orig), Some(crate::objects::ObjectType::XRecord(cur)))
+                    if orig.owner == owner_handle
+                        && orig.reactors == reactors_to_write
+                        && orig.raw_dwg_version == Some(self.dxf_version)
+                        && {
+                            let mut current = cur.clone();
+                            if current.entries_complete && current.raw_data.is_empty() {
+                                current.raw_dwg_data = None;
+                                current.raw_dwg_handle_bits = 0;
+                            }
+                            orig == &current
+                        }
+            );
         let reactors_to_write = if source_orphan {
             reactors_to_write.to_vec()
         } else {
