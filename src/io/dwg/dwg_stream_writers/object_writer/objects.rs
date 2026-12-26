@@ -973,11 +973,7 @@ impl DwgObjectWriter<'_> {
         // reader rejects the record unless it carries the ACAD
         // `AcDbSavedByObjectVersion` marker that announces the down-level
         // object version.
-        let extra: Vec<(u64, Vec<u8>)> = if self.version.r2010_plus() {
-            Vec::new()
-        } else {
-            self.older_object_mark(value.handle)
-        };
+        let extra = self.object_version_mark(value.handle, !self.version.r2010_plus());
         self.write_common_non_entity_data_replacing_eed(
             type_code,
             value.handle,

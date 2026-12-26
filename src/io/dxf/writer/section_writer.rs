@@ -2699,7 +2699,16 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
                 self.write_xdata(&data)?;
             } else {
-                self.write_xdata(&entity.common().extended_data)?;
+                let data = &entity.common().extended_data;
+                match entity {
+                    EntityType::Light(_) => self.write_marked_xdata(data, DxfVersion::AC1024)?,
+                    EntityType::Surface(surface)
+                        if matches!(surface.kind, SurfaceKind::Extruded | SurfaceKind::Swept) =>
+                    {
+                        self.write_marked_xdata(data, DxfVersion::AC1021)?
+                    }
+                    _ => self.write_xdata(data)?,
+                }
             }
         }
         Ok(())
@@ -10818,10 +10827,39 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         if crate::io::dxf::object_has_own_dxf_xdata(object) {
             return Ok(());
         }
-        match document.object_xdata.get(&handle) {
-            Some(xdata) => self.write_xdata(xdata),
-            None => Ok(()),
+        let Some(xdata) = document.object_xdata.get(&handle) else {
+            return Ok(());
+        };
+        match object {
+            ObjectType::VisualStyle(_) => self.write_marked_xdata(xdata, DxfVersion::AC1024),
+            ObjectType::DynamicBlock(node)
+                if matches!(
+                    node.dxf_name.as_str(),
+                    "ACSH_EXTRUSION_CLASS" | "ACSH_SWEEP_CLASS"
+                ) =>
+            {
+                self.write_marked_xdata(xdata, DxfVersion::AC1021)
+            }
+            _ => self.write_xdata(xdata),
         }
+    }
+
+    /// The XDATA of an object whose record changed with the version `new`: from
+    /// then on without the mark of the older form.
+    fn write_marked_xdata(&mut self, xdata: &ExtendedData, new: DxfVersion) -> Result<()> {
+        if self.dxf_version < new {
+            return self.write_xdata(xdata);
+        }
+        let mut data = xdata.clone();
+        if let Some(mut acad) = data.get_record("ACAD").cloned() {
+            crate::xdata::mark_object_version(&mut acad.values, false);
+            if acad.values.is_empty() {
+                data.remove_record("ACAD");
+            } else {
+                data.upsert_record(acad);
+            }
+        }
+        self.write_xdata(&data)
     }
 
     fn write_table_annotative_xdata(

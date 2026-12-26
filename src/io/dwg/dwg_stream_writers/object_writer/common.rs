@@ -823,33 +823,49 @@ impl DwgObjectWriter<'_> {
         Some((app.handle.value(), bytes))
     }
 
-    /// An object whose record changed with a later version says in an older file
-    /// that it is in the older form, by a label and its value in its ACAD data:
-    /// without them AutoCAD refuses the drawing. They update the pair already
-    /// there, or go in as one unit ahead of the object's own values.
-    pub(super) fn saved_by_object_version(
-        mut values: Vec<crate::xdata::XDataValue>,
-    ) -> crate::xdata::ExtendedDataRecord {
-        use crate::xdata::XDataValue;
-        let label = XDataValue::String("AcDbSavedByObjectVersion".to_string());
-        match values.iter().position(|value| *value == label) {
-            Some(index) if matches!(values.get(index + 1), Some(XDataValue::Integer16(_))) => {
-                values[index + 1] = XDataValue::Integer16(0);
-            }
-            _ => {
-                values.splice(0..0, [label, XDataValue::Integer16(0)]);
-            }
-        }
+    /// The ACAD data of an object with the pair of `mark_object_version`, or
+    /// without it, encoded; nothing when there is none to take out.
+    pub(super) fn object_version_mark(&self, handle: Handle, older: bool) -> Vec<(u64, Vec<u8>)> {
+        let own = self.existing_xdata_values(handle, "ACAD").unwrap_or_default();
         let mut acad = crate::xdata::ExtendedDataRecord::new("ACAD");
-        acad.values = values;
-        acad
+        acad.values = own.clone();
+        crate::xdata::mark_object_version(&mut acad.values, older);
+        if !older && acad.values == own {
+            return Vec::new();
+        }
+        self.encode_xdata_record(&acad).into_iter().collect()
     }
 
-    /// The ACAD data of an object marked by `saved_by_object_version`, encoded.
-    pub(super) fn older_object_mark(&self, handle: Handle) -> Vec<(u64, Vec<u8>)> {
-        let own = self.existing_xdata_values(handle, "ACAD");
-        let acad = Self::saved_by_object_version(own.unwrap_or_default());
-        self.encode_xdata_record(&acad).into_iter().collect()
+    /// As `object_version_mark`, for the common data of an entity.
+    pub(super) fn entity_version_mark<'c>(
+        &self,
+        common: &'c crate::entities::EntityCommon,
+        older: bool,
+    ) -> std::borrow::Cow<'c, crate::entities::EntityCommon> {
+        let data = &common.extended_data;
+        let own = match data.get_record("ACAD") {
+            Some(record) => record.values.clone(),
+            None => self
+                .decoded_raw_eed(&data.raw_dwg_eed, "ACAD")
+                .unwrap_or_default(),
+        };
+        let mut acad = crate::xdata::ExtendedDataRecord::new("ACAD");
+        acad.values = own.clone();
+        crate::xdata::mark_object_version(&mut acad.values, older);
+        if !older && acad.values == own {
+            return std::borrow::Cow::Borrowed(common);
+        }
+        let mut made = common.clone();
+        if let Some(app) = self.document.app_ids.get("ACAD") {
+            let app = app.handle.value();
+            made.extended_data.raw_dwg_eed.retain(|(raw, _)| *raw != app);
+        }
+        if acad.values.is_empty() {
+            made.extended_data.remove_record("ACAD");
+        } else {
+            made.extended_data.upsert_record(acad);
+        }
+        std::borrow::Cow::Owned(made)
     }
 
     pub(super) fn existing_xdata_values(
@@ -865,11 +881,17 @@ impl DwgObjectWriter<'_> {
         {
             return Some(record.values.clone());
         }
+        self.decoded_raw_eed(self.document.eed_by_handle.get(&handle)?, application)
+    }
+
+    /// The values of an application in extended data kept as the bytes read.
+    fn decoded_raw_eed(
+        &self,
+        blocks: &[(u64, Vec<u8>)],
+        application: &str,
+    ) -> Option<Vec<crate::xdata::XDataValue>> {
         let app = self.document.app_ids.get(application)?;
-        let (_, raw) = self
-            .document
-            .eed_by_handle
-            .get(&handle)?
+        let (_, raw) = blocks
             .iter()
             .find(|(app_handle, _)| *app_handle == app.handle.value())?;
         let source_version = self.document.dwg_source_version.unwrap_or(self.dxf_version);

@@ -388,13 +388,11 @@ impl DwgObjectWriter<'_> {
     pub(super) fn write_dynamic_block(&mut self, object: &DynamicBlockObject) {
         let type_code = self.class_type_code(&object.dxf_name, 500);
         // The records of an extrusion and a sweep changed with R2007.
-        let older = !self.version.r2007_plus()
-            && matches!(
-                object.dxf_name.as_str(),
-                "ACSH_EXTRUSION_CLASS" | "ACSH_SWEEP_CLASS"
-            );
-        let mark = if older {
-            self.older_object_mark(object.handle)
+        let mark = if matches!(
+            object.dxf_name.as_str(),
+            "ACSH_EXTRUSION_CLASS" | "ACSH_SWEEP_CLASS"
+        ) {
+            self.object_version_mark(object.handle, !self.version.r2007_plus())
         } else {
             Vec::new()
         };
