@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG: lights, extruded and swept surfaces are marked in an older version** - a light before R2010, and an extruded or swept surface and the extrusion or sweep in a solid's history before R2007, has the ACAD pair `AcDbSavedByObjectVersion`, 0, as AutoCAD writes it. AutoCAD refused an R2004 DWG without it. In the newer form, in a DWG and a DXF, the pair is taken out again (#1850).
 - **DXF: an oblique dimension opens in AutoCAD** - the oblique angle (52) is no longer written: AutoCAD refuses the file with it, and its own has none (#1831).
 - **DWG: the DIMSTYLE control object keeps its extra pointers** - from R2000 on it can name some of the dimension styles a second time after its entries. They were skipped on reading and written as none; they are in `HeaderVariables::dimstyle_control_pointers` (#1892).
 - **Civil alignments: spiral groups are drawn in the shape they store** - a spiral-curve-spiral, and every other group with a spiral definition, was laid out with clothoids whatever its shape, so a Bloss or sinusoidal one had its curve up to 26 cm off and wrong stations after it. A compound spiral or a group stored by its A is left undrawn with another shape than a clothoid, as is a shape that is not decoded (#1898).
