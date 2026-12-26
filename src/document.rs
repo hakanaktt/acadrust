@@ -4814,22 +4814,28 @@ impl CadDocument {
         let root = self.header.named_objects_dict_handle;
 
         // Any root entry, even an ambiguous or dangling one, is the reader's
-        // to resolve; only a stripped entry is completed here.
-        let entry = match self.objects.get(&root) {
-            Some(ObjectType::Dictionary(dict)) => dict
-                .entries
-                .iter()
-                .find(|(name, _)| name == "ACAD_LAYOUT")
-                .map(|(_, handle)| *handle),
-            _ => return,
-        };
-        if let Some(entry) = entry {
-            if self.header.acad_layout_dict_handle.is_null()
-                && matches!(self.objects.get(&entry), Some(ObjectType::Dictionary(_)))
-            {
-                self.header.acad_layout_dict_handle = entry;
-            }
+        // to resolve; only a stripped entry is completed here, and the null
+        // header handle beside the one entry that names a dictionary.
+        let Some(ObjectType::Dictionary(dict)) = self.objects.get(&root) else {
             return;
+        };
+        let mut entries = dict
+            .entries
+            .iter()
+            .filter(|(name, _)| name == "ACAD_LAYOUT")
+            .map(|(_, handle)| *handle);
+        match (entries.next(), entries.next()) {
+            (None, _) => {}
+            (Some(entry), None) => {
+                if self.header.acad_layout_dict_handle.is_null()
+                    && entry != root
+                    && matches!(self.objects.get(&entry), Some(ObjectType::Dictionary(_)))
+                {
+                    self.header.acad_layout_dict_handle = entry;
+                }
+                return;
+            }
+            _ => return,
         }
 
         // Resolve the layout dictionary: the header pointer, then the
