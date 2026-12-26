@@ -1,7 +1,7 @@
 //! Regression: the root dictionary's `ACAD_LAYOUT` registration must be
 //! restored when a pre-R2000 DWG is loaded (PaySwap finding F1).
 //!
-//! The R13/R14 DWG writer intentionally strips the root dictionary's
+//! The R13 DWG writer intentionally strips the root dictionary's
 //! `ACAD_LAYOUT` entry (that named-object-dictionary reference does not
 //! exist in the R14 format) while the layout dictionary itself survives as
 //! a regular object owned by the root. The reader must invert the strip

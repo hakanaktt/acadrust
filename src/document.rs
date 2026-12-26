@@ -4799,10 +4799,9 @@ impl CadDocument {
 
     /// Complete the root dictionary's `ACAD_LAYOUT` registration.
     ///
-    /// Pre-R2000 DWG files carry no `ACAD_LAYOUT` entry in the root
-    /// dictionary: the R13/R14 writer strips it (that named-object-dictionary
-    /// reference does not exist in the R14 format) while the layout
-    /// dictionary itself survives as a regular object owned by the root.
+    /// An R13 DWG carries no `ACAD_LAYOUT` entry in the root dictionary: the
+    /// writer strips it, as it once did for R14, while the layout dictionary
+    /// itself survives as a regular object owned by the root.
     /// Loading such a file used to leave the model non-canonical — the
     /// layout dictionary reachable only through its own `owner` back-link —
     /// so every later save (DXF or DWG, any version) serialized it as an
@@ -4811,21 +4810,35 @@ impl CadDocument {
     /// This is the entry-side mirror of the owner completion for ownerless
     /// layout-dictionary members: when the layout dictionary exists but the
     /// root lost its entry, complete the registration and re-point the
-    /// header handle. Idempotent — a document whose root carries any
-    /// `ACAD_LAYOUT` entry is left untouched.
+    /// header handle. Idempotent — of a document whose root carries an
+    /// `ACAD_LAYOUT` entry only a null header handle is completed: an R14
+    /// header has none.
     fn ensure_layout_dictionary_registration(&mut self) {
         let root = self.header.named_objects_dict_handle;
 
         // Any root entry, even an ambiguous or dangling one, is the reader's
-        // to resolve; only a stripped entry is completed here.
-        let registered = match self.objects.get(&root) {
-            Some(ObjectType::Dictionary(dict)) => {
-                dict.entries.iter().any(|(name, _)| name == "ACAD_LAYOUT")
-            }
-            _ => true,
-        };
-        if registered {
+        // to resolve; only a stripped entry is completed here, and the null
+        // header handle beside the one entry that names a dictionary.
+        let Some(ObjectType::Dictionary(dict)) = self.objects.get(&root) else {
             return;
+        };
+        let mut entries = dict
+            .entries
+            .iter()
+            .filter(|(name, _)| name == "ACAD_LAYOUT")
+            .map(|(_, handle)| *handle);
+        match (entries.next(), entries.next()) {
+            (None, _) => {}
+            (Some(entry), None) => {
+                if self.header.acad_layout_dict_handle.is_null()
+                    && entry != root
+                    && matches!(self.objects.get(&entry), Some(ObjectType::Dictionary(_)))
+                {
+                    self.header.acad_layout_dict_handle = entry;
+                }
+                return;
+            }
+            _ => return,
         }
 
         // Resolve the layout dictionary: the header pointer, then the
