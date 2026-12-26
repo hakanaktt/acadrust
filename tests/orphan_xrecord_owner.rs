@@ -91,11 +91,9 @@ fn handle_reservation_succeeds_and_protects_orphan_owner() {
     builder.set_skip_roundtrip_data(true);
     builder.build(&mut doc);
 
-    for object in doc.objects.values_mut() {
-        if let ObjectType::XRecord(x) = object {
-            x.raw_dwg_data = None;
-            x.raw_dwg_handle_bits = 0;
-        }
+    if let Some(ObjectType::XRecord(x)) = doc.objects.get_mut(&id) {
+        x.raw_dwg_data = None;
+        x.raw_dwg_handle_bits = 0;
     }
     let reserved = doc.try_reserve_handles(2).unwrap();
     assert!(reserved.get(0).unwrap().value() > high_owner.value());
