@@ -54,15 +54,14 @@ fn parse_dxf_handle(value: &str) -> Handle {
         .unwrap_or(Handle::NULL)
 }
 
-/// Split a proxy binary into (data, string stream). A non-empty R2007+ string
-/// stream (96/162) is stored after the main data; empty in every drawing seen.
+/// Recover the trailing string stream from older acadrust output.
 fn split_proxy_text_data(binary: &[u8], text_data_bits: u32) -> (&[u8], &[u8]) {
     let text_len = (text_data_bits as usize).div_ceil(8).min(binary.len());
     binary.split_at(binary.len() - text_len)
 }
 
 /// The (data, string stream) of a binary proxy: the string stream's own
-/// `311` chunks when the record has them (AutoCAD from R2010), otherwise
+/// `311` chunks when the record has them (R2007 and later), otherwise
 /// the tail of the data, where earlier acadrust versions wrote it.
 fn proxy_streams<'b>(
     data: &'b [u8],
