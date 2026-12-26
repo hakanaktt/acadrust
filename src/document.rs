@@ -4389,6 +4389,7 @@ impl CadDocument {
         if removed.is_empty() {
             return;
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each layout is changed on its own")]
         for object in self.objects.values_mut() {
             let ObjectType::Layout(layout) = object else {
                 continue;
