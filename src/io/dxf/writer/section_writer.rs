@@ -7202,15 +7202,15 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             let text_bits = text_payload.bit_count as i64;
             if v2010 {
                 self.writer.write_i64(162, text_bits)?;
-                // AutoCAD writes the string stream in its own 311 chunks,
-                // ahead of the data.
-                for chunk in text_payload.data().chunks(127) {
-                    self.writer.write_binary(311, chunk)?;
-                }
-                text_written = true;
             } else {
                 self.writer.write_i32(96, text_bits as i32)?;
             }
+            // R2007 also stores strings in 311 groups before the 93/310
+            // data stream. Only the bit-count codes change in R2010.
+            for chunk in text_payload.data().chunks(127) {
+                self.writer.write_binary(311, chunk)?;
+            }
+            text_written = true;
         }
         if v2010 {
             self.writer.write_i64(161, payload.bit_count as i64)?;
@@ -7219,9 +7219,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
         let mut data = payload.data();
         if !text_written {
-            // No R2007 sample with a non-empty string stream is known; keep
-            // it lossless by appending it after the main data (split again
-            // on read).
+            // Keep the existing fallback for layouts without a string count.
             data.extend_from_slice(&text_payload.data());
         }
         for chunk in data.chunks(127) {
