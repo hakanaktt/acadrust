@@ -82,6 +82,11 @@ impl Breaks {
         }
     }
 
+    /// A whole table has a spacing and the range of all its rows as well.
+    fn is_broken(&self) -> bool {
+        !self.options.is_empty() || self.ranges.len() > 1
+    }
+
     /// The breaks a roundtrip section has after its 70, which is 1 for a
     /// broken table.
     fn read(section: &[XRecordEntry]) -> Option<Self> {
@@ -148,14 +153,20 @@ impl Breaks {
     }
 }
 
-/// The breaks in a table's roundtrip record; none for a whole table, and for a
-/// record of another form.
-fn record_breaks(document: &CadDocument, table: Handle) -> Option<Breaks> {
-    let record = roundtrip_record(document, table)?;
+/// The breaks in a table's roundtrip record; none for a whole table, for a
+/// record of another form, and where further tables draw rows that this one
+/// does not have.
+fn record_breaks(document: &CadDocument, table: &Table) -> Option<Breaks> {
+    let record = roundtrip_record(document, table.common.handle)?;
     let Some(ObjectType::XRecord(record)) = document.objects.get(&record) else {
         return None;
     };
-    Breaks::read(&record.entries[table_section(record)?])
+    let section = &record.entries[table_section(record)?];
+    let breaks = Breaks::read(section)?;
+    let has_rows = |range: &TableBreakRange| (range.end_row as i64) < table.rows.len() as i64;
+    let whole =
+        !section.iter().any(|entry| entry.code == 330) && breaks.ranges.iter().all(has_rows);
+    whole.then_some(breaks)
 }
 
 /// What a whole table's roundtrip section has after the content object.
@@ -175,10 +186,9 @@ fn whole_entries(table: &Table) -> Vec<XRecordEntry> {
 fn store_breaks(document: &mut CadDocument, table: &Table) {
     let handle = table.common.handle;
     let breaks = Breaks::of(table);
-    // A whole table has a spacing and the range of all its rows as well.
-    let broken = !breaks.options.is_empty() || breaks.ranges.len() > 1;
-    // The record of a broken table in a form that is not known is left alone.
-    if !broken && record_breaks(document, handle).is_none() {
+    let broken = breaks.is_broken();
+    // A record whose breaks the table did not take is left alone.
+    if !broken && record_breaks(document, table).is_none() {
         return;
     }
     let Some(record) = roundtrip_record(document, handle) else {
@@ -450,7 +460,10 @@ pub(crate) fn restore_table_entity_roundtrip(
             );
             None
         });
-        let breaks = record_breaks(document, handle);
+        let breaks = match document.get_entity(handle) {
+            Some(EntityType::Table(table)) => record_breaks(document, table),
+            _ => None,
+        };
         let Some(EntityType::Table(table)) = document.get_entity_mut(handle) else {
             continue;
         };
@@ -773,7 +786,7 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
         // Rows drawn by the further tables the record lists, or may list.
         let has_parts = broken
             && (roundtrip_entry(document, handle, 330).is_some()
-                || record_breaks(document, handle).is_none());
+                || !Breaks::of(&table).is_broken());
         if let Some(ObjectType::TableContent(object)) = document.objects.get_mut(&content) {
             let mut written = table.clone();
             keep_own_fields(&mut written, object, |field| owners.get(&field) == Some(&content));
