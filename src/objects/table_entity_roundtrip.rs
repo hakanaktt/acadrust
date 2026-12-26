@@ -189,6 +189,27 @@ pub(crate) fn prepare_table_recompose_data(document: &mut std::borrow::Cow<'_, C
         targets.extend(kept);
         targets.sort();
         targets.dedup();
+        // Preserve the original record when only its ordering would change.
+        // A truly empty input record is different from a list whose last
+        // target was just deleted. In the latter case remove it below.
+        if record.entries.is_empty() && targets.is_empty() {
+            return;
+        }
+        if let Some((version, refs)) = record.entries.split_first() {
+            if *version == XRecordEntry::int32(90, 1) && refs.len() == targets.len() {
+                let mut original: Vec<_> = refs
+                    .iter()
+                    .filter_map(|entry| match entry.value {
+                        XRecordValue::Handle(h) if entry.code == 330 => Some(h),
+                        _ => None,
+                    })
+                    .collect();
+                original.sort();
+                if original == targets {
+                    return;
+                }
+            }
+        }
     }
     let entries: Vec<XRecordEntry> = std::iter::once(XRecordEntry::int32(90, 1))
         .chain(targets.iter().map(|handle| XRecordEntry::handle(330, *handle)))
