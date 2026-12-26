@@ -784,6 +784,8 @@ pub struct HeaderVariables {
     pub appid_control_handle: Handle,
     /// Dimension style table control object
     pub dimstyle_control_handle: Handle,
+    /// Additional pointers stored in order after the DWG dimension style table entries.
+    pub dimstyle_control_pointers: Vec<Handle>,
     /// VPEntHdr table control object
     pub vpent_hdr_control_handle: Handle,
     /// Current legacy viewport-entity table record (R13-R2000)
@@ -1190,6 +1192,7 @@ impl Default for HeaderVariables {
             vport_control_handle: Handle::NULL,
             appid_control_handle: Handle::NULL,
             dimstyle_control_handle: Handle::NULL,
+            dimstyle_control_pointers: Vec::new(),
             vpent_hdr_control_handle: Handle::NULL,
             current_vx_handle: Handle::NULL,
 

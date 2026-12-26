@@ -848,10 +848,10 @@ impl<'a> DwgObjectWriter<'a> {
         self.register_object(table_handle);
     }
 
-    /// DIMSTYLE_CONTROL — special: has an extra undocumented byte in R2000+.
+    /// DIMSTYLE_CONTROL — R2000+ also stores a list of hard pointers.
     fn write_dimstyle_control(&mut self) {
-        let table_handle = self.document.dim_styles.handle();
-        let handles: Vec<Handle> = self.document.dim_styles.iter().map(|d| d.handle).collect();
+        let styles = &self.document.dim_styles;
+        let table_handle = styles.handle();
 
         self.write_common_non_entity_data(
             common::OBJ_DIMSTYLE_CONTROL,
@@ -861,16 +861,26 @@ impl<'a> DwgObjectWriter<'a> {
             &None,
         );
 
-        self.writer.write_bit_long(handles.len() as i32);
-
-        // Undocumented byte in R2000+
-        if self.version.r2000_plus() {
-            self.writer.write_byte(0);
+        self.writer.write_bit_long(styles.len() as i32);
+        for style in styles.iter() {
+            self.writer
+                .write_handle(DwgReferenceType::SoftOwnership, style.handle.value());
         }
 
-        for h in &handles {
-            self.writer
-                .write_handle(DwgReferenceType::SoftOwnership, h.value());
+        if self.version.r2000_plus() {
+            let mut count = 0;
+            for &handle in &self.document.header.dimstyle_control_pointers {
+                if !handle.is_null() && styles.iter().any(|style| style.handle == handle) {
+                    self.writer
+                        .write_handle(DwgReferenceType::HardPointer, handle.value());
+                    count += 1;
+                    if count == u8::MAX {
+                        break;
+                    }
+                }
+            }
+            // The main stream's count byte precedes both lists in the handle stream.
+            self.writer.write_byte(count);
         }
 
         self.register_object(table_handle);
