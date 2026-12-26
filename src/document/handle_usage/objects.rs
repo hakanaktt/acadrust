@@ -144,7 +144,7 @@ fn context(v: &ObjectContextData, u: &mut HandleUsage) -> Result<()> {
     }
     Ok(())
 }
-fn xrecord(v: &XRecord, u: &mut HandleUsage) -> Result<()> {
+pub(super) fn xrecord(v: &XRecord, u: &mut HandleUsage) -> Result<()> {
     if !v.entries_complete {
         return Err(u.unsupported("xrecord.entries_complete"));
     }

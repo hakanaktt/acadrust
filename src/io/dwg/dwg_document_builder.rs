@@ -1072,6 +1072,7 @@ impl DwgDocumentBuilder {
         document.vx_table.clear();
         document.vx_control_entries.clear();
         document.unresolved_dictionary_slots.clear();
+        document.source_orphan_xrecords.clear();
         let mut handles = self.obj_reader.handles();
         // Decode records in handle order. Polyline children are put back into
         // drawing order afterwards: the owned-handle list on R2004+, or the
@@ -4204,6 +4205,29 @@ impl DwgDocumentBuilder {
             .iter()
             .filter(|(handle, _)| document.raw_records.contains_key(&handle.value()))
             .map(|(handle, object)| (*handle, object.clone()))
+            .collect();
+        document.source_orphan_xrecords = document
+            .objects
+            .iter()
+            .filter_map(|(handle, object)| {
+                // An owner absent from the input map was not deleted by this edit.
+                // Snapshot only the orphan XRECORDs whose sole reactor was that owner.
+                let crate::objects::ObjectType::XRecord(x) = object else {
+                    return None;
+                };
+                if x.owner.is_null()
+                    || x.reactors != [x.owner]
+                    || handles.binary_search(&x.owner.value()).is_ok()
+                {
+                    return None;
+                }
+                let mut snapshot = x.clone();
+                if snapshot.entries_complete && snapshot.raw_data.is_empty() {
+                    snapshot.raw_dwg_data = None;
+                    snapshot.raw_dwg_handle_bits = 0;
+                }
+                Some((*handle, snapshot))
+            })
             .collect();
         if perf {
             diagnostic!(

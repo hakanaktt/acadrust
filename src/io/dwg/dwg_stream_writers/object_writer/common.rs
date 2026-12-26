@@ -1091,8 +1091,32 @@ impl DwgObjectWriter<'_> {
             reactors
         };
 
-        // Dangling reactors dropped (see `live_handles`)
-        let reactors_to_write = self.live_reactors(reactors_to_write);
+        // Only the original orphan case, never a deleted or newly added link.
+        let source_orphan = reactors_to_write == [owner_handle]
+            && !owner_handle.is_null()
+            && matches!(
+                (
+                    self.document.source_orphan_xrecords.get(&handle),
+                    self.document.objects.get(&handle),
+                ),
+                (Some(orig), Some(crate::objects::ObjectType::XRecord(cur)))
+                    if orig.owner == owner_handle
+                        && orig.reactors == reactors_to_write
+                        && orig.raw_dwg_version == Some(self.dxf_version)
+                        && {
+                            let mut current = cur.clone();
+                            if current.entries_complete && current.raw_data.is_empty() {
+                                current.raw_dwg_data = None;
+                                current.raw_dwg_handle_bits = 0;
+                            }
+                            orig == &current
+                        }
+            );
+        let reactors_to_write = if source_orphan {
+            reactors_to_write.to_vec()
+        } else {
+            self.live_reactors(reactors_to_write)
+        };
         // MAIN: Reactor count
         self.writer.write_bit_long(reactors_to_write.len() as i32);
 

@@ -109,6 +109,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         dwg_source_version: _,
         source_hatch_links: _,
         unresolved_dictionary_slots: _,
+        source_orphan_xrecords: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
@@ -223,6 +224,17 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(*h);
         entities::xdata(v, &mut u)?;
     }
+    for (h, v) in crate::document::in_key_order(&d.source_orphan_xrecords) {
+        u.location = AuditLocation::Object { handle: *h };
+        u.prefix = format!("source_orphan_xrecords[{h}].");
+        u.protect(*h);
+        u.protect(v.handle);
+        u.protect(v.owner);
+        u.refs(&v.reactors);
+        u.optional(v.xdictionary_handle);
+        objects::xrecord(v, &mut u)?;
+    }
+    u.location = AuditLocation::Document;
     u.prefix.clear();
     if d.entity_index.len() != d.entities.len() {
         return Err(u.bad("entity_index.length", None));
