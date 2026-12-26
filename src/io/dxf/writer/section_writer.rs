@@ -7664,6 +7664,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 // index parameters. Hosts rebuild them from drawing entities.
                 self.writer.write_subclass("AcDbSpatialIndex")
             }
+            Data::VisualLispData(value) => {
+                self.write_class_object_header(object, "vlo_VL")?;
+                self.writer.write_i32(90, value.flags)?;
+                self.writer.write_i32(91, value.text.len() as i32)?;
+                self.writer.write_i32(92, value.values.len() as i32)?;
+                // AutoCAD writes the last value first.
+                for value in value.values.iter().rev() {
+                    use crate::objects::VisualLispValue as Value;
+                    match value {
+                        Value::Real(real) => self.writer.write_double(40, *real)?,
+                        Value::Object(handle) => self.writer.write_handle(340, *handle)?,
+                    }
+                }
+                self.writer.write_string(300, &value.text)?;
+                Ok(())
+            }
             Data::LayerFilter(value) => {
                 self.write_class_object_header(object, "AcDbLayerFilter")?;
                 self.writer.write_i32(90, value.names.len() as i32)?;

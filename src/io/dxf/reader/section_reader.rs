@@ -515,6 +515,7 @@ fn is_class_object_name(name: &str) -> bool {
         name,
         "SPATIAL_INDEX"
             | "LAYERFILTER"
+            | "VLO-VL"
             | "PARTIAL_VIEWING_INDEX"
             | "VBA_PROJECT"
             | "SECTION_MANAGER"
@@ -5966,6 +5967,26 @@ impl<'a> SectionReader<'a> {
                     min_corner,
                     max_corner,
                     indexed_objects,
+                })
+            }
+            "VLO-VL" => {
+                let section = "vlo_VL";
+                let flags = fields.i32(section, 90);
+                // The last value comes first.
+                let values = fields
+                    .ordered
+                    .iter()
+                    .rev()
+                    .filter_map(|(code, value)| match code {
+                        40 => value.trim().parse().ok().map(VisualLispValue::Real),
+                        340 => Some(VisualLispValue::Object(parse_dxf_handle(value))),
+                        _ => None,
+                    })
+                    .collect();
+                ClassObjectData::VisualLispData(VisualLispData {
+                    flags,
+                    values,
+                    text: fields.string(section, 300),
                 })
             }
             "LAYERFILTER" => {
