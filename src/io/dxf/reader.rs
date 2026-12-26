@@ -10,6 +10,7 @@ pub use stream_reader::DxfStreamReader;
 use stream_reader::XDataRecorder;
 pub use text_reader::DxfTextReader;
 
+use super::xref_layer_links::ReadMode;
 use section_reader::SectionReader;
 
 use crate::document::CadDocument;
@@ -57,6 +58,7 @@ pub struct DxfReader {
     /// Estimated entity count based on stream size (used for pre-allocation).
     estimated_entities: usize,
     source_path: Option<String>,
+    xref_layer_links: ReadMode,
 }
 
 impl DxfReader {
@@ -90,6 +92,7 @@ impl DxfReader {
             config: DxfReaderConfiguration::default(),
             estimated_entities,
             source_path: None,
+            xref_layer_links: ReadMode::Ignore,
         })
     }
 
@@ -125,6 +128,7 @@ impl DxfReader {
             config: DxfReaderConfiguration::default(),
             estimated_entities,
             source_path,
+            xref_layer_links: ReadMode::Ignore,
         })
     }
 
@@ -145,6 +149,22 @@ impl DxfReader {
         }
 
         Ok(buffer == SENTINEL)
+    }
+
+    /// Restore the optional XRECORD from [`DxfWriter::with_xref_layer_links`](super::DxfWriter::with_xref_layer_links).
+    /// Unmarked drawings are unchanged. Invalid or stale records are left in
+    /// place and reported via `read_with_stats` and document notifications.
+    pub fn with_xref_layer_links(mut self) -> Self {
+        self.xref_layer_links = ReadMode::Restore;
+        self
+    }
+
+    /// Restore verified XREF layer links, also recovering a cleared dependency
+    /// flag on an explicitly linked layer whose name has no `|`. Use only when
+    /// a converter cleared these flags. This can undo an intentional edit.
+    pub fn with_xref_layer_link_recovery(mut self) -> Self {
+        self.xref_layer_links = ReadMode::RecoverUnqualified;
+        self
     }
 
     /// Set the reader configuration.
@@ -465,6 +485,20 @@ impl DxfReader {
 
         source_records = source_records.saturating_add(skipped_source_records);
         crate::objects::restore_table_entity_roundtrip(&mut document, &mut diagnostics);
+        if self.xref_layer_links != ReadMode::Ignore {
+            if let Err(reason) = super::xref_layer_links::restore(&mut document, self.xref_layer_links)
+            {
+                let message = format!("Ignored XREF layer links ({reason})");
+                document.notifications.notify(
+                    crate::notification::NotificationType::Warning,
+                    message.clone(),
+                );
+                push_read_diagnostic(
+                    &mut diagnostics,
+                    ReadDiagnostic::new("xref-layer-links-ignored", ReadStage::Objects, message),
+                );
+            }
+        }
         let stats = crate::io::read::ReadStats::from_document(
             &document,
             SourceFormat::Dxf,
