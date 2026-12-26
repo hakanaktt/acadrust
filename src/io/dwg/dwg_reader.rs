@@ -1374,11 +1374,26 @@ impl<R: Read + Seek> DwgReader<R> {
         if magic == *b"AC1009" || magic == *b"AD1009" || magic == *b"AC1006" {
             let mut bytes = Vec::new();
             self.stream.read_to_end(&mut bytes)?;
-            let mut document = match crate::io::dwg::r12::read_document(
+            let mut recovery = crate::io::dwg::r12::TableRecovery::default();
+            let read = crate::io::dwg::r12::read_document(
                 &bytes,
                 self.legacy_font_resolver.as_deref(),
                 self.r12_code_page.as_deref(),
-            ) {
+            )
+            .or_else(|error| {
+                if !failsafe {
+                    return Err(error);
+                }
+                // Whatever else is wrong fails again; report the first error.
+                crate::io::dwg::r12::recover_document(
+                    &bytes,
+                    self.legacy_font_resolver.as_deref(),
+                    self.r12_code_page.as_deref(),
+                    &mut recovery,
+                )
+                .map_err(|_still_unreadable| error)
+            });
+            let mut document = match read {
                 Ok(document) => document,
                 Err(error) if failsafe => {
                     report_read_error(
@@ -1449,15 +1464,44 @@ impl<R: Read + Seek> DwgReader<R> {
             }
             self.report_progress(1000);
             crate::document::sync_dimension_arrow_header(&mut document);
+            let recovered = !recovery.unmarked.is_empty() || recovery.appid_rows.is_some();
+            for table in &recovery.unmarked {
+                report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "legacy-table-sentinels-missing",
+                    ReadStage::RecordStream,
+                    Some(table),
+                    format!(
+                        "Failsafe: AC1009 {table} table has no sentinels; \
+                         its rows were checked by their own CRCs"
+                    ),
+                );
+            }
+            let lost_rows = recovery.appid_rows.map_or(0, |(rows, reason)| {
+                report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "legacy-table-rows-skipped",
+                    ReadStage::RecordStream,
+                    Some("APPID"),
+                    format!("Failsafe: AC1009 APPID rows could not be read: {reason}"),
+                );
+                rows
+            });
+            document
+                .notifications
+                .extend(std::mem::take(&mut self.notifications));
+            let entities = document.entities().count();
             let stats = crate::io::read::ReadStats::from_document(
                 &document,
                 SourceFormat::Dwg,
                 1,
-                document.entities().count(),
-                document.entities().count(),
-                0,
+                entities + lost_rows,
+                entities,
+                lost_rows,
                 true,
-                false,
+                recovered,
                 true,
                 diagnostics,
             );
