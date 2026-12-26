@@ -136,9 +136,6 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     if !d.raw_records.is_empty() {
         return Err(u.unsupported("raw_records"));
     }
-    if !d.unresolved_dictionary_slots.is_empty() {
-        return Err(u.unsupported("unresolved_dictionary_slots"));
-    }
     if !d.original_objects.is_empty() {
         return Err(u.unsupported("original_objects"));
     }
@@ -207,6 +204,11 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for ((owner, _), (_, target)) in &d.unresolved_dictionary_slots {
+        u.protect(*owner);
+        u.protect(*target);
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {

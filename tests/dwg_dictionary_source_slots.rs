@@ -23,7 +23,9 @@ fn fixture(version: DxfVersion) -> (CadDocument, Handle, [Handle; 3]) {
     let reader = DwgObjectReader::new(bytes, version, offsets).unwrap();
     let mut loaded = CadDocument::with_version(version);
     loaded.dwg_source_version = Some(version);
-    DwgDocumentBuilder::new(reader).build(&mut loaded);
+    let mut builder = DwgDocumentBuilder::new(reader);
+    builder.set_skip_roundtrip_data(true);
+    builder.build(&mut loaded);
     assert!(!loaded.objects.contains_key(&ids[0]));
     assert!(loaded.objects.contains_key(&ids[1]));
     assert!(loaded.objects.remove(&ids[2]).is_some());
@@ -81,4 +83,51 @@ fn do_not_replay_an_absent_slot_on_version_conversion_or_handle_reuse() {
     new_record.handle = absent;
     doc.objects.insert(absent, ObjectType::XRecord(new_record));
     assert_eq!(entries(&save(&doc), owner), [("Live".to_owned(), live)]);
+}
+
+#[test]
+fn handle_reservation_protects_unresolved_dictionary_slots() {
+    let mut source = CadDocument::with_version(DxfVersion::AC1032);
+    let layer = source.layers.get("0").unwrap().handle;
+    let _live = source.ensure_xrecord(layer, "Live");
+    let owner = source.extension_dictionary_handle(layer).unwrap();
+    // Place the absent target above every other handle in the drawing so
+    // handle reservation must see `unresolved_dictionary_slots` to avoid it.
+    let high_absent = Handle::new(source.next_handle() + 500);
+    let mut absent_rec = acadrust::objects::XRecord::new();
+    absent_rec.handle = high_absent;
+    absent_rec.owner = owner;
+    absent_rec.reactors.push(owner);
+    source
+        .objects
+        .insert(high_absent, ObjectType::XRecord(absent_rec));
+    let ObjectType::Dictionary(dict) = source.objects.get_mut(&owner).unwrap() else {
+        panic!("expected a dictionary")
+    };
+    dict.entries.insert(0, ("Absent".into(), high_absent));
+
+    let mut input = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&source).unwrap()));
+    let header = input.read_file_header().unwrap();
+    let mut offsets =
+        read_handles(&input.get_section_buffer("AcDb:Handles", &header).unwrap()).unwrap();
+    assert!(offsets.remove(&high_absent.value()).is_some());
+    let bytes = input
+        .get_section_buffer("AcDb:AcDbObjects", &header)
+        .unwrap();
+    let reader = DwgObjectReader::new(bytes, DxfVersion::AC1032, offsets).unwrap();
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    doc.dwg_source_version = Some(DxfVersion::AC1032);
+    let mut builder = DwgDocumentBuilder::new(reader);
+    builder.set_skip_roundtrip_data(true);
+    builder.build(&mut doc);
+
+    for object in doc.objects.values_mut() {
+        if let ObjectType::XRecord(x) = object {
+            x.raw_dwg_data = None;
+            x.raw_dwg_handle_bits = 0;
+        }
+    }
+    let reserved = doc.try_reserve_handles(2).unwrap();
+    assert!(reserved.get(0).unwrap().value() > high_absent.value());
+    assert_eq!(entries(&save(&doc), owner)[0], ("Absent".into(), high_absent));
 }
