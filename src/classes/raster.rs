@@ -91,6 +91,7 @@ pub(crate) fn embedded_image(data: &ToolsetEntity, common: &EntityCommon) -> Opt
         type_code: data.dwg_type_code,
         reference_forms,
         tail,
+        online_map: None,
     }));
     Some(image)
 }

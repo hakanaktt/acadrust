@@ -4299,6 +4299,11 @@ impl<'a> DwgObjectWriter<'a> {
             None => self.class_type_code("IMAGE", common::OBJ_IMAGE),
         };
         self.entity_preamble(type_code, &e.common);
+        if let Some(map) = stored.and_then(|class| class.online_map.as_deref()) {
+            online_map::write(&mut self.writer, self.version.r2010_plus(), e, map);
+            self.register_object(e.common.handle);
+            return;
+        }
         let forms = stored.map_or([None, None], |class| class.reference_forms);
         write_raster_image_body(&mut self.writer, self.version.r2010_plus(), e, forms);
         for &bit in stored.map_or(&[][..], |class| &class.tail[..]) {

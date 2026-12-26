@@ -6493,13 +6493,28 @@ impl DwgDocumentBuilder {
                                     }
                                 }
                             } else {
-                                let mut e = UnknownEntity::new(name);
-                                e.common = entity_common;
-                                e.dwg_type_code = type_code;
-                                e.dwg_handle_bits = reader.get_handle_bits();
-                                e.raw_dwg_data = Some(reader.raw_merged_data());
-                                e.dwg_source_version = Some(document.version);
-                                document.push_entity(EntityType::Unknown(e));
+                                let map = (name == online_map::ONLINE_MAP)
+                                    .then(|| {
+                                        let cpp = class_names.cpp.get(&type_code).cloned();
+                                        online_map::read(
+                                            &mut reader.clone(),
+                                            &entity_common,
+                                            cpp.unwrap_or_default(),
+                                            type_code,
+                                        )
+                                    })
+                                    .flatten();
+                                if let Some(map) = map {
+                                    document.push_entity(EntityType::RasterImage(map));
+                                } else {
+                                    let mut e = UnknownEntity::new(name);
+                                    e.common = entity_common;
+                                    e.dwg_type_code = type_code;
+                                    e.dwg_handle_bits = reader.get_handle_bits();
+                                    e.raw_dwg_data = Some(reader.raw_merged_data());
+                                    e.dwg_source_version = Some(document.version);
+                                    document.push_entity(EntityType::Unknown(e));
+                                }
                             }
                         }
                     }

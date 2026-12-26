@@ -1,8 +1,61 @@
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::objects::*;
-use crate::types::Handle;
+use crate::types::{DxfVersion, Handle};
 
 use super::DwgObjectWriter;
+
+/// The cached curve of an edge as the target version stores it: from AC1027
+/// on (`last_real`) an arc and an ellipse have one more real after their
+/// angles, before it none.
+fn edge_curve_for(kind: i32, curve: &[AssocCurveValue], last_real: bool) -> Vec<AssocCurveValue> {
+    fn copy(kind: i32, rest: &mut &[AssocCurveValue], last_real: bool, out: &mut Vec<AssocCurveValue>) {
+        fn take(count: usize, rest: &mut &[AssocCurveValue], out: &mut Vec<AssocCurveValue>) -> i32 {
+            let (taken, left) = rest.split_at(count.min(rest.len()));
+            out.extend_from_slice(taken);
+            *rest = left;
+            match taken.first() {
+                Some(AssocCurveValue::Int(first)) => *first,
+                _ => 0,
+            }
+        }
+        match kind {
+            11 | 17 => {
+                take(if kind == 11 { 6 } else { 7 }, rest, out);
+                let mut last = Vec::new();
+                if matches!(rest.first(), Some(AssocCurveValue::Real(_))) {
+                    take(1, rest, &mut last);
+                }
+                if last_real {
+                    out.push(last.pop().unwrap_or(AssocCurveValue::Real(0.0)));
+                }
+            }
+            19 | 23 => {
+                take(2, rest, out);
+            }
+            42 => {
+                take(4, rest, out);
+                for _ in 0..3 {
+                    let length = take(3, rest, out);
+                    take(length.max(0) as usize, rest, out);
+                }
+            }
+            47 => {
+                for _ in 0..take(1, rest, out) {
+                    if rest.is_empty() {
+                        break;
+                    }
+                    let part = take(1, rest, out);
+                    copy(part, rest, last_real, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (mut rest, mut out) = (curve, Vec::with_capacity(curve.len() + 1));
+    copy(kind, &mut rest, last_real, &mut out);
+    out.extend_from_slice(rest);
+    out
+}
 
 impl DwgObjectWriter<'_> {
     fn write_assoc_handle(&mut self, kind: DwgReferenceType, value: Handle) {
@@ -882,7 +935,8 @@ impl DwgObjectWriter<'_> {
                 // A detached edge stores no cached curve after the flag.
                 if value.has_action {
                     self.writer.write_bit_long(value.action_type);
-                    for item in &value.curve {
+                    let last_real = self.dxf_version >= DxfVersion::AC1027;
+                    for item in &edge_curve_for(value.action_type, &value.curve, last_real) {
                         match item {
                             AssocCurveValue::Bool(value) => self.writer.write_bit(*value),
                             AssocCurveValue::Int(value) => self.writer.write_bit_long(*value),
