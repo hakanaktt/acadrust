@@ -15,7 +15,6 @@
 
 use crate::document::CadDocument;
 use crate::entities::*;
-use crate::entities::attribute_entity::multiline_attribute_placement;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::common::*;
 use crate::io::dwg::dwg_stream_readers::object_reader::entities;
@@ -4384,7 +4383,9 @@ impl DwgDocumentBuilder {
         Self::hydrate_block_markers(document);
         Self::number_paper_space_viewports(document);
         // Before R2018 a multiline attribute is stored as one attribute per
-        // line plus an ACAD_MLATT record, as in DXF.
+        // line plus an ACAD_MLATT record, as in DXF. Only that representation
+        // needs placement reconstruction. In R2018+ the outer ATTRIB/ATTDEF
+        // and its embedded MTEXT have independent placements, even for left/baseline.
         if document.version < crate::types::DxfVersion::AC1032 {
             crate::io::dxf::multiline_attributes::merge(document, true);
         }
@@ -5774,23 +5775,6 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
-                    if let Some(mtext) = e.embedded_mtext.as_deref().filter(|_| {
-                        data.text_data.horizontal_alignment == 0
-                            && data.text_data.vertical_alignment == 0
-                    }) {
-                        (
-                            e.horizontal_alignment,
-                            e.vertical_alignment,
-                            e.alignment_point,
-                            e.insertion_point,
-                        ) = multiline_attribute_placement(
-                            mtext,
-                            e.normal,
-                            e.rotation,
-                            e.height,
-                            e.insertion_point,
-                        );
-                    }
                     document.push_entity(EntityType::AttributeDefinition(e));
                 }
                 OBJ_ATTRIB => {
@@ -5853,23 +5837,6 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
-                    if let Some(mtext) = e.embedded_mtext.as_deref().filter(|_| {
-                        data.text_data.horizontal_alignment == 0
-                            && data.text_data.vertical_alignment == 0
-                    }) {
-                        (
-                            e.horizontal_alignment,
-                            e.vertical_alignment,
-                            e.alignment_point,
-                            e.insertion_point,
-                        ) = multiline_attribute_placement(
-                            mtext,
-                            e.normal,
-                            e.rotation,
-                            e.height,
-                            e.insertion_point,
-                        );
-                    }
                     // Collect pending — will be attached to parent INSERT
                     // after Pass 2 (owner_handle = INSERT handle).
                     pending_attributes
@@ -10117,6 +10084,7 @@ mod hatch_context_regression_tests {
 #[cfg(test)]
 mod multiline_attribute_placement_tests {
     use super::*;
+    use crate::entities::attribute_entity::multiline_attribute_placement;
     use crate::types::Vector3;
 
     /// Attribute A0FC of hakanaktt/acadrust#1588: middle left, height 0.5.
