@@ -7,6 +7,7 @@
 //! numbers, the count of the numbers (the ids and itself) and the ids.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use super::CadDocument;
 use crate::entities::EntityType;
@@ -46,9 +47,31 @@ fn encode(ids: &[i32]) -> Vec<XRecordEntry> {
 }
 
 impl CadDocument {
+    /// The entries of the round-trip record of `polyline`; `owned` is
+    /// [`Self::owned_dictionaries`], so that a drawing of many polylines is
+    /// not walked for each.
+    fn round_trip_entries(
+        &self,
+        polyline: Handle,
+        owned: &HashMap<Handle, Handle>,
+    ) -> Option<&[XRecordEntry]> {
+        let dictionary = self.extension_dictionary_handle_in(polyline, owned)?;
+        let Some(ObjectType::Dictionary(dictionary)) = self.objects.get(&dictionary) else {
+            return None;
+        };
+        match self.objects.get(&dictionary.get(RECORD)?)? {
+            ObjectType::XRecord(record) => Some(&record.entries),
+            _ => None,
+        }
+    }
+
     /// The ids an older file keeps for the vertices of `polyline`.
-    pub(super) fn stored_vertex_ids(&self, polyline: Handle) -> Option<Vec<i32>> {
-        let entries = &self.xrecord(polyline, RECORD)?.entries;
+    pub(super) fn stored_vertex_ids(
+        &self,
+        polyline: Handle,
+        owned: &HashMap<Handle, Handle>,
+    ) -> Option<Vec<i32>> {
+        let entries = self.round_trip_entries(polyline, owned)?;
         let bytes: Vec<u8> = entries[section(entries)?]
             .iter()
             .filter_map(|entry| match &entry.value {
@@ -94,6 +117,7 @@ impl CadDocument {
 /// Puts the vertex ids where a file of the version holds them.
 pub(crate) fn prepare_vertex_ids(document: &mut Cow<'_, CadDocument>, version: DxfVersion) {
     let older = version < DxfVersion::AC1024;
+    let owned = document.owned_dictionaries();
     let changed: Vec<(Handle, Vec<i32>)> = document
         .entities()
         .filter_map(|entity| {
@@ -106,8 +130,8 @@ pub(crate) fn prepare_vertex_ids(document: &mut Cow<'_, CadDocument>, version: D
                 ids.extend(polyline.vertices.iter().map(|vertex| vertex.vertex_id));
             }
             let entries = document
-                .xrecord(handle, RECORD)
-                .map_or(&[][..], |record| &record.entries);
+                .round_trip_entries(handle, &owned)
+                .unwrap_or_default();
             let stored = section(entries).map_or(&[][..], |range| &entries[range]);
             let same = if ids.is_empty() {
                 stored.is_empty()

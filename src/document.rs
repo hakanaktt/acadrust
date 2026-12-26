@@ -6326,13 +6326,14 @@ impl CadDocument {
         use std::collections::BTreeSet;
 
         let mut assigned = 0;
+        let owned = self.owned_dictionaries();
         let stored: Vec<(Handle, Vec<i32>)> = self
             .entities()
             .filter_map(|entity| match entity {
                 EntityType::LwPolyline(polyline)
                     if polyline.vertices.iter().all(|vertex| vertex.vertex_id == 0) =>
                 {
-                    let ids = self.stored_vertex_ids(polyline.common.handle)?;
+                    let ids = self.stored_vertex_ids(polyline.common.handle, &owned)?;
                     (ids.len() == polyline.vertices.len()).then_some((polyline.common.handle, ids))
                 }
                 _ => None,
