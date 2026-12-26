@@ -338,7 +338,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for r in document.layers.iter() {
             set.insert(r.handle());
         }
-        for r in document.line_types.iter() {
+        for r in Self::dxf_ltype_records(document) {
             set.insert(r.handle());
         }
         self.text_style_names.clear();
@@ -1458,12 +1458,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    fn dxf_ltype_records(document: &CadDocument) -> Vec<&LineType> {
+        let mut seen = HashSet::new();
+        document
+            .line_types
+            .iter()
+            .filter(|lt| seen.insert(normalize_name(&lt.name)))
+            .collect()
+    }
+
     /// Write LTYPE table
     fn write_ltype_table(&mut self, document: &CadDocument) -> Result<()> {
         let table_handle = document.line_types.handle();
-        self.write_table_header("LTYPE", document.line_types.len(), table_handle, document)?;
+        let records = Self::dxf_ltype_records(document);
+        self.write_table_header("LTYPE", records.len(), table_handle, document)?;
 
-        for ltype in document.line_types.iter() {
+        for ltype in records {
             self.write_ltype_entry(ltype, table_handle, document)?;
             self.write_table_xdata(document, ltype.handle, &[])?;
         }

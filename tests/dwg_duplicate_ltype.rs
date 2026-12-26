@@ -1,4 +1,4 @@
-use acadrust::{CadDocument, DwgReader, DwgWriter, DxfVersion, Handle};
+use acadrust::{CadDocument, DwgReader, DwgWriter, DxfVersion, DxfWriter, Handle};
 use std::io::Cursor;
 
 #[test]
@@ -58,4 +58,53 @@ fn changed_name_overrides_the_old_linetype_reference() {
         read.entities().next().unwrap().common().linetype_handle,
         Some(doc.line_types.get("Continuous").unwrap().handle)
     );
+}
+
+fn ltype_names_in_dxf(dxf: &str) -> Vec<String> {
+    let lines: Vec<&str> = dxf.lines().map(str::trim).collect();
+    let mut in_ltype_table = false;
+    let mut in_record = false;
+    let mut names = Vec::new();
+    for pair in lines.chunks_exact(2) {
+        match (pair[0], pair[1]) {
+            ("0", "TABLE") => in_ltype_table = false,
+            ("2", "LTYPE") if !in_ltype_table && !in_record => in_ltype_table = true,
+            ("0", "ENDTAB") if in_ltype_table => break,
+            ("0", "LTYPE") if in_ltype_table => in_record = true,
+            ("0", _) if in_ltype_table => in_record = false,
+            ("2", name) if in_ltype_table && in_record => {
+                names.push(name.to_ascii_uppercase());
+                in_record = false;
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
+#[test]
+fn dxf_writer_emits_one_ltype_entry_per_name() {
+    for version in [DxfVersion::AC1009, DxfVersion::AC1014, DxfVersion::AC1032] {
+        let mut source = CadDocument::with_version(DxfVersion::AC1014);
+        let mut second = source.line_types.get("Continuous").unwrap().clone();
+        second.handle = source.allocate_handle();
+        source.line_types.add_allow_duplicate(second);
+        let dwg = DwgWriter::write_to_vec(&source).unwrap();
+        let mut doc = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
+        assert_eq!(
+            doc.line_types
+                .iter()
+                .filter(|entry| entry.name.eq_ignore_ascii_case("Continuous"))
+                .count(),
+            2
+        );
+        doc.version = version;
+        let dxf = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
+        let names = ltype_names_in_dxf(&dxf);
+        assert_eq!(
+            names.iter().filter(|n| n.as_str() == "CONTINUOUS").count(),
+            1,
+            "{version:?}: {names:?}"
+        );
+    }
 }
