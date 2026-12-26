@@ -1244,7 +1244,9 @@ pub(crate) fn prepare_table_keys(document: &mut std::borrow::Cow<'_, CadDocument
 
 fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     use crate::objects::{ObjectType, XRecordValue};
-    if document.version < DxfVersion::AC1024 {
+    let version = document.version;
+    crate::document::vertex_ids::prepare_vertex_ids(document, version);
+    if version < DxfVersion::AC1024 {
         return;
     }
     let key_of = |value: &XRecordValue| value.as_string().map(str::to_string);
