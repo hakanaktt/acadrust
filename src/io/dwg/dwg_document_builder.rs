@@ -1071,6 +1071,7 @@ impl DwgDocumentBuilder {
             .set_handle(document.header.vpent_hdr_control_handle);
         document.vx_table.clear();
         document.vx_control_entries.clear();
+        document.unresolved_dictionary_slots.clear();
         let mut handles = self.obj_reader.handles();
         // Decode records in handle order. Polyline children are put back into
         // drawing order afterwards: the owned-handle list on R2004+, or the
@@ -2736,7 +2737,23 @@ impl DwgDocumentBuilder {
                 if document.section_view_style.is_none() {
                     document.section_view_style = chunk.output.section_view_style.take();
                 }
-                document.objects.extend(chunk.output.objects.drain());
+                // The original offset map distinguishes a missing source record
+                // from a filtered object or one deleted after loading.
+                #[expect(clippy::iter_over_hash_type, reason = "each slot is keyed by owner and source ordinal")]
+                for (handle, object) in chunk.output.objects.drain() {
+                    if let crate::objects::ObjectType::Dictionary(dict) = &object {
+                        for (index, entry) in dict.entries.iter().enumerate() {
+                            if !entry.1.is_null()
+                                && self.obj_reader.offset_for(entry.1.value()).is_none()
+                            {
+                                document
+                                    .unresolved_dictionary_slots
+                                    .insert((handle, index), entry.clone());
+                            }
+                        }
+                    }
+                    document.objects.insert(handle, object);
+                }
                 entity_next_handles.extend(chunk.output.entity_next_handles.drain());
                 if let Some(visit) = visit.as_deref_mut() {
                     accept_loaded_entity_batch(document, visit, &mut chunk.output.entities);

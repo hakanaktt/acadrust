@@ -1704,12 +1704,20 @@ impl DwgObjectWriter<'_> {
         {
             dict.entries
                 .iter()
-                .filter(|(_, h)| {
-                    if h.is_null() {
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    let h = entry.1;
+                    let keep = if h.is_null() {
                         preserve_null
+                    } else if self.document.unresolved_dictionary_slots.get(&(dict.handle, index))
+                        == Some(entry)
+                    {
+                        // Handle reuse must not attach an unrelated new entity.
+                        preserve_null && !self.live_handles.contains(&h.value())
                     } else {
-                        self.is_writable_object(h)
-                    }
+                        self.is_writable_object(&h)
+                    };
+                    keep.then_some(entry)
                 })
                 .collect()
         } else {
@@ -1765,8 +1773,8 @@ impl DwgObjectWriter<'_> {
             self.writer
                 .write_handle(DwgReferenceType::SoftOwnership, handle.value());
 
-            // Enqueue referenced objects
-            if !handle.is_null() {
+            // An unresolved slot has no object to serialize.
+            if !handle.is_null() && self.is_writable_object(handle) {
                 self.object_queue.push_back(*handle);
             }
         }

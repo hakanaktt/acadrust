@@ -1535,6 +1535,11 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
 
+    /// Only non-null dictionary slots whose target had no source record.
+    /// The ordinal disambiguates repeated names and repeated handles.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) unresolved_dictionary_slots: SeededMap<(Handle, usize), (String, Handle)>,
+
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
     /// empty preview when `None`. Not part of DXF.
@@ -1786,6 +1791,7 @@ impl CadDocument {
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
             source_hatch_links: SeededMap::default(),
+            unresolved_dictionary_slots: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,
