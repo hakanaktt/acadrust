@@ -2,6 +2,13 @@
 
 ### Unreleased
 
+- **Civil alignments: spiral groups are drawn in the shape they store** - a spiral-curve-spiral, and every other group with a spiral definition, was laid out with clothoids whatever its shape, so a Bloss or sinusoidal one had its curve up to 26 cm off and wrong stations after it. A compound spiral or a group stored by its A is left undrawn with another shape than a clothoid, as is a shape that is not decoded (#1898).
+- **DWG: the vertices and SEQEND of a polyline keep their own display values** - color, visibility and linetype scale, the lineweight of a 3D vertex and the lineweight and linetype of a SEQEND were replaced by the polyline's. They are kept where they differ from it (#1758, #1765, #1772).
+- **DWG: linetype records of one name stay apart** - a second record with the name of another replaced it on reading, and an entity that uses it lost its reference. A DXF still gets one entry for each name (#1737).
+- **DWG: a dictionary keeps the entries whose object the file did not have** - they were dropped on a save in the same version (#1881).
+- **DWG: an XRECORD whose owner the file did not have keeps its reactor** - as long as it is unchanged and saved in the same version (#1751).
+- **DXF: an associative HATCH without source objects stays associative** - group 71 was cleared when every path had 97 = 0 (#1885).
+- **DXF: an unchanged `ACDB_RECOMPOSE_DATA` keeps its order** - its targets were sorted, and an empty record was left out (#1888).
 - **DWG R2004 and later: a small drawing whose page map is one literal run opens** - the first byte of a compressed stream may be above 0x11, which is a run of that byte less 0x11 literals. It was read as a match with nothing before it, so the map came out wrong and the file was refused with "section map page not found" (#1896).
 - **Modeler data is written in the release of the drawing's version** - release 215 for R2010, 212 for R2007 and 208 for R2004, in a DWG and a DXF. AutoCAD left a solid with later data out of an R2010 DXF. Spline geometry is converted for R2010 only; `AcisData::for_version` says what cannot be (#1852).
 - **A NURBS surface is a plain surface before R2013** - the entity NURBSURFACE, with which AutoCAD refuses an older DWG, is written as a SURFACE, as AutoCAD writes it (#1848).
