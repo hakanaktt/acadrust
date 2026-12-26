@@ -265,6 +265,12 @@ pub struct VPortData {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AppIdData {
     pub name: String,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub xref_reference: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub xref_resolved: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub xref_dependent: bool,
     pub unknown_byte: u8,
     pub xref_handle: u64,
 }
@@ -1094,13 +1100,16 @@ pub fn read_vport(reader: &mut DwgMergedReader, version: DwgVersion) -> VPortDat
 /// Read APPID table entry data.
 pub fn read_appid(reader: &mut DwgMergedReader, version: DwgVersion) -> AppIdData {
     let name = reader.read_variable_text();
-    read_xref_dependant_bits(reader, version);
+    let xref = read_xref_table_flags(reader, version);
 
     let unknown_byte = reader.read_byte();
     let xref_handle = reader.read_handle();
 
     AppIdData {
         name,
+        xref_reference: xref.reference,
+        xref_resolved: xref.resolved,
+        xref_dependent: xref.dependent,
         unknown_byte,
         xref_handle,
     }

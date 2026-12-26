@@ -28,20 +28,6 @@ use super::stream_writer::{DxfStreamWriter, DxfStreamWriterExt};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-/// Sanitize a symbol table record name: strip control characters and
-/// characters forbidden by ACAD (`< > / \ " : ; ? * | , = \``).
-fn sanitize_symbol_name(name: &str) -> String {
-    name.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(
-                    c,
-                    '<' | '>' | '/' | '\\' | '"' | ':' | ';' | '?' | '*' | '|' | ',' | '=' | '`'
-                )
-        })
-        .collect()
-}
-
 /// Whether a 2D heavy polyline can be down-saved as LWPOLYLINE.
 ///
 /// LWPOLYLINE cannot represent 3D polylines, polygon/polyface meshes or
@@ -2046,8 +2032,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         owner: Handle,
         document: &CadDocument,
     ) -> Result<()> {
-        // Sanitize name: strip control chars and characters forbidden in symbol table names
-        let name = sanitize_symbol_name(appid.name());
+        let name = appid.file_name();
         if name.is_empty() {
             return Ok(());
         }
@@ -2056,7 +2041,17 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_subclass("AcDbSymbolTableRecord")?;
         self.writer.write_subclass("AcDbRegAppTableRecord")?;
         self.writer.write_string(2, &name)?;
-        self.writer.write_i16(70, 0)?;
+        let mut flags = 0;
+        if appid.xref_dependent {
+            flags |= 0x10;
+        }
+        if appid.xref_resolved {
+            flags |= 0x20;
+        }
+        if appid.xref_reference {
+            flags |= 0x40;
+        }
+        self.writer.write_i16(70, flags)?;
         self.write_table_xdata(document, appid.handle, &[])?;
         Ok(())
     }

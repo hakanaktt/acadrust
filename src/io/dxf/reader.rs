@@ -390,6 +390,7 @@ impl DxfReader {
         renumber_proxy_classes(&mut document, &file_classes);
         add_referenced_missing_layers(&mut document);
         document.resolve_references();
+        resolve_appid_xrefs(&mut document);
         // Must follow `resolve_references`: handle-less legacy table records
         // (R12 STYLE entries) only receive their handles there, so running this
         // earlier would resolve every reference to a null handle.
@@ -754,6 +755,25 @@ impl DxfReader {
             }
         }
         Ok(())
+    }
+}
+
+/// DXF carries no APPID block pointer. Look it up after reading BLOCKS
+/// and repairing handles. A prefix alone cannot establish a dependency.
+fn resolve_appid_xrefs(document: &mut CadDocument) {
+    for app in document.app_ids.iter_mut().filter(|app| app.xref_dependent) {
+        let Some((prefix, suffix)) = app.name.rsplit_once('|') else {
+            continue;
+        };
+        if prefix.is_empty() || suffix.is_empty() {
+            continue;
+        }
+        // A nested name must match the full block name, not just its root.
+        if let Some(block) = document.block_records.get(prefix) {
+            if block.flags.is_xref || block.flags.is_xref_overlay {
+                app.xref_block_record_handle = block.handle;
+            }
+        }
     }
 }
 
