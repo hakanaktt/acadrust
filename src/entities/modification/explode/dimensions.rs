@@ -24,45 +24,74 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
     } else {
         style.dimdec.clamp(0, 12) as usize
     };
-    let mut text = format!("{value:.decimals$}");
-    if style.dimdsep == 44 {
-        text = text.replace('.', ",");
-    }
-    // DIMAZIN counts 1 leading, 2 trailing; DIMZIN's decimal bits are 4 and 8
-    // (its low two bits are about feet and inches).
-    let (leading, trailing) = if is_angular {
-        (style.dimazin & 1 != 0, style.dimazin & 2 != 0)
+    let mut text = if !is_angular && matches!(style.dimlunit, 1 | 3 | 4 | 5) {
+        // DIMZIN low two bits follow AutoCAD DXF group 78:
+        // 0 = suppress both, 1 = include both, 2 = include feet / suppress inches,
+        // 3 = suppress feet / include inches. Bits 4 and 8 control decimal zeros.
+        let (feet, inches) = match style.dimzin & 3 {
+            0 => (true, true),
+            1 => (false, false),
+            2 => (false, true),
+            _ => (true, false),
+        };
+        let zeros = crate::fields::Zeros {
+            feet,
+            inches,
+            leading: style.dimzin & 4 != 0,
+            trailing: style.dimzin & 8 != 0,
+        };
+        let ds = if style.dimdsep == 44 { ',' } else { '.' };
+        crate::fields::format_linear_unit(
+            value,
+            i64::from(style.dimlunit),
+            decimals,
+            zeros,
+            ds,
+            None,
+            style.dimfrac,
+        )
     } else {
-        (style.dimzin & 4 != 0, style.dimzin & 8 != 0)
+        let mut decimal_text = format!("{value:.decimals$}");
+        if style.dimdsep == 44 {
+            decimal_text = decimal_text.replace('.', ",");
+        }
+        // DIMAZIN counts 1 leading, 2 trailing; DIMZIN's decimal bits are 4 and 8
+        // (its low two bits are about feet and inches).
+        let (leading, trailing) = if is_angular {
+            (style.dimazin & 1 != 0, style.dimazin & 2 != 0)
+        } else {
+            (style.dimzin & 4 != 0, style.dimzin & 8 != 0)
+        };
+        if leading {
+            if let Some(index) = decimal_text.find("0.") {
+                if index == 0 {
+                    decimal_text.remove(0);
+                } else if index == 1 && decimal_text.starts_with('-') {
+                    decimal_text.remove(1);
+                }
+            }
+            if let Some(index) = decimal_text.find("0,") {
+                if index == 0 {
+                    decimal_text.remove(0);
+                } else if index == 1 && decimal_text.starts_with('-') {
+                    decimal_text.remove(1);
+                }
+            }
+        }
+        if trailing {
+            let separator = if style.dimdsep == 44 { ',' } else { '.' };
+            if let Some(index) = decimal_text.find(separator) {
+                let trimmed = decimal_text.trim_end_matches('0');
+                decimal_text = trimmed.trim_end_matches(separator).to_owned();
+                if decimal_text.is_empty() || decimal_text == "-" {
+                    decimal_text = "0".to_owned();
+                } else if index >= decimal_text.len() && decimal_text.ends_with(separator) {
+                    decimal_text.pop();
+                }
+            }
+        }
+        decimal_text
     };
-    if leading {
-        if let Some(index) = text.find("0.") {
-            if index == 0 {
-                text.remove(0);
-            } else if index == 1 && text.starts_with('-') {
-                text.remove(1);
-            }
-        }
-        if let Some(index) = text.find("0,") {
-            if index == 0 {
-                text.remove(0);
-            } else if index == 1 && text.starts_with('-') {
-                text.remove(1);
-            }
-        }
-    }
-    if trailing {
-        let separator = if style.dimdsep == 44 { ',' } else { '.' };
-        if let Some(index) = text.find(separator) {
-            let trimmed = text.trim_end_matches('0');
-            text = trimmed.trim_end_matches(separator).to_owned();
-            if text.is_empty() || text == "-" {
-                text = "0".to_owned();
-            } else if index >= text.len() && text.ends_with(separator) {
-                text.pop();
-            }
-        }
-    }
     // DIMPOST is for lengths; an angle takes the degree sign.
     if is_angular {
         text.push('\u{b0}');

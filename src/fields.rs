@@ -1967,11 +1967,11 @@ impl Picture {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Zeros {
-    feet: bool,
-    inches: bool,
-    leading: bool,
-    trailing: bool,
+pub(crate) struct Zeros {
+    pub(crate) feet: bool,
+    pub(crate) inches: bool,
+    pub(crate) leading: bool,
+    pub(crate) trailing: bool,
 }
 
 fn format_number(doc: &CadDocument, value: f64, pic: &str) -> String {
@@ -2061,6 +2061,22 @@ fn six_decimals(v: f64) -> String {
 }
 
 fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char>) -> String {
+    format_linear_unit(v, mode, prec, z, ds, th, 2)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper shared by field pictures and dimension formatting"
+)]
+pub(crate) fn format_linear_unit(
+    v: f64,
+    mode: i64,
+    prec: usize,
+    z: Zeros,
+    ds: char,
+    th: Option<char>,
+    frac_format: i16,
+) -> String {
     let a = v.abs();
     let decimal = |x: f64, p: usize| {
         let m = 10f64.powi(p as i32);
@@ -2091,15 +2107,24 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
         format!("{int}{frac}")
     };
     // Whole units and a reduced 1/2^prec fraction.
-    let fraction = |x: f64| {
+    let fraction = |x: f64| -> Option<(i64, i64, i64)> {
         let den = 1i64 << prec.min(8);
-        let n = (x * den as f64).round() as i64;
+        let scaled = (x * den as f64).round();
+        if !scaled.is_finite() || scaled < 0.0 || scaled > i64::MAX as f64 {
+            return None;
+        }
+        let n = scaled as i64;
         let (whole, mut num, mut den) = (n / den, n % den, den);
         while num != 0 && num % 2 == 0 {
             num /= 2;
             den /= 2;
         }
-        (whole, num, den)
+        Some((whole, num, den))
+    };
+    let fmt_frac = |num: i64, den: i64| match frac_format {
+        0 => format!("\\S{num}/{den};"),
+        1 => format!("\\S{num}#{den};"),
+        _ => format!("{num}/{den}"),
     };
     let text = match mode {
         1 => {
@@ -2140,35 +2165,37 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
                 format!("{feet}'-{}\"", decimal(inches, prec))
             }
         }
-        4 => {
-            let (inches, num, den) = fraction(a);
-            let (feet, inch) = (inches / 12, inches % 12);
-            let frac = if num != 0 {
-                format!("{num}/{den}")
-            } else {
-                String::new()
-            };
-            let inch_text = |drop_zero: bool| match (inch, frac.is_empty()) {
-                (0, false) if drop_zero => frac.clone(),
-                (i, false) => format!("{i} {frac}"),
-                (i, true) => i.to_string(),
-            };
-            if z.feet && feet == 0 {
-                format!("{}\"", inch_text(true))
-            } else if z.inches && inch == 0 && num == 0 {
-                format!("{feet}'")
-            } else {
-                format!("{feet}'-{}\"", inch_text(false))
+        4 => match fraction(a) {
+            Some((inches, num, den)) => {
+                let (feet, inch) = (inches / 12, inches % 12);
+                let frac = if num != 0 {
+                    fmt_frac(num, den)
+                } else {
+                    String::new()
+                };
+                let inch_text = |drop_zero: bool| match (inch, frac.is_empty()) {
+                    (0, false) if drop_zero => frac.clone(),
+                    (i, false) => format!("{i} {frac}"),
+                    (i, true) => i.to_string(),
+                };
+                if z.feet && feet == 0 {
+                    format!("{}\"", inch_text(true))
+                } else if z.inches && inch == 0 && num == 0 {
+                    format!("{feet}'")
+                } else {
+                    format!("{feet}'-{}\"", inch_text(false))
+                }
             }
-        }
-        5 => {
-            let (whole, num, den) = fraction(a);
-            match (whole, num) {
+            None => decimal(a, prec),
+        },
+        5 => match fraction(a) {
+            Some((whole, num, den)) => match (whole, num) {
                 (w, 0) => format!("{w}"),
-                (0, n) => format!("{n}/{den}"),
-                (w, n) => format!("{w} {n}/{den}"),
-            }
-        }
+                (0, n) => fmt_frac(n, den),
+                (w, n) => format!("{w} {}", fmt_frac(n, den)),
+            },
+            None => decimal(a, prec),
+        },
         _ => decimal(a, prec),
     };
     signed(v < 0.0, text)
