@@ -63,7 +63,7 @@
 //! an empty folder. Skipped without `ENTDEL_CAP_DIR`.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::remove_intersection;
+use acadrust::classes::aec::civil::create::remove_intersection;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::error::DxfError;
 use acadrust::io::dwg::security::md5;

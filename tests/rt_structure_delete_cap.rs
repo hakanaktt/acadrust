@@ -34,7 +34,7 @@
 //! `MANIFEST.md5` before anything is compared, so the test fails over
 //! an empty folder. Skipped without `ENTDEL_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::create::remove_structure;
+use acadrust::classes::aec::civil::create::remove_structure;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};

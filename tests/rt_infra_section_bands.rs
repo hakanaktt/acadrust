@@ -9,7 +9,7 @@
 //! the drawing carries none.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::SectionDataBandGroup;
+use acadrust::classes::aec::civil::SectionDataBandGroup;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 
@@ -44,12 +44,12 @@ fn the_drawing_data_bands_read_by_their_fields() {
         assert_eq!(g.labels.len(), 61);
         // The band's edges: the start mark, then the offsets, then the
         // end mark; the offsets step 10 over the full width, 0 unlabeled.
-        assert_eq!(g.labels[0].keys[0], (0x0302_C108, acadrust::classes::civil::BandKeyValue::Byte(1)));
-        assert_eq!(g.labels[60].keys[0], (0x0302_C109, acadrust::classes::civil::BandKeyValue::Byte(1)));
+        assert_eq!(g.labels[0].keys[0], (0x0302_C108, acadrust::classes::aec::civil::BandKeyValue::Byte(1)));
+        assert_eq!(g.labels[60].keys[0], (0x0302_C109, acadrust::classes::aec::civil::BandKeyValue::Byte(1)));
         assert_eq!(g.offsets(), offsets);
         // The offset-0 label between the negative and positive offsets:
         // the band number alone, run 0xA003, its one key id.
-        assert_eq!(g.labels[30].keys, vec![(0x0101_5013, acadrust::classes::civil::BandKeyValue::Long(1))]);
+        assert_eq!(g.labels[30].keys, vec![(0x0101_5013, acadrust::classes::aec::civil::BandKeyValue::Long(1))]);
         assert_eq!(g.labels[30].run, 0xA003);
         assert_eq!(g.labels[30].ids, vec![0x0101_5013]);
         assert!(g.labels.iter().enumerate().all(|(i, l)| i == 30 || (l.run == 0xA001 && l.ids == [0x0101_5013, 0x0202_C012, 0x0302_C108, 0x0302_C109])));

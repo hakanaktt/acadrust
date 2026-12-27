@@ -2,7 +2,7 @@
 //! LB61_update stages, `LB61_update_1.dwg` → `LB61_update_2.dwg`, the
 //! application's flip of the Annotate command's own untouched flow path
 //! label `0x2031`): opening stage 1 and flipping `0x2031` through
-//! [`flip_flow_path_label`](acadrust::classes::civil::create::flip_flow_path_label)
+//! [`flip_flow_path_label`](acadrust::classes::aec::civil::create::flip_flow_path_label)
 //! writes the label's MAPPED parity equal to the application's stage-2
 //! label BIT FOR BIT — the whole record (the label's first override
 //! block born with words `(0, 0)`, no preview bits, RC 8, the flip
@@ -40,7 +40,7 @@
 //! `LB61_update_crate_flip.dwg` and re-read.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::flip_flow_path_label;
+use acadrust::classes::aec::civil::create::flip_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -60,7 +60,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
+fn aec_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
@@ -71,7 +71,7 @@ fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 }
 
 /// The label's decoded record and reference stream.
-fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
+fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::aec::civil::LabelGroupRecord, Vec<(u64, u8)>) {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => {
@@ -144,8 +144,8 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
     // the application's exactly inside the two unmapped anchor spans —
     // the flip's re-anchoring (see the module doc) — and is byte for
     // byte the application's everywhere else, record included.
-    let mine_raw = arch_raw(&doc, LABEL).expect("the written label is in the model");
-    let app_raw = arch_raw(&stage2, LABEL).expect("the flipped label is in stage 2");
+    let mine_raw = aec_raw(&doc, LABEL).expect("the written label is in the model");
+    let app_raw = aec_raw(&stage2, LABEL).expect("the flipped label is in stage 2");
     assert_eq!(mine_raw.len(), app_raw.len(), "the raws are of one length");
     assert_eq!(&mine_raw[0..16], &app_raw[0..16], "the header carries");
     assert_eq!(&mine_raw[41..216], &app_raw[41..216], "the zone between the anchors and the record carries");
@@ -162,7 +162,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
             if h == LABEL {
                 continue;
             }
-            let before = arch_raw(&stage1, h).unwrap_or_else(|| panic!("entity {h:X} vanished"));
+            let before = aec_raw(&stage1, h).unwrap_or_else(|| panic!("entity {h:X} vanished"));
             let mine = match &x.data {
                 ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
                 _ => panic!("entity {h:X}: not an architecture record"),
@@ -183,7 +183,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
     // bytes, the application's own save noise — the stage pairs prove
     // it), which the crate carries at stage 1's bytes, as any crate
     // write must.
-    let mut arch_raws = |doc: &CadDocument| -> std::collections::BTreeMap<u64, Option<Vec<u8>>> {
+    let mut aec_raws = |doc: &CadDocument| -> std::collections::BTreeMap<u64, Option<Vec<u8>>> {
         let mut m: std::collections::BTreeMap<u64, Option<Vec<u8>>> = doc
             .entities()
             .filter_map(|e| match e {
@@ -205,8 +205,8 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
         }
         m
     };
-    let mine_raws = arch_raws(&doc);
-    let theirs_raws = arch_raws(&stage2);
+    let mine_raws = aec_raws(&doc);
+    let theirs_raws = aec_raws(&stage2);
     let mut differing = mine_raws
         .iter()
         .filter(|(h, v)| **h != LABEL && theirs_raws.get(h) != Some(*v))
@@ -231,7 +231,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
         assert!(!path.exists(), "the staged output exists — the staging is write-once");
         DwgWriter::write_to_file(&path, &doc).expect("the crate file is written");
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let staged_raw = arch_raw(&back, LABEL).expect("the staged file carries the label");
+        let staged_raw = aec_raw(&back, LABEL).expect("the staged file carries the label");
         assert_eq!(staged_raw.len(), app_raw.len(), "the staged raw is of one length");
         assert_eq!(&staged_raw[41..216], &app_raw[41..216], "the staged zone between the anchors and the record");
         assert_eq!(&staged_raw[330..], &app_raw[330..], "the staged record's bytes to the end are the application's");

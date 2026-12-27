@@ -48,11 +48,11 @@
 //! naming an empty folder, every test fails.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{
+use acadrust::classes::aec::civil::create::{
     add_alignment_label_group, remove_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup,
     AlignmentLabelGroupKind, LabelKeyValue,
 };
-use acadrust::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
+use acadrust::classes::aec::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
@@ -578,7 +578,7 @@ fn map_label(l: &LabelGroupLabel, app: u64) -> AlignmentGroupLabel {
 /// The five settings doubles out of the decoded settings (the writer's
 /// BD doubles[2] and the reader's BL stagger consume the same 2 mode
 /// bits — the recorded form is 0 in both).
-fn map_doubles(s: &acadrust::classes::civil::LabelGroupSettings, app: u64) -> [f64; 5] {
+fn map_doubles(s: &acadrust::classes::aec::civil::LabelGroupSettings, app: u64) -> [f64; 5] {
     assert_eq!(s.stagger, 0, "{app:#x}: the app settings' stagger reads {} — the create writer serves 0 only", s.stagger);
     assert!(
         s.keys.len() == 1 && matches!(s.keys[0].1, KeyValue::None),

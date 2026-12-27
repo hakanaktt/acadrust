@@ -1,8 +1,8 @@
 //! DXF class definitions (CLASSES section)
 //!
-//! `arch` is the ACAD Arch (AEC) class catalog and the geometry
-//! model used to read, write, build, and modify those entities and objects.
-//! `civil` names the civil toolset classes and decodes their stored geometry.
+//! `aec` is the shared AEC platform model used by Architecture, MEP, and
+//! Civil (`aec::arch` holds Architecture entities and editors; `aec::civil`
+//! holds the Civil 3D catalog, decoders, and constructors).
 //! `map3d` names the map toolset display-management objects.
 //! `raster` reads and writes embedded raster images.
 //! [`toolset`] names the toolset of a registered class; each toolset module
@@ -14,10 +14,8 @@
 //!
 //! Corresponds to the classic `DxfClass` and `DxfClassCollection`.
 
-#[cfg(feature = "arch")]
-pub mod arch;
-#[cfg(feature = "civil")]
-pub mod civil;
+#[cfg(feature = "aec")]
+pub mod aec;
 #[cfg(feature = "map")]
 pub mod map3d;
 pub mod toolset;
@@ -636,6 +634,7 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("ACSH_REVOLVE_CLASS", "AcDbShRevolve", 0, "ObjectDBX Classes", false),
         ("ACSH_SPHERE_CLASS", "AcDbShSphere", 0, "ObjectDBX Classes", false),
         ("ACSH_SUBENT_COLOR_CLASS", "AcDbShSubentColor", 0, "ObjectDBX Classes", false),
+        ("ACSH_SUBENT_MATERIAL_CLASS", "AcDbShSubentMaterial", 0, "ObjectDBX Classes", false),
         ("ACSH_SWEEP_CLASS", "AcDbShSweep", 0, "ObjectDBX Classes", false),
         ("ACSH_TORUS_CLASS", "AcDbShTorus", 0, "ObjectDBX Classes", false),
         ("ACSH_WEDGE_CLASS", "AcDbShWedge", 0, "ObjectDBX Classes", false),

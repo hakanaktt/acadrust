@@ -27,11 +27,11 @@
 //! `algupd14_u_*.dwg` names.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{
+use acadrust::classes::aec::civil::create::{
     set_alignment_label_group, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate,
     AlignmentUpdateLabel, LabelKeyValue,
 };
-use acadrust::classes::civil::{KeyValue, LabelGroupRecord};
+use acadrust::classes::aec::civil::{KeyValue, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

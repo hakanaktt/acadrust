@@ -2,7 +2,7 @@
 //! opening `P1_cogopoint_1.dwg` (the created point `0x6996`, its label
 //! on — the point database's labelled list holds the number with the
 //! point label style reference) and removing the point's label through
-//! [`remove_cogo_point_label`](acadrust::classes::civil::remove_cogo_point_label)
+//! [`remove_cogo_point_label`](acadrust::classes::aec::civil::remove_cogo_point_label)
 //! leaves the same records as the application's own
 //! `LN_cogopoint_labeloff_1.dwg` (md5 `db588c8356266ed764cb80eefa22bc0f`;
 //! `LabelStyleId = ObjectId.Null` on the point, saved): the point's
@@ -23,7 +23,7 @@
 //! is compared. Skipped without `P68_CAP_DIR`; fails on an empty
 //! folder.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::{cogo_points, remove_cogo_point_label};
+use acadrust::classes::aec::civil::{cogo_points, remove_cogo_point_label};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};

@@ -41,8 +41,8 @@
 //! the tree.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::add_station_elevation_label;
-use acadrust::classes::civil::KeyValue;
+use acadrust::classes::aec::civil::create::add_station_elevation_label;
+use acadrust::classes::aec::civil::KeyValue;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

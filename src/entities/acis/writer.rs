@@ -30,7 +30,7 @@ impl SatWriter {
             doc.header.version.sat_version_number(),
             num_records_out,
             doc.header.num_bodies,
-            u32::from(doc.header.has_history)
+            u32::from(doc.header.has_history) | super::release::header_bits(&doc.header)
         )
         .unwrap();
 

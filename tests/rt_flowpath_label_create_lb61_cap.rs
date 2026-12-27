@@ -2,7 +2,7 @@
 //! stages, `LB61_create_1.dwg` → `LB61_create_2.dwg`, the application's
 //! Annotate add of a flow path label on the catchment `0x202F` over the
 //! label style `0x1910`): opening stage 1 and adding the label through
-//! [`add_flow_path_label`](acadrust::classes::civil::create::add_flow_path_label)
+//! [`add_flow_path_label`](acadrust::classes::aec::civil::create::add_flow_path_label)
 //! with the recorded form's own [`NewFlowPathLabel::new`] writes the
 //! label's MAPPED parity equal to the application's `0x2058` BIT FOR
 //! BIT — the record the writer writes IS the app-saved one (the
@@ -40,7 +40,7 @@
 //! `LB61_create_crate.dwg` and re-read.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{add_flow_path_label, NewFlowPathLabel};
+use acadrust::classes::aec::civil::create::{add_flow_path_label, NewFlowPathLabel};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -62,7 +62,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
+fn aec_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
@@ -72,7 +72,7 @@ fn arch_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     }
 }
 
-fn arch_of(doc: &CadDocument, handle: u64) -> Option<String> {
+fn aec_of(doc: &CadDocument, handle: u64) -> Option<String> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
@@ -82,7 +82,7 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<String> {
     }
 }
 
-fn arch_data(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
+fn aec_data(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => Some(a.clone()),
@@ -93,7 +93,7 @@ fn arch_data(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::Toolse
 }
 
 /// The label's decoded record and reference stream.
-fn decoded_of(a: &acadrust::classes::ToolsetEntity) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
+fn decoded_of(a: &acadrust::classes::ToolsetEntity) -> (acadrust::classes::aec::civil::LabelGroupRecord, Vec<(u64, u8)>) {
     let (record, _, _) = a.label_group_record_at().expect("the label decodes");
     (record, a.typed_handles())
 }
@@ -113,7 +113,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
 }
 
 /// Every arch record of the model, entities and objects, by handle.
-fn arch_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
+fn aec_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
     let mut m: BTreeMap<u64, Option<Vec<u8>>> = doc
         .entities()
         .filter_map(|e| match e {
@@ -160,12 +160,12 @@ fn the_captured_create_rebuilds_the_application_s_label() {
     // The inputs: the catchment is the class's own, and the style is a
     // civil record of the model.
     assert_eq!(
-        arch_of(&stage1, CATCHMENT).as_deref(),
+        aec_of(&stage1, CATCHMENT).as_deref(),
         Some("AECC_CATCHMENT"),
         "0x{CATCHMENT:X} is the capture's catchment"
     );
     assert!(
-        arch_of(&stage1, STYLE).is_some() || stage1.objects.contains_key(&Handle::new(STYLE)),
+        aec_of(&stage1, STYLE).is_some() || stage1.objects.contains_key(&Handle::new(STYLE)),
         "0x{STYLE:X} is the capture's label style"
     );
     assert!(!census_lines(&stage2).is_empty(), "stage 2 carries the model");
@@ -184,8 +184,8 @@ fn the_captured_create_rebuilds_the_application_s_label() {
     // decoded record, its bit-exact re-encode over each raw's own
     // record range, and the reference stream.
     assert_eq!(h.value(), ADDED, "the written label takes the application's handle");
-    let mine = arch_data(&doc, ADDED).expect("the written label is in the model");
-    let app = arch_data(&stage2, ADDED).expect("the application's label is in stage 2");
+    let mine = aec_data(&doc, ADDED).expect("the written label is in the model");
+    let app = aec_data(&stage2, ADDED).expect("the application's label is in stage 2");
     let (mine_record, mine_refs) = decoded_of(&mine);
     let (app_record, app_refs) = decoded_of(&app);
     assert_eq!(mine_record, app_record, "the written record must equal the application's 0x{ADDED:X} field for field");
@@ -215,8 +215,8 @@ fn the_captured_create_rebuilds_the_application_s_label() {
 
     // The create moved nothing else: every pre-existing arch record
     // carries stage 1's bytes (crate-vs-crate).
-    let before_raws = arch_raws(&stage1);
-    for (h, v) in arch_raws(&doc) {
+    let before_raws = aec_raws(&stage1);
+    for (h, v) in aec_raws(&doc) {
         if h == ADDED {
             continue;
         }
@@ -232,8 +232,8 @@ fn the_captured_create_rebuilds_the_application_s_label() {
     // THE NOISE FLOOR: against stage 2 the written model differs in
     // exactly the application's one save-noise object beyond the added
     // label — nothing else.
-    let mine_raws = arch_raws(&doc);
-    let theirs_raws = arch_raws(&stage2);
+    let mine_raws = aec_raws(&doc);
+    let theirs_raws = aec_raws(&stage2);
     let mut differing = mine_raws
         .iter()
         .filter(|(h, v)| **h != ADDED && theirs_raws.get(h) != Some(*v))
@@ -258,7 +258,7 @@ fn the_captured_create_rebuilds_the_application_s_label() {
         assert!(!path.exists(), "the staged output exists — the staging is write-once");
         DwgWriter::write_to_file(&path, &doc).expect("the crate file is written");
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let staged = arch_data(&back, ADDED).expect("the staged file carries the label");
+        let staged = aec_data(&back, ADDED).expect("the staged file carries the label");
         let (staged_record, _) = decoded_of(&staged);
         assert_eq!(staged_record, app_record, "the staged file's record equals the application's field for field");
     }

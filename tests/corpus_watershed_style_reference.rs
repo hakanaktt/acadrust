@@ -18,7 +18,7 @@
 //! Runs when `WSHED_CAP_DIR` names the stage folder.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{add_new_label_style, add_tin_surface, default_surface_style, set_surface_watershed_label_style, NewLabelKind};
+use acadrust::classes::aec::civil::{add_new_label_style, add_tin_surface, default_surface_style, set_surface_watershed_label_style, NewLabelKind};
 use acadrust::classes::ToolsetObject;
 use acadrust::objects::ObjectType;
 use acadrust::types::{DxfVersion, Handle, Vector3};
@@ -26,7 +26,7 @@ use acadrust::{CadDocument, DwgReader, DwgWriter};
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -35,7 +35,7 @@ mod engine_support {
 }
 
 fn surface_engine() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
 }
 
 /// The stage's surface style with a watershed reference to read: the

@@ -392,6 +392,13 @@ impl DwgMergedWriter {
         }
     }
 
+    pub(crate) fn write_mtext_text(&mut self, value: &str) {
+        match self.mode {
+            MergeMode::ThreeStream => self.text.write_mtext_text(value),
+            MergeMode::TwoStream => self.main.write_mtext_text(value),
+        }
+    }
+
     /// Write one preserved opaque bit to the text stream.
     pub fn write_text_bit(&mut self, value: bool) {
         match self.mode {

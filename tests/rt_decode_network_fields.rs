@@ -10,7 +10,7 @@
 //! crown band is named exactly by 9 (owner, index) positions. Skipped
 //! without `ENTDEL_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::NetworkPreviewPoint;
+use acadrust::classes::aec::civil::NetworkPreviewPoint;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;

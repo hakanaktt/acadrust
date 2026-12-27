@@ -160,6 +160,26 @@ impl DwgObjectWriter<'_> {
         }
     }
 
+    fn entity_linetype(&self, name: &str, original: Option<Handle>) -> Option<Handle> {
+        let table = &self.document.line_types;
+        let original = original.filter(|h| !h.is_null());
+        let Some(named) = table.get(name) else {
+            return original;
+        };
+        // An explicit handle can select another record of the same name.
+        // A changed name still takes precedence over a stale handle.
+        if let Some(h) = original.filter(|h| *h != named.handle) {
+            if table.iter().any(|lt| {
+                lt.handle == h
+                    && crate::tables::normalize_name(&lt.name)
+                        == crate::tables::normalize_name(&named.name)
+            }) {
+                return Some(h);
+            }
+        }
+        (!named.handle.is_null()).then_some(named.handle)
+    }
+
     // ── register_object ─────────────────────────────────────────────
     /// Finalise the current object record in `self.writer` and append it
     /// to the output stream, recording the handle→offset mapping.
@@ -446,6 +466,34 @@ impl DwgObjectWriter<'_> {
         face_visual_style_handle: &Option<Handle>,
         edge_visual_style_handle: &Option<Handle>,
     ) {
+        // Folded child records keep independent display or stroke overrides in
+        // `folded_records` only where they differed from the parent on read.
+        // New children, reused handles, edited parents and cross-version writes
+        // fall through to the caller's derived values.
+        let folded = if matches!(type_code, OBJ_VERTEX_2D | OBJ_VERTEX_3D | OBJ_SEQEND)
+            && self.document.dwg_source_version == Some(self.dxf_version)
+            && !handle.is_null()
+        {
+            self.document
+                .folded_records
+                .get(&handle)
+                .filter(|record| record.owner == owner_handle && record.kind == type_code)
+        } else {
+            None
+        };
+        let color = folded.and_then(|record| record.color.as_ref()).unwrap_or(color);
+        let line_weight = folded
+            .and_then(|record| record.line_weight.as_ref())
+            .unwrap_or(line_weight);
+        let invisible = folded.and_then(|record| record.invisible).unwrap_or(invisible);
+        let linetype_scale = folded
+            .and_then(|record| record.linetype_scale)
+            .unwrap_or(linetype_scale);
+        let (linetype, linetype_handle) = match folded.and_then(|record| record.linetype.as_ref()) {
+            Some((name, lt_handle)) if type_code == OBJ_SEQEND => (name.as_str(), lt_handle),
+            _ => (linetype, linetype_handle),
+        };
+
         // ── MAIN + HANDLE: shared preamble (type + handle + xdata) ──
         self.write_common_data(type_code, handle, xdata);
 
@@ -554,13 +602,7 @@ impl DwgObjectWriter<'_> {
             self.write_header_handle(DwgReferenceType::HardPointer, handle, layer_h.value(), &mut stored);
 
             let lt_lower = linetype.to_ascii_lowercase();
-            let resolved_linetype = self
-                .document
-                .line_types
-                .get(linetype)
-                .map(|lt| lt.handle)
-                .or(*linetype_handle)
-                .filter(|handle| !handle.is_null());
+            let resolved_linetype = self.entity_linetype(linetype, *linetype_handle);
             let has_preserved_handle = linetype_handle.filter(|handle| !handle.is_null()).is_some();
             let is_bylayer =
                 (lt_lower == "bylayer" || lt_lower.is_empty()) && !has_preserved_handle;
@@ -643,13 +685,7 @@ impl DwgObjectWriter<'_> {
         // ── MAIN: Linetype flags ──
         // 00 = bylayer, 01 = byblock, 10 = continuous, 11 = handle present
         let lt_lower = linetype.to_ascii_lowercase();
-        let resolved_linetype = self
-            .document
-            .line_types
-            .get(linetype)
-            .map(|lt| lt.handle)
-            .or(*linetype_handle)
-            .filter(|handle| !handle.is_null());
+        let resolved_linetype = self.entity_linetype(linetype, *linetype_handle);
         let has_preserved_handle = linetype_handle.filter(|handle| !handle.is_null()).is_some();
         let is_builtin = lt_lower == "bylayer"
             || lt_lower.is_empty()
@@ -787,6 +823,51 @@ impl DwgObjectWriter<'_> {
         Some((app.handle.value(), bytes))
     }
 
+    /// The ACAD data of an object with the pair of `mark_object_version`, or
+    /// without it, encoded; nothing when there is none to take out.
+    pub(super) fn object_version_mark(&self, handle: Handle, older: bool) -> Vec<(u64, Vec<u8>)> {
+        let own = self.existing_xdata_values(handle, "ACAD").unwrap_or_default();
+        let mut acad = crate::xdata::ExtendedDataRecord::new("ACAD");
+        acad.values = own.clone();
+        crate::xdata::mark_object_version(&mut acad.values, older);
+        if !older && acad.values == own {
+            return Vec::new();
+        }
+        self.encode_xdata_record(&acad).into_iter().collect()
+    }
+
+    /// As `object_version_mark`, for the common data of an entity.
+    pub(super) fn entity_version_mark<'c>(
+        &self,
+        common: &'c crate::entities::EntityCommon,
+        older: bool,
+    ) -> std::borrow::Cow<'c, crate::entities::EntityCommon> {
+        let data = &common.extended_data;
+        let own = match data.get_record("ACAD") {
+            Some(record) => record.values.clone(),
+            None => self
+                .decoded_raw_eed(&data.raw_dwg_eed, "ACAD")
+                .unwrap_or_default(),
+        };
+        let mut acad = crate::xdata::ExtendedDataRecord::new("ACAD");
+        acad.values = own.clone();
+        crate::xdata::mark_object_version(&mut acad.values, older);
+        if !older && acad.values == own {
+            return std::borrow::Cow::Borrowed(common);
+        }
+        let mut made = common.clone();
+        if let Some(app) = self.document.app_ids.get("ACAD") {
+            let app = app.handle.value();
+            made.extended_data.raw_dwg_eed.retain(|(raw, _)| *raw != app);
+        }
+        if acad.values.is_empty() {
+            made.extended_data.remove_record("ACAD");
+        } else {
+            made.extended_data.upsert_record(acad);
+        }
+        std::borrow::Cow::Owned(made)
+    }
+
     pub(super) fn existing_xdata_values(
         &self,
         handle: Handle,
@@ -800,11 +881,17 @@ impl DwgObjectWriter<'_> {
         {
             return Some(record.values.clone());
         }
+        self.decoded_raw_eed(self.document.eed_by_handle.get(&handle)?, application)
+    }
+
+    /// The values of an application in extended data kept as the bytes read.
+    fn decoded_raw_eed(
+        &self,
+        blocks: &[(u64, Vec<u8>)],
+        application: &str,
+    ) -> Option<Vec<crate::xdata::XDataValue>> {
         let app = self.document.app_ids.get(application)?;
-        let (_, raw) = self
-            .document
-            .eed_by_handle
-            .get(&handle)?
+        let (_, raw) = blocks
             .iter()
             .find(|(app_handle, _)| *app_handle == app.handle.value())?;
         let source_version = self.document.dwg_source_version.unwrap_or(self.dxf_version);
@@ -1091,8 +1178,32 @@ impl DwgObjectWriter<'_> {
             reactors
         };
 
-        // Dangling reactors dropped (see `live_handles`)
-        let reactors_to_write = self.live_reactors(reactors_to_write);
+        // Only the original orphan case, never a deleted or newly added link.
+        let source_orphan = reactors_to_write == [owner_handle]
+            && !owner_handle.is_null()
+            && matches!(
+                (
+                    self.document.source_orphan_xrecords.get(&handle),
+                    self.document.objects.get(&handle),
+                ),
+                (Some(orig), Some(crate::objects::ObjectType::XRecord(cur)))
+                    if orig.owner == owner_handle
+                        && orig.reactors == reactors_to_write
+                        && orig.raw_dwg_version == Some(self.dxf_version)
+                        && {
+                            let mut current = cur.clone();
+                            if current.entries_complete && current.raw_data.is_empty() {
+                                current.raw_dwg_data = None;
+                                current.raw_dwg_handle_bits = 0;
+                            }
+                            orig == &current
+                        }
+            );
+        let reactors_to_write = if source_orphan {
+            reactors_to_write.to_vec()
+        } else {
+            self.live_reactors(reactors_to_write)
+        };
         // MAIN: Reactor count
         self.writer.write_bit_long(reactors_to_write.len() as i32);
 

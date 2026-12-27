@@ -18,7 +18,7 @@
 //!   harvest's totals).
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{AlignmentElementKind, AlignmentType, ProfilePiece};
+use acadrust::classes::aec::civil::{AlignmentElementKind, AlignmentType, ProfilePiece};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

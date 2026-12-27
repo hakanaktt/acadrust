@@ -30,7 +30,7 @@
 //! the tree.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::remove_segment_table;
+use acadrust::classes::aec::civil::create::remove_segment_table;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

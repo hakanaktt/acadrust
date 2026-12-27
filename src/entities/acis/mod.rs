@@ -45,6 +45,7 @@
 pub mod asm_sab;
 pub mod parser;
 pub mod primitives;
+pub mod release;
 pub mod sab;
 pub mod types;
 pub mod writer;

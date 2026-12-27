@@ -151,6 +151,9 @@ pub struct Vertex2D {
     /// Extended data and references of the VERTEX record, if present.
     #[cfg_attr(feature = "serde", serde(default))]
     pub subentity: Option<Box<SubentityData>>,
+    /// Lineweight of this owned VERTEX record.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub line_weight: crate::types::LineWeight,
 }
 
 impl Vertex2D {
@@ -165,6 +168,7 @@ impl Vertex2D {
             id: 0,
             handle: Handle::NULL,
             subentity: None,
+            line_weight: crate::types::LineWeight::ByLayer,
         }
     }
 
@@ -237,6 +241,9 @@ pub struct Polyline2D {
     /// Extended data and references of the SEQEND record, if present.
     #[cfg_attr(feature = "serde", serde(default))]
     pub seqend_data: Option<Box<SubentityData>>,
+    /// Lineweight of the owned SEQEND record.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_line_weight: crate::types::LineWeight,
 }
 
 impl Polyline2D {
@@ -253,6 +260,7 @@ impl Polyline2D {
             vertices: Vec::new(),
             seqend_handle: None,
             seqend_data: None,
+            seqend_line_weight: crate::types::LineWeight::ByLayer,
         }
     }
 

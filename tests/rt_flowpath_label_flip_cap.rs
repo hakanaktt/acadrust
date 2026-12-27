@@ -1,7 +1,7 @@
 //! The captured flip (the fpud20 capture's guarded userclicks8 stages,
 //! `P2_fpud20_2.dwg` → `P3_fpud20_3.dwg`): opening P2 and flipping the
 //! flow path label `0x2031` through
-//! [`flip_flow_path_label`](acadrust::classes::civil::create::flowpath_label::flip_flow_path_label)
+//! [`flip_flow_path_label`](acadrust::classes::aec::civil::create::flowpath_label::flip_flow_path_label)
 //! — the application's own edit, `Flipped: false → true` (the cap19
 //! stage reads, `parity_lanes/cap19/out/CMP19.txt` sections P2 and P3:
 //! the flip's own stage pair; the stages accumulate, so P3 carries the
@@ -24,7 +24,7 @@
 //! compared, so the test fails against an empty folder. Skipped without
 //! `FPUD_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::create::flip_flow_path_label;
+use acadrust::classes::aec::civil::create::flip_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -54,7 +54,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 }
 
 /// The label's decoded record and reference stream.
-fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
+fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::aec::civil::LabelGroupRecord, Vec<(u64, u8)>) {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => {
@@ -157,7 +157,7 @@ fn the_captured_flip_rebuilds_the_application_s_record() {
     assert_eq!(block.rc, 16, "the block carries the grammar's RC 8 x property count for two properties");
     assert_eq!(
         block.properties.first().map(|p| (p.id, p.set, &p.value)),
-        Some((6, 0x0CC0, &acadrust::classes::civil::LabelValue::Byte(1))),
+        Some((6, 0x0CC0, &acadrust::classes::aec::civil::LabelValue::Byte(1))),
         "the flip property is the block's first, {{id 6, set C0 0C, byte 1}}"
     );
 }
@@ -209,10 +209,10 @@ fn the_flip_of_the_untouched_label_writes_the_captured_form() {
     assert_eq!((block.words, block.bits, block.rc), ((0, 0), 0b00, 8), "the block is the LB61_update form's");
     assert_eq!(
         block.properties.as_slice(),
-        &[acadrust::classes::civil::LabelProperty {
+        &[acadrust::classes::aec::civil::LabelProperty {
             id: 6,
             set: 0x0CC0,
-            value: acadrust::classes::civil::LabelValue::Byte(1)
+            value: acadrust::classes::aec::civil::LabelValue::Byte(1)
         }],
         "the block carries the flip property alone"
     );

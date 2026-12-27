@@ -58,7 +58,7 @@ fn holds_entity(entity: &EntityType, version: DxfVersion) -> bool {
         EntityType::Extended(entity) => match &entity.data {
             data if data.toolset_record().is_some() => data.toolset_record().is_some_and(|(_, data)| {
                 is_of(data.dwg_source_version, version)
-                    && DwgObjectWriter::validate_architecture_record(data, version).is_ok()
+                    && DwgObjectWriter::validate_aec_record(data, version).is_ok()
             }),
             ExtendedEntityData::Format(data) => {
                 data.raw_dwg_data.is_some() && is_of(data.raw_dwg_version, version)
@@ -77,7 +77,7 @@ fn holds_object(object: &ObjectType, version: DxfVersion) -> bool {
     match object.toolset_record() {
         Some((_, object)) => {
             is_of(object.raw_dwg_version, version)
-                && DwgObjectWriter::validate_architecture_object(object, version).is_ok()
+                && DwgObjectWriter::validate_aec_object(object, version).is_ok()
         }
         None => true,
     }

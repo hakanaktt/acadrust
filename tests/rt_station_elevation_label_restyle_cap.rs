@@ -31,8 +31,8 @@
 //! No captured byte ships in the tree.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{add_new_label_style, set_station_elevation_label, NewLabelKind};
-use acadrust::classes::civil::LabelGroupRecord;
+use acadrust::classes::aec::civil::create::{add_new_label_style, set_station_elevation_label, NewLabelKind};
+use acadrust::classes::aec::civil::LabelGroupRecord;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::objects::ObjectType;

@@ -17,7 +17,7 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_feature_line_vertices, add_site, FeatureLineVertex};
+use acadrust::classes::aec::civil::{add_feature_line_vertices, add_site, FeatureLineVertex};
 use acadrust::types::{Handle, Vector2, Vector3};
 
 fn site_of(back: &acadrust::CadDocument, name: &str) -> Handle {
@@ -216,9 +216,9 @@ fn the_feature_line_section_of_a_container_this_crate_writes_is_its_first() {
     assert_eq!(ft.edges, t.edges);
     assert_eq!(ft.edge_ids, t.edge_ids);
     assert_eq!(ft.next_node, t.next_node);
-    let verts = acadrust::classes::civil::feature_line_vertices(&back, fl1).expect("FL1's vertices");
+    let verts = acadrust::classes::aec::civil::feature_line_vertices(&back, fl1).expect("FL1's vertices");
     assert_eq!(verts.iter().map(|v| (v.point.x, v.point.y, v.point.z)).collect::<Vec<_>>(), vec![(0.0, 0.0, 4.0), (30.0, 0.0, 5.0)]);
-    let verts = acadrust::classes::civil::feature_line_vertices(&back, fl2).expect("FL2's vertices");
+    let verts = acadrust::classes::aec::civil::feature_line_vertices(&back, fl2).expect("FL2's vertices");
     assert_eq!(verts.iter().map(|v| (v.point.x, v.point.y, v.point.z)).collect::<Vec<_>>(), vec![(0.0, 10.0, 6.0), (30.0, 10.0, 7.0)]);
 }
 
@@ -313,7 +313,7 @@ fn the_writers_crossing_form_matches_the_application_s_pair() {
         };
         let back = rt_data::rt_data_roundtrip(&doc);
         let t = container_of(&back, site_of(&back, "OR_S")).topology().expect("topology");
-        let other = acadrust::classes::civil::feature_line_vertices(&back, fl2).expect("FL2 reads back");
+        let other = acadrust::classes::aec::civil::feature_line_vertices(&back, fl2).expect("FL2 reads back");
         if crossed {
             assert_eq!(t.next_node, 6);
             assert_eq!(t.edge_flags, vec![0x1_0030 | 0x80, 0x1_0030 | 0x80], "the application's crossed marks");

@@ -4,7 +4,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::{AlignmentElementKind, SpiralShape};
+use acadrust::classes::aec::civil::{AlignmentElementKind, SpiralShape};
 use acadrust::types::DxfVersion;
 
 /// A04-SCS-SS: a free spiral-curve-spiral of clothoids, then a free
@@ -96,3 +96,45 @@ fn an_unknown_definition_reads_as_itself() {
     assert!(SpiralShape::Clothoid.solved());
 }
 
+
+/// B13 with the definition code of its spirals (at bit 3919) changed.
+fn b13_as(code: i32) -> ToolsetEntity {
+    let mut data = alignment(B13);
+    let bytes = data.raw_dwg_data.as_mut().unwrap();
+    let bit = |i: usize, set: bool, bytes: &mut Vec<u8>| {
+        let mask = 0x80 >> (i % 8);
+        if set { bytes[i / 8] |= mask } else { bytes[i / 8] &= !mask }
+    };
+    for (i, byte) in code.to_le_bytes().into_iter().enumerate() {
+        for b in 0..8 {
+            bit(3919 + 2 + 8 * i + b, byte & (0x80 >> b) != 0, bytes);
+        }
+    }
+    data
+}
+
+/// The stations of a spiral-curve-spiral's ends follow from its own shape
+/// (#1898): each was drawn as the clothoid, 186.8510 and 319.3819.
+#[test]
+fn a_spiral_curve_spiral_is_drawn_in_its_own_shape() {
+    for (shape, ts, st) in [
+        (SpiralShape::Clothoid, 0.0, 0.0),
+        (SpiralShape::SineHalfWave, -53.7, 156.1),
+        (SpiralShape::JapaneseCubic, -110.8, 103.3),
+        (SpiralShape::Bloss, 50.8, 50.8),
+        (SpiralShape::CubicParabola, -135.5, 127.0),
+        (SpiralShape::Sinusoidal, 77.7, 77.7),
+        (SpiralShape::Biquadratic, 63.7, 63.7),
+    ] {
+        let data = b13_as(shape.code());
+        let points = data.alignment_geometry_points();
+        let at = |name: &str| points.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("{shape:?} has no {name}")).distance;
+        assert!((at("TS") - 186.8510 - ts / 1000.0).abs() < 1.5e-4, "{shape:?} TS {}", at("TS"));
+        // The X of these two is a series cut short: their curve is a few
+        // tenths of a millimetre shorter than the length they are stored with.
+        let within = if matches!(shape, SpiralShape::SineHalfWave | SpiralShape::JapaneseCubic) { 1e-3 } else { 1.5e-4 };
+        assert!((at("ST") - 319.3819 - st / 1000.0).abs() < within, "{shape:?} ST {}", at("ST"));
+    }
+    let undrawn = b13_as(264);
+    assert!(!undrawn.alignment_geometry_points().iter().any(|p| p.name == "TS"), "a shape not decoded is not drawn as another");
+}

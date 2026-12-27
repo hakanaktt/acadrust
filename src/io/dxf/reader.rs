@@ -390,6 +390,7 @@ impl DxfReader {
         renumber_proxy_classes(&mut document, &file_classes);
         add_referenced_missing_layers(&mut document);
         document.resolve_references();
+        resolve_table_xrefs(&mut document);
         // Must follow `resolve_references`: handle-less legacy table records
         // (R12 STYLE entries) only receive their handles there, so running this
         // earlier would resolve every reference to a null handle.
@@ -435,6 +436,30 @@ impl DxfReader {
         // An annotative object saved down to an older format is stored as
         // one copy per scale; rebuild it as AutoCAD does on open.
         crate::io::recompose_annotative_objects(&mut document, &[]);
+        // Remember group 71 independently of the per-path source counts.
+        // A later edit must not turn a newly emptied list into a source fact.
+        document.source_hatch_links = document
+            .entities()
+            .filter_map(|entity| {
+                let EntityType::Hatch(hatch) = entity else {
+                    return None;
+                };
+                if hatch.is_mpolygon
+                    || !hatch.is_associative
+                    || hatch.paths.is_empty()
+                    || hatch.paths.iter().any(|p| !p.boundary_handles.is_empty())
+                {
+                    return None;
+                }
+                Some((
+                    hatch.common.handle,
+                    crate::document::SourceHatchLinks {
+                        paths: vec![Vec::new(); hatch.paths.len()],
+                        missing: Default::default(),
+                    },
+                ))
+            })
+            .collect();
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
@@ -730,6 +755,42 @@ impl DxfReader {
             }
         }
         Ok(())
+    }
+}
+
+/// DXF stores a dependency flag and a qualified name, but no block pointer.
+/// Look up the host's alias after reading BLOCKS and repairing handles.
+fn resolve_table_xrefs(document: &mut CadDocument) {
+    let blocks = &document.block_records;
+    let resolve = |name: &str| {
+        // For a nested reference the complete prefix must name a block.
+        let Some((prefix, suffix)) = name.rsplit_once('|') else {
+            return Handle::NULL;
+        };
+        if prefix.is_empty() || suffix.is_empty() {
+            return Handle::NULL;
+        }
+        blocks
+            .get(prefix)
+            .filter(|b| b.flags.is_xref || b.flags.is_xref_overlay)
+            .map_or(Handle::NULL, |b| b.handle)
+    };
+
+    for layer in document
+        .layers
+        .iter_mut()
+        .filter(|l| l.flags.xref_dependent)
+    {
+        layer.xref_block_record_handle = resolve(&layer.name);
+    }
+    for line in document.line_types.iter_mut().filter(|l| l.xref_dependent) {
+        line.xref_block_record_handle = resolve(&line.name);
+    }
+    for style in document.text_styles.iter_mut().filter(|s| s.xref_dependent) {
+        style.xref_block_record_handle = resolve(&style.name);
+    }
+    for app in document.app_ids.iter_mut().filter(|app| app.xref_dependent) {
+        app.xref_block_record_handle = resolve(&app.name);
     }
 }
 

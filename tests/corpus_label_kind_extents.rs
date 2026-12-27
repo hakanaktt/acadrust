@@ -42,7 +42,7 @@
 //! ':'-separated drawing directories, swept recursively for `.dwg`.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{cpp_class_name, CivilKind, LabelGroupRecord};
+use acadrust::classes::aec::civil::{cpp_class_name, CivilKind, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::objects::ObjectType;
 use acadrust::DwgReader;

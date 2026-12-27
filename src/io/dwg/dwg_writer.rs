@@ -512,7 +512,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                         toolset.name(), data.dxf_name, entity.common.handle, document.version
                     )));
                 }
-                DwgObjectWriter::validate_architecture_record(
+                DwgObjectWriter::validate_aec_record(
                     data,
                     document.version,
                 )?;
@@ -567,7 +567,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                     toolset.name(), object.dxf_name, object.handle, document.version
                 )));
             }
-            DwgObjectWriter::validate_architecture_object(object, document.version)?;
+            DwgObjectWriter::validate_aec_object(object, document.version)?;
         }
         if let crate::objects::ObjectType::DynamicBlock(value) = object {
             if let crate::objects::DynamicBlockData::PropertiesTable(table) = &value.data {
@@ -1266,7 +1266,9 @@ pub(crate) fn prepare_table_keys(document: &mut std::borrow::Cow<'_, CadDocument
 
 fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     use crate::objects::{ObjectType, XRecordValue};
-    if document.version < DxfVersion::AC1024 {
+    let version = document.version;
+    crate::document::vertex_ids::prepare_vertex_ids(document, version);
+    if version < DxfVersion::AC1024 {
         return;
     }
     let key_of = |value: &XRecordValue| value.as_string().map(str::to_string);
@@ -1354,6 +1356,10 @@ fn entity_class_name(entity: &crate::entities::EntityType) -> &str {
         crate::entities::EntityType::Insert(insert) if insert.view_rep_handle.is_some() => {
             "ACDBVIEWREPBLOCKREFERENCE"
         }
+        crate::entities::EntityType::RasterImage(crate::entities::RasterImage {
+            stored_class: Some(class),
+            ..
+        }) => &class.dxf_name,
         _ => entity.as_entity().entity_type(),
     }
 }

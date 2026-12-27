@@ -16,7 +16,7 @@
 //! `NETLABEL_CAP_DIR` is set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{NetworkLabelKind, NetworkPartLabel};
+use acadrust::classes::aec::civil::{NetworkLabelKind, NetworkPartLabel};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
@@ -405,7 +405,7 @@ fn the_pre_existing_records_read_through_the_extended_reader() {
 //  crate-made files read against the application's after-stages.
 // ════════════════════════════════════════════════════════════════════════════
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_pipe_label, add_pipe_profile_label, add_spanning_pipe_label, add_structure_label,
     add_structure_profile_label, remove_network_label, set_network_label_style,
 };

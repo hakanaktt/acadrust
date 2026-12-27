@@ -6,7 +6,7 @@
 //! in its per-save counter bytes. Skipped without
 //! `BANDCATCHEDIT_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::set_catchment_name;
+use acadrust::classes::aec::civil::set_catchment_name;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;

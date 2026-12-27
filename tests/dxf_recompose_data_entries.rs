@@ -122,3 +122,52 @@ fn a_listed_attribute_stays_listed_through_dxf() {
     let back = listed(&through_dxf(&doc)).expect("the recompose record is kept");
     assert_eq!(back, vec![attribute]);
 }
+
+#[test]
+fn unchanged_recompose_targets_keep_their_source_order() {
+    let (mut doc, mut targets) = drawing();
+    let key = doc.named_objects_dictionary().unwrap().get(KEY).unwrap();
+    let Some(ObjectType::XRecord(record)) = doc.objects.get_mut(&key) else {
+        panic!("missing recompose record")
+    };
+    targets.reverse();
+    record.entries[1..].reverse();
+    record.synchronize_object_references();
+    let first = through_dxf(&doc);
+    assert_eq!(listed(&first), Some(targets.clone()));
+    assert_eq!(listed(&through_dxf(&first)), Some(targets));
+}
+
+#[test]
+fn preexisting_empty_recompose_record_survives_without_new_targets() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1024);
+    add_record(&mut doc, &[]);
+    let key = doc.named_objects_dictionary().unwrap().get(KEY).unwrap();
+    let Some(ObjectType::XRecord(record)) = doc.objects.get_mut(&key) else {
+        panic!("missing recompose record")
+    };
+    record.entries.clear();
+    record.synchronize_object_references();
+    let mut saved = through_dxf(&doc);
+    for _ in 0..2 {
+        assert_eq!(saved.named_objects_dictionary().unwrap().get(KEY), Some(key));
+        let Some(ObjectType::XRecord(record)) = saved.objects.get(&key) else {
+            panic!("missing empty XRECORD")
+        };
+        assert!(record.entries.is_empty());
+        saved = through_dxf(&saved);
+    }
+}
+
+#[test]
+fn changed_targets_are_not_mistaken_for_a_permutation() {
+    let (mut doc, targets) = drawing();
+    let key = doc.named_objects_dictionary().unwrap().get(KEY).unwrap();
+    let Some(ObjectType::XRecord(record)) = doc.objects.get_mut(&key) else {
+        panic!("missing recompose record")
+    };
+    record.add_entry(XRecordEntry::handle(330, targets[0]));
+    record.synchronize_object_references();
+    doc.remove_entity(targets[1]);
+    assert_eq!(listed(&through_dxf(&doc)), Some(vec![targets[0]]));
+}

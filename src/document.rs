@@ -180,6 +180,7 @@ pub use block_graph::BlockGraph;
 mod dynamic_properties;
 mod explode;
 mod mirror;
+pub(crate) mod vertex_ids;
 pub use dynamic_properties::DynamicBlockProperty;
 
 #[cfg(feature = "serde")]
@@ -820,6 +821,8 @@ pub struct HeaderVariables {
     pub appid_control_handle: Handle,
     /// Dimension style table control object
     pub dimstyle_control_handle: Handle,
+    /// Additional pointers stored in order after the DWG dimension style table entries.
+    pub dimstyle_control_pointers: Vec<Handle>,
     /// VPEntHdr table control object
     pub vpent_hdr_control_handle: Handle,
     /// Current legacy viewport-entity table record (R13-R2000)
@@ -1226,6 +1229,7 @@ impl Default for HeaderVariables {
             vport_control_handle: Handle::NULL,
             appid_control_handle: Handle::NULL,
             dimstyle_control_handle: Handle::NULL,
+            dimstyle_control_pointers: Vec::new(),
             vpent_hdr_control_handle: Handle::NULL,
             current_vx_handle: Handle::NULL,
 
@@ -1400,6 +1404,33 @@ pub(crate) struct SourceHatchLinks {
     pub missing: HashSet<Handle>,
 }
 
+/// Independent graphic and stroke overrides of a DWG child record folded into
+/// a compound parent (`OBJ_VERTEX_2D`, `OBJ_VERTEX_3D`, `OBJ_SEQEND`).
+///
+/// Only fields that differ from what the writer derives from the parent (or
+/// its fixed child default) are populated, so ordinary polylines allocate no
+/// entries and parent edits still propagate to unoverridden children.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FoldedRecord {
+    pub owner: Handle,
+    pub kind: i16,
+    pub color: Option<Color>,
+    pub invisible: Option<bool>,
+    pub linetype_scale: Option<f64>,
+    pub line_weight: Option<crate::types::LineWeight>,
+    pub linetype: Option<(String, Option<Handle>)>,
+}
+
+impl FoldedRecord {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.color.is_none()
+            && self.invisible.is_none()
+            && self.linetype_scale.is_none()
+            && self.line_weight.is_none()
+            && self.linetype.is_none()
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1571,6 +1602,22 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_hatch_links: SeededMap<Handle, SourceHatchLinks>,
 
+    /// Only non-null dictionary slots whose target had no source record.
+    /// The ordinal disambiguates repeated names and repeated handles.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) unresolved_dictionary_slots: SeededMap<(Handle, usize), (String, Handle)>,
+
+    /// Imported `XRecord` objects whose owner record was already absent from
+    /// the source DWG handle map, kept so an unchanged orphan preserves its
+    /// original owner reactor on same-version saves.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) source_orphan_xrecords: SeededMap<Handle, crate::objects::XRecord>,
+
+    /// Independent DWG display and stroke overrides of folded child records,
+    /// keyed by the original child handle.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) folded_records: SeededMap<Handle, FoldedRecord>,
+
     /// Embedded preview/thumbnail image. Populated by the DWG reader from the
     /// file's preview section; the DWG writer embeds it when `Some` and emits an
     /// empty preview when `None`. Not part of DXF.
@@ -1594,6 +1641,9 @@ pub struct CadDocument {
     /// synthetic handle assigned to each imported row.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_block_tags: HashMap<Handle, u32>,
+    /// Original paper-space marker and table names keyed by the imported definition.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) r12_paper_markers: HashMap<Handle, (String, String)>,
     /// Debug aid: every record of the source DWG, verbatim, keyed by handle
     /// (type code, bytes). Only filled when `ACADRUST_RAW_ALL` is set in the
     /// environment; the writer then re-emits these instead of re-serialising
@@ -1819,11 +1869,15 @@ impl CadDocument {
             block_entity_handles: SeededMap::default(),
             dwg_source_version: None,
             source_hatch_links: SeededMap::default(),
+            unresolved_dictionary_slots: SeededMap::default(),
+            source_orphan_xrecords: SeededMap::default(),
+            folded_records: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
             r12_header_raw: None,
             r12_table_usage: HashMap::new(),
             r12_block_tags: HashMap::new(),
+            r12_paper_markers: HashMap::new(),
             raw_records: SeededMap::default(),
             original_objects: SeededMap::default(),
             raw_record_owners: SeededMap::default(),
@@ -4324,9 +4378,9 @@ impl CadDocument {
                 if !seen.insert(handle) {
                     continue;
                 }
-                #[cfg(feature = "arch")]
-                if crate::classes::arch::is_architecture_entity(self, handle) {
-                    queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+                #[cfg(feature = "aec")]
+                if crate::classes::aec::is_aec_entity(self, handle) {
+                    queue.extend(crate::classes::aec::entities_anchored_to(self, handle));
                 }
                 doomed.push(handle);
             }
@@ -4784,10 +4838,9 @@ impl CadDocument {
 
     /// Complete the root dictionary's `ACAD_LAYOUT` registration.
     ///
-    /// Pre-R2000 DWG files carry no `ACAD_LAYOUT` entry in the root
-    /// dictionary: the R13/R14 writer strips it (that named-object-dictionary
-    /// reference does not exist in the R14 format) while the layout
-    /// dictionary itself survives as a regular object owned by the root.
+    /// An R13 DWG carries no `ACAD_LAYOUT` entry in the root dictionary: the
+    /// writer strips it, as it once did for R14, while the layout dictionary
+    /// itself survives as a regular object owned by the root.
     /// Loading such a file used to leave the model non-canonical — the
     /// layout dictionary reachable only through its own `owner` back-link —
     /// so every later save (DXF or DWG, any version) serialized it as an
@@ -4796,21 +4849,35 @@ impl CadDocument {
     /// This is the entry-side mirror of the owner completion for ownerless
     /// layout-dictionary members: when the layout dictionary exists but the
     /// root lost its entry, complete the registration and re-point the
-    /// header handle. Idempotent — a document whose root carries any
-    /// `ACAD_LAYOUT` entry is left untouched.
+    /// header handle. Idempotent — of a document whose root carries an
+    /// `ACAD_LAYOUT` entry only a null header handle is completed: an R14
+    /// header has none.
     fn ensure_layout_dictionary_registration(&mut self) {
         let root = self.header.named_objects_dict_handle;
 
         // Any root entry, even an ambiguous or dangling one, is the reader's
-        // to resolve; only a stripped entry is completed here.
-        let registered = match self.objects.get(&root) {
-            Some(ObjectType::Dictionary(dict)) => {
-                dict.entries.iter().any(|(name, _)| name == "ACAD_LAYOUT")
-            }
-            _ => true,
-        };
-        if registered {
+        // to resolve; only a stripped entry is completed here, and the null
+        // header handle beside the one entry that names a dictionary.
+        let Some(ObjectType::Dictionary(dict)) = self.objects.get(&root) else {
             return;
+        };
+        let mut entries = dict
+            .entries
+            .iter()
+            .filter(|(name, _)| name == "ACAD_LAYOUT")
+            .map(|(_, handle)| *handle);
+        match (entries.next(), entries.next()) {
+            (None, _) => {}
+            (Some(entry), None) => {
+                if self.header.acad_layout_dict_handle.is_null()
+                    && entry != root
+                    && matches!(self.objects.get(&entry), Some(ObjectType::Dictionary(_)))
+                {
+                    self.header.acad_layout_dict_handle = entry;
+                }
+                return;
+            }
+            _ => return,
         }
 
         // Resolve the layout dictionary: the header pointer, then the
@@ -4992,7 +5059,7 @@ impl CadDocument {
             ObjectType::Unknown { owner, .. } => Some(*owner),
             ObjectType::UnderlayDefinition(_) => None,
             #[cfg_attr(
-                not(any(feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
+                not(any(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster")),
                 expect(unreachable_patterns, reason = "without a toolset feature every variant has its arm")
             )]
             other => other.toolset_record().map(|(_, value)| value.owner),
@@ -6299,9 +6366,11 @@ impl CadDocument {
     ///
     /// Drawing formats before R2010 cannot store LWPOLYLINE vertex ids, but
     /// associative edge constraints already persist their endpoints as vertex
-    /// id pairs. A document read from such a format therefore carries
+    /// id pairs, and AutoCAD keeps the ids in a round-trip record. A document
+    /// read from such a format therefore carries
     /// resolvable constraint references into a polyline that has no ids at
-    /// all, and re-encoding to R2010+ leaves those references dangling. Each
+    /// all, and re-encoding to R2010+ leaves those references dangling. A
+    /// polyline with such a record takes its ids from it. Each other
     /// constrained polyline whose vertices are all unnumbered is renumbered
     /// along the edge chain described by its constraints; polylines that
     /// already carry ids, that no constraint references, or whose edge chain
@@ -6309,6 +6378,29 @@ impl CadDocument {
     /// renumbered polylines.
     pub fn restore_constraint_vertex_ids(&mut self) -> usize {
         use std::collections::BTreeSet;
+
+        let mut assigned = 0;
+        let owned = self.owned_dictionaries();
+        let stored: Vec<(Handle, Vec<i32>)> = self
+            .entities()
+            .filter_map(|entity| match entity {
+                EntityType::LwPolyline(polyline)
+                    if polyline.vertices.iter().all(|vertex| vertex.vertex_id == 0) =>
+                {
+                    let ids = self.stored_vertex_ids(polyline.common.handle, &owned)?;
+                    (ids.len() == polyline.vertices.len()).then_some((polyline.common.handle, ids))
+                }
+                _ => None,
+            })
+            .collect();
+        for (handle, ids) in stored {
+            if let Some(EntityType::LwPolyline(polyline)) = self.get_entity_mut(handle) {
+                for (vertex, id) in polyline.vertices.iter_mut().zip(ids) {
+                    vertex.vertex_id = id;
+                }
+                assigned += 1;
+            }
+        }
 
         // Directed edge endpoints referenced by geometric dependencies, keyed
         // by the host entity handle.
@@ -6331,10 +6423,9 @@ impl CadDocument {
                 .push((subent.values[1], subent.values[2]));
         }
         if edges.is_empty() {
-            return 0;
+            return assigned;
         }
 
-        let mut assigned = 0;
         for entity in self.entities_mut() {
             let EntityType::LwPolyline(polyline) = entity else {
                 continue;

@@ -530,6 +530,123 @@ pub fn encode_legacy_string(text: &str, encoding: impl Into<LegacyEncoding>) -> 
     out
 }
 
+/// The code page of a Windows character set, as an MTEXT names it after its
+/// font (`|c238`); `None` for the system's own (1) and for symbols.
+fn charset_encoding(charset: u32) -> Option<LegacyEncoding> {
+    try_encoding_from_code_page(match charset {
+        0 => "ANSI_1252",
+        128 => "ANSI_932",
+        129 => "ANSI_949",
+        130 => "johab",
+        134 => "ANSI_936",
+        136 => "ANSI_950",
+        161 => "ANSI_1253",
+        162 => "ANSI_1254",
+        163 => "ANSI_1258",
+        177 => "ANSI_1255",
+        178 => "ANSI_1256",
+        186 => "ANSI_1257",
+        204 => "ANSI_1251",
+        222 => "ANSI_874",
+        238 => "ANSI_1250",
+        _ => return None,
+    })
+}
+
+/// The parts of an MTEXT's 8-bit text and the code page of each: the
+/// drawing's, or that of the character set of the font switched to (`\f` or
+/// `\F` with a `|c`), up to the end of the group it is in. `stored` is false
+/// for text not yet encoded, whose bytes beyond ASCII come one by one.
+fn mtext_parts(
+    text: &[u8],
+    drawing: LegacyEncoding,
+    stored: bool,
+) -> Vec<(std::ops::Range<usize>, LegacyEncoding)> {
+    // Whether the byte is the first of two: the second may look like ASCII.
+    let first_of_two = |encoding: LegacyEncoding, byte: u8| {
+        let is = |charset| charset_encoding(charset) == Some(encoding);
+        match byte {
+            0xA1..=0xDF if is(128) => false,
+            0x81..=0xFE => [128, 129, 130, 134, 136].into_iter().any(is),
+            _ => false,
+        }
+    };
+    let mut parts = Vec::new();
+    let mut groups = Vec::new();
+    let (mut current, mut start, mut at) = (drawing, 0, 0);
+    while at < text.len() {
+        let mut next = current;
+        match text[at] {
+            byte if stored && first_of_two(current, byte) => at += 1,
+            b'{' => groups.push(current),
+            b'}' => next = groups.pop().unwrap_or(current),
+            b'\\' => {
+                at += 1;
+                if matches!(text.get(at), Some(b'f' | b'F')) {
+                    if let Some(length) = text[at..].iter().position(|byte| *byte == b';') {
+                        let font = String::from_utf8_lossy(&text[at..at + length]);
+                        at += length;
+                        let charset = font.split('|').skip(1).find_map(|field| {
+                            let number = field.strip_prefix('c')?;
+                            number.parse().ok()
+                        });
+                        if let Some(charset) = charset {
+                            next = match charset_encoding(charset) {
+                                Some(encoding) => encoding,
+                                // That of the computer that reads the file:
+                                // no code page of a drawing, so written escaped.
+                                None if charset == 1 && !stored => encoding_rs::UTF_8.into(),
+                                None => drawing,
+                            };
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+        if next != current {
+            // The font's name is still in the code page before the switch.
+            parts.push((start..at, current));
+            (current, start) = (next, at);
+        }
+    }
+    parts.push((start..text.len(), current));
+    parts
+}
+
+/// Decode the 8-bit text of an MTEXT before R2007: the bytes after a font with
+/// a character set are in the code page of that set.
+pub(crate) fn decode_legacy_mtext(bytes: &[u8], drawing: LegacyEncoding) -> String {
+    let mut text = String::new();
+    for (range, encoding) in mtext_parts(bytes, drawing, true) {
+        let (part, _, _) = encoding.decode(&bytes[range]);
+        text += &decode_legacy_escapes_in(&part.replace('\0', ""), encoding);
+    }
+    text
+}
+
+/// Encode the text of an MTEXT for a file before R2007, see
+/// [`decode_legacy_mtext`]: as AutoCAD does, in a part of another code page
+/// each character beyond ASCII is escaped.
+pub(crate) fn encode_legacy_mtext(text: &str, drawing: LegacyEncoding) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len());
+    for (range, encoding) in mtext_parts(text.as_bytes(), drawing, false) {
+        let part = text.get(range).unwrap_or_default();
+        if encoding == drawing {
+            bytes.extend(encode_legacy_string(part, drawing));
+            continue;
+        }
+        for unit in escape_legacy_backslashes(part).encode_utf16() {
+            match u8::try_from(unit) {
+                Ok(byte) if byte.is_ascii() => bytes.push(byte),
+                _ => bytes.extend_from_slice(format!("\\U+{unit:04X}").as_bytes()),
+            }
+        }
+    }
+    bytes
+}
+
 /// Write each backslash that starts a legacy escape as `\U+005C`: `\U+` and
 /// four hex digits ([`decode_cif_escapes`]), or `\M+`, a digit from 1 to 5 and
 /// four hex digits ([`decode_mif_escapes`]; one whose two bytes don't decode

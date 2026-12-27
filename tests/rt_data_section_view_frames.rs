@@ -14,7 +14,7 @@
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;
-use acadrust::classes::civil::SectionViewFrame;
+use acadrust::classes::aec::civil::SectionViewFrame;
 use acadrust::types::{DxfVersion, Handle};
 use acadrust::{DwgReader, document::CadDocument, entities::EntityType, entities::ExtendedEntityData};
 

@@ -17,7 +17,7 @@
 //! (Druckleitung 2).
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{cpp_class_name, CivilKind};
+use acadrust::classes::aec::civil::{cpp_class_name, CivilKind};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

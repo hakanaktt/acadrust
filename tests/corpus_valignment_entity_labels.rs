@@ -8,7 +8,7 @@
 //! must not drift. Runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{ClassRun, EntityLabelGroup, EntityLabelKind, LabelGroupRecord, PviLabelGroup};
+use acadrust::classes::aec::civil::{ClassRun, EntityLabelGroup, EntityLabelKind, LabelGroupRecord, PviLabelGroup};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

@@ -29,12 +29,12 @@
 //! empty folder, every test fails.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{
+use acadrust::classes::aec::civil::create::{
     add_alignment_label_group, add_alignment_label_group_with_raw_run, add_alignment_label_group_with_record,
     remove_alignment_label_group, set_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup,
     AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue,
 };
-use acadrust::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
+use acadrust::classes::aec::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;

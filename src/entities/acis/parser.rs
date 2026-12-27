@@ -93,11 +93,11 @@ impl SatParser {
 
         let num_records = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
         let num_bodies = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        // Bit 0 is the history; AutoCAD's text of release 212 has 26 here.
         let has_history = parts
             .get(3)
             .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0)
-            != 0;
+            .is_some_and(|word| word & 1 != 0);
 
         Ok(HeaderInfo {
             version: SatVersion::from_sat_number(version_num),

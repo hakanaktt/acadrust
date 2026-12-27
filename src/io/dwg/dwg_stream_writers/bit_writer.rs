@@ -76,6 +76,23 @@ impl DwgBitWriter {
         crate::io::dxf::code_page::encode_legacy_string(text, self.encoding)
     }
 
+    /// The text of an MTEXT, whose fonts may name another code page before
+    /// R2007.
+    pub(crate) fn write_mtext_text(&mut self, text: &str) {
+        if self.version.uses_unicode_text() {
+            self.write_variable_text(text);
+            return;
+        }
+        let mut bytes = crate::io::dxf::code_page::encode_legacy_mtext(text, self.encoding);
+        if bytes.len() > i16::MAX as usize {
+            // Escapes made it too long for the record: letters of another set
+            // are better than no text.
+            bytes = self.encode_legacy_text(text);
+        }
+        self.write_bit_short(bytes.len() as i16);
+        self.write_bytes(&bytes);
+    }
+
     /// Get the DWG version.
     pub fn version(&self) -> DwgVersion {
         self.version

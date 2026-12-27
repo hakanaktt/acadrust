@@ -11,7 +11,7 @@
 //! [`balance_display_curve`] over the stored curve — reproduced here over
 //! the full captured 132-point curve.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::create::{balance_display_curve, curve_interpolation};
+use acadrust::classes::aec::civil::create::{balance_display_curve, curve_interpolation};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
@@ -40,7 +40,7 @@ fn arch(doc: &acadrust::CadDocument, handle: u64) -> &ExtendedEntityData {
     }
 }
 
-fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> &acadrust::classes::ToolsetEntity {
+fn aec_data(doc: &acadrust::CadDocument, handle: u64) -> &acadrust::classes::ToolsetEntity {
     match arch(doc, handle) {
         ExtendedEntityData::Civil(a) => a,
         other => panic!("handle {handle:#x} is not an arch entity: {other:?}"),
@@ -48,7 +48,7 @@ fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> &acadrust::classes::To
 }
 
 fn stored_curve(doc: &acadrust::CadDocument) -> Vec<(f64, f64)> {
-    arch_data(doc, LINE)
+    aec_data(doc, LINE)
         .mass_haul_points()
         .iter()
         .map(|p| (p.x, p.y))
@@ -61,8 +61,8 @@ fn the_balance_move_writes_nothing_into_the_view_record() {
     let v1 = oracle(&dir, "mhl_view1_copy.dwg");
     let v2 = oracle(&dir, "mhl_view2_copy.dwg");
     assert_eq!(
-        arch_data(&v1, VIEW).raw_dwg_data,
-        arch_data(&v2, VIEW).raw_dwg_data
+        aec_data(&v1, VIEW).raw_dwg_data,
+        aec_data(&v2, VIEW).raw_dwg_data
     );
 }
 

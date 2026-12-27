@@ -1690,7 +1690,7 @@ fn read_mtext_layout(
     let drawing_direction = reader.read_bit_short();
     let extents_height = reader.read_bit_double();
     let extents_width = reader.read_bit_double();
-    let value = reader.read_variable_text();
+    let value = reader.read_mtext_text();
 
     let style_handle = reader.read_handle();
 

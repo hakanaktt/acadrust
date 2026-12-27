@@ -4,7 +4,7 @@
 //! same thing several times, each with its own maps, and compares the results.
 
 #[cfg(feature = "arch")]
-use acadrust::classes::arch::entities_anchored_to;
+use acadrust::classes::aec::entities_anchored_to;
 #[cfg(feature = "arch")]
 use acadrust::classes::{ToolsetEntity, ToolsetObject};
 #[cfg(feature = "arch")]
@@ -206,7 +206,7 @@ fn semantic_inventory_visits_objects_in_handle_order() {
 fn dxf_omissions_come_in_handle_order() {
     let (omitted, handles) = same_every_time(|| {
         let (document, handles) = arch_objects();
-        let omitted = DxfWriter::new(&document).omitted_architecture_records();
+        let omitted = DxfWriter::new(&document).omitted_aec_records();
         (omitted.iter().map(|record| record.handle).collect::<Vec<_>>(), handles)
     });
     assert_eq!(omitted, handles);

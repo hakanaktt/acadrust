@@ -16,18 +16,15 @@ fn read_edge_curve(
     let real = |reader: &mut DwgMergedReader| AssocCurveValue::Real(reader.read_bit_double());
     match curve_type {
         // Arc and ellipse: three vectors (centre, normal, reference axis),
-        // then the reals. An arc stores radius, start and end angle; from
-        // AC1027 on it stores a fourth real after them. An ellipse stores
-        // five reals.
+        // then the reals. An arc stores radius, start and end angle, an
+        // ellipse both radii before the angles; from AC1027 on one more real
+        // follows them.
         11 | 17 => {
             for _ in 0..3 {
                 out.push(point(reader));
             }
-            let scalar_count = match curve_type {
-                11 if reader.dxf_version() >= DxfVersion::AC1027 => 4,
-                11 => 3,
-                _ => 5,
-            };
+            let scalar_count =
+                if curve_type == 11 { 3 } else { 4 } + usize::from(reader.dxf_version() >= DxfVersion::AC1027);
             for _ in 0..scalar_count {
                 out.push(real(reader));
             }

@@ -54,15 +54,14 @@ fn parse_dxf_handle(value: &str) -> Handle {
         .unwrap_or(Handle::NULL)
 }
 
-/// Split a proxy binary into (data, string stream). A non-empty R2007+ string
-/// stream (96/162) is stored after the main data; empty in every drawing seen.
+/// Recover the trailing string stream from older acadrust output.
 fn split_proxy_text_data(binary: &[u8], text_data_bits: u32) -> (&[u8], &[u8]) {
     let text_len = (text_data_bits as usize).div_ceil(8).min(binary.len());
     binary.split_at(binary.len() - text_len)
 }
 
 /// The (data, string stream) of a binary proxy: the string stream's own
-/// `311` chunks when the record has them (AutoCAD from R2010), otherwise
+/// `311` chunks when the record has them (R2007 and later), otherwise
 /// the tail of the data, where earlier acadrust versions wrote it.
 fn proxy_streams<'b>(
     data: &'b [u8],
@@ -462,6 +461,7 @@ fn is_dynamic_block_object_name(name: &str) -> bool {
             | "ACSH_SPHERE_CLASS"
             | "ACSH_SWEEP_CLASS"
             | "ACSH_SUBENT_COLOR_CLASS"
+            | "ACSH_SUBENT_MATERIAL_CLASS"
             | "ACSH_TORUS_CLASS"
             | "ACSH_WEDGE_CLASS"
             | "ACDB_BLOCKREPRESENTATION_DATA"
@@ -979,6 +979,7 @@ fn dynamic_block_cpp_name(name: &str) -> &'static str {
         "ACSH_SPHERE_CLASS" => "AcDbShSphere",
         "ACSH_SWEEP_CLASS" => "AcDbShSweep",
         "ACSH_SUBENT_COLOR_CLASS" => "AcDbShSubentColor",
+        "ACSH_SUBENT_MATERIAL_CLASS" => "AcDbShSubentMaterial",
         "ACSH_TORUS_CLASS" => "AcDbShTorus",
         "ACSH_WEDGE_CLASS" => "AcDbShWedge",
         "ACDB_BLOCKREPRESENTATION_DATA" => "AcDbBlockRepresentationData",
@@ -1375,6 +1376,16 @@ fn dynamic_dxf_value_set(
     }
 }
 
+/// The value set of a constraint parameter. Older output of this crate has it
+/// in groups 128 to 131, which are read as well.
+fn dynamic_dxf_constraint_value_set(
+    fields: &DynamicDxfFields,
+    section: &str,
+) -> BlockParameterValueSet {
+    let older = !fields.values(section, 128).is_empty();
+    dynamic_dxf_value_set(fields, section, 96, if older { 128 } else { 141 }, 307)
+}
+
 fn dynamic_dxf_constraint(fields: &DynamicDxfFields) -> BlockConstraintParameter {
     BlockConstraintParameter {
         parameter: dynamic_dxf_two_point(fields),
@@ -1389,7 +1400,7 @@ fn dynamic_dxf_linear_constraint(fields: &DynamicDxfFields) -> BlockLinearConstr
         expression_name: fields.text(section, 305),
         expression_description: fields.text(section, 306),
         value: fields.f64(section, 140),
-        value_set: dynamic_dxf_value_set(fields, section, 96, 128, 307),
+        value_set: dynamic_dxf_constraint_value_set(fields, section),
     }
 }
 
@@ -3690,6 +3701,7 @@ impl<'a> SectionReader<'a> {
         // BLOCK entity code 70 = the authoritative block-type flags
         // (1=anonymous, 2=has-attributes, 4=xref, 8=xref-overlay).
         let mut block_flags: i16 = 0;
+        let mut xref_unloaded = false;
 
         let mut point_reader = PointReader::new();
 
@@ -3732,6 +3744,9 @@ impl<'a> SectionReader<'a> {
                         block_flags = v;
                     }
                 }
+                // Bit 0 of BLOCK group 71 marks an unloaded xref. Group
+                // 70 may follow it, so check the block type at ENDBLK.
+                71 => xref_unloaded = pair.as_i16().is_some_and(|v| v & 1 != 0),
                 _ => {}
             }
         }
@@ -3819,8 +3834,11 @@ impl<'a> SectionReader<'a> {
                             // code 70 (the BLOCK_RECORD's code 70 is units).
                             block_record.flags.anonymous = (block_flags & 1) != 0;
                             block_record.flags.has_attributes = (block_flags & 2) != 0;
-                            block_record.flags.is_xref = (block_flags & 4) != 0;
+                            // Older files may set only bit 8 for an overlay.
+                            block_record.flags.is_xref = (block_flags & (4 | 8)) != 0;
                             block_record.flags.is_xref_overlay = (block_flags & 8) != 0;
+                            block_record.flags.is_xref_unloaded =
+                                block_record.flags.is_xref && xref_unloaded;
                             // The BLOCKS section is authoritative for marker
                             // identities. Keep missing source handles null so
                             // the post-read pass can assign fresh handles after
@@ -4598,6 +4616,19 @@ impl<'a> SectionReader<'a> {
                     },
                 )))
             }
+            "ACSH_SUBENT_MATERIAL_CLASS" => {
+                let section = "AcDbShSubentMaterial";
+                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::SubentMaterial(
+                    Box::new(SolidHistorySubentMaterial {
+                        base: dynamic_dxf_history_base(&fields),
+                        operation_major: fields.i32(section, 90),
+                        operation_minor: fields.i32(section, 91),
+                        ordinal: fields.i32(section, 92),
+                        operand: fields.i32(section, 93),
+                        material: fields.handle(section, 347),
+                    }),
+                ))
+            }
             "ACSH_BOOLEAN_CLASS" => {
                 let section = "AcDbShBoolean";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Boolean(
@@ -4996,7 +5027,7 @@ impl<'a> SectionReader<'a> {
                     expression_description: fields.text(section, 306),
                     angle: fields.f64(section, 140),
                     orientation_on_both_grips: fields.bool(section, 280),
-                    value_set: dynamic_dxf_value_set(&fields, section, 96, 128, 307),
+                    value_set: dynamic_dxf_constraint_value_set(&fields, section),
                 }))
             }
             "BLOCKDIAMETRICCONSTRAINTPARAMETER" | "BLOCKRADIALCONSTRAINTPARAMETER" => {
@@ -5010,7 +5041,7 @@ impl<'a> SectionReader<'a> {
                     expression_name: fields.text(section, 305),
                     expression_description: fields.text(section, 306),
                     distance: fields.f64(section, 140),
-                    value_set: dynamic_dxf_value_set(&fields, section, 96, 128, 307),
+                    value_set: dynamic_dxf_constraint_value_set(&fields, section),
                 };
                 if dxf_name == "BLOCKDIAMETRICCONSTRAINTPARAMETER" {
                     DynamicBlockData::DiametricConstraintParameter(Box::new(value))
@@ -11021,6 +11052,13 @@ impl<'a> SectionReader<'a> {
                     }
                 }
                 2 => appid.name = pair.value_string.clone(),
+                70 => {
+                    if let Some(flags) = pair.as_i16() {
+                        appid.xref_dependent = (flags & 0x10) != 0;
+                        appid.xref_resolved = (flags & 0x20) != 0;
+                        appid.xref_reference = (flags & 0x40) != 0;
+                    }
+                }
                 _ => {}
             }
         }
@@ -12822,7 +12860,7 @@ impl<'a> SectionReader<'a> {
                 }
                 50 => {
                     if let Some(a) = pair.as_double() {
-                        point.x_axis_angle = a;
+                        point.x_axis_angle = a.to_radians();
                     }
                 }
                 210 | 220 | 230 => {
@@ -13116,6 +13154,7 @@ impl<'a> SectionReader<'a> {
             id: i32,
             handle: u64,
             layer: String,
+            line_weight: LineWeight,
         }
 
         let mut common = EntityCommon::new();
@@ -13133,6 +13172,7 @@ impl<'a> SectionReader<'a> {
         let mut geom_vertices: Vec<RawVertex> = Vec::new();
         let mut pface_vertices: Vec<PolyfaceVertex> = Vec::new();
         let mut pface_faces: Vec<PolyfaceFace> = Vec::new();
+        let mut seqend_line_weight = LineWeight::ByLayer;
         let mut seqend_handle: Option<Handle> = None;
 
         while let Some(pair) = self.reader.read_pair()? {
@@ -13154,6 +13194,7 @@ impl<'a> SectionReader<'a> {
                     let mut vi4: i16 = 0;
                     let mut vcolor: Option<Color> = None;
                     let mut vhandle: u64 = 0;
+                    let mut line_weight = LineWeight::ByLayer;
                     let mut vlayer = String::from("0");
                     while let Some(vpair) = self.reader.read_pair()? {
                         if vpair.code == 0 {
@@ -13161,6 +13202,11 @@ impl<'a> SectionReader<'a> {
                             break;
                         }
                         match vpair.code {
+                            370 => {
+                                if let Some(value) = vpair.as_i16() {
+                                    line_weight = LineWeight::from_value(value);
+                                }
+                            }
                             5 => {
                                 if let Some(h) = vpair.as_handle() {
                                     vhandle = h;
@@ -13290,6 +13336,7 @@ impl<'a> SectionReader<'a> {
                             id,
                             handle: vhandle,
                             layer: vlayer.clone(),
+                            line_weight,
                         });
                     }
                 } else if pair.value_string == "SEQEND" {
@@ -13297,6 +13344,11 @@ impl<'a> SectionReader<'a> {
                         if seqend_pair.code == 0 {
                             self.reader.push_back(seqend_pair);
                             break;
+                        }
+                        if seqend_pair.code == 370 {
+                            if let Some(value) = seqend_pair.as_i16() {
+                                seqend_line_weight = LineWeight::from_value(value);
+                            }
                         }
                         if seqend_pair.code == 5 {
                             seqend_handle = seqend_pair.as_handle().map(Handle::new);
@@ -13453,6 +13505,7 @@ impl<'a> SectionReader<'a> {
             pl.elevation = elevation;
             pl.normal = normal_v;
             pl.seqend_handle = seqend_handle;
+            pl.seqend_line_weight = seqend_line_weight;
             // A VERTEX without codes 40/41 inherits the POLYLINE default width;
             // one that carries them (even as 0) keeps its own value. Bake the
             // effective width into each vertex so tapered polylines survive —
@@ -13475,6 +13528,7 @@ impl<'a> SectionReader<'a> {
                     v.bulge = rv.bulge;
                     v.curve_tangent = rv.tangent;
                     v.id = rv.id;
+                    v.line_weight = rv.line_weight;
                     v.handle = Handle::new(rv.handle);
                     v
                 })
@@ -14475,10 +14529,10 @@ impl<'a> SectionReader<'a> {
                     280 => value.orientation_on_both_grips = pair.as_i16().unwrap_or(0) != 0,
                     307 => value.value_set.description = pair.value_string.clone(),
                     96 => value.value_set.flags = pair.as_i32().unwrap_or(0),
-                    128 => value.value_set.minimum = pair.as_double().unwrap_or(0.0),
-                    129 => value.value_set.maximum = pair.as_double().unwrap_or(0.0),
-                    130 => value.value_set.increment = pair.as_double().unwrap_or(0.0),
-                    131 => value.value_set.values.push(pair.as_double().unwrap_or(0.0)),
+                    128 | 141 => value.value_set.minimum = pair.as_double().unwrap_or(0.0),
+                    129 | 142 => value.value_set.maximum = pair.as_double().unwrap_or(0.0),
+                    130 | 143 => value.value_set.increment = pair.as_double().unwrap_or(0.0),
+                    131 | 144 => value.value_set.values.push(pair.as_double().unwrap_or(0.0)),
                     _ => {
                         self.try_read_common_entity_code(&pair, &mut common)?;
                     }
@@ -20025,10 +20079,14 @@ impl<'a> SectionReader<'a> {
                         pair.as_double().unwrap_or(light.attenuation_end_limit)
                 }
                 50 if !in_photometric => {
-                    light.hotspot_angle = pair.as_double().unwrap_or(light.hotspot_angle)
+                    if let Some(angle) = pair.as_double() {
+                        light.hotspot_angle = angle.to_radians();
+                    }
                 }
                 51 if !in_photometric => {
-                    light.falloff_angle = pair.as_double().unwrap_or(light.falloff_angle)
+                    if let Some(angle) = pair.as_double() {
+                        light.falloff_angle = angle.to_radians();
+                    }
                 }
                 293 => light.cast_shadows = pair.as_i16().unwrap_or(0) != 0,
                 73 if !in_photometric => {
@@ -21387,6 +21445,13 @@ impl<'a> SectionReader<'a> {
             _ => UnderlayType::Pdf,
         };
         let mut underlay = Underlay::new(utype);
+        // AutoCAD leaves out the values that are its defaults, which are these.
+        underlay.flags = UnderlayDisplayFlags::CLIPPING
+            | UnderlayDisplayFlags::ON
+            | UnderlayDisplayFlags::ADJUST_FOR_BACKGROUND;
+        if utype != UnderlayType::Pdf {
+            (underlay.contrast, underlay.fade) = (75, 25);
+        }
         let mut insertion_point = PointReader::new();
         let mut normal = PointReader::new();
 

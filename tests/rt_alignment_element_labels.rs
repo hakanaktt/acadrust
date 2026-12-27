@@ -11,7 +11,7 @@
 //! `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{
+use acadrust::classes::aec::civil::create::{
     add_alignment_element_label, AlignmentElementLabelCarried, AlignmentElementLabelGroup,
     AlignmentElementLabelKind,
 };
@@ -81,7 +81,7 @@ fn element_labels_rebuild_the_corpus_records_bit_exact() {
                 overrides: record.labels[0].overrides.clone(),
                 carried: AlignmentElementLabelCarried {
                     bytes: record.guid,
-                    run: acadrust::classes::civil::create::ClassRun {
+                    run: acadrust::classes::aec::civil::create::ClassRun {
                         bytes: record.residual.clone(),
                         bits: record.residual_bits,
                     },

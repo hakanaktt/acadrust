@@ -10,7 +10,7 @@
 //! row-pick fields and the size name the in-DWG definition replays.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::partcatalog::{CatalogSet, PartFamily, Row, Value};
+use acadrust::classes::aec::civil::partcatalog::{CatalogSet, PartFamily, Row, Value};
 use std::path::Path;
 
 /// A hand-written manifest: one chapter, one part, invented ids and names.

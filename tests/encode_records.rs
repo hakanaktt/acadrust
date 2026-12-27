@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use acadrust::classes::civil::add_cogo_point;
+use acadrust::classes::aec::civil::add_cogo_point;
 use acadrust::entities::{EntityType, ExtendedEntityData, Line};
 use acadrust::objects::ObjectType;
 use acadrust::tables::Layer;

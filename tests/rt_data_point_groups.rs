@@ -22,7 +22,7 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_cogo_point, add_point_group, add_point_group_query, add_point_property_classification, cogo_points, set_point_group, set_point_group_overrides, set_point_group_styles, Comparison, PointAttribute, PointGroupClassification, PointGroupOverrides, PointQuery, QueryConstant, QueryExpression,
 };
 use acadrust::types::Vector3;
@@ -62,7 +62,7 @@ fn four_points(doc: &mut acadrust::CadDocument) {
                 .find(|(_, d)| d.cogo_point_number() == Some(n))
                 .unwrap()
                 .0;
-            acadrust::classes::civil::set_cogo_point_name(doc, h, Some(name)).unwrap();
+            acadrust::classes::aec::civil::set_cogo_point_name(doc, h, Some(name)).unwrap();
         }
     }
 }
@@ -239,7 +239,7 @@ fn a_group_takes_its_styles_and_keeps_its_overrides() {
 fn a_point_without_elevation_matches_no_elevation_query() {
     let mut doc = rt_data::rt_data_drawing();
     four_points(&mut doc);
-    add_cogo_point(&mut doc, Some(5), Vector3::new(40.0, 0.0, acadrust::classes::civil::NO_ELEVATION), Some("NONE"), None, None).unwrap();
+    add_cogo_point(&mut doc, Some(5), Vector3::new(40.0, 0.0, acadrust::classes::aec::civil::NO_ELEVATION), Some("NONE"), None, None).unwrap();
     add_point_group_query(&mut doc, "Low", None, &PointQuery::Elevation(Comparison::Less, 15.0)).unwrap();
     add_point_group_query(&mut doc, "Band", None, &PointQuery::ElevationRange(-1e30, 26.0)).unwrap();
     let back = rt_data::rt_data_roundtrip(&doc);

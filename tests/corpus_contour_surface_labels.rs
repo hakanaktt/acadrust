@@ -10,7 +10,7 @@
 //! `ACADRUST_CONTOUR_CAP_DIR` is set.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{cpp_class_name, CivilKind, KeyValue, LabelGroupRecord};
+use acadrust::classes::aec::civil::{cpp_class_name, CivilKind, KeyValue, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

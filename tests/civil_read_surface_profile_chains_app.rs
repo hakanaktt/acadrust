@@ -13,7 +13,7 @@
 //! chain.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::Pvi;
+use acadrust::classes::aec::civil::Pvi;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

@@ -1,4 +1,7 @@
 //! Frame-only R2018 MTEXT must not shift the annotative and column fields.
+//!
+//! AutoCAD expects the fill properties of a frame when the file header gives a maintenance version of 2 or more. The
+//! files of #142 gave 0, with which it does not; the ones written now give AutoCAD's own (328).
 
 use std::collections::HashMap;
 
@@ -112,7 +115,7 @@ fn assert_generated_layout(block_owned: bool) {
             assert_eq!(reader.read_bit_double(), 1.0);
             assert!(!reader.read_bit());
             assert_eq!(reader.read_bit_long(), flags);
-            if flags & 1 != 0 {
+            if flags != 0 {
                 assert_eq!(reader.read_bit_double(), 2.25);
                 assert_eq!(
                     reader.read_cm_color(),
@@ -153,12 +156,12 @@ fn assert_generated_layout(block_owned: bool) {
 }
 
 #[test]
-fn r2018_model_space_mtext_frame_has_no_fill_payload() {
+fn r2018_model_space_mtext_frame_has_its_fill_properties() {
     assert_generated_layout(false);
 }
 
 #[test]
-fn r2018_block_owned_mtext_frame_has_no_fill_payload() {
+fn r2018_block_owned_mtext_frame_has_its_fill_properties() {
     assert_generated_layout(true);
 }
 
@@ -377,9 +380,12 @@ fn r2018_native_frame_raw_record_is_normalized_on_rewrite() {
     objects.read_common_entity_data(&mut reader, code);
     skip_mtext_fields_before_background(&mut reader);
     assert_eq!(reader.read_bit_long(), 16);
+    assert_eq!(reader.read_bit_double(), 2.25);
+    reader.read_cm_color();
+    reader.read_bit_long();
     assert!(
         reader.read_bit(),
-        "annotative flag must immediately follow frame flags"
+        "annotative flag must immediately follow the fill properties"
     );
     assert_eq!(reader.read_bit_short(), 4);
 }

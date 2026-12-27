@@ -240,10 +240,10 @@ pub fn dxf_name_to_type_code(dxf_name: &str) -> Option<i16> {
         "REVOLVEDSURFACE" => Some(OBJ_REVOLVEDSURFACE),
         "SWEPTSURFACE" => Some(OBJ_SWEPTSURFACE),
         "NURBSURFACE" => Some(OBJ_NURBSURFACE),
-        // Underlay references (PDF/DWF/DGN).
-        "PDFUNDERLAY" => Some(OBJ_PDFUNDERLAY),
-        "DWFUNDERLAY" => Some(OBJ_DWFUNDERLAY),
-        "DGNUNDERLAY" => Some(OBJ_DGNUNDERLAY),
+        // Underlay references (PDF/DWF/DGN), by either name of the class.
+        "PDFUNDERLAY" | "PDFREFERENCE" => Some(OBJ_PDFUNDERLAY),
+        "DWFUNDERLAY" | "DWFREFERENCE" => Some(OBJ_DWFUNDERLAY),
+        "DGNUNDERLAY" | "DGNREFERENCE" => Some(OBJ_DGNUNDERLAY),
         "HELIX" => Some(OBJ_HELIX),
         "ACAD_TABLE" => Some(OBJ_TABLE),
         "LIGHT" => Some(OBJ_LIGHT),

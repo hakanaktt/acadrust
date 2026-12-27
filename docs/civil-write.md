@@ -1,6 +1,6 @@
 # Writing civil (`AECC_*`) records
 
-`acadrust::classes::civil::create` writes civil objects into a drawing.
+`acadrust::classes::aec::civil::create` writes civil objects into a drawing.
 Every record is encoded from named fields; nothing is copied from another
 drawing at run time. This note gives the grammar of each record the writer
 produces, the objects each kind needs, and what the reference civil

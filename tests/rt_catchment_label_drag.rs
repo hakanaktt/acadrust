@@ -3,7 +3,7 @@
 //! area label `0x2038` to the application's own walked location
 //! (5175.394181323085, 3043.0895888411533, 0; `catchu_P3_walk_after.txt`)
 //! through
-//! [`drag_catchment_area_label`](acadrust::classes::civil::drag_catchment_area_label)
+//! [`drag_catchment_area_label`](acadrust::classes::aec::civil::drag_catchment_area_label)
 //! leaves the edited record equal to the application's P3 record BIT
 //! FOR BIT, except at the zones the application's save alone rewrites —
 //! A0's classification of the transition
@@ -25,7 +25,7 @@
 //! compared, so the test fails against an empty folder. Skipped
 //! without `CATCHU_CAP_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::{drag_catchment_area_label, LabelValue};
+use acadrust::classes::aec::civil::{drag_catchment_area_label, LabelValue};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -83,7 +83,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     }
 }
 
-fn typed_of(doc: &CadDocument, handle: u64) -> acadrust::classes::civil::CatchmentAreaLabel {
+fn typed_of(doc: &CadDocument, handle: u64) -> acadrust::classes::aec::civil::CatchmentAreaLabel {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) => a.catchment_area_label().expect("the label decodes"),

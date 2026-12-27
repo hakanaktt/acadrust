@@ -24,7 +24,7 @@ pub mod dynamic_block;
 pub mod entities;
 mod entity_chain;
 pub mod field;
-pub(crate) mod native_architecture;
+pub(crate) mod native_aec;
 pub mod objects;
 
 use crate::io::dwg::dwg_reference_type::HandleRefForm;
@@ -859,10 +859,10 @@ impl<'a> DwgObjectWriter<'a> {
         self.register_object(table_handle);
     }
 
-    /// DIMSTYLE_CONTROL — special: has an extra undocumented byte in R2000+.
+    /// DIMSTYLE_CONTROL — R2000+ also stores a list of hard pointers.
     fn write_dimstyle_control(&mut self) {
-        let table_handle = self.document.dim_styles.handle();
-        let handles: Vec<Handle> = self.document.dim_styles.iter().map(|d| d.handle).collect();
+        let styles = &self.document.dim_styles;
+        let table_handle = styles.handle();
 
         self.write_common_non_entity_data(
             common::OBJ_DIMSTYLE_CONTROL,
@@ -872,16 +872,26 @@ impl<'a> DwgObjectWriter<'a> {
             &None,
         );
 
-        self.writer.write_bit_long(handles.len() as i32);
-
-        // Undocumented byte in R2000+
-        if self.version.r2000_plus() {
-            self.writer.write_byte(0);
+        self.writer.write_bit_long(styles.len() as i32);
+        for style in styles.iter() {
+            self.writer
+                .write_handle(DwgReferenceType::SoftOwnership, style.handle.value());
         }
 
-        for h in &handles {
-            self.writer
-                .write_handle(DwgReferenceType::SoftOwnership, h.value());
+        if self.version.r2000_plus() {
+            let mut count = 0;
+            for &handle in &self.document.header.dimstyle_control_pointers {
+                if !handle.is_null() && styles.iter().any(|style| style.handle == handle) {
+                    self.writer
+                        .write_handle(DwgReferenceType::HardPointer, handle.value());
+                    count += 1;
+                    if count == u8::MAX {
+                        break;
+                    }
+                }
+            }
+            // The main stream's count byte precedes both lists in the handle stream.
+            self.writer.write_byte(count);
         }
 
         self.register_object(table_handle);
@@ -960,15 +970,19 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_layer(&mut self, layer: &crate::tables::Layer) {
         let transparency_app = self.document.app_ids.get("AcCmTransparency");
-        let had_transparency_eed = self
+        let source_alpha = self
             .existing_xdata_values(layer.handle, "AcCmTransparency")
-            .is_some_and(|values| {
-                values
-                    .iter()
-                    .any(|value| matches!(value, crate::xdata::XDataValue::Integer32(_)))
-            });
+            .and_then(|values| values.into_iter().find_map(|value| match value {
+                crate::xdata::XDataValue::Integer32(alpha) => Some(alpha),
+                _ => None,
+            }));
         let transparency_eed = transparency_app.and_then(|app| {
-            (!layer.transparency.is_opaque() || had_transparency_eed).then(|| {
+            // Packed zero and explicit opaque are distinct source representations.
+            // An unchanged record already goes through the ordinary XDATA path.
+            let unchanged = source_alpha.and_then(|alpha| {
+                crate::types::Transparency::from_layer_alpha_value(alpha as u32)
+            }) == Some(layer.transparency);
+            (!unchanged && (!layer.transparency.is_opaque() || source_alpha.is_some())).then(|| {
                 let mut bytes = vec![71];
                 bytes.extend_from_slice(&layer.transparency.to_dxf_value().to_le_bytes());
                 (app.handle.value(), bytes)
@@ -983,19 +997,19 @@ impl<'a> DwgObjectWriter<'a> {
             .app_ids
             .get(crate::tables::layer::LAYER_DESCRIPTION_APP)
             .and_then(|app| {
-                let had_description = self
+                let source_description = self
                     .existing_xdata_values(
                         layer.handle,
                         crate::tables::layer::LAYER_DESCRIPTION_APP,
                     )
-                    .is_some_and(|values| {
-                        values
-                            .iter()
-                            .filter(|value| matches!(value, crate::xdata::XDataValue::String(_)))
-                            .count()
-                            >= 2
+                    .and_then(|values| {
+                        values.into_iter().filter_map(|value| match value {
+                            crate::xdata::XDataValue::String(text) => Some(text),
+                            _ => None,
+                        }).nth(1)
                     });
-                (!layer.description.is_empty() || had_description).then(|| {
+                // Replacing an unchanged block moves it behind the verbatim ones.
+                (source_description.as_deref().unwrap_or_default() != layer.description).then(|| {
                     let code_page = crate::io::dxf::code_page::dwg_code_page_index(
                         &self.document.header.code_page,
                     );
@@ -1651,9 +1665,9 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_appid_entries(&mut self) {
-        let mut entries: Vec<_> = self.document.app_ids.iter().map(|a| a.clone()).collect();
+        let mut entries: Vec<_> = self.document.app_ids.iter().collect();
         entries.sort_by_key(|app| !app.name.eq_ignore_ascii_case("ACAD"));
-        for app in &entries {
+        for app in entries {
             self.write_appid(app);
         }
     }
@@ -1667,37 +1681,20 @@ impl<'a> DwgObjectWriter<'a> {
             &None,
         );
 
-        // Sanitize name: strip control chars and forbidden symbol table characters
-        let name: String = app
-            .name
-            .chars()
-            .filter(|c| {
-                !c.is_control()
-                    && !matches!(
-                        c,
-                        '<' | '>'
-                            | '/'
-                            | '\\'
-                            | '"'
-                            | ':'
-                            | ';'
-                            | '?'
-                            | '*'
-                            | '|'
-                            | ','
-                            | '='
-                            | '`'
-                    )
-            })
-            .collect();
-        self.writer.write_variable_text(&name);
-        self.write_xref_dependant_bit();
+        self.writer.write_variable_text(&app.file_name());
+        self.write_xref_table_flags(app.xref_reference, app.xref_resolved, app.xref_dependent);
 
         // Unknown byte (group 71)
         self.writer.write_byte(0);
 
-        // External reference block handle
-        self.writer.write_handle(DwgReferenceType::HardPointer, 0);
+        // A detached block must not leave a dangling hard pointer.
+        let block = app.xref_block_record_handle.value();
+        let target = if block != 0 && self.live_handles.contains(&block) {
+            block
+        } else {
+            0
+        };
+        self.writer.write_handle(DwgReferenceType::HardPointer, target);
 
         self.register_object(app.handle);
     }

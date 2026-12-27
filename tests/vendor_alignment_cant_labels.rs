@@ -10,7 +10,7 @@
 //! vendor `samples/` folder; the drawings are never committed).
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{cpp_class_name, CivilKind, KeyValue};
+use acadrust::classes::aec::civil::{cpp_class_name, CivilKind, KeyValue};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 

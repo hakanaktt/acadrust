@@ -17,14 +17,14 @@
 //! `CORRIDORLABELS_CAP_DIR`.
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     auto_corridor_feature_line_vertices, label_style, GeneralSegmentBody, SegmentLabelKind,
 };
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 
 /// Every AEC entity of one drawing, by handle.
-fn arch_entities(doc: &acadrust::CadDocument) -> Vec<(u64, acadrust::classes::ToolsetEntity)> {
+fn aec_entities(doc: &acadrust::CadDocument) -> Vec<(u64, acadrust::classes::ToolsetEntity)> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
@@ -39,7 +39,7 @@ fn arch_entities(doc: &acadrust::CadDocument) -> Vec<(u64, acadrust::classes::To
 /// Per-class entity counts of one drawing.
 fn census(doc: &acadrust::CadDocument) -> std::collections::BTreeMap<String, usize> {
     let mut counts = std::collections::BTreeMap::new();
-    for (_, a) in arch_entities(doc) {
+    for (_, a) in aec_entities(doc) {
         *counts.entry(a.dxf_name).or_default() += 1;
     }
     counts
@@ -47,7 +47,7 @@ fn census(doc: &acadrust::CadDocument) -> std::collections::BTreeMap<String, usi
 
 /// All records of one class, by handle.
 fn of_class(doc: &acadrust::CadDocument, dxf: &str) -> Vec<(u64, acadrust::classes::ToolsetEntity)> {
-    arch_entities(doc).into_iter().filter(|(_, a)| a.dxf_name == dxf).collect()
+    aec_entities(doc).into_iter().filter(|(_, a)| a.dxf_name == dxf).collect()
 }
 
 #[test]

@@ -11,7 +11,7 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_cogo_point, add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, PropertyValue,
 };
 use acadrust::types::Vector3;
@@ -96,7 +96,7 @@ fn user_property_definitions_and_values_survive_a_roundtrip() {
     keys.dedup();
     assert_eq!(keys.len(), 5, "five distinct key texts");
 
-    let points = acadrust::classes::civil::cogo_points(&back);
+    let points = acadrust::classes::aec::civil::cogo_points(&back);
     let one = points.iter().find(|p| p.number == 1).unwrap();
     let want1 = vec![
         (double_key.as_str(), PropertyValue::Double(2.25)),

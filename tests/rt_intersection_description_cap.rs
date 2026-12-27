@@ -6,7 +6,7 @@
 //! equals the writer's output byte for byte. Skipped without
 //! `IX_CAP2_DIR`.
 #![cfg(feature = "civil")]
-use acadrust::classes::civil::set_intersection_description;
+use acadrust::classes::aec::civil::set_intersection_description;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;

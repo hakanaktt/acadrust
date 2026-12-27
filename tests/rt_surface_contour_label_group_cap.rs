@@ -23,8 +23,8 @@
 //! its stages).
 #![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{add_surface_contour_label_group, SurfaceContourLabelGroup};
-use acadrust::classes::civil::LabelGroupRecord;
+use acadrust::classes::aec::civil::create::{add_surface_contour_label_group, SurfaceContourLabelGroup};
+use acadrust::classes::aec::civil::LabelGroupRecord;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::Handle;
 use acadrust::{CadDocument, DwgReader};

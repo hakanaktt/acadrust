@@ -433,6 +433,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 vertices: _,
                 seqend_handle: _,
                 seqend_data: _,
+                seqend_line_weight: _,
             } = v;
             for (index, p) in v.vertices.iter().enumerate() {
                 if !p.handle.is_null() {
@@ -899,6 +900,7 @@ const _: fn(&Vertex2D) = |v| {
         id: _,
         handle: _,
         subentity: _,
+        line_weight: _,
     } = v;
 };
 const _: fn(&Vertex3D) = |v| {

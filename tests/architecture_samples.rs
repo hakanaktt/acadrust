@@ -2,10 +2,9 @@
 //! Run with `--ignored` after supplying the named fixtures.
 #![cfg(feature = "arch")]
 
-use acadrust::classes::arch::{reshape_rectangle, ArchKind};
+use acadrust::classes::aec::arch::{reshape_rectangle, ArchKind};
 use acadrust::classes::Toolset;
 use acadrust::entities::{EntityType, ExtendedEntityData};
-use acadrust::objects::ObjectType;
 use acadrust::types::Vector3;
 use acadrust::{DwgReader, DwgWriter};
 
@@ -26,8 +25,8 @@ fn masonry_shell_walls_round_trip_after_move() {
     let mut styled = 0usize;
     #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for object in doc.objects.values() {
-        if let ObjectType::Arch(object) = object {
-            assert_eq!(object.toolset(), Some(Toolset::Arch));
+        if let Some((toolset, object)) = object.toolset_record() {
+            assert!(matches!(toolset, Toolset::Aec | Toolset::Arch));
             assert!(object.raw_dwg_data.is_some());
             styled += 1;
         }
