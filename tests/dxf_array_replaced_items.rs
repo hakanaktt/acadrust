@@ -66,10 +66,11 @@ fn written() -> (String, Handle) {
 fn places(code: &str) -> (i16, Vec<[i32; 3]>) {
     let (dxf, handle) = written();
     let dxf = dxf.replace("\r\n", "\n");
-    let ending = |code| format!("AcDbAssocArrayModifyActionBody\n {code}\n     0\n 90\n");
-    let start = dxf.rfind("AcDbAssocArrayModifyActionBody\n").unwrap();
-    let rest = &dxf[start + ending(code).len()..];
-    let text = format!("{}{}{rest}", &dxf[..start], ending(code));
+    let marker = "AcDbAssocArrayModifyActionBody\n";
+    let (before, body) = dxf.rsplit_once(marker).unwrap();
+    // The status is the first pair of lines.
+    let rest = body.splitn(3, '\n').nth(2).unwrap();
+    let text = format!("{before}{marker} {code}\n     0\n{rest}");
     let document = DxfReader::from_reader(Cursor::new(text.into_bytes()))
         .unwrap()
         .read()
