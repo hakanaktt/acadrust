@@ -827,7 +827,7 @@ pub fn read_view(reader: &mut DwgMergedReader, version: DwgVersion) -> ViewData 
     } else {
         (0, 0, 0)
     };
-    let (base_ucs_handle, named_ucs_handle) = if version.r2000_plus() && ucs_associated {
+    let (named_ucs_handle, base_ucs_handle) = if version.r2000_plus() && ucs_associated {
         (reader.read_handle(), reader.read_handle())
     } else {
         (0, 0)

@@ -1422,9 +1422,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         if self.version.r2000_plus() && view.ucs_associated {
             self.writer
-                .write_handle(DwgReferenceType::HardPointer, view.base_ucs_handle.value());
-            self.writer
                 .write_handle(DwgReferenceType::HardPointer, view.named_ucs_handle.value());
+            self.writer
+                .write_handle(DwgReferenceType::HardPointer, view.base_ucs_handle.value());
         }
 
         if self.version.r2007_plus() {
