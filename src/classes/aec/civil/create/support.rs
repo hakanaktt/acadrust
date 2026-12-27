@@ -3,13 +3,16 @@
 
 use super::super::bits::Bits;
 use crate::classes::aec::{ToolsetEntity, ToolsetObject};
-use crate::classes::{DxfClass, ProxyFlags};
+use crate::classes::toolset::toolset_of;
+use crate::classes::{DxfClass, ProxyFlags, Toolset};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_internal_version;
 use crate::io::dwg::dwg_stream_writers::{object_writer::DwgObjectWriter, DwgMergedWriter};
+use crate::io::dwg::DwgWriter;
 use crate::objects::ObjectType;
-use crate::types::Handle;
+use crate::types::{DxfVersion, Handle};
 use crate::CadDocument;
 
 /// Version word that opens every civil record body.
@@ -652,16 +655,84 @@ pub(super) fn set_root_entry(doc: &mut CadDocument, key: i32, node: Handle) -> R
 /// The reference application builds its settings and style tree itself
 /// when it opens a drawing whose root lacks them (docs/civil-write.md), so
 /// nothing else is written here.
+///
+/// A tree kept as proxy objects, as in a DXF, becomes civil objects again.
+///
+/// # Errors
+/// Returns an error for a drawing before DWG 2007, whose records keep their
+/// texts another way, for a tree stored in the form of another version or
+/// written by another release of the application, and for a `Root` entry that
+/// is no civil tree.
 pub fn ensure_civil(doc: &mut CadDocument) -> Result<Handle, DxfError> {
+    if doc.version < DxfVersion::AC1021 {
+        return Err(invalid("civil objects need DWG 2007 or later; save the drawing as DWG 2018 and try again"));
+    }
     if let Some(root) = root(doc) {
-        return Ok(root);
+        match doc.objects.get(&root) {
+            // Another release of the application writes another version word,
+            // and its records are laid out for that one.
+            Some(ObjectType::Civil(tree)) if tree.main_stream().is_some() && fields_of(tree).is_none() => {
+                return Err(invalid("the civil objects of the drawing were written by another release of their application; new ones cannot be added to them"));
+            }
+            Some(ObjectType::Civil(_)) => return Ok(root),
+            Some(ObjectType::ProxyObject(_)) => {
+                revive_proxies(doc)?;
+                return Ok(root);
+            }
+            Some(_) => return Err(invalid("the entry Root of the drawing is no civil tree")),
+            // The entry outlived its record: the tree is made again.
+            None => {}
+        }
     }
     let handle = doc.allocate_handle();
     write_root(doc, handle, &[], ROOT_STRINGS.iter().map(|s| s.to_string()).collect())?;
-    doc.named_objects_dictionary_mut().ok_or_else(|| invalid("drawing has no named objects dictionary"))?.add_entry(ROOT, handle);
+    doc.named_objects_dictionary_mut().ok_or_else(|| invalid("drawing has no named objects dictionary"))?.insert(ROOT, handle);
     Ok(handle)
 }
 
+/// Turns the proxy objects of civil classes into civil objects.
+///
+/// Only a proxy whose data is in the form of the drawing's own version is a
+/// record of its class here; a DWG save writes it as that class for the same
+/// reason. When one is in another form nothing is changed.
+fn revive_proxies(doc: &mut CadDocument) -> Result<(), DxfError> {
+    let filed = i32::from(dwg_internal_version(doc.version));
+    let mut found = Vec::new();
+    for (handle, object) in crate::document::in_key_order(&doc.objects) {
+        let ObjectType::ProxyObject(proxy) = object else { continue };
+        let class = doc.classes.iter().find(|class| i32::from(class.class_number) == proxy.class_id);
+        let Some(class) = class.filter(|c| toolset_of(&c.dxf_name, &c.cpp_class_name, &c.application_name) == Some(Toolset::Civil)) else {
+            continue;
+        };
+        if proxy.dwg_version != filed {
+            let form = match proxy.dwg_version {
+                27 => "2007",
+                29 => "2010",
+                31 => "2013",
+                33 => "2018",
+                _ => return Err(invalid("the civil objects of the drawing are proxies of an unknown version")),
+            };
+            return Err(invalid(&format!("the drawing keeps its civil objects in the form of DWG {form}; save it as DWG {form}, open that file and try again")));
+        }
+        if proxy.from_dxf || !proxy.dxf_data.is_empty() {
+            return Err(invalid("the civil objects of the drawing are proxies in DXF form"));
+        }
+        let mut civil = ToolsetObject::new(class.dxf_name.as_str(), *handle, proxy.owner);
+        civil.cpp_class_name.clone_from(&class.cpp_class_name);
+        civil.reactors.clone_from(&proxy.reactors);
+        civil.xdictionary_handle = proxy.xdictionary_handle;
+        found.push(civil);
+    }
+    let mut records = DwgWriter::encode_records(doc, found.iter().map(|civil| civil.handle))?;
+    for mut civil in found {
+        let record = records.remove(&civil.handle).ok_or_else(|| invalid("a civil proxy object cannot be read"))?;
+        civil.raw_dwg_data = Some(record.data);
+        civil.raw_dwg_handle_bits = record.handle_bits;
+        civil.raw_dwg_version = Some(record.version);
+        doc.objects.insert(civil.handle, ObjectType::Civil(civil));
+    }
+    Ok(())
+}
 
 /// A node's fields after its child keys, its references after its
 /// children, and its texts after its children's names.
