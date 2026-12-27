@@ -31,6 +31,7 @@ use self::header::{
     BLOCK_ENTITIES_BEGIN, BLOCK_ENTITIES_END, ENTITIES_BEGIN, ENTITIES_END, EXTRA_ENTITIES_BEGIN,
     EXTRA_ENTITIES_END,
 };
+pub(crate) use self::tables::TableRecovery;
 use self::traversal::{reassemble_sections, SectionRecords};
 use std::fmt::Write as _;
 
@@ -250,11 +251,41 @@ pub(crate) fn read_document(
     font_resolver: Option<&ImportFontResolver>,
     code_page_override: Option<&str>,
 ) -> Result<CadDocument> {
+    read_document_with(data, font_resolver, code_page_override, None)
+}
+
+/// [`read_document`] for a file it refuses because of its tables: `recovery`
+/// takes what was wrong with them.
+pub(crate) fn recover_document(
+    data: &[u8],
+    font_resolver: Option<&ImportFontResolver>,
+    code_page_override: Option<&str>,
+    recovery: &mut TableRecovery,
+) -> Result<CadDocument> {
+    read_document_with(data, font_resolver, code_page_override, Some(recovery))
+}
+
+fn read_document_with(
+    data: &[u8],
+    font_resolver: Option<&ImportFontResolver>,
+    code_page_override: Option<&str>,
+    mut recovery: Option<&mut TableRecovery>,
+) -> Result<CadDocument> {
     let header = header::read_header_with_code_page(data, code_page_override)?;
     let revision = header.revision();
     let code_page = code_page_override.unwrap_or(header.variables.code_page.as_str());
-    let mut table_records = tables::decode_tables_for(data, &header.tables, code_page, revision)?;
+    let mut table_records = tables::decode_tables_for(
+        data,
+        &header.tables,
+        code_page,
+        revision,
+        recovery.as_deref_mut(),
+    )?;
+    // Rows may be missing from a damaged APPID table, so extended data may
+    // name an application that has none.
+    let unread_appids = recovery.is_some_and(|recovery| recovery.appid_rows.is_some());
     let mut tables = ensure_table_defaults(tables::entity_tables(&table_records));
+    tables.unread_appids = unread_appids;
     // R11 dimension blocks share one table name (`*D`) while each BLOCK entity
     // carries the distinct name (`*D0`, `*D1`, …). Dimensions address the table
     // by index, so the shared name has to be replaced before those indexes are
@@ -275,6 +306,7 @@ pub(crate) fn read_document(
         let names =
             adopt_distinct_block_names(&mut table_records[0], &preview, header.layout.blocks_start);
         tables = ensure_table_defaults(tables::entity_tables(&table_records));
+        tables.unread_appids = unread_appids;
         names
     } else {
         HashMap::new()

@@ -3760,40 +3760,47 @@ impl DwgDocumentBuilder {
                 .map(|l| (l.handle.value(), l.name.clone()))
                 .collect();
             if !app_name_by_handle.is_empty() {
-                for_each_mut(&mut document.entities, |entity| {
-                    let records: Vec<(u64, crate::xdata::ExtendedDataRecord)> = {
-                        let xd = &entity.common().extended_data;
+                let decoded = |xd: &crate::xdata::ExtendedData| -> Vec<(u64, crate::xdata::ExtendedDataRecord)> {
+                    xd.raw_dwg_eed
+                        .iter()
+                        .filter_map(|(app_handle, bytes)| {
+                            let name = app_name_by_handle.get(app_handle)?;
+                            if xd.get_record(name).is_some() {
+                                return None;
+                            }
+                            let mut rec = crate::xdata::ExtendedDataRecord::new(name.clone());
+                            rec.values = crate::io::dwg::eed_codec::decode_values(bytes, wide, |h| {
+                                layer_name_by_handle.get(&h).cloned()
+                            })?;
+                            Some((*app_handle, rec))
+                        })
+                        .collect()
+                };
+                let attach = |xd: &mut crate::xdata::ExtendedData, records: Vec<(u64, crate::xdata::ExtendedDataRecord)>| {
+                    if self.skip_roundtrip_data {
+                        // A decoded block is only kept for a byte-exact re-save.
                         xd.raw_dwg_eed
-                            .iter()
-                            .filter_map(|(app_handle, bytes)| {
-                                let Some(name) = app_name_by_handle.get(app_handle) else {
-                                    return None;
-                                };
-                                if xd.get_record(name).is_some() {
-                                    return None;
-                                }
-                                crate::io::dwg::eed_codec::decode_values(bytes, wide, |h| {
-                                    layer_name_by_handle.get(&h).cloned()
-                                })
-                                .map(|values| {
-                                    let mut rec =
-                                        crate::xdata::ExtendedDataRecord::new(name.clone());
-                                    rec.values = values;
-                                    (*app_handle, rec)
-                                })
-                            })
-                            .collect()
-                    };
+                            .retain(|(app, _)| !records.iter().any(|(decoded, _)| decoded == app));
+                        xd.raw_dwg_eed.shrink_to_fit();
+                    }
+                    for (_, record) in records {
+                        xd.add_record(record);
+                    }
+                };
+                for_each_mut(&mut document.entities, |entity| {
+                    let records = decoded(&entity.common().extended_data);
                     if !records.is_empty() {
-                        let xd = &mut std::sync::Arc::make_mut(entity).common_mut().extended_data;
-                        if self.skip_roundtrip_data {
-                            // A decoded block is only kept for a byte-exact re-save.
-                            xd.raw_dwg_eed
-                                .retain(|(app, _)| !records.iter().any(|(decoded, _)| decoded == app));
-                            xd.raw_dwg_eed.shrink_to_fit();
-                        }
-                        for (_, record) in records {
-                            xd.add_record(record);
+                        attach(&mut std::sync::Arc::make_mut(entity).common_mut().extended_data, records);
+                    }
+                    // An INSERT holds its attributes itself: they are not among the entities.
+                    let has_eed = |a: &AttributeEntity| !a.common.extended_data.raw_dwg_eed.is_empty();
+                    if matches!(entity.as_ref(), EntityType::Insert(i) if i.attributes.iter().any(has_eed)) {
+                        if let EntityType::Insert(insert) = std::sync::Arc::make_mut(entity) {
+                            for attribute in &mut insert.attributes {
+                                let xd = &mut attribute.common.extended_data;
+                                let records = decoded(xd);
+                                attach(xd, records);
+                            }
                         }
                     }
                     // R2007 to R2013 keep MTEXT columns in ACAD extended data.

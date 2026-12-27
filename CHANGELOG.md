@@ -2,6 +2,12 @@
 
 ### Unreleased
 
+- **DXF: a table's on/off values in integer groups are read** - the title and header rows a table turns off (280, 281), its rows without a background (283) and the hidden borders of its content (93) were lost (#1943).
+- **DWG: the extended data of attributes is decoded** - it stayed as raw bytes, so a DXF made from the DWG lost it (#1947).
+- **DWG before R2007: an XDATA string over 255 bytes is reported** - it damaged the whole record. The same goes for the description of a layer (#1945).
+- **DWG R12: a damaged APPID table no longer loses the drawing in a failsafe read** - its rows are read by their own checksums, and one that cannot be read gets a name of its own (#1949).
+- **DWG: ACAD data that is over the size limit only with the version mark is reported** - the pair `AcDbSavedByObjectVersion`, 0 of a light, a surface, a visual style or a history record in an older version counts towards the 32,767 bytes. The data and the mark were left out without an error (#1940).
+
 ### 0.7.0
 
 #### Breaking API changes

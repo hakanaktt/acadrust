@@ -413,16 +413,71 @@ fn paper_area(layout: &crate::objects::Layout) -> ((f64, f64), (f64, f64)) {
 
 /// A DWG XDATA block is framed by a signed 16-bit size, so one application's
 /// record on one entity holds at most 32,767 bytes. Refuse the save rather
-/// than drop a larger record from the file (#842).
+/// than drop a larger record from the file (#842). The writer adds the pair of
+/// `mark_object_version` to the ACAD data of some objects of an older version,
+/// which counts as well (#1940). Before 2007 a string in it is framed by one
+/// byte: a longer one would break the values around it.
 fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
     let wide = document.version >= DxfVersion::AC1021;
     let code_page = crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page);
     let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(code_page);
-    let check = |handle: Handle, xdata: &crate::xdata::ExtendedData| -> Result<()> {
+    let long_string = |text: &str| -> Option<usize> {
+        if wide {
+            return None;
+        }
+        let bytes = crate::io::dxf::code_page::encode_legacy_string(text, encoding).len();
+        (bytes > u8::MAX as usize).then_some(bytes)
+    };
+    let string_error = |application: &str, handle: Handle, bytes: usize| {
+        DxfError::Encoding(format!(
+            "XDATA of {application} on {handle} has a string of {bytes} bytes; a DWG before 2007 holds at most {}",
+            u8::MAX
+        ))
+    };
+    // Blocks read from a DWG and not edited since are written as they were.
+    let verbatim = |handle: Handle,
+                    xdata: &crate::xdata::ExtendedData,
+                    values: &[crate::xdata::XDataValue]| {
+        document
+            .dwg_source_version
+            .is_none_or(|source| source < DxfVersion::AC1021)
+            && xdata
+                .raw_dwg_eed
+                .iter()
+                .chain(document.eed_by_handle.get(&handle).into_iter().flatten())
+                .any(|(_, raw)| {
+                    crate::io::dwg::eed_codec::decode_values(raw, false, |layer| {
+                        document
+                            .layers
+                            .iter()
+                            .find(|l| l.handle.value() == layer)
+                            .map(|l| l.name.clone())
+                    })
+                    .is_some_and(|decoded| decoded == values)
+                })
+    };
+    let layer_app = crate::tables::layer::LAYER_DESCRIPTION_APP;
+    let check = |handle: Handle, xdata: &crate::xdata::ExtendedData, marked: bool| -> Result<()> {
         for record in xdata.records() {
+            let too_long = record.values.iter().find_map(|value| match value {
+                crate::xdata::XDataValue::String(text) => long_string(text),
+                _ => None,
+            });
+            if let Some(bytes) = too_long {
+                // A layer's description is written from its own field, checked below.
+                let from_field = record.application_name.eq_ignore_ascii_case(layer_app)
+                    && document.layers.iter().any(|l| l.handle == handle);
+                if !from_field && !verbatim(handle, xdata, &record.values) {
+                    return Err(string_error(&record.application_name, handle, bytes));
+                }
+            }
+            let mut values = std::borrow::Cow::Borrowed(&record.values);
+            if marked && record.application_name.eq_ignore_ascii_case("ACAD") {
+                crate::xdata::mark_object_version(values.to_mut(), true);
+            }
             let bytes = crate::io::dwg::eed_codec::encode_values_with_encoding(
                 wide,
-                &record.values,
+                &values,
                 encoding,
                 code_page,
                 |_| 0,
@@ -439,18 +494,51 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
         }
         Ok(())
     };
+    // The objects the writer marks: `write_light`, `write_surface`,
+    // `write_dynamic_block` and the visual styles.
+    use crate::objects::ObjectType;
+    let before_r2007 = document.version < DxfVersion::AC1021;
+    let before_r2010 = document.version < DxfVersion::AC1024;
     for entity in document.entities() {
         let common = entity.common();
-        check(common.handle, &common.extended_data)?;
+        let marked = match entity {
+            crate::entities::EntityType::Light(_) => before_r2010,
+            crate::entities::EntityType::Surface(surface) => {
+                use crate::entities::SurfaceKind::{Extruded, Swept};
+                before_r2007 && matches!(surface.kind, Extruded | Swept)
+            }
+            _ => false,
+        };
+        check(common.handle, &common.extended_data, marked)?;
         if let crate::entities::EntityType::Insert(insert) = entity {
             for attribute in &insert.attributes {
-                check(attribute.common.handle, &attribute.common.extended_data)?;
+                check(
+                    attribute.common.handle,
+                    &attribute.common.extended_data,
+                    false,
+                )?;
             }
         }
     }
     // Table records, dictionaries and other non-entity objects (#849).
     for (handle, xdata) in crate::document::in_key_order(&document.object_xdata) {
-        check(*handle, xdata)?;
+        let marked = match document.objects.get(handle) {
+            Some(ObjectType::VisualStyle(_)) => before_r2010,
+            Some(ObjectType::DynamicBlock(object)) => {
+                before_r2007
+                    && matches!(
+                        object.dxf_name.as_str(),
+                        "ACSH_EXTRUSION_CLASS" | "ACSH_SWEEP_CLASS"
+                    )
+            }
+            _ => false,
+        };
+        check(*handle, xdata, marked)?;
+    }
+    for layer in document.layers.iter() {
+        if let Some(bytes) = long_string(&layer.description) {
+            return Err(string_error(layer_app, layer.handle, bytes));
+        }
     }
     Ok(())
 }
