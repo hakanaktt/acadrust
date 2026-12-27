@@ -11,7 +11,7 @@ mod rt_data;
 use acadrust::classes::aec::civil::{add_cogo_point, add_point_group, add_point_group_query, PointQuery, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_names, set_cogo_point_positions};
 use acadrust::types::{Handle, Vector3};
 
-fn point_by_number<'a>(points: &'a [acadrust::classes::aec::civil::CogoPoint], number: u32) -> &'a acadrust::classes::aec::civil::CogoPoint {
+fn point_by_number(points: &[acadrust::classes::aec::civil::CogoPoint], number: u32) -> &acadrust::classes::aec::civil::CogoPoint {
     points.iter().find(|p| p.number == number).unwrap_or_else(|| panic!("point {number} missing"))
 }
 

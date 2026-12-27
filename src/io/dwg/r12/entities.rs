@@ -34,6 +34,8 @@ pub(crate) struct EntityTables {
     pub blocks: Vec<String>,
     pub dimstyles: Vec<String>,
     pub appids: Vec<String>,
+    /// APPID rows are missing, so an index without a name is not an error.
+    pub unread_appids: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1395,7 +1397,15 @@ fn decode_eed(
                 );
                 out.put(1000, value);
             }
-            1 => out.put(1001, table_name(&tables.appids, r.short()?)?),
+            1 => {
+                let index = r.short()?;
+                match (table_name(&tables.appids, index), usize::try_from(index)) {
+                    (Err(_), Ok(index)) if tables.unread_appids => {
+                        out.put(1001, super::tables::unread_appid(index));
+                    }
+                    (name, _) => out.put(1001, name?),
+                }
+            }
             2 => out.put(1002, if r.byte()? == 0 { "{" } else { "}" }),
             3 => out.put(1003, table_name(&tables.layers, r.short()?)?),
             4 => {
@@ -1417,12 +1427,12 @@ fn decode_eed(
 }
 
 fn parse_hex(value: &str) -> Result<Vec<u8>> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err(invalid("Invalid R12 binary hex string"));
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| {
             let s =
                 std::str::from_utf8(pair).map_err(|_not_utf8| invalid("Invalid R12 binary hex string"))?;
@@ -1446,6 +1456,7 @@ mod tests {
             blocks: vec!["*MODEL_SPACE".into(), "*PAPER_SPACE".into(), "B".into()],
             dimstyles: vec!["STANDARD".into()],
             appids: vec!["ACAD".into()],
+            unread_appids: false,
         }
     }
 
@@ -2132,7 +2143,7 @@ mod tests {
         // Independent AutoCAD check: an AC1009 ARC/CIRCLE with both fields
         // consumes elevation before thickness. Keep distinct values so a
         // symmetric reader/writer mistake cannot pass as a round trip.
-        let flags = u8::from(elevation != 0.0) * 4 | u8::from(thickness != 0.0) * 8;
+        let flags = (u8::from(elevation != 0.0) * 4) | (u8::from(thickness != 0.0) * 8);
         let mut raw = vec![kind, flags, 0, 0, 0, 0, 0, 0];
         if elevation != 0.0 {
             raw.extend_from_slice(&elevation.to_le_bytes());

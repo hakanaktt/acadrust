@@ -16,7 +16,7 @@ an installed CAD application. File support spans DXF and DWG R12 through R2018+.
 
 ```toml
 [dependencies]
-acadrust = "0.6.9"
+acadrust = "0.7.0"
 ```
 
 ```rust
@@ -41,15 +41,31 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `parallel` | Yes | Rayon parallelism for native DWG reading and writing |
 | `serde` | No | `Serialize` and `Deserialize` implementations for document types |
 | `import` | No | STL, COLLADA, OBJ, glTF/GLB, and FBX importers; the `io::interchange` mesh scene and its GLB, glTF, OBJ, STL, COLLADA, and ASCII FBX writers |
-| `render` | No | Display compiler (`render::compile`) for AutoCAD-style views, including every built-in visual style: strokes, fills and glyph runs, no GPU |
+| `render-compile` | No | The display compiler alone, with SHX fonts and no TrueType or image decoding |
+| `render` | No | Display compiler (`render::compile`) for AutoCAD-style views, including every built-in visual style: strokes, fills and glyph runs, no GPU; enables `render-compile` |
 | `gpu` | No | The wgpu draw path (`render::Renderer`, `render_rgba`) on top of the compiler; enables `render` |
-| `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render` |
+| `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render-compile` |
+| `aec` | No | Shared AEC platform records, property sets, and multi-view blocks (`classes::aec`) |
+| `arch` | No | Architecture records, constructors, and edits (`classes::aec::arch`); enables `aec` |
+| `mep` | No | MEP (building systems) records; enables `aec` |
+| `civil` | No | Civil records, their readers and writers (`classes::aec::civil`); enables `aec` |
+| `mechanical` | No | Mechanical records |
+| `plant` | No | Plant (piping) records |
+| `map` | No | Map records (`classes::map3d`) |
+| `raster` | No | Raster image records (`classes::raster`) |
+| `toolsets` | No | Every toolset feature above, from `aec` to `raster` |
+
+With a toolset's feature off, its records are read as unknown entities and
+objects and written back as stored.
+
+Upgrading from 0.6? Read the
+[breaking changes in 0.7.0](CHANGELOG.md#070) first.
 
 Enable optional features as needed:
 
 ```toml
 [dependencies]
-acadrust = { version = "0.6.9", features = ["serde", "import"] }
+acadrust = { version = "0.7.0", features = ["serde", "import"] }
 ```
 
 To run DWG work sequentially on the calling thread and omit acadrust's Rayon
@@ -57,7 +73,7 @@ dependency, disable default features:
 
 ```toml
 [dependencies]
-acadrust = { version = "0.6.9", default-features = false }
+acadrust = { version = "0.7.0", default-features = false }
 ```
 
 Cargo features are additive: another dependency enabling `acadrust/parallel`
@@ -73,7 +89,7 @@ application-owned pool once and reuse it for all DWG jobs:
 
 ```toml
 [dependencies]
-acadrust = "0.6.9"
+acadrust = "0.7.0"
 rayon = "1"
 ```
 
@@ -128,9 +144,14 @@ keeps acadrust's work on its calling thread.
 - **Optional GLB export** — 3D solids and meshes written as binary glTF 2.0,
   with per-layer materials, XDATA material names, and a report of every
   skipped entity
-- **AEC** — Read and preserve AEC classes, construct straight walls,
-  doors, and windows, and edit supported native parameters. See the
+- **Optional toolset classes** — Architecture, MEP, Civil, Mechanical, Plant,
+  Map, and Raster records, each behind its own feature
+- **Optional AEC support** — Construct straight walls, doors, and windows, edit
+  supported native parameters, and read and write property sets. See the
   [AEC API](src/classes/aec/API.md)
+- **Optional Civil support** — Read, create, edit, and remove points,
+  alignments, profiles, corridors, surfaces, parcels, pipe networks, and
+  their labels. See [writing civil records](docs/civil-write.md)
 
 ## File Version Support
 
@@ -294,6 +315,9 @@ entity to select it.
 - [API documentation](https://docs.rs/acadrust)
 - [AEC API](src/classes/aec/API.md)
 - [Blocks and dynamic blocks](docs/dynamic-blocks.md)
+- [Writing civil records](docs/civil-write.md)
+- [Object reactors and XRecords](docs/object-reactors.md)
+- [DWG file dependencies](docs/file-dependencies.md)
 - [Raster images](docs/raster-images.md)
 - [Underlays](docs/underlays.md)
 - [Read statistics and failsafe diagnostics](docs/reading-diagnostics.md)

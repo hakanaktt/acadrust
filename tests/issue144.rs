@@ -44,7 +44,7 @@ fn alignment_orientation_uses_native_ascii_group_codes() {
     let text = std::str::from_utf8(&bytes).unwrap();
     let lines: Vec<_> = text.lines().collect();
     let pairs: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| (pair[0].trim().parse::<i32>().unwrap(), pair[1].trim()))
         .collect();
     let start = pairs

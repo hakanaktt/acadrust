@@ -85,7 +85,7 @@ fn open_stage(dir: &Path, name: &str) -> CadDocument {
         .unwrap_or_else(|e| panic!("{name}: parse: {e}"))
 }
 
-fn object<'a>(doc: &'a CadDocument, handle: u64) -> &'a ToolsetObject {
+fn object(doc: &CadDocument, handle: u64) -> &ToolsetObject {
     match doc.objects.get(&Handle::new(handle)) {
         Some(ObjectType::Civil(a)) => a,
         _ => panic!("{handle:#X}: no arch object in the drawing"),
@@ -96,7 +96,7 @@ fn object<'a>(doc: &'a CadDocument, handle: u64) -> &'a ToolsetObject {
 fn census(doc: &CadDocument) -> BTreeMap<String, usize> {
     let mut c = BTreeMap::new();
     #[expect(clippy::iter_over_hash_type, reason = "the counts do not depend on order")]
-    for (_h, o) in &doc.objects {
+    for o in doc.objects.values() {
         if let ObjectType::Civil(a) = o {
             *c.entry(a.dxf_name.clone()).or_default() += 1;
         }

@@ -1000,7 +1000,7 @@ fn dwg_roundtrip_keeps_polyline2d_child_handles() {
 /// magic, a distinctive body, and the `End-of-ASM-data` terminator.
 fn fake_sab_blob(tag: u8, body_len: usize) -> Vec<u8> {
     let mut b = b"ASM BinaryFile".to_vec();
-    b.extend(std::iter::repeat(tag).take(body_len));
+    b.extend(std::iter::repeat_n(tag, body_len));
     b.extend_from_slice(b"\x0E\x03End\x0E\x02of\x0E\x03ASM\x0D\x04data");
     b
 }
@@ -1962,8 +1962,8 @@ fn dxf_roundtrip_header_variables() {
 
     let rt = dxf_roundtrip(doc);
 
-    assert_eq!(rt.header.fill_mode, false, "fill_mode not preserved");
-    assert_eq!(rt.header.ortho_mode, true, "ortho_mode not preserved");
+    assert!(!rt.header.fill_mode, "fill_mode not preserved");
+    assert!(rt.header.ortho_mode, "ortho_mode not preserved");
     assert!(
         (rt.header.linetype_scale - 1.23).abs() < 1e-10,
         "linetype_scale not preserved"
@@ -2004,8 +2004,8 @@ fn dwg_roundtrip_header_variables() {
 
     let rt = dwg_roundtrip(&doc);
 
-    assert_eq!(rt.header.fill_mode, false, "fill_mode not preserved");
-    assert_eq!(rt.header.ortho_mode, true, "ortho_mode not preserved");
+    assert!(!rt.header.fill_mode, "fill_mode not preserved");
+    assert!(rt.header.ortho_mode, "ortho_mode not preserved");
     assert!(
         (rt.header.linetype_scale - 1.23).abs() < 1e-10,
         "linetype_scale not preserved"
@@ -2702,7 +2702,7 @@ fn hatch_elliptic_edge_dxf_uses_circular_angles() {
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let mut elliptic = false;
     let mut saw_end = false;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         if pair[0] == "72" && pair[1] == "3" {
             elliptic = true;
         }

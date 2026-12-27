@@ -85,7 +85,7 @@ fn graphics_only_unknown_entities_survive_ascii_and_binary_dxf() {
                 let text = std::str::from_utf8(&bytes).unwrap();
                 let lines: Vec<_> = text.lines().collect();
                 let pairs: Vec<_> = lines
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|pair| (pair[0].trim().parse::<i32>().unwrap(), pair[1].trim()))
                     .collect();
                 let start = pairs
@@ -297,8 +297,7 @@ fn unknown_entities_without_a_usable_representation_return_an_error() {
         let handle = doc.add_entity(EntityType::Unknown(custom)).unwrap();
         let error = DxfWriter::new(&doc)
             .write_to_vec()
-            .err()
-            .expect("entity loss was not reported")
+            .expect_err("entity loss was not reported")
             .to_string();
         assert!(
             error.contains("NO_REPRESENTATION") && error.contains(&handle.to_string()),

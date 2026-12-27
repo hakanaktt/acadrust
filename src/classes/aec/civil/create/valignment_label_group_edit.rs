@@ -838,15 +838,15 @@ mod tests {
             })
             .unwrap();
         // Not a civil record, and a record of another class.
-        assert!(matches!(set_valignment_label_group(&mut doc, Handle::new(0xDEAD), &ValignmentLabelGroupUpdate { overrides: vec![], style: None, anchor: None }), Err(_)));
-        assert!(matches!(set_valignment_label_group(&mut doc, al, &ValignmentLabelGroupUpdate { overrides: Vec::new(), style: None, anchor: None }), Err(_)));
-        assert!(matches!(remove_valignment_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
-        assert!(matches!(remove_valignment_label_group(&mut doc, style), Err(_)));
+        assert!(set_valignment_label_group(&mut doc, Handle::new(0xDEAD), &ValignmentLabelGroupUpdate { overrides: vec![], style: None, anchor: None }).is_err());
+        assert!(set_valignment_label_group(&mut doc, al, &ValignmentLabelGroupUpdate { overrides: Vec::new(), style: None, anchor: None }).is_err());
+        assert!(remove_valignment_label_group(&mut doc, Handle::new(0xDEAD)).is_err());
+        assert!(remove_valignment_label_group(&mut doc, style).is_err());
         // A count the record does not hold (the interval edit's re-lay).
         let mut u = ValignmentLabelGroupUpdate { overrides: vec![vec![]; 2], style: None, anchor: None };
-        assert!(matches!(set_valignment_label_group(&mut doc, h, &u), Err(_)));
+        assert!(set_valignment_label_group(&mut doc, h, &u).is_err());
         u.overrides = vec![vec![]; 4];
-        assert!(matches!(set_valignment_label_group(&mut doc, h, &u), Err(_)));
+        assert!(set_valignment_label_group(&mut doc, h, &u).is_err());
         // A record that does not re-encode bit for bit.
         let (_, start, _) = entity(&doc, h).label_group_record_at().unwrap();
         let bit = start + 300;
@@ -860,8 +860,8 @@ mod tests {
             _ => panic!("missing"),
         }
         u.overrides = vec![vec![]; 3];
-        assert!(matches!(set_valignment_label_group(&mut doc, h, &u), Err(_)));
-        assert!(matches!(remove_valignment_label_group(&mut doc, h), Err(_)));
+        assert!(set_valignment_label_group(&mut doc, h, &u).is_err());
+        assert!(remove_valignment_label_group(&mut doc, h).is_err());
     }
 
     /// The captured application records (the LABELCRUD_CAP_DIR stages:
@@ -966,7 +966,7 @@ mod tests {
         let mut doc = open("B_B0.dwg");
         let h = handle_of(&doc, 0x1043);
         let count = group(&doc, 0x1043).label_group_record_at().unwrap().0.labels.len();
-        assert!(matches!(set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: vec![Vec::new(); count + 1], style: None, anchor: None }), Err(_)));
+        assert!(set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: vec![Vec::new(); count + 1], style: None, anchor: None }).is_err());
         // (5) the default dimension anchor edits (the labelcd1 lane's
         // stages): the settings' anchor value 0.125 → 2.5 and the
         // option word carried — the record equals the application's
@@ -1050,10 +1050,7 @@ mod tests {
         );
         assert_eq!(group(&doc, 0x2982).typed_handles(), group(&p2, 0x2982).typed_handles(), "P2: the restyle's references");
         // A style that is not a collector style is refused by name.
-        assert!(matches!(
-            set_valignment_label_group(&mut doc, Handle::new(0x2982), &ValignmentLabelGroupUpdate { overrides: vec![], style: Some(Handle::new(0x1DED)), anchor: None }),
-            Err(_)
-        ));
+        assert!(set_valignment_label_group(&mut doc, Handle::new(0x2982), &ValignmentLabelGroupUpdate { overrides: vec![], style: Some(Handle::new(0x1DED)), anchor: None }).is_err());
         // (2) the removals: P2 minus the dragged group is P3, the rest
         // is P4.
         let mut doc = open("P2_pfgrade_2.dwg");

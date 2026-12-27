@@ -1357,7 +1357,7 @@ pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style
     let n = w.position_in_bits() as usize;
     let fresh: Vec<bool> = w.into_bytes().iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1)).take(n).collect();
     bits.splice(vs..ve, fresh);
-    let mut patched = vec![0u8; (bits.len() + 7) / 8];
+    let mut patched = vec![0u8; bits.len().div_ceil(8)];
     for (i, b) in bits.iter().enumerate() {
         patched[i / 8] |= u8::from(*b) << (7 - i % 8);
     }
@@ -2299,7 +2299,7 @@ mod tests {
     fn pvbands_a_band_update_equals_the_application_s_edited_row() {
         let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
-        let open = |name: &str| DwgReader::from_file(&dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
         let view_of = |doc: &CadDocument| doc.entities().find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
                 ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
@@ -2410,7 +2410,7 @@ mod tests {
     fn capnight_the_style_exaggeration_edit_qualifies_and_carries() {
         let Some(dir) = std::env::var_os("PVSTYLE_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
-        let open = |name: &str| DwgReader::from_file(&dir.join(name)).unwrap().read().unwrap();
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
         let before = open("pvstyle.bak");
         // The captured drawing's 'Major Grids' style and its one view.
         let (style, view) = captured_style_and_view(&before);
@@ -2481,7 +2481,7 @@ mod tests {
     fn pvbands_a_zero_change_rows_update_rewrites_bit_for_bit() {
         let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
         for stage in ["stage0", "stage_a", "stage_b", "stage_c", "stage_d", "stage_e"] {
-            let mut doc = DwgReader::from_file(&std::path::Path::new(&dir).join(format!("{stage}.dwg"))).unwrap().read().unwrap();
+            let mut doc = DwgReader::from_file(std::path::Path::new(&dir).join(format!("{stage}.dwg"))).unwrap().read().unwrap();
             let view = view_of(&doc);
             let rows = entity(&doc, view).profile_view_bands().unwrap();
             let before = record(&doc, view);
@@ -2503,7 +2503,7 @@ mod tests {
     fn pvbands_the_rows_update_equals_the_application_s_reordered_rows() {
         let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
-        let open = |name: &str| DwgReader::from_file(&dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
         // stage_a → stage_b: the bottom band (row 0) moves to the
         // record's last row and takes the "Stations" style.
         let (a, b) = (open("stage_a"), open("stage_b"));
@@ -2728,25 +2728,25 @@ mod tests {
         };
         let ok = tweak(&mut doc, &|_| (), names[0]);
         // Not a view, not a handle, not a style.
-        assert!(matches!(set_profile_view_style(&mut doc, al, ok), Err(_)));
-        assert!(matches!(set_profile_view_style(&mut doc, Handle::new(0x999_999), ok), Err(_)));
-        assert!(matches!(set_profile_view_style(&mut doc, view, Handle::new(0)), Err(_)));
-        assert!(matches!(set_profile_view_style(&mut doc, view, al), Err(_)));
+        assert!(set_profile_view_style(&mut doc, al, ok).is_err());
+        assert!(set_profile_view_style(&mut doc, Handle::new(0x999_999), ok).is_err());
+        assert!(set_profile_view_style(&mut doc, view, Handle::new(0)).is_err());
+        assert!(set_profile_view_style(&mut doc, view, al).is_err());
         // A style whose title text, text height, border gap or axis
         // titles differ; one that runs right to left.
         let text = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.title.text = "Other".into(), names[1]);
-        assert!(matches!(set_profile_view_style(&mut doc, view, text), Err(_)));
+        assert!(set_profile_view_style(&mut doc, view, text).is_err());
         let height = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.title.text_height = 0.006, names[2]);
-        assert!(matches!(set_profile_view_style(&mut doc, view, height), Err(_)));
+        assert!(set_profile_view_style(&mut doc, view, height).is_err());
         let gap = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.title.border_gap = 0.006, names[3]);
-        assert!(matches!(set_profile_view_style(&mut doc, view, gap), Err(_)));
+        assert!(set_profile_view_style(&mut doc, view, gap).is_err());
         let axis = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.left.title.offset = [-0.03, 0.0], names[4]);
-        assert!(matches!(set_profile_view_style(&mut doc, view, axis), Err(_)));
+        assert!(set_profile_view_style(&mut doc, view, axis).is_err());
         let right = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.right_to_left = true, names[5]);
-        assert!(matches!(set_profile_view_style(&mut doc, view, right), Err(_)));
+        assert!(set_profile_view_style(&mut doc, view, right).is_err());
         // A view whose stations are set by hand does not re-grid.
         let ranged = add_profile_view_with_style(&mut doc, al, "PV - (2)", v(0.0, -300.0), Some(ok), Some((0.0, 400.0)), None, None).unwrap();
-        assert!(matches!(set_profile_view_style(&mut doc, ranged, ok), Err(_)));
+        assert!(set_profile_view_style(&mut doc, ranged, ok).is_err());
         assert_eq!(record(&doc, view), before, "the refusals wrote nothing");
     }
 

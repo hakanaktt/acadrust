@@ -206,14 +206,14 @@ fn read_instructions(
             *length = (*op_code & 0x0F) + 0x13;
             *source_offset = next_byte(buffer, source_index).unwrap_or(0);
             *op_code = next_byte(buffer, source_index).unwrap_or(0);
-            *length = (*op_code >> 3 & 0x10) + *length;
-            *source_offset = ((*op_code & 0x78) << 5) + 1 + *source_offset;
+            *length += *op_code >> 3 & 0x10;
+            *source_offset += ((*op_code & 0x78) << 5) + 1;
         }
         1 => {
             *length = (*op_code & 0x0F) + 3;
             *source_offset = next_byte(buffer, source_index).unwrap_or(0);
             *op_code = next_byte(buffer, source_index).unwrap_or(0);
-            *source_offset = ((*op_code & 0xF8) << 5) + 1 + *source_offset;
+            *source_offset += ((*op_code & 0xF8) << 5) + 1;
         }
         2 => {
             let b0 = next_byte(buffer, source_index).unwrap_or(0);
@@ -223,11 +223,11 @@ fn read_instructions(
 
             if (*op_code & 8) == 0 {
                 *op_code = next_byte(buffer, source_index).unwrap_or(0);
-                *length = (*op_code & 0xF8) + *length;
+                *length += *op_code & 0xF8;
             } else {
                 *source_offset += 1;
                 let b2 = next_byte(buffer, source_index).unwrap_or(0);
-                *length = (b2 << 3) + *length;
+                *length += b2 << 3;
                 *op_code = next_byte(buffer, source_index).unwrap_or(0);
                 *length = ((*op_code & 0xF8) << 8) + *length + 0x100;
             }

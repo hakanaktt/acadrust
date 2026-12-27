@@ -241,7 +241,7 @@ pub fn read_header_with_encoding(
     if data.len() < 36 {
         return Err(DxfError::Parse("Header section too short".to_string()));
     }
-    if &data[..16] != &start_sentinels::HEADER {
+    if data[..16] != start_sentinels::HEADER {
         return Err(DxfError::InvalidSentinel(
             "Header section start sentinel mismatch".to_string(),
         ));

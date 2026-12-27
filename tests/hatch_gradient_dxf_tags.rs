@@ -27,7 +27,7 @@ fn gradient_hatch(stop: &str) -> Vec<u8> {
 fn second_stop_color(doc: &CadDocument) -> Color {
     doc.entities()
         .find_map(|entity| match entity {
-            EntityType::Hatch(hatch) => Some(hatch.gradient_color.colors[1].color.clone()),
+            EntityType::Hatch(hatch) => Some(hatch.gradient_color.colors[1].color),
             _ => None,
         })
         .expect("hatch")

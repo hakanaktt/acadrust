@@ -633,7 +633,7 @@ mod tests {
     fn the_removal_refuses_by_name() {
         let mut doc = drawing();
         let label = add_label(&mut doc, 0x9003);
-        assert!(matches!(remove_catchment_area_label(&mut doc, Handle::new(0xDEAD)), Err(_)));
+        assert!(remove_catchment_area_label(&mut doc, Handle::new(0xDEAD)).is_err());
         // A corrupted record fails the bit-exact qualification and is
         // not removed.
         let mut raw = match doc.get_entity(label) {
@@ -659,7 +659,7 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        assert!(matches!(remove_catchment_area_label(&mut doc, label), Err(_)));
+        assert!(remove_catchment_area_label(&mut doc, label).is_err());
         assert_eq!(count(&doc), 1, "nothing is removed when the qualification fails");
     }
 

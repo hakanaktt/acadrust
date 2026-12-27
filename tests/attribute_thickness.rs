@@ -15,7 +15,7 @@ fn records(bytes: &[u8]) -> Vec<Record> {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len() % 2, 0);
     let mut records: Vec<Record> = Vec::new();
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         let code = pair[0].trim().parse().unwrap();
         if code == 0 || records.is_empty() {
             records.push(Vec::new());

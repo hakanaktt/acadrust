@@ -187,8 +187,7 @@ fn dxf_round_trip_keeps_by_block_and_explicit_normal() {
         let lines: Vec<_> = ascii.lines().map(str::trim).collect();
         let expected = flag.to_string();
         assert!(lines
-            .chunks_exact(2)
-            .any(|pair| pair == ["380", expected.as_str()]));
+            .as_chunks::<2>().0.contains(&["380", expected.as_str()]));
         let back = DxfReader::from_reader(Cursor::new(output))
             .expect("open output DXF")
             .read()

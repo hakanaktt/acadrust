@@ -1596,7 +1596,7 @@ pub fn build_planar_body(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<
                 return None;
             }
             let key = if a < b { (a, b) } else { (b, a) };
-            if !edges.contains_key(&key) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = edges.entry(key) {
                 let sp = vertices[a];
                 let dir = vsub(vertices[b], sp);
                 let len = vnorm(dir);
@@ -1614,15 +1614,12 @@ pub fn build_planar_body(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<
                     ptr(crv),
                     Sense::Forward,
                 );
-                edges.insert(
-                    key,
-                    EdgeInfo {
-                        edge_idx: e,
-                        start: a,
-                        end: b,
-                        coedges: Vec::new(),
-                    },
-                );
+                slot.insert(EdgeInfo {
+                    edge_idx: e,
+                    start: a,
+                    end: b,
+                    coedges: Vec::new(),
+                });
                 edge_order.push(key);
             }
         }

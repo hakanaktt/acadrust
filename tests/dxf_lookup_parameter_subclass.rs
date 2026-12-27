@@ -15,7 +15,7 @@ fn pairs(bytes: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|c| (c[0].to_string(), c[1].to_string()))
         .collect()
 }
@@ -120,7 +120,7 @@ fn both_spellings_are_read() {
     // group 100 only: the class names of the CLASSES section stay
     let spelled = |parameter: &str, grip: &str| {
         let mut lines: Vec<&str> = text.lines().collect();
-        for pair in lines.chunks_exact_mut(2) {
+        for pair in lines.as_chunks_mut::<2>().0 {
             if pair[0].trim() == "100" {
                 match pair[1] {
                     "AcDbBlockLookUpParameter" | "AcDbBlockLookupParameter" => pair[1] = parameter,

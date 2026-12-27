@@ -16,7 +16,7 @@ use acadrust::types::Handle;
 
 fn capture() -> Option<acadrust::CadDocument> {
     let path = std::env::var_os("ACADRUST_FLSITE_CAPTURE")?;
-    Some(DwgReader::from_file(std::path::Path::new(&path)).ok()?.read().ok()?)
+    DwgReader::from_file(std::path::Path::new(&path)).ok()?.read().ok()
 }
 
 fn arch(doc: &acadrust::CadDocument, handle: Handle) -> Option<ToolsetObject> {
@@ -113,7 +113,7 @@ fn the_captured_graded_container_reads_through_the_elements() {
     // feature lines before the site.
     let members = c.site_members();
     assert!(members.iter().any(|h| group_of(&doc).map(|g| g.references.contains(h)).unwrap_or(false)), "the gradings are listed among the members");
-    assert_eq!(members.iter().filter(|h| **h == c.handle.value()).count() >= 4, true, "the container's self references");
+    assert!(members.iter().filter(|h| **h == c.handle.value()).count() >= 4, "the container's self references");
     // Every feature line of the site reads: name, container, edge.
     let mut lines = 0;
     for e in doc.entities() {

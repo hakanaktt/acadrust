@@ -99,7 +99,7 @@ fn dxf_imagedef_reactors(text: &str, def: Handle) -> Vec<String> {
         .position(|w| w[1] == "IMAGEDEF" && w[3] == format!("{:X}", def.value()))
         .expect("IMAGEDEF record");
     let record: Vec<&str> = lines[start + 4..]
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| pair[1])
         .take_while(|value| *value != "AcDbRasterImageDef")
         .collect();

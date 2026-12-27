@@ -1466,7 +1466,7 @@ pub(super) fn graph_head(bits: &mut Bits<'_>) -> Option<i32> {
             bits.pos += 128;
             Some(closed)
         }
-        _ => return None,
+        _ => None,
     }
 }
 

@@ -65,7 +65,7 @@ fn ltype_names_in_dxf(dxf: &str) -> Vec<String> {
     let mut in_ltype_table = false;
     let mut in_record = false;
     let mut names = Vec::new();
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         match (pair[0], pair[1]) {
             ("0", "TABLE") => in_ltype_table = false,
             ("2", "LTYPE") if !in_ltype_table && !in_record => in_ltype_table = true,

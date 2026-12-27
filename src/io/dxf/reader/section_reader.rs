@@ -515,6 +515,7 @@ fn is_class_object_name(name: &str) -> bool {
         name,
         "SPATIAL_INDEX"
             | "LAYERFILTER"
+            | "VLO-VL"
             | "PARTIAL_VIEWING_INDEX"
             | "VBA_PROJECT"
             | "SECTION_MANAGER"
@@ -3516,7 +3517,7 @@ impl<'a> SectionReader<'a> {
             if let Some(p) = self.reader.read_pair()? {
                 let base = p.code % 100;
                 // Coordinate codes are 10–39 (X=1x, Y=2x, Z=3x); anything else belongs to the next token
-                if base >= 10 && base < 40 {
+                if (10..40).contains(&base) {
                     if let Some(v) = p.as_double() {
                         if base < 20 {
                             target.x = v;
@@ -5968,6 +5969,26 @@ impl<'a> SectionReader<'a> {
                     indexed_objects,
                 })
             }
+            "VLO-VL" => {
+                let section = "vlo_VL";
+                let flags = fields.i32(section, 90);
+                // The last value comes first.
+                let values = fields
+                    .ordered
+                    .iter()
+                    .rev()
+                    .filter_map(|(code, value)| match code {
+                        40 => value.trim().parse().ok().map(VisualLispValue::Real),
+                        340 => Some(VisualLispValue::Object(parse_dxf_handle(value))),
+                        _ => None,
+                    })
+                    .collect();
+                ClassObjectData::VisualLispData(VisualLispData {
+                    flags,
+                    values,
+                    text: fields.string(section, 300),
+                })
+            }
             "LAYERFILTER" => {
                 let section = "AcDbLayerFilter";
                 let count = fields.i32(section, 90).max(0).min(100_000);
@@ -7306,7 +7327,9 @@ impl<'a> SectionReader<'a> {
                                 .objects
                                 .insert(object.handle, ObjectType::Associative(object));
                         }
-                        name if is_class_object_name(name) => {
+                        name if is_class_object_name(name)
+                            && (name != "VLO-VL" || self.visual_lisp_data_is_known()?) =>
+                        {
                             let object = self.read_class_object_dxf(name, document.version)?;
                             if let ClassObjectData::SectionViewStyle(style) = &object.data {
                                 use crate::entities::SectionViewStyle;
@@ -7475,14 +7498,13 @@ impl<'a> SectionReader<'a> {
             #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
             for (handle, object) in &document.objects {
                 if let ObjectType::Dictionary(dict) = object {
-                    if dict.owner.is_null() {
-                        if dict.entries.len() > best_count
-                            || (dict.entries.len() == best_count && handle.value() > best.value())
+                    if dict.owner.is_null()
+                        && (dict.entries.len() > best_count
+                            || (dict.entries.len() == best_count && handle.value() > best.value()))
                         {
                             best = *handle;
                             best_count = dict.entries.len();
                         }
-                    }
                 }
             }
             if !best.is_null() {
@@ -7668,14 +7690,13 @@ impl<'a> SectionReader<'a> {
                                 layout.handle = Handle::new(h);
                             }
                         }
-                        330 => {
-                            if !owner_set {
+                        330
+                            if !owner_set => {
                                 if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
                                     layout.owner = Handle::new(h);
                                 }
                                 owner_set = true;
                             }
-                        }
                         _ => {}
                     }
                 }
@@ -8068,7 +8089,7 @@ impl<'a> SectionReader<'a> {
             }
             if extended_seen && property_count.is_none() {
                 match pair.code {
-                    40 | 41 | 42 | 43 | 44 => {
+                    40..=44 => {
                         pending_property = Some(VisualStylePropertyValue::Double(
                             pair.as_double().unwrap_or_default(),
                         ));
@@ -8856,7 +8877,7 @@ impl<'a> SectionReader<'a> {
             "LONG_TRANSACTION" => DataObjectData::LongTransaction,
             "OBJECT_PTR" => DataObjectData::ObjectPointer,
             "PARTIAL_VIEWING_FILTER" => {
-                DataObjectData::PartialViewingFilter(PartialViewingFilter::default())
+                DataObjectData::PartialViewingFilter(PartialViewingFilter)
             }
             "TABLEGEOMETRY" => DataObjectData::TableGeometry(TableGeometry::default()),
             _ => DataObjectData::BreakPointRef,
@@ -9375,7 +9396,7 @@ impl<'a> SectionReader<'a> {
                     }
                     _ => {}
                 },
-                43 | 44 | 45 | 46 => {
+                43..=46 => {
                     if let DataObjectData::TableGeometry(value) = &mut obj.data {
                         if let Some(geometry) = value
                             .cells
@@ -9883,15 +9904,47 @@ impl<'a> SectionReader<'a> {
                         .min(20_000)
                 }
                 290 => value.unknown = pair.value_string.trim().parse::<i32>().unwrap_or(0) != 0,
-                330 => {
-                    if value.fields.len() < count {
+                330
+                    if value.fields.len() < count => {
                         value.fields.push(parse_dxf_handle(&pair.value_string));
                     }
-                }
                 _ => {}
             }
         }
         Ok(value)
+    }
+
+    /// Whether the record ahead has the text and as many values of a known kind as
+    /// it says. The text names them by their number: with another kind of value
+    /// the record is kept as it is.
+    fn visual_lisp_data_is_known(&mut self) -> Result<bool> {
+        let mut pairs = Vec::new();
+        while let Some(pair) = self.reader.read_pair()? {
+            let end = pair.code == 0;
+            pairs.push(pair);
+            if end {
+                break;
+            }
+        }
+        let own = pairs
+            .iter()
+            .skip_while(|pair| pair.code != 100)
+            .skip(1)
+            .take_while(|pair| pair.code != 0 && pair.code < 1000);
+        let (mut values, mut said, mut text, mut known) = (0, None, false, true);
+        for pair in own {
+            match pair.code {
+                40 | 340 => values += 1,
+                92 => said = pair.value_string.trim().parse::<usize>().ok(),
+                300 => text = true,
+                90 | 91 => {}
+                _ => known = false,
+            }
+        }
+        while let Some(pair) = pairs.pop() {
+            self.reader.push_back(pair);
+        }
+        Ok(known && text && said == Some(values))
     }
 
     /// Read an unknown object, capturing handle, owner and all group-code pairs
@@ -10345,7 +10398,7 @@ impl<'a> SectionReader<'a> {
                                 XDataValue::Integer16(n) => Some(*n),
                                 _ => None,
                             })
-                            .last()
+                            .next_back()
                             .is_some_and(|n| n != 0);
                     }
                     if let Some(face) = xdata.get_record("ACAD").and_then(|record| {
@@ -10401,7 +10454,7 @@ impl<'a> SectionReader<'a> {
                             .insert(block_record.handle, reactors);
                     }
                     let name = block_record.name.clone();
-                    if let Err(_) = document.block_records.add(block_record.clone()) {
+                    if document.block_records.add(block_record.clone()).is_err() {
                         // Entry already exists (from initialize_defaults),
                         // update it with the data from the file
                         if let Some(existing) = document.block_records.get_mut(&name) {
@@ -10441,7 +10494,7 @@ impl<'a> SectionReader<'a> {
 
         if old_model_handle != new_model_handle || old_paper_handle != new_paper_handle {
             #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
-            for (_, obj) in document.objects.iter_mut() {
+            for obj in document.objects.values_mut() {
                 if let ObjectType::Layout(layout) = obj {
                     if layout.block_record == old_model_handle {
                         layout.block_record = new_model_handle;
@@ -10995,11 +11048,10 @@ impl<'a> SectionReader<'a> {
                         ds.dimlwe = v;
                     }
                 }
-                1001 => {
-                    if pair.value_string == "AcadAnnotative" {
+                1001
+                    if pair.value_string == "AcadAnnotative" => {
                         ds.annotative = self.read_annotative_xdata(pair)?;
                     }
-                }
                 _ => {}
             }
         }
@@ -17916,7 +17968,7 @@ impl<'a> SectionReader<'a> {
                         XDataValue::Integer16(n) => Some(*n),
                         _ => None,
                     })
-                    .last()
+                    .next_back()
             })
             .map(|n| n != 0)
             .unwrap_or(false);
@@ -19698,13 +19750,10 @@ impl<'a> SectionReader<'a> {
                         mesh.blend_crease = v != 0;
                     }
                 }
-                91 => match reading_state {
-                    MeshReadState::Properties => {
-                        if let Some(v) = pair.as_i32() {
-                            mesh.subdivision_level = v;
-                        }
+                91 => if reading_state == MeshReadState::Properties {
+                    if let Some(v) = pair.as_i32() {
+                        mesh.subdivision_level = v;
                     }
-                    _ => {}
                 },
                 92 => {
                     if pair.as_i32().is_some() {
@@ -22559,11 +22608,10 @@ impl<'a> SectionReader<'a> {
                             Color::from_true_color_value(v);
                     }
                 }
-                1001 => {
-                    if pair.value_string == "AcadAnnotative" {
+                1001
+                    if pair.value_string == "AcadAnnotative" => {
                         ts.annotative = self.read_annotative_xdata(pair)?;
                     }
-                }
                 _ => {}
             }
         }
@@ -23711,7 +23759,7 @@ mod tests {
         let h = Handle::new(0xC1);
         doc.objects.insert(
             h,
-            ObjectType::SpatialFilter(Box::new(SpatialFilter::new())),
+            ObjectType::SpatialFilter(Box::default()),
         );
         let bytes = crate::io::dxf::writer::DxfWriter::new(&doc)
             .write_to_vec()

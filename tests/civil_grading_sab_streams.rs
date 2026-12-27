@@ -224,9 +224,7 @@ fn hand_built_body() -> SatDocument {
         );
     }
     for fi in 0..FACES.len() {
-        let next_face = (fi + 1 < FACES.len())
-            .then(|| SatPointer::new(face_base + fi as i32 + 1))
-            .unwrap_or(SatPointer::NULL);
+        let next_face = if fi + 1 < FACES.len() { SatPointer::new(face_base + fi as i32 + 1) } else { SatPointer::NULL };
         doc.add_face(
             next_face,
             SatPointer::new(loop_base + fi as i32),
@@ -613,7 +611,7 @@ fn the_graded_sites_hold_their_solution_solids() {
     ];
     let mut docs: Vec<SatDocument> = Vec::new();
     for (name, handle, want) in GRADED {
-        let doc = DwgReader::from_file(&Path::new(&dir).join(name))
+        let doc = DwgReader::from_file(Path::new(&dir).join(name))
             .unwrap_or_else(|e| panic!("{name}: open: {e}"))
             .read()
             .unwrap_or_else(|e| panic!("{name}: read: {e}"));
@@ -684,7 +682,7 @@ fn the_stream_points_are_the_drawing_s_world_coordinates() {
         ("Grading-8.dwg", 0x3533),
     ];
     for (name, handle) in GRADED {
-        let doc = DwgReader::from_file(&Path::new(&dir).join(name))
+        let doc = DwgReader::from_file(Path::new(&dir).join(name))
             .unwrap_or_else(|e| panic!("{name}: open: {e}"))
             .read()
             .unwrap_or_else(|e| panic!("{name}: read: {e}"));

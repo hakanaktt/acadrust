@@ -46,7 +46,7 @@ mod xref;
 /// Triangulates a polygon with holes. `flat` holds x, y pairs and `holes` the vertex
 /// index where each hole starts. Returns triangle vertex indices, empty on failure.
 pub(crate) fn earcut(flat: &[f64], holes: &[usize]) -> Vec<usize> {
-    let vertices = flat.chunks_exact(2).map(|p| [p[0], p[1]]);
+    let vertices = flat.as_chunks::<2>().0.iter().map(|p| [p[0], p[1]]);
     let holes: Vec<u32> = holes.iter().map(|&h| h as u32).collect();
     let mut out: Vec<u32> = Vec::new();
     ::earcut::Earcut::new().earcut(vertices, &holes, &mut out);

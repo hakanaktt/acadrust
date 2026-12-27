@@ -100,11 +100,10 @@ pub(crate) fn recompose_annotative_objects(
         let listed_handles: HashSet<_> = listed.iter().copied().collect();
         for &(insert, layer) in shard_copies {
             let insert = Handle::new(insert);
-            if listed_handles.contains(&insert) && document.get_entity(insert).is_none() {
-                if scale_info(document, &owned, Handle::new(layer)).is_some() {
+            if listed_handles.contains(&insert) && document.get_entity(insert).is_none()
+                && scale_info(document, &owned, Handle::new(layer)).is_some() {
                     consumed.insert(Handle::new(layer));
                 }
-            }
         }
     }
     let rebuilt: HashSet<Handle> = listed

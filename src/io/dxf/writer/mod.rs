@@ -670,7 +670,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Get a reference to the document
     pub fn document(&self) -> &CadDocument {
-        &self.document
+        self.document
     }
 }
 
@@ -732,8 +732,8 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                     count += 1;
                 }
             }
-            EntityType::Insert(insert) => {
-                if insert.has_attributes() {
+            EntityType::Insert(insert)
+                if insert.has_attributes() => {
                     count += insert
                         .attributes
                         .iter()
@@ -742,7 +742,6 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                     // SEQEND for attribute sequence
                     count += 1;
                 }
-            }
             _ => {}
         }
     }
@@ -789,7 +788,7 @@ fn compute_max_handle(document: &CadDocument) -> u64 {
         }
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-    for (handle, _) in &document.objects {
+    for handle in document.objects.keys() {
         let h = handle.value();
         if h >= max {
             max = h + 1;

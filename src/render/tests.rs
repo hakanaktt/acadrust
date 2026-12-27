@@ -622,7 +622,7 @@ fn conceptual_faces_use_the_entity_palette_color() {
 
     let mut green_pixels = 0;
     let mut pure_green = 0;
-    for pixel in image.pixels.chunks_exact(4) {
+    for pixel in image.pixels.as_chunks::<4>().0 {
         let (r, g, b) = (pixel[0], pixel[1], pixel[2]);
         if g <= 120 || g <= r {
             continue;
@@ -683,7 +683,7 @@ fn offscreen_frame_draws_a_red_line() {
         Ok(image) => image,
     };
     let mut red_pixels = 0u32;
-    for pixel in image.pixels.chunks_exact(4) {
+    for pixel in image.pixels.as_chunks::<4>().0 {
         if pixel[0] > 80 && pixel[1] < 80 {
             red_pixels += 1;
         }
@@ -733,7 +733,7 @@ fn offscreen_frame_draws_a_zero_length_point() {
     };
     let red_pixels = image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|pixel| pixel[0] > 80 && pixel[1] < 80 && pixel[2] < 80)
         .count();
     assert!(red_pixels > 0, "zero-length point produced no red pixels");
@@ -1120,7 +1120,7 @@ fn ring(points: &[(f64, f64)]) -> BoundaryPath {
 }
 
 fn covered(fill: &super::Fill, x: f64, y: f64) -> bool {
-    fill.triangles.chunks_exact(3).any(|triangle| {
+    fill.triangles.as_chunks::<3>().0.iter().any(|triangle| {
         let a = triangle[0];
         let b = triangle[1];
         let c = triangle[2];
@@ -2129,7 +2129,7 @@ fn ttf_style_becomes_a_glyph_run() {
     };
     let ink = image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|pixel| pixel[0] > 200)
         .count();
     assert!(
@@ -2746,7 +2746,7 @@ fn cylinder_side_stays_on_the_surface_and_matches_the_cap() {
     );
     let mut cap_tops = Vec::new();
     let mut side_tops = Vec::new();
-    for corner in tess.triangles.chunks_exact(3) {
+    for corner in tess.triangles.as_chunks::<3>().0 {
         let on_top = corner
             .iter()
             .filter(|point| (point.z - 12.0).abs() < 1e-6)
@@ -2778,7 +2778,7 @@ fn cylinder_side_stays_on_the_surface_and_matches_the_cap() {
             "side vertex {side:?} is not on the cap"
         );
     }
-    for triangle in tess.triangles.chunks_exact(3).filter(|triangle| {
+    for triangle in tess.triangles.as_chunks::<3>().0.iter().filter(|triangle| {
         triangle.iter().any(|point| point.z.abs() < 1e-5)
             && triangle.iter().any(|point| (point.z - 12.0).abs() < 1e-5)
     }) {
@@ -2980,7 +2980,7 @@ fn sphere_mesh_area_and_centroid(
     let mut centroid = Vector3::ZERO;
     for (triangle, normals) in tess
         .triangles
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .zip(tess.normals.chunks_exact(3))
     {
         let cross = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
@@ -3077,7 +3077,7 @@ fn trimmed_sphere_band_and_cap_hole_leave_the_removed_regions_empty() {
             (area - expected).abs() < expected * 0.025,
             "trim area {area}, expected {expected}"
         );
-        for triangle in tess.triangles.chunks_exact(3) {
+        for triangle in tess.triangles.as_chunks::<3>().0 {
             let p = ((triangle[0] + triangle[1] + triangle[2]) / 3.0).normalize() * 4.0;
             if band {
                 assert!(
@@ -3120,7 +3120,7 @@ fn trimmed_sphere_large_cap_with_an_off_axis_hole_selects_the_retained_region() 
             (area - expected).abs() < expected * 0.025,
             "large cap with hole area {area}, expected {expected}"
         );
-        for triangle in tess.triangles.chunks_exact(3) {
+        for triangle in tess.triangles.as_chunks::<3>().0 {
             let point = (triangle[0] + triangle[1] + triangle[2]).normalize() * 4.0;
             assert!(
                 point.z >= -2.4 - 0.02 && point.x <= 3.85 + 0.02,
@@ -3174,7 +3174,7 @@ fn trimmed_sphere_concave_patch_crosses_the_longitude_seam() {
         (area - expected).abs() < expected * 0.03,
         "concave patch area {area}, expected {expected}"
     );
-    for triangle in tess.triangles.chunks_exact(3) {
+    for triangle in tess.triangles.as_chunks::<3>().0 {
         let p = (triangle[0] + triangle[1] + triangle[2]).normalize();
         let u = p.y.atan2(p.x).rem_euclid(std::f64::consts::TAU);
         let v = p.z.asin();
@@ -3227,7 +3227,7 @@ fn full_and_trimmed_spheres_follow_affine_body_placement() {
             }
             for (triangle, normals) in tess
                 .triangles
-                .chunks_exact(3)
+                .as_chunks::<3>().0.iter()
                 .zip(tess.normals.chunks_exact(3))
             {
                 assert!(
@@ -3533,7 +3533,7 @@ fn assert_trimmed_torus_mesh(
     let mut area = 0.0;
     for (triangle, normals) in tess
         .triangles
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .zip(tess.normals.chunks_exact(3))
     {
         let cross = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
@@ -5951,7 +5951,7 @@ fn shape_mark_in_a_truetype_style_emits_no_empty_glyph_run() {
 fn formatted_mtext_wraps_at_its_width() {
     let mut doc = doc();
     let words = "word ".repeat(40);
-    let mut mtext = MText::with_value(&format!(r"{{\C8;{words}}}"), Vector3::ZERO).with_height(1.0);
+    let mut mtext = MText::with_value(format!(r"{{\C8;{words}}}"), Vector3::ZERO).with_height(1.0);
     mtext.rectangle_width = 20.0;
     doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
@@ -6051,7 +6051,7 @@ fn over_dense_outer_hatch_fill_keeps_to_its_contours() {
     assert_eq!(scene.fallbacks.len(), 1);
     assert_eq!(scene.fills.len(), 1);
     let painted = |x: f64, y: f64| {
-        scene.fills[0].triangles.chunks_exact(3).any(|t| {
+        scene.fills[0].triangles.as_chunks::<3>().0.iter().any(|t| {
             let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
             let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
             !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
@@ -6101,7 +6101,7 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     let painted = |x: f64, y: f64| {
-        scene.fills[0].triangles.chunks_exact(3).any(|t| {
+        scene.fills[0].triangles.as_chunks::<3>().0.iter().any(|t| {
             let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
             let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
             !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
@@ -6113,7 +6113,7 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
     }
     let area: f64 = scene.fills[0]
         .triangles
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
         .sum();
     assert!((area - 1200.0).abs() < 1e-6, "the fill covers {area}, the L 1200");
@@ -6165,7 +6165,7 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         assert_eq!(scene.fills.len(), 1);
         let triangles = &scene.fills[0].triangles;
         let painted = |x: f64, y: f64| {
-            triangles.chunks_exact(3).any(|t| {
+            triangles.as_chunks::<3>().0.iter().any(|t| {
                 let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
                 let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
                 !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
@@ -6182,7 +6182,7 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         assert!(painted(26.0, 6.0), "{style:?}: the dropped text box is not painted");
         assert!(painted(10.0, 22.0), "{style:?}: the box over the island is not painted");
         let area: f64 = triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
             .sum();
         // The L (1200) less the island (96) and the kept box (64).

@@ -142,7 +142,7 @@ pub(super) fn read_assembly(a: &ToolsetEntity) -> Option<Assembly> {
         at += 2 + 2 * k;
     }
     let refs = a.typed_handles();
-    (refs.len() >= 4 && refs.len() % 2 == 0).then_some(())?;
+    (refs.len() >= 4 && refs.len().is_multiple_of(2)).then_some(())?;
     let subassemblies = refs[3..refs.len() - 1].chunks(2).map(|p| (p[0].0, p[1].0)).collect();
     Some(Assembly { identifier, at: from, first_text, groups, group_names, name: strings.get(2)?.clone(), subassemblies, code_set: refs[refs.len() - 1].0 })
 }
@@ -423,7 +423,7 @@ fn write_corridor(doc: &mut CadDocument, common: EntityCommon, def: &CorridorDef
             strings.push(String::new());
             for (g, k) in &asm.group_names {
                 strings.extend([g.clone(), String::new()]);
-                strings.extend(std::iter::repeat(String::new()).take(2 * k));
+                strings.extend(std::iter::repeat_n(String::new(), 2 * k));
             }
             strings.extend([asm.name.clone(), String::new()]);
             for entry in &entries[index] {
@@ -431,7 +431,7 @@ fn write_corridor(doc: &mut CadDocument, common: EntityCommon, def: &CorridorDef
                 for t in entry.iter().flatten() {
                     refs.extend(t.objects.iter().map(|o| soft_pointer(*o)));
                     strings.extend([t.name.clone(), t.name.clone(), String::new(), String::new()]);
-                    strings.extend(std::iter::repeat(String::new()).take(t.objects.len()));
+                    strings.extend(std::iter::repeat_n(String::new(), t.objects.len()));
                 }
             }
             strings.push(region.name.clone());

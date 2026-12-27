@@ -96,7 +96,7 @@ fn write_assembly(doc: &mut CadDocument, common: EntityCommon, name: &str, a: &A
     let mut strings: Vec<String> = ["AeccImpAssembly", "", name, "", "", ""].iter().map(|s| s.to_string()).collect();
     for (i, g) in a.groups.iter().enumerate() {
         strings.extend([format!("Group - ({})", i + 1), String::new()]);
-        strings.extend(std::iter::repeat(String::new()).take(2 * g.len()));
+        strings.extend(std::iter::repeat_n(String::new(), 2 * g.len()));
     }
     put_entity(
         doc,

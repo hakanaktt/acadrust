@@ -16,7 +16,7 @@ fn assert_layer_color(dxf: &[u8]) {
     let text = String::from_utf8_lossy(dxf);
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let groups: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| (pair[0], pair[1]))
         .collect();
     let layer = groups

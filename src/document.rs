@@ -4333,7 +4333,7 @@ impl CadDocument {
     }
 
     /// Remove an entity by handle, and take it off its block record's
-    /// `entity_handles`.
+    /// `entity_handles`; a viewport also off its layout's `viewports`.
     ///
     /// The result is not for [`restore_entity_arc`](Self::restore_entity_arc),
     /// which expects the listing to be still there; use
@@ -4399,21 +4399,44 @@ impl CadDocument {
         }
         let mut listed = Vec::with_capacity(doomed.len());
         let mut removed = HashMap::new();
+        let mut viewports = Vec::new();
         for handle in doomed {
             let Some(entity) = self.remove_entity_arc(handle) else {
                 continue;
             };
             let entity = Arc::try_unwrap(entity).unwrap_or_else(|arc| (*arc).clone());
             listed.push((handle, entity.common().owner_handle));
+            if matches!(entity, EntityType::Viewport(_)) {
+                viewports.push(handle);
+            }
             if wanted.contains(&handle) {
                 removed.insert(handle, entity);
             }
         }
         self.unlist_entities(&listed);
+        self.unlist_viewports(&viewports);
         named
             .iter()
             .filter_map(|handle| removed.remove(handle))
             .collect()
+    }
+
+    /// Take removed viewports off the layouts that list them. A layout whose
+    /// active viewport was one of them gets its first one, the sheet's.
+    fn unlist_viewports(&mut self, removed: &[Handle]) {
+        if removed.is_empty() {
+            return;
+        }
+        #[expect(clippy::iter_over_hash_type, reason = "each layout is changed on its own")]
+        for object in self.objects.values_mut() {
+            let ObjectType::Layout(layout) = object else {
+                continue;
+            };
+            layout.viewports.retain(|handle| !removed.contains(handle));
+            if removed.contains(&layout.viewport) {
+                layout.viewport = layout.viewports.first().copied().unwrap_or(Handle::NULL);
+            }
+        }
     }
 
     /// Take `handle` off the block record that lists it. The owner is tried
@@ -4890,9 +4913,7 @@ impl CadDocument {
         }
         if dict_handle.is_null() {
             let mut candidates: Vec<Handle> = self
-                .objects
-                .iter()
-                .filter_map(|(_handle, object)| match object {
+                .objects.values().filter_map(|object| match object {
                     ObjectType::Layout(layout) if !layout.owner.is_null() => Some(layout.owner),
                     _ => None,
                 })
@@ -6650,7 +6671,7 @@ impl CadDocument {
 
         // Check objects
         #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-        for (handle, _) in &self.objects {
+        for handle in self.objects.keys() {
             let h = handle.value();
             if h >= max_handle {
                 max_handle = h + 1;
@@ -6864,7 +6885,7 @@ impl CadDocument {
         // orphaning entity->object links like Underlay/RasterImage definitions.
         let non_object_used = used_handles.clone();
         #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
-        for (h, _) in &self.objects {
+        for h in self.objects.keys() {
             let v = h.value();
             if v > 0 {
                 used_handles.insert(v);
@@ -7093,7 +7114,7 @@ impl CadDocument {
 
             // Update dictionary entry values that reference remapped handles
             #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
-            for (_, obj) in self.objects.iter_mut() {
+            for obj in self.objects.values_mut() {
                 match obj {
                     ObjectType::Dictionary(d) => {
                         if let Some(new_owner) = remap_map.get(&d.owner.value()) {

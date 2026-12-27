@@ -854,7 +854,7 @@ fn elevation_keys(data: &[u8], start: usize, end: usize) -> Option<ElevationKeys
             continue;
         }
         let index = bits.bit_double()?;
-        if !(index.is_finite() && index >= 0.0 && index < 100_000.0 && index.fract() == 0.0) {
+        if !(index.is_finite() && (0.0..100_000.0).contains(&index) && index.fract() == 0.0) {
             return None;
         }
         let mut raw = 0_u32;
@@ -1190,7 +1190,7 @@ pub(crate) mod tests {
             }
         }
         fn take(self) -> (Vec<u8>, usize) {
-            (self.bytes[..(self.n + 7) / 8].to_vec(), self.n)
+            (self.bytes[..self.n.div_ceil(8)].to_vec(), self.n)
         }
     }
 

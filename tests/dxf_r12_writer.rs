@@ -11,7 +11,7 @@ use acadrust::{CadDocument, DxfReader, DxfWriter};
 fn pairs(text: &str) -> Vec<(i32, String)> {
     let lines: Vec<&str> = text.lines().collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|c| {
             (
                 c[0].trim().parse().expect("group code"),

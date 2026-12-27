@@ -308,34 +308,16 @@ mod tests {
         // that is not a collector style (the section), an empty
         // component list, an unknown layer and a class run wider than
         // its bytes.
-        assert!(matches!(
-            add_section_gradebreak_labels(&mut doc, Handle::new(0x1C9F), Handle::new(0x1CA9), Handle::new(0x925), None, &labels),
-            Err(_)
-        ));
-        assert!(matches!(
-            add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1EA0), Handle::new(0x925), None, &labels),
-            Err(_)
-        ));
-        assert!(matches!(
-            add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x1C9F), None, &labels),
-            Err(_)
-        ));
+        add_section_gradebreak_labels(&mut doc, Handle::new(0x1C9F), Handle::new(0x1CA9), Handle::new(0x925), None, &labels).unwrap_err();
+        add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1EA0), Handle::new(0x925), None, &labels).unwrap_err();
+        add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x1C9F), None, &labels).unwrap_err();
         let none = GradeBreakLabels { components: Vec::new(), ..Default::default() };
-        assert!(matches!(
-            add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x925), None, &none),
-            Err(_)
-        ));
-        assert!(matches!(
-            add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x925), Some("NO-SUCH"), &labels),
-            Err(_)
-        ));
+        add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x925), None, &none).unwrap_err();
+        add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x925), Some("NO-SUCH"), &labels).unwrap_err();
         let wide = GradeBreakLabels {
             class_run: ClassRun { bytes: vec![0xf4, 0xa8, 0x2a, 0x00, 0x00, 0x05, 0xf0, 0x20], bits: 65 },
             ..Default::default()
         };
-        assert!(matches!(
-            add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x925), None, &wide),
-            Err(_)
-        ));
+        add_section_gradebreak_labels(&mut doc, Handle::new(0x1EA0), Handle::new(0x1C9F), Handle::new(0x925), None, &wide).unwrap_err();
     }
 }

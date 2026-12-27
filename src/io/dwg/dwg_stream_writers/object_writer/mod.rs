@@ -713,15 +713,14 @@ impl<'a> DwgObjectWriter<'a> {
         #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
         for (handle, obj) in &self.document.objects {
             if let ObjectType::Dictionary(dict) = obj {
-                if dict.owner.is_null() {
-                    if dict.entries.len() > best_entry_count
+                if dict.owner.is_null()
+                    && (dict.entries.len() > best_entry_count
                         || (dict.entries.len() == best_entry_count
-                            && handle.value() > best_handle.value())
+                            && handle.value() > best_handle.value()))
                     {
                         best_handle = *handle;
                         best_entry_count = dict.entries.len();
                     }
-                }
             }
         }
 
@@ -962,7 +961,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_layer_entries(&mut self) {
-        let entries: Vec<_> = self.document.layers.iter().map(|l| l.clone()).collect();
+        let entries: Vec<_> = self.document.layers.iter().cloned().collect();
         for layer in &entries {
             self.write_layer(layer);
         }
@@ -1130,8 +1129,7 @@ impl<'a> DwgObjectWriter<'a> {
         let entries: Vec<_> = self
             .document
             .text_styles
-            .iter()
-            .map(|s| s.clone())
+            .iter().cloned()
             .collect();
         let shape_files = crate::io::dwg::dwg_writer::unnamed_shape_styles(self.document);
         for style in &entries {
@@ -1212,8 +1210,7 @@ impl<'a> DwgObjectWriter<'a> {
         let entries: Vec<_> = self
             .document
             .line_types
-            .iter()
-            .map(|lt| lt.clone())
+            .iter().cloned()
             .collect();
         for lt in &entries {
             self.write_line_type(lt);
@@ -1263,7 +1260,7 @@ impl<'a> DwgObjectWriter<'a> {
 
         for seg in &ltype.elements {
             let c = seg.complex.as_ref();
-            let flags = if let Some(ref cx) = c {
+            let flags = if let Some(cx) = c {
                 let mut f: i16 = cx.source_flags as i16;
                 f &= !(0x01 | 0x02 | 0x04 | 0x08);
                 if cx.is_absolute_rotation() {
@@ -1348,7 +1345,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_view_entries(&mut self) {
-        let entries: Vec<_> = self.document.views.iter().map(|v| v.clone()).collect();
+        let entries: Vec<_> = self.document.views.iter().cloned().collect();
         for view in &entries {
             self.write_view(view);
         }
@@ -1433,9 +1430,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         if self.version.r2000_plus() && view.ucs_associated {
             self.writer
-                .write_handle(DwgReferenceType::HardPointer, view.base_ucs_handle.value());
-            self.writer
                 .write_handle(DwgReferenceType::HardPointer, view.named_ucs_handle.value());
+            self.writer
+                .write_handle(DwgReferenceType::HardPointer, view.base_ucs_handle.value());
         }
 
         if self.version.r2007_plus() {
@@ -1449,7 +1446,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_ucs_entries(&mut self) {
-        let entries: Vec<_> = self.document.ucss.iter().map(|u| u.clone()).collect();
+        let entries: Vec<_> = self.document.ucss.iter().cloned().collect();
         for ucs in &entries {
             self.write_ucs(ucs);
         }
@@ -1700,7 +1697,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_dimstyle_entries(&mut self) {
-        let entries: Vec<_> = self.document.dim_styles.iter().map(|d| d.clone()).collect();
+        let entries: Vec<_> = self.document.dim_styles.iter().cloned().collect();
         for ds in &entries {
             self.write_dimstyle(ds);
         }
@@ -2076,8 +2073,7 @@ impl<'a> DwgObjectWriter<'a> {
         let block_records: Vec<BlockRecord> = self
             .document
             .block_records
-            .iter()
-            .map(|br| br.clone())
+            .iter().cloned()
             .collect();
 
         for br in &block_records {
@@ -2165,7 +2161,7 @@ impl<'a> DwgObjectWriter<'a> {
                         if safe_to_batch {
                             let worker_count = worker_count();
                             let chunk_size =
-                                ((run.len() + worker_count * 4 - 1) / (worker_count * 4)).max(512);
+                                run.len().div_ceil(worker_count * 4).max(512);
                             let batches: Vec<ParallelEntityBatch> =
                                 map_chunks(run, chunk_size, |chunk| {
                                     self.serialize_parallel_entity_batch(chunk, br.handle)

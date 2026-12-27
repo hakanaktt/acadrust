@@ -787,7 +787,7 @@ impl Renderer {
                     let next = source + row as usize;
                     upload[dest..dest + row as usize].copy_from_slice(&picture.rgba[source..next]);
                     if picture.opacity < 0.999 {
-                        for pixel in upload[dest..dest + row as usize].chunks_exact_mut(4) {
+                        for pixel in upload[dest..dest + row as usize].as_chunks_mut::<4>().0 {
                             pixel[3] = (pixel[3] as f32 * picture.opacity).round() as u8;
                         }
                     }

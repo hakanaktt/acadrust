@@ -474,7 +474,7 @@ mod tests {
         let count = points.len() as u32;
         let stream_end = 6150 + 198 * points.len();
         let end = stream_end + 17;
-        let mut data = vec![0u8; (end + 7) / 8];
+        let mut data = vec![0u8; end.div_ceil(8)];
         // the count word, 10 bits before the stream
         let mut put = |pos: usize, v: u64, width: usize| {
             for i in 0..width {

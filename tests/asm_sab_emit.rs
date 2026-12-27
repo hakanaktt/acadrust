@@ -689,7 +689,7 @@ fn the_corpus_round_trips_byte_identically() {
     let mut total = 0usize;
     let mut byte_identical = 0usize;
     for (name, handle, want) in GRADED {
-        let doc = DwgReader::from_file(&Path::new(&dir).join(name))
+        let doc = DwgReader::from_file(Path::new(&dir).join(name))
             .unwrap_or_else(|e| panic!("{name}: open: {e}"))
             .read()
             .unwrap_or_else(|e| panic!("{name}: read: {e}"));

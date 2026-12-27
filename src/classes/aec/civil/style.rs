@@ -282,7 +282,7 @@ pub(super) fn components(
         return Vec::new();
     };
     let count = layout.components.len();
-    let triples: Vec<&[u64]> = handles.get(layout.refs..).unwrap_or_default().chunks_exact(3).take(count).collect();
+    let triples: Vec<&[u64; 3]> = handles.get(layout.refs..).unwrap_or_default().as_chunks::<3>().0.iter().take(count).collect();
     if triples.len() < count {
         return Vec::new();
     }
@@ -748,7 +748,7 @@ mod tests {
             bits += &byte(b);
         }
         bits += "01"; // BD 1.0
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes().chunks(8).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap()).collect()

@@ -203,7 +203,6 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     for k in d.r12_table_usage.keys() {
         u.protect(*k);
     }
-    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
     }

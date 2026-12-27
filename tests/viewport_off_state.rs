@@ -54,7 +54,7 @@ fn dxf_status_group_68_respects_explicit_off_and_off_screen() {
             let doc = drawing(bits, off_screen);
             let text = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
             let lines: Vec<_> = text.lines().collect();
-            let fields: Vec<_> = lines.chunks_exact(2).collect();
+            let fields: Vec<_> = lines.as_chunks::<2>().0.iter().collect();
             let start = fields
                 .iter()
                 .enumerate()
@@ -134,7 +134,7 @@ fn status_68_zero_is_off_only_without_the_on_bit() {
         let lines: Vec<&str> = text.lines().collect();
         let mut out: Vec<String> = Vec::new();
         let mut in_view = false;
-        for pair in lines.chunks_exact(2) {
+        for pair in lines.as_chunks::<2>().0 {
             let (code, value) = (pair[0].trim(), pair[1]);
             if code == "0" {
                 in_view = value.trim() == "VIEWPORT";

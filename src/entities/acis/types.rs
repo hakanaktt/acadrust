@@ -713,8 +713,10 @@ impl fmt::Display for SatRecord {
 /// The sense of a surface normal or curve direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum Sense {
     /// Forward sense.
+    #[default]
     Forward,
     /// Reversed sense.
     Reversed,
@@ -741,17 +743,14 @@ impl Sense {
     }
 }
 
-impl Default for Sense {
-    fn default() -> Self {
-        Self::Forward
-    }
-}
 
 /// Surface sidedness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum Sidedness {
     /// Single-sided surface.
+    #[default]
     Single,
     /// Double-sided surface.
     Double,
@@ -775,11 +774,6 @@ impl Sidedness {
     }
 }
 
-impl Default for Sidedness {
-    fn default() -> Self {
-        Self::Single
-    }
-}
 
 // ============================================================================
 // Typed Entity Accessors
@@ -1568,7 +1562,7 @@ fn read_knots(tokens: &[SatToken], position: &mut usize, count: i64, degree: usi
         let value = tokens.get(*position)?.as_float()?;
         let multiplicity = usize::try_from(tokens.get(*position + 1)?.as_integer()?).ok()?;
         (multiplicity <= degree + 1).then_some(())?;
-        knots.extend(std::iter::repeat(value).take(multiplicity));
+        knots.extend(std::iter::repeat_n(value, multiplicity));
         *position += 2;
     }
     Some(knots)
@@ -2626,7 +2620,7 @@ fn de_boor_homogeneous(degree: usize, knots: &[f64], ctrl: &[[f64; 4]], t: f64) 
     // Knot span k: knots[k] <= t < knots[k+1], clamped into the valid interval.
     let n = ctrl.len();
     let mut k = degree;
-    while k + 1 < knots.len() && knots[k + 1] <= t && k + 1 <= n {
+    while k + 1 < knots.len() && knots[k + 1] <= t && k < n {
         k += 1;
     }
     k = k.min(n - 1).max(degree);

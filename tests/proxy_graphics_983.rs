@@ -212,7 +212,7 @@ fn lwpolyline_33_decodes_default_double_forms() {
     }
     let mut payload = (data.len() as u32).to_le_bytes().to_vec();
     payload.extend(&data);
-    while payload.len() % 4 != 0 {
+    while !payload.len().is_multiple_of(4) {
         payload.push(0);
     }
     let Rec::Command(Cmd::LwPolyline(poly)) = one(33, payload) else {

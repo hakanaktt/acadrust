@@ -197,7 +197,7 @@ fn transcode_xrecord_xdata(
             let bytes = &encoded[..encoded.len().min(u16::MAX as usize)];
             out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
             out.push(target_code_page);
-            out.extend_from_slice(&bytes);
+            out.extend_from_slice(bytes);
         }
     }
     out.extend_from_slice(&raw[p..]);

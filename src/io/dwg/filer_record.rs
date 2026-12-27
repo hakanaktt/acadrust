@@ -840,8 +840,8 @@ mod tests {
             vec![0x55; 66],
             (0..5000).map(|i| i as u8).collect(),
             reference.iter().cycle().take(9000).cloned().collect(),
-            vec![0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40].iter().cycle().take(4096).cloned().collect(),
-            vec![0x7F, 0xF0].iter().cycle().take(4096).cloned().collect(),
+            [0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40].iter().cycle().take(4096).cloned().collect(),
+            [0x7F, 0xF0].iter().cycle().take(4096).cloned().collect(),
         ];
         for data in &structured {
             check(data, 0, data.len() * 8);

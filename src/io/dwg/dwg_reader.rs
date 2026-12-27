@@ -102,7 +102,7 @@ fn parse_template(
     let bytes = &data[2..measurement_offset];
     let description = if character_width == 2 {
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)
@@ -152,7 +152,7 @@ fn ac21_page_layout(
             total_size, compressed_size, correction_factor, aligned
         )));
     }
-    let factor = (total_size + block_size - 1) / block_size;
+    let factor = total_size.div_ceil(block_size);
     Ok((total_size, factor, factor * 255))
 }
 
@@ -311,6 +311,7 @@ pub struct DwgPageCrcInfo {
 /// `mesh-face-budget` diagnostic.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub struct DwgReadOptions {
     /// When `true`, recover as much data as possible from corrupt files.
     pub failsafe: bool,
@@ -376,20 +377,6 @@ pub struct DwgReadOptions {
     pub skip_roundtrip_data: bool,
 }
 
-impl Default for DwgReadOptions {
-    fn default() -> Self {
-        Self {
-            failsafe: false,
-            max_mesh_faces: None,
-            max_mesh_face_indices: None,
-            max_decompressed_bytes: None,
-            max_section_bytes: None,
-            password: None,
-            defer_solid_reference_point: false,
-            skip_roundtrip_data: false,
-        }
-    }
-}
 
 impl DwgReadOptions {
     /// Create options with failsafe mode enabled.
@@ -754,7 +741,7 @@ fn read_t16(
     if utf16 {
         let bytes = count.saturating_mul(2).min(cur.len());
         let units: Vec<u16> = cur[..bytes]
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         *cur = &cur[bytes..];
@@ -1374,11 +1361,26 @@ impl<R: Read + Seek> DwgReader<R> {
         if magic == *b"AC1009" || magic == *b"AD1009" || magic == *b"AC1006" {
             let mut bytes = Vec::new();
             self.stream.read_to_end(&mut bytes)?;
-            let mut document = match crate::io::dwg::r12::read_document(
+            let mut recovery = crate::io::dwg::r12::TableRecovery::default();
+            let read = crate::io::dwg::r12::read_document(
                 &bytes,
                 self.legacy_font_resolver.as_deref(),
                 self.r12_code_page.as_deref(),
-            ) {
+            )
+            .or_else(|error| {
+                if !failsafe {
+                    return Err(error);
+                }
+                // Whatever else is wrong fails again; report the first error.
+                crate::io::dwg::r12::recover_document(
+                    &bytes,
+                    self.legacy_font_resolver.as_deref(),
+                    self.r12_code_page.as_deref(),
+                    &mut recovery,
+                )
+                .map_err(|_still_unreadable| error)
+            });
+            let mut document = match read {
                 Ok(document) => document,
                 Err(error) if failsafe => {
                     report_read_error(
@@ -1449,15 +1451,44 @@ impl<R: Read + Seek> DwgReader<R> {
             }
             self.report_progress(1000);
             crate::document::sync_dimension_arrow_header(&mut document);
+            let recovered = !recovery.unmarked.is_empty() || recovery.appid_rows.is_some();
+            for table in &recovery.unmarked {
+                report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "legacy-table-sentinels-missing",
+                    ReadStage::RecordStream,
+                    Some(table),
+                    format!(
+                        "Failsafe: AC1009 {table} table has no sentinels; \
+                         its rows were checked by their own CRCs"
+                    ),
+                );
+            }
+            let lost_rows = recovery.appid_rows.map_or(0, |(rows, reason)| {
+                report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "legacy-table-rows-skipped",
+                    ReadStage::RecordStream,
+                    Some("APPID"),
+                    format!("Failsafe: AC1009 APPID rows could not be read: {reason}"),
+                );
+                rows
+            });
+            document
+                .notifications
+                .extend(std::mem::take(&mut self.notifications));
+            let entities = document.entities().count();
             let stats = crate::io::read::ReadStats::from_document(
                 &document,
                 SourceFormat::Dwg,
                 1,
-                document.entities().count(),
-                document.entities().count(),
-                0,
+                entities + lost_rows,
+                entities,
+                lost_rows,
                 true,
-                false,
+                recovered,
                 true,
                 diagnostics,
             );
@@ -2902,7 +2933,7 @@ impl<R: Read + Seek> DwgReader<R> {
                 cursor.read_exact(&mut name_bytes)?;
                 // Decode UTF-16LE
                 let words: Vec<u16> = name_bytes
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|c| u16::from_le_bytes([c[0], c[1]]))
                     .collect();
                 String::from_utf16_lossy(&words)
@@ -3852,7 +3883,7 @@ impl std::fmt::Display for CrcExtractionReport {
 /// its 20-byte header with the checksum field as zero, then of its data.
 fn system_page_checksum(header: [i32; 4], data: &[u8]) -> u32 {
     let mut bytes = [0u8; 20];
-    for (slot, value) in bytes.chunks_exact_mut(4).zip(header) {
+    for (slot, value) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(header) {
         slot.copy_from_slice(&value.to_le_bytes());
     }
     adler32_checksum(adler32_checksum(0, &bytes), data)

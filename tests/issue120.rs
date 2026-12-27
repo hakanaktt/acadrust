@@ -75,7 +75,7 @@ fn viewport_records(bytes: &[u8]) -> HashMap<Handle, HashMap<i16, String>> {
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let pairs: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| (pair[0].parse::<i16>().unwrap(), pair[1]))
         .collect();
     let mut records = HashMap::new();

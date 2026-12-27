@@ -225,7 +225,7 @@ mod tests {
             }
         }
         // the recorded form reads
-        assert!(matches!(of_record(&record()), Some(_)));
+        assert!(of_record(&record()).is_some());
         // a node key where the class stores none (the flow path label's
         // keyed form)
         let mut keyed = record();

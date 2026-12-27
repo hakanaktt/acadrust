@@ -441,7 +441,8 @@ mod tests {
     fn other_layouts_stay_as_read() {
         let corners = [Vector3::ZERO; 4];
         let compound = compound();
-        for data in [saved(0x0080, corners, &compound)] {
+        {
+            let data = saved(0x0080, corners, &compound);
             let mut frame = Ole2Frame::new();
             let (upper_left, lower_right) = frame.set_payload(&data);
             assert_eq!(upper_left, Vector3::new(1.0, 1.0, 0.0));

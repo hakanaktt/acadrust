@@ -35,7 +35,7 @@ pub(crate) fn decode(bytes: &[u8], wide: bool) -> Option<(String, i32)> {
                     let n = u16::from_le_bytes([*bytes.get(i)?, *bytes.get(i + 1)?]) as usize;
                     let units: Vec<u16> = bytes
                         .get(i + 2..i + 2 + n * 2)?
-                        .chunks_exact(2)
+                        .as_chunks::<2>().0.iter()
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .collect();
                     i += 2 + n * 2;

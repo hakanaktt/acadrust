@@ -160,7 +160,7 @@ fn encode_unicode_text(text: &ProxyUnicodeText) -> Vec<u8> {
         data.extend_from_slice(&value.to_le_bytes());
     }
     data.extend_from_slice(&0u16.to_le_bytes());
-    while (RECORD_HEADER_SIZE + data.len()) % 4 != 0 {
+    while !(RECORD_HEADER_SIZE + data.len()).is_multiple_of(4) {
         data.push(0);
     }
     data
@@ -177,9 +177,9 @@ fn decode_unicode_text(data: &[u8]) -> Option<ProxyUnicodeText> {
     let width_factor = read_f64(data, 80)?;
     let oblique_angle = read_f64(data, 88)?;
     let tail = &data[UNICODE_TEXT_FIXED_SIZE..];
-    let terminator = tail.chunks_exact(2).position(|value| value == [0, 0])?;
+    let terminator = tail.as_chunks::<2>().0.iter().position(|value| *value == [0, 0])?;
     let units = tail[..terminator * 2]
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|value| u16::from_le_bytes([value[0], value[1]]))
         .collect::<Vec<_>>();
     let text = String::from_utf16(&units).ok()?;

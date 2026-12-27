@@ -30,7 +30,7 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     back
 }
 
-fn object<'a>(doc: &'a CadDocument, handle: acadrust::types::Handle) -> &'a ToolsetObject {
+fn object(doc: &CadDocument, handle: acadrust::types::Handle) -> &ToolsetObject {
     match doc.objects.get(&handle) {
         Some(ObjectType::Civil(a)) => a,
         _ => panic!("no Arch object at {:#x}", handle.value()),

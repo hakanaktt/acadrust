@@ -7664,6 +7664,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 // index parameters. Hosts rebuild them from drawing entities.
                 self.writer.write_subclass("AcDbSpatialIndex")
             }
+            Data::VisualLispData(value) => {
+                self.write_class_object_header(object, "vlo_VL")?;
+                self.writer.write_i32(90, value.flags)?;
+                self.writer.write_i32(91, value.text.len() as i32)?;
+                self.writer.write_i32(92, value.values.len() as i32)?;
+                // AutoCAD writes the last value first.
+                for value in value.values.iter().rev() {
+                    use crate::objects::VisualLispValue as Value;
+                    match value {
+                        Value::Real(real) => self.writer.write_double(40, *real)?,
+                        Value::Object(handle) => self.writer.write_handle(340, *handle)?,
+                    }
+                }
+                self.writer.write_string(300, &value.text)?;
+                Ok(())
+            }
             Data::LayerFilter(value) => {
                 self.write_class_object_header(object, "AcDbLayerFilter")?;
                 self.writer.write_i32(90, value.names.len() as i32)?;
@@ -8366,14 +8382,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
         for (handle, obj) in objects {
             if let ObjectType::Dictionary(dict) = obj {
-                if dict.owner.is_null() {
-                    if dict.entries.len() > best_count
-                        || (dict.entries.len() == best_count && handle.value() > best.value())
+                if dict.owner.is_null()
+                    && (dict.entries.len() > best_count
+                        || (dict.entries.len() == best_count && handle.value() > best.value()))
                     {
                         best = *handle;
                         best_count = dict.entries.len();
                     }
-                }
             }
         }
         best
@@ -9855,7 +9870,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_bool(code.unwrap_or(290), *value)?;
             }
             VisualStylePropertyValue::Color(value) => {
-                self.writer.write_color(code.unwrap_or(62), value.clone())?;
+                self.writer.write_color(code.unwrap_or(62), *value)?;
                 if let Some(true_color) = value.to_true_color_value() {
                     self.writer.write_i32(420, true_color)?;
                 }
@@ -9985,7 +10000,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.writer.write_double(469, *item)?;
                 }
                 Some(MaterialProceduralValue::Color(item)) => {
-                    self.writer.write_color(62, item.clone())?;
+                    self.writer.write_color(62, *item)?;
                     if let Some(true_color) = item.to_true_color_value() {
                         self.writer.write_i32(420, true_color)?;
                     }

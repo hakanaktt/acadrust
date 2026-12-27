@@ -139,7 +139,8 @@ fn missing_material_count_is_not_a_complete_record() {
 
 #[test]
 fn multiple_material_bindings_are_preserved() {
-    for silhouettes in [Some(0)] {
+    {
+        let silhouettes = Some(0);
         let (mut reader, sab, end) = record(3, silhouettes, 2);
         let data = read_acis_entity(&mut reader, DwgVersion::AC24, DxfVersion::AC1024, false);
         reader.check_error().unwrap();

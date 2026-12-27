@@ -71,11 +71,10 @@ impl GradingSkeleton {
             return Err(invalid("a two-section grading skeleton needs its second point"));
         }
         let [flag, a, b] = self.run;
-        if (flag, a, b) != (0, 0, 0) {
-            if !matches!(flag, 1 | 2) || (flag == 2 && a != b) {
+        if (flag, a, b) != (0, 0, 0)
+            && (!matches!(flag, 1 | 2) || (flag == 2 && a != b)) {
                 return Err(invalid("the run is neither the 744-bit form nor flag a b with flag 1 or 2 (a == b when flag is 2)"));
             }
-        }
         Ok(())
     }
 }

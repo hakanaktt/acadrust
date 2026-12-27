@@ -11,7 +11,7 @@
 //! lines with the new line's elevation and the crossed edge's 0x80 mark
 //! and 0x400 crossing points.
 
-#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg_attr(feature = "civil", expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does"))]
 #![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
@@ -336,7 +336,7 @@ fn the_writers_crossing_form_matches_the_application_s_pair() {
             assert_eq!(other.iter().map(|v| (v.point.x, v.point.y)).collect::<Vec<_>>(), vec![(150.0, 200.0), (450.0, 200.0)]);
         }
         assert_eq!(t.next_key, 1, "no elevation points: no keys, like the application's pair");
-        assert_eq!(t.edges.iter().flatten().all(|v| v.key == 0 && v.z == 0.0), true);
+        assert!(t.edges.iter().flatten().all(|v| v.key == 0 && v.z == 0.0));
         // The one field apart (see the test comment): the application's
         // pair keeps 6 in both states, the crate's disjoint case keeps 14.
         if !crossed {

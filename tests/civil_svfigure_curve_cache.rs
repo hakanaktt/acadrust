@@ -21,7 +21,7 @@
 //!   (Survey-2B/3/5A: 85 each; Survey-4D/5B: 8 each), and no other
 //!   class-739 record of the survey drawings reads as a figure cache.
 
-#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg_attr(feature = "civil", expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does"))]
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetObject;

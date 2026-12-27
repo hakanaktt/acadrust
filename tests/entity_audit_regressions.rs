@@ -11,7 +11,7 @@ fn pairs(document: &CadDocument) -> Vec<(i32, String)> {
     let data = String::from_utf8(DxfWriter::new(document).write_to_vec().unwrap()).unwrap();
     data.lines()
         .collect::<Vec<_>>()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| (pair[0].trim().parse().unwrap(), pair[1].trim().to_string()))
         .collect()
 }

@@ -144,7 +144,7 @@ impl Assembly {
         let accessors = array(part, "accessors")?;
         let materials = array(part, "materials")?;
 
-        while self.bin.len() % 4 != 0 {
+        while !self.bin.len().is_multiple_of(4) {
             self.bin.push(0);
         }
         let offset = self.bin.len();
