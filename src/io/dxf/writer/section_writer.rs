@@ -4985,10 +4985,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_mtext_value(&mtext.value)?;
 
         self.writer.write_string(7, &mtext.style)?;
-        let x_direction = mtext
-            .dwg_x_direction
-            .unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
-        self.writer.write_point3d(11, x_direction)?;
+        self.writer.write_point3d(11, mtext.x_direction())?;
         // Laid-out text extents (output-only). Skipped when never computed so
         // files authored without layout info round-trip unchanged.
         if mtext.extents_width > 0.0 {
@@ -5028,10 +5025,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             let manual_heights = columns.column_type == 2 && !columns.auto_height;
             self.writer.write_string(101, "Embedded Object")?;
             self.writer.write_i16(70, mtext.attachment_point as i16)?;
-            self.writer.write_point3d(
-                10,
-                Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0),
-            )?;
+            // The direction again: the reference application obeys this one.
+            self.writer.write_point3d(10, mtext.x_direction())?;
             self.writer.write_point3d(11, mtext.insertion_point)?;
             self.writer.write_double(40, mtext.rectangle_width)?;
             self.writer
@@ -6321,11 +6316,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         if mtext.normal != Vector3::new(0.0, 0.0, 1.0) {
             self.writer.write_point3d(210, mtext.normal)?;
         }
-        if mtext.rotation != 0.0 {
-            let x_direction = mtext
-                .dwg_x_direction
-                .filter(|direction| direction.y.atan2(direction.x) == mtext.rotation)
-                .unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
+        let x_direction = mtext.x_direction();
+        if x_direction != Vector3::UNIT_X {
             self.writer.write_point3d(11, x_direction)?;
         }
         if mtext.extents_width > 0.0 {

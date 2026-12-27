@@ -128,13 +128,13 @@ fn add_records(
     if !m.style.is_empty() {
         entries.push(XRecordEntry::string(7, &m.style));
     }
-    if m.rotation != 0.0 {
-        entries.push(XRecordEntry::point3d(
-            11,
-            m.rotation.cos(),
-            m.rotation.sin(),
-            0.0,
-        ));
+    let point = |code, p: Vector3| XRecordEntry::point3d(code, p.x, p.y, p.z);
+    if m.normal != Vector3::UNIT_Z {
+        entries.push(point(210, m.normal));
+    }
+    let x_direction = m.x_direction();
+    if x_direction != Vector3::UNIT_X {
+        entries.push(point(11, x_direction));
     }
     entries.push(XRecordEntry::int16(73, m.line_spacing_style as i16));
     entries.push(XRecordEntry::double(44, m.line_spacing_factor));
@@ -538,7 +538,6 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
         rectangle_width: 0.0,
         ..MText::new()
     };
-    let mut rotation = None;
     for e in body {
         let real = match e.value {
             XRecordValue::Double(v) => Some(v),
@@ -554,9 +553,8 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
             (10, XRecordValue::Point3D(x, y, z)) => {
                 mtext.insertion_point = Vector3::new(*x, *y, *z)
             }
-            (11, XRecordValue::Point3D(x, y, z)) if *x != 0.0 || *y != 0.0 => {
-                rotation = Some(y.atan2(*x));
-                mtext.dwg_x_direction = Some(Vector3::new(*x, *y, *z));
+            (11, XRecordValue::Point3D(x, y, z)) if (*x, *y, *z) != (0.0, 0.0, 0.0) => {
+                mtext.set_x_direction(Vector3::new(*x, *y, *z));
             }
             (210, XRecordValue::Point3D(x, y, z)) => mtext.normal = Vector3::new(*x, *y, *z),
             (40, _) => mtext.height = real.unwrap_or(mtext.height),
@@ -608,9 +606,6 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
             (441, XRecordValue::Int32(v)) => mtext.background_transparency = *v,
             _ => {}
         }
-    }
-    if let Some(r) = rotation {
-        mtext.rotation = r;
     }
     Some(Record {
         kind,

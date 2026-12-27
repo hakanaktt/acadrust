@@ -1058,10 +1058,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_3bit_double(e.normal);
 
         // X-axis dir 3BD 11 (alignment point / direction vector)
-        let x_dir = e
-            .dwg_x_direction
-            .filter(|direction| direction.y.atan2(direction.x) == e.rotation)
-            .unwrap_or_else(|| Vector3::new(e.rotation.cos(), e.rotation.sin(), 0.0));
+        let x_dir = e.x_direction();
         self.writer.write_3bit_double(x_dir);
 
         // Rect width BD 41
@@ -4966,10 +4963,7 @@ impl<'a> DwgObjectWriter<'a> {
 
         self.writer.write_3bit_double(mtext.insertion_point);
         self.writer.write_3bit_double(mtext.normal);
-        let x_direction = mtext
-            .dwg_x_direction
-            .filter(|direction| direction.y.atan2(direction.x) == mtext.rotation)
-            .unwrap_or_else(|| Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0));
+        let x_direction = mtext.x_direction();
         self.writer.write_3bit_double(x_direction);
         self.writer.write_bit_double(mtext.rectangle_width);
         self.writer
