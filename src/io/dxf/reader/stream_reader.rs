@@ -159,10 +159,12 @@ impl DxfCodePair {
         }
     }
 
-    /// Get value as boolean
+    /// Get value as boolean. Only groups 290 to 299 are typed as one; an on/off
+    /// value also occurs in integer groups, such as 280 and 281 of a table.
     pub fn as_bool(&self) -> Option<bool> {
         match self.typed_value {
             CodePairValue::Bool(v) => Some(v),
+            CodePairValue::Int(v) => Some(v != 0),
             _ => None,
         }
     }
