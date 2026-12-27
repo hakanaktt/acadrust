@@ -238,12 +238,20 @@ impl<'a> DwgObjectWriter<'a> {
         // document.header.handle_seed may be stale (e.g. DWG roundtrip
         // without resolve_references), so scan all handles and use whichever
         // value is higher.
-        let mut max_h = document.header.handle_seed;
+        let mut max_h = document.header.handle_seed.max(document.next_handle());
         for entity in document.entities() {
-            if let EntityType::PolygonMesh(mesh) = entity {
-                for child in mesh.child_handles() {
-                    max_h = max_h.max(child.value().saturating_add(1));
+            match entity {
+                EntityType::PolygonMesh(mesh) => {
+                    for child in mesh.child_handles() {
+                        max_h = max_h.max(child.value().saturating_add(1));
+                    }
                 }
+                EntityType::PolyfaceMesh(mesh) => {
+                    if let Some(end) = mesh.seqend_handle {
+                        max_h = max_h.max(end.value().saturating_add(1));
+                    }
+                }
+                _ => {}
             }
             let h = entity.common().handle.value() + 1;
             if h > max_h {
@@ -442,6 +450,9 @@ impl<'a> DwgObjectWriter<'a> {
             }
             if let EntityType::PolygonMesh(mesh) = e {
                 s.extend(mesh.child_handles().map(|h| h.value()));
+            }
+            if let EntityType::PolyfaceMesh(mesh) = e {
+                s.extend(mesh.seqend_handle.filter(|h| !h.is_null()).map(|h| h.value()));
             }
             if let EntityType::Polyline2D(p) = e {
                 s.extend(p.vertices.iter().map(|v| v.handle.value()));
@@ -2869,6 +2880,26 @@ mod tests {
     use super::*;
     use crate::entities::Line;
     use crate::objects::Dictionary;
+
+    #[test]
+    fn object_writer_allocates_above_an_existing_polyface_end() {
+        let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+        let owner = doc
+            .add_entity(EntityType::PolyfaceMesh(crate::entities::PolyfaceMesh::new()))
+            .unwrap();
+        let marker = Handle::new(doc.next_handle());
+        let Some(EntityType::PolyfaceMesh(mesh)) = doc.get_entity_mut(owner) else {
+            panic!("missing polyface mesh");
+        };
+        mesh.seqend_handle = Some(marker);
+
+        let mut writer = DwgObjectWriter::new(&doc).unwrap();
+        let fresh = writer.alloc_handle();
+        assert!(
+            fresh > marker,
+            "object writer allocated {fresh} over marker {marker}"
+        );
+    }
 
     #[test]
     fn object_writer_creates_for_default_document() {

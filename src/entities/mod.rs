@@ -455,6 +455,28 @@ pub struct R12EntityMetadata {
     pub child_viewports: Vec<Option<u16>>,
 }
 
+/// Extended data and references carried by a vertex or sequence terminator.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SubentityData {
+    /// Extended data (XDATA).
+    pub extended_data: crate::xdata::ExtendedData,
+    /// Reactor handles.
+    pub reactors: Vec<Handle>,
+    /// Extension dictionary handle.
+    pub xdictionary_handle: Option<Handle>,
+}
+
+impl SubentityData {
+    /// Whether the record carries no extended data, reactors, or extension dictionary.
+    pub fn is_empty(&self) -> bool {
+        self.extended_data.is_empty()
+            && self.extended_data.raw_dwg_eed.is_empty()
+            && self.reactors.is_empty()
+            && matches!(self.xdictionary_handle, None | Some(Handle::NULL))
+    }
+}
+
 /// Common entity data shared by all entities.
 ///
 /// With the `serde` feature, native references and flags are retained alongside

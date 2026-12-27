@@ -3,7 +3,7 @@
 //! The PolyfaceMesh entity represents a mesh defined by vertices and face
 //! records, where each face references vertices by 1-based indices.
 
-use crate::entities::{Entity, EntityCommon};
+use crate::entities::{Entity, EntityCommon, SubentityData};
 use crate::types::{BoundingBox3D, Color, Handle, Vector3};
 
 use bitflags::bitflags;
@@ -432,6 +432,9 @@ pub struct PolyfaceMesh {
     pub faces: Vec<PolyfaceFace>,
     /// SEQEND handle (for DXF/DWG compatibility).
     pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl PolyfaceMesh {
@@ -458,6 +461,7 @@ impl PolyfaceMesh {
             vertices: Vec::new(),
             faces: Vec::new(),
             seqend_handle: None,
+            seqend_data: None,
         }
     }
 

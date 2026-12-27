@@ -519,6 +519,11 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
                 )?;
             }
         }
+        for (handle, data) in crate::document::subentity_records(entity) {
+            if let Some(data) = data {
+                check(handle, &data.extended_data, false)?;
+            }
+        }
     }
     // Table records, dictionaries and other non-entity objects (#849).
     for (handle, xdata) in crate::document::in_key_order(&document.object_xdata) {
@@ -1176,6 +1181,7 @@ fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>
 /// drawing. On the output copy, a SEQEND handle already in use is cleared, so the writer
 /// allocates a fresh one; the first claimant keeps it.
 fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    use crate::document::clear_subentity_links;
     use crate::entities::EntityType;
     use crate::tables::TableEntry;
     let doc = document.as_ref();
@@ -1222,6 +1228,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
         .filter(|e| match e {
             EntityType::Polyline3D(p) => p.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::PolygonMesh(mesh) => mesh.seqend_handle.is_some_and(|h| !claims(h)),
+            EntityType::PolyfaceMesh(mesh) => mesh.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
             // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
             EntityType::Polyline2D(p) => {
@@ -1239,14 +1246,29 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let output = document.to_mut();
     for handle in clashes {
         match output.get_entity_mut(handle) {
-            Some(EntityType::Polyline3D(p)) => p.seqend_handle = None,
-            Some(EntityType::PolygonMesh(mesh)) => mesh.seqend_handle = None,
-            Some(EntityType::Insert(i)) => i.seqend_handle = None,
+            Some(EntityType::Polyline3D(p)) => {
+                p.seqend_handle = None;
+                clear_subentity_links(&mut p.seqend_data);
+            }
+            Some(EntityType::PolygonMesh(mesh)) => {
+                mesh.seqend_handle = None;
+                clear_subentity_links(&mut mesh.seqend_data);
+            }
+            Some(EntityType::PolyfaceMesh(mesh)) => {
+                mesh.seqend_handle = None;
+                clear_subentity_links(&mut mesh.seqend_data);
+            }
+            Some(EntityType::Insert(i)) => {
+                i.seqend_handle = None;
+                clear_subentity_links(&mut i.seqend_data);
+            }
             Some(EntityType::Polyline2D(p)) => {
                 for v in &mut p.vertices {
                     v.handle = Handle::NULL;
+                    clear_subentity_links(&mut v.subentity);
                 }
                 p.seqend_handle = None;
+                clear_subentity_links(&mut p.seqend_data);
             }
             _ => {}
         }

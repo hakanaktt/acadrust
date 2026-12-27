@@ -412,6 +412,7 @@ struct PendingSeqend {
     appearance: PendingChildAppearance,
     linetype: String,
     linetype_handle: Option<Handle>,
+    data: Option<Box<SubentityData>>,
 }
 
 fn record_folded_child(
@@ -452,48 +453,76 @@ fn record_folded_child(
 
 /// Pending vertex data collected during Pass 2, keyed by owner (parent polyline) handle.
 enum PendingVertex {
-    V2D(entities::Vertex2DData, PendingChildAppearance),
+    V2D(
+        entities::Vertex2DData,
+        PendingChildAppearance,
+        Option<Box<SubentityData>>,
+    ),
     V3D(entities::Vertex3DData, PendingVertexCommon),
     PfaceFace(entities::PfaceFaceData, Box<EntityCommon>),
 }
 
-/// The part of a pending vertex's entity record that its owner uses: a
-/// `Polyline3D` vertex takes its layer and lightweight appearance overrides,
-/// mesh and polyface vertices keep the whole record.
+/// A 3D polyline vertex keeps its layer, appearance and optional attachments.
+/// Mesh and polyface vertices keep the whole record.
 enum PendingVertexCommon {
-    Layer(String, PendingChildAppearance),
+    Layer(String, PendingChildAppearance, Option<Box<SubentityData>>),
     Full(Box<EntityCommon>),
 }
 
+fn split_subentity_common(common: EntityCommon) -> (String, Option<Box<SubentityData>>) {
+    let EntityCommon {
+        layer,
+        extended_data,
+        reactors,
+        xdictionary_handle,
+        ..
+    } = common;
+    let data = SubentityData {
+        extended_data,
+        reactors,
+        xdictionary_handle,
+    };
+    (layer, (!data.is_empty()).then(|| Box::new(data)))
+}
+
 impl PendingVertexCommon {
-    fn layer(self) -> String {
+    fn into_layer_and_data(self) -> (String, Option<Box<SubentityData>>) {
         match self {
-            PendingVertexCommon::Layer(layer, _) => layer,
-            PendingVertexCommon::Full(common) => common.layer,
+            Self::Layer(layer, _, data) => (layer, data),
+            Self::Full(common) => split_subentity_common(*common),
         }
     }
 
     fn appearance(&self) -> Option<PendingChildAppearance> {
         match self {
-            PendingVertexCommon::Layer(_, appearance) => Some(*appearance),
-            PendingVertexCommon::Full(_) => None,
+            Self::Layer(_, appearance, _) => Some(*appearance),
+            Self::Full(_) => None,
         }
     }
 
-    /// The vertex's entity record. A `VERTEX_3D` owned by a mesh or
-    /// polyface (malformed file) only has its handle, layer and appearance.
     fn into_common(self, handle: Handle) -> EntityCommon {
         match self {
-            PendingVertexCommon::Layer(layer, appearance) => EntityCommon {
-                handle,
-                layer,
-                color: appearance.color,
-                invisible: appearance.invisible,
-                line_weight: appearance.line_weight,
-                linetype_scale: appearance.linetype_scale,
-                ..EntityCommon::new()
-            },
-            PendingVertexCommon::Full(common) => *common,
+            Self::Full(common) => *common,
+            // A malformed file may give a VERTEX_3D to a mesh owner.
+            Self::Layer(layer, appearance, data) => {
+                let SubentityData {
+                    extended_data,
+                    reactors,
+                    xdictionary_handle,
+                } = data.map(|data| *data).unwrap_or_default();
+                EntityCommon {
+                    handle,
+                    layer,
+                    color: appearance.color,
+                    invisible: appearance.invisible,
+                    line_weight: appearance.line_weight,
+                    linetype_scale: appearance.linetype_scale,
+                    extended_data,
+                    reactors,
+                    xdictionary_handle,
+                    ..EntityCommon::new()
+                }
+            }
         }
     }
 }
@@ -501,7 +530,7 @@ impl PendingVertexCommon {
 impl PendingVertex {
     fn handle(&self) -> Handle {
         match self {
-            PendingVertex::V2D(data, _) => data.handle,
+            PendingVertex::V2D(data, ..) => data.handle,
             PendingVertex::V3D(data, _) => data.handle,
             PendingVertex::PfaceFace(data, _) => data.handle,
         }
@@ -2695,11 +2724,7 @@ impl DwgDocumentBuilder {
                         chunk.pending.polylines.retain(|(h, _)| *h != handle);
                         #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                         for vertices in chunk.pending.vertices.values_mut() {
-                            vertices.retain(|vertex| match vertex {
-                                PendingVertex::V2D(data, _) => data.handle.value() != handle,
-                                PendingVertex::V3D(data, _) => data.handle.value() != handle,
-                                PendingVertex::PfaceFace(data, _) => data.handle.value() != handle,
-                            });
+                            vertices.retain(|vertex| vertex.handle_value() != handle);
                         }
                         chunk
                             .pending
@@ -2958,19 +2983,29 @@ impl DwgDocumentBuilder {
 
         // ── Post-pass: Assemble polyline vertices and add to document ──
         for (poly_handle, mut entity) in pending.polylines {
-            if let EntityType::PolygonMesh(mesh) = &mut entity {
-                if let Some(seqend) = pending.seqends.remove(&poly_handle) {
-                    mesh.seqend_handle = Some(seqend.handle);
-                    record_folded_child(
-                        &mut document.folded_records,
-                        seqend.handle,
-                        &mesh.common,
-                        OBJ_SEQEND,
-                        seqend.appearance,
-                        true,
-                        Some((seqend.linetype, seqend.linetype_handle)),
-                    );
-                }
+            if let Some(seqend) = pending.seqends.remove(&poly_handle) {
+                let (handle, data, track_line_weight) = match &mut entity {
+                    EntityType::Polyline2D(e) => {
+                        e.seqend_line_weight = seqend.appearance.line_weight;
+                        (&mut e.seqend_handle, &mut e.seqend_data, false)
+                    }
+                    EntityType::Polyline3D(e) => (&mut e.seqend_handle, &mut e.seqend_data, true),
+                    EntityType::PolyfaceMesh(e) => (&mut e.seqend_handle, &mut e.seqend_data, true),
+                    EntityType::PolygonMesh(e) => (&mut e.seqend_handle, &mut e.seqend_data, true),
+                    #[expect(clippy::unreachable, reason = "only the four polyline and mesh types are queued for vertex assembly")]
+                    _ => unreachable!("only polyline owners are queued"),
+                };
+                *handle = Some(seqend.handle);
+                *data = seqend.data;
+                record_folded_child(
+                    &mut document.folded_records,
+                    seqend.handle,
+                    entity.common(),
+                    OBJ_SEQEND,
+                    seqend.appearance,
+                    track_line_weight,
+                    Some((seqend.linetype, seqend.linetype_handle)),
+                );
             }
             if let Some(mut verts) = pending.vertices.remove(&poly_handle) {
                 order_pending_vertices(
@@ -2985,7 +3020,7 @@ impl DwgDocumentBuilder {
                         e.vertices = verts
                             .into_iter()
                             .filter_map(|v| {
-                                if let PendingVertex::V2D(d, appearance) = v {
+                                if let PendingVertex::V2D(d, appearance, subentity) = v {
                                     record_folded_child(
                                         folded,
                                         d.handle,
@@ -3006,6 +3041,7 @@ impl DwgDocumentBuilder {
                                         curve_tangent: d.tangent_dir,
                                         id: d.vertex_id,
                                         handle: d.handle,
+                                        subentity,
                                         line_weight: appearance.line_weight,
                                     })
                                 } else {
@@ -3015,19 +3051,6 @@ impl DwgDocumentBuilder {
                             .collect();
                         // collect() reuses the larger pending buffer
                         e.vertices.shrink_to_fit();
-                        if let Some(seqend) = pending.seqends.remove(&poly_handle) {
-                            e.seqend_handle = Some(seqend.handle);
-                            e.seqend_line_weight = seqend.appearance.line_weight;
-                            record_folded_child(
-                                &mut document.folded_records,
-                                seqend.handle,
-                                &e.common,
-                                OBJ_SEQEND,
-                                seqend.appearance,
-                                false,
-                                Some((seqend.linetype, seqend.linetype_handle)),
-                            );
-                        }
                         // Every vertex of a DWG states its widths. Once one has a width,
                         // a non-zero default would only widen the vertices without one;
                         // the DXF reader clears it in the same case.
@@ -3040,18 +3063,6 @@ impl DwgDocumentBuilder {
                         }
                     }
                     EntityType::Polyline3D(ref mut e) => {
-                        if let Some(seqend) = pending.seqends.remove(&poly_handle) {
-                            e.seqend_handle = Some(seqend.handle);
-                            record_folded_child(
-                                &mut document.folded_records,
-                                seqend.handle,
-                                &e.common,
-                                OBJ_SEQEND,
-                                seqend.appearance,
-                                true,
-                                Some((seqend.linetype, seqend.linetype_handle)),
-                            );
-                        }
                         let parent_common = &e.common;
                         let folded = &mut document.folded_records;
                         e.vertices = verts
@@ -3069,11 +3080,13 @@ impl DwgDocumentBuilder {
                                             None,
                                         );
                                     }
+                                    let (layer, subentity) = ec.into_layer_and_data();
                                     Some(Vertex3DPolyline {
                                         handle: d.handle,
-                                        layer: ec.layer(),
+                                        layer,
                                         position: d.position,
                                         flags: d.flags as i32,
+                                        subentity,
                                     })
                                 } else {
                                     None
@@ -3113,19 +3126,6 @@ impl DwgDocumentBuilder {
                         }
                         e.vertices.shrink_to_fit();
                         e.faces.shrink_to_fit();
-                        // Restore the seqend handle for this polyface mesh
-                        if let Some(seqend) = pending.seqends.remove(&poly_handle) {
-                            e.seqend_handle = Some(seqend.handle);
-                            record_folded_child(
-                                &mut document.folded_records,
-                                seqend.handle,
-                                &e.common,
-                                OBJ_SEQEND,
-                                seqend.appearance,
-                                true,
-                                Some((seqend.linetype, seqend.linetype_handle)),
-                            );
-                        }
                     }
                     EntityType::PolygonMesh(ref mut e) => {
                         e.vertices = verts
@@ -3168,6 +3168,7 @@ impl DwgDocumentBuilder {
                     }
                     if let Some(seqend) = pending.seqends.remove(&insert_handle) {
                         ins.seqend_handle = Some(seqend.handle);
+                        ins.seqend_data = seqend.data;
                         record_folded_child(
                             &mut document.folded_records,
                             seqend.handle,
@@ -3801,6 +3802,35 @@ impl DwgDocumentBuilder {
                                 let records = decoded(xd);
                                 attach(xd, records);
                             }
+                        }
+                    }
+                    // Nor are the VERTEX and SEQEND records an entity holds itself.
+                    if crate::document::subentity_records(entity)
+                        .any(|(_, data)| data.is_some_and(|d| !d.extended_data.raw_dwg_eed.is_empty()))
+                    {
+                        let update = |data: &mut Option<Box<SubentityData>>| {
+                            if let Some(data) = data {
+                                let records = decoded(&data.extended_data);
+                                attach(&mut data.extended_data, records);
+                            }
+                        };
+                        match std::sync::Arc::make_mut(entity) {
+                            EntityType::Polyline2D(p) => {
+                                for vertex in &mut p.vertices {
+                                    update(&mut vertex.subentity);
+                                }
+                                update(&mut p.seqend_data);
+                            }
+                            EntityType::Polyline3D(p) => {
+                                for vertex in &mut p.vertices {
+                                    update(&mut vertex.subentity);
+                                }
+                                update(&mut p.seqend_data);
+                            }
+                            EntityType::PolyfaceMesh(p) => update(&mut p.seqend_data),
+                            EntityType::PolygonMesh(p) => update(&mut p.seqend_data),
+                            EntityType::Insert(p) => update(&mut p.seqend_data),
+                            _ => {}
                         }
                     }
                     // R2007 to R2013 keep MTEXT columns in ACAD extended data.
@@ -5875,18 +5905,22 @@ impl DwgDocumentBuilder {
                     document.push_entity(EntityType::BlockEnd(be));
                 }
                 OBJ_SEQEND => {
-                    // SEQEND terminates a polyline vertex or INSERT
-                    // attribute sequence. Store the seqend handle and any
-                    // independent display/stroke attributes for post-pass comparison.
+                    // SEQEND terminates a polyline vertex or INSERT attribute sequence.
                     entities::read_seqend(reader);
                     let appearance = PendingChildAppearance::from_common(&entity_common);
+                    let handle = entity_common.handle;
+                    let linetype_handle = entity_common.linetype_handle;
+                    let mut common = entity_common;
+                    let linetype = std::mem::take(&mut common.linetype);
+                    let (_, data) = split_subentity_common(common);
                     pending.seqends.insert(
                         entity_data.owner_handle,
                         PendingSeqend {
-                            handle: entity_common.handle,
+                            handle,
                             appearance,
-                            linetype: entity_common.linetype,
-                            linetype_handle: entity_common.linetype_handle,
+                            linetype,
+                            linetype_handle,
+                            data,
                         },
                     );
                 }
@@ -5900,23 +5934,25 @@ impl DwgDocumentBuilder {
                     let mut data = entities::read_vertex2d(reader, self.obj_reader.version());
                     data.handle = entity_common.handle;
                     let appearance = PendingChildAppearance::from_common(&entity_common);
+                    let (_, subentity) = split_subentity_common(entity_common);
                     pending
                         .vertices
                         .entry(entity_data.owner_handle)
                         .or_default()
-                        .push(PendingVertex::V2D(data, appearance));
+                        .push(PendingVertex::V2D(data, appearance, subentity));
                 }
                 OBJ_VERTEX_3D => {
                     let mut data = entities::read_vertex3d(reader);
                     data.handle = entity_common.handle;
                     let appearance = PendingChildAppearance::from_common(&entity_common);
+                    let (layer, subentity) = split_subentity_common(entity_common);
                     pending
                         .vertices
                         .entry(entity_data.owner_handle)
                         .or_default()
                         .push(PendingVertex::V3D(
                             data,
-                            PendingVertexCommon::Layer(entity_common.layer, appearance),
+                            PendingVertexCommon::Layer(layer, appearance, subentity),
                         ));
                 }
                 OBJ_VERTEX_MESH | OBJ_VERTEX_PFACE => {
@@ -9781,6 +9817,7 @@ mod pending_vertex_order_tests {
                     super::PendingVertexCommon::Layer(
                         String::new(),
                         super::PendingChildAppearance::default(),
+                        None,
                     ),
                 )
             })
