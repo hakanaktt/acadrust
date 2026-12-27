@@ -657,7 +657,7 @@ mod tests {
             bl(v, &mut bits);
         }
         write!(bits, "01{state:08b}").unwrap();
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes()
@@ -748,7 +748,7 @@ mod tests {
                 write!(bits, "{b:08b}").unwrap();
             }
         }
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         let data: Vec<u8> = bits
@@ -790,7 +790,7 @@ mod tests {
         for b in 0x64u16.to_le_bytes() {
             write!(bits, "{b:08b}").unwrap();
         }
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         let data: Vec<u8> = bits

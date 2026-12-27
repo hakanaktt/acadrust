@@ -43,11 +43,10 @@ pub(crate) fn parse_emf(bytes: &[u8]) -> Option<MetaPicture> {
                     }
                 }
             }
-            43 => {
-                if body.len() >= 16 {
+            43
+                if body.len() >= 16 => {
                     picture.strokes.push(rect_points(read_rect(body)));
                 }
-            }
             _ => {}
         }
         cursor += size;
@@ -101,8 +100,8 @@ pub(crate) fn parse_wmf(bytes: &[u8]) -> Option<MetaPicture> {
                     picture.fills.push(points);
                 }
             }
-            0x041B => {
-                if params.len() >= 8 {
+            0x041B
+                if params.len() >= 8 => {
                     let bottom = i16::from_le_bytes(params[0..2].try_into().ok()?) as f64;
                     let right = i16::from_le_bytes(params[2..4].try_into().ok()?) as f64;
                     let top = i16::from_le_bytes(params[4..6].try_into().ok()?) as f64;
@@ -111,7 +110,6 @@ pub(crate) fn parse_wmf(bytes: &[u8]) -> Option<MetaPicture> {
                         .strokes
                         .push(rect_points((left, top, right, bottom)));
                 }
-            }
             _ => {}
         }
         cursor += size;

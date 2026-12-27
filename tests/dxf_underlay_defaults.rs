@@ -35,7 +35,7 @@ fn without(text: &str, codes: &[&str]) -> Vec<u8> {
     let lines: Vec<&str> = text.lines().collect();
     let mut out: Vec<&str> = Vec::new();
     let mut inside = false;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         let (code, value) = (pair[0].trim(), pair[1]);
         match code {
             "0" => inside = false,

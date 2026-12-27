@@ -254,7 +254,7 @@ fn interpret(stream: &[u8]) -> PdfVectors {
                 if subpath.len() > 1 {
                     path.push(std::mem::take(&mut subpath));
                 }
-                vectors.strokes.extend(path.drain(..));
+                vectors.strokes.append(&mut path);
                 stack.clear();
             }
             "f" | "f*" | "B" | "B*" | "b" | "b*" => {
@@ -269,7 +269,7 @@ fn interpret(stream: &[u8]) -> PdfVectors {
                 if matches!(token.as_str(), "B" | "B*" | "b" | "b*") {
                     vectors.strokes.extend(path.iter().cloned());
                 }
-                vectors.fills.extend(path.drain(..));
+                vectors.fills.append(&mut path);
                 stack.clear();
             }
             "n" => {

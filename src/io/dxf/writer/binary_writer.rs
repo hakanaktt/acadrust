@@ -108,12 +108,12 @@ impl<W: Write> DxfBinaryWriter<W> {
                 self.write_double(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::BinaryData => {
-                if text.len() % 2 != 0 {
+                if !text.len().is_multiple_of(2) {
                     return Err(invalid());
                 }
                 let data = text
                     .as_bytes()
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|pair| {
                         let high = (pair[0] as char).to_digit(16).ok_or_else(invalid)?;
                         let low = (pair[1] as char).to_digit(16).ok_or_else(invalid)?;

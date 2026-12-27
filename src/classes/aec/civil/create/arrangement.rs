@@ -1286,7 +1286,7 @@ fn label_point(s: &State, loops: &[Vec<Half>]) -> Vector2 {
         let halves: Vec<(Vector2, Vector2)> = pieces.iter().flatten().copied().collect();
         let mut xs: Vec<f64> = halves.iter().filter(|(a, b)| (a.y <= c.y) != (b.y <= c.y)).map(|(a, b)| a.x + (c.y - a.y) * (b.x - a.x) / (b.y - a.y)).collect();
         xs.sort_by(f64::total_cmp);
-        let runs: Vec<(f64, f64)> = xs.chunks_exact(2).map(|r| (r[0], r[1])).collect();
+        let runs: Vec<(f64, f64)> = xs.as_chunks::<2>().0.iter().map(|r| (r[0], r[1])).collect();
         return runs.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map_or(c, |r| Vector2::new((r.0 + r.1) / 2.0, c.y));
     }
     let (slid_depth, slid) = slide();

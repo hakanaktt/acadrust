@@ -174,7 +174,7 @@ impl MvBlockDef {
         // a null hard pointer.
         const HARD_POINTER: u8 = 5;
         let last = *typed.last()?;
-        if last != (0, HARD_POINTER) || typed.len() < 3 || typed.len() % 2 == 0 {
+        if last != (0, HARD_POINTER) || typed.len() < 3 || typed.len().is_multiple_of(2) {
             return None;
         }
         if typed[..typed.len() - 1].iter().any(|(_, kind)| *kind != HARD_POINTER) {
@@ -240,7 +240,7 @@ fn main_bits(reader: &crate::io::dwg::dwg_stream_readers::merged_reader::DwgMerg
     if end > all.len() as u64 * 8 {
         return None;
     }
-    let mut bytes = Vec::with_capacity((bits as usize + 7) / 8);
+    let mut bytes = Vec::with_capacity((bits as usize).div_ceil(8));
     let mut bit = start;
     while bit < end {
         let mut byte = 0u8;

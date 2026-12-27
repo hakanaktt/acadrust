@@ -3514,7 +3514,7 @@ fn read_string_cad_value(reader: &mut DwgMergedReader, version: DwgVersion) -> S
     if version.r2007_plus() {
         let n = len.saturating_sub(2);
         let units: Vec<u16> = bytes[..n.min(bytes.len())]
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)

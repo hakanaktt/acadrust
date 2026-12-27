@@ -67,7 +67,7 @@ fn a_built_surfaces_definitions_read_their_own_texts() {
     match &found[2].operation {
         TinOperation::Boundary { boundary_type, non_destructive, lines } => {
             assert_eq!(boundary_type, &TinBoundaryType::Outer);
-            assert_eq!(*non_destructive, false);
+            assert!(!(*non_destructive));
             assert_eq!(lines.objects, 1);
         }
         other => panic!("the third definition is {other:?}"),

@@ -90,7 +90,7 @@ fn assert_same_marks(wide: &Scene, thin: &Scene) {
 fn covered(scene: &Scene, point: Vector3) -> bool {
     let cross = |a: Vector3, b: Vector3| (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
     scene.fills.iter().any(|fill| {
-        fill.triangles.chunks_exact(3).any(|t| {
+        fill.triangles.as_chunks::<3>().0.iter().any(|t| {
             let sides = [cross(t[0], t[1]), cross(t[1], t[2]), cross(t[2], t[0])];
             sides.iter().all(|&side| side >= -1e-9) || sides.iter().all(|&side| side <= 1e-9)
         })

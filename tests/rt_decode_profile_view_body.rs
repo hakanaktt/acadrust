@@ -9,7 +9,6 @@
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
-use acadrust::CadDocument;
 use std::path::PathBuf;
 
 /// The profile view the four records share (same handle in every one).

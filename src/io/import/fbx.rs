@@ -911,7 +911,7 @@ fn extract_geometry(node: &FbxNode) -> Option<FbxGeometry> {
     }
 
     let vertices: Vec<[f64; 3]> = vertices_arr
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|c| [c[0], c[1], c[2]])
         .collect();
 

@@ -569,23 +569,11 @@ mod tests {
         // profile — an entity, not a style object), a profile that is
         // not a profile, an unknown layer and a class run wider than
         // its bytes.
-        assert!(matches!(
-            add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x1DED), Handle::new(0x1F84), None, &group),
-            Err(_)
-        ));
-        assert!(matches!(
-            add_valignment_pvi_label_group(&mut doc, Handle::new(0x295B), Handle::new(0x6F0), Handle::new(0x1F84), None, &group),
-            Err(_)
-        ));
-        assert!(matches!(
-            add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x6F0), Handle::new(0x1F84), Some("NO-SUCH"), &group),
-            Err(_)
-        ));
+        add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x1DED), Handle::new(0x1F84), None, &group).unwrap_err();
+        add_valignment_pvi_label_group(&mut doc, Handle::new(0x295B), Handle::new(0x6F0), Handle::new(0x1F84), None, &group).unwrap_err();
+        add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x6F0), Handle::new(0x1F84), Some("NO-SUCH"), &group).unwrap_err();
         let mut wide = PviLabelGroup::new();
         wide.class_run.bits = wide.class_run.bytes.len() * 8 + 1;
-        assert!(matches!(
-            add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x6F0), Handle::new(0x1F84), None, &wide),
-            Err(_)
-        ));
+        add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x6F0), Handle::new(0x1F84), None, &wide).unwrap_err();
     }
 }

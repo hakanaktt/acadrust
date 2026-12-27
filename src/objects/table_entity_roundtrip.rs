@@ -106,7 +106,7 @@ impl Breaks {
             ..Self::default()
         };
         // Two numbers of unknown meaning, 2 and 0 in AutoCAD's files.
-        (next(90)?, next(90)?);
+        next(90)?; next(90)?;
         for _ in 0..next(90)?.as_i32()? {
             let (x, y, z) = next(10)?.as_point3d()?;
             breaks.data.push(TableBreakData {
@@ -616,7 +616,7 @@ fn merge_contents(table: &mut Table, content: &Table) {
                     // color, rotation, alignment) is kept there too.
                     value.text_style_handle = from.text_style_handle;
                     value.text_style_name = from.text_style_name.clone();
-                    value.color = from.color.clone();
+                    value.color = from.color;
                     value.rotation = from.rotation;
                     value.scale = from.scale;
                     value.text_height = from.text_height;
@@ -799,7 +799,7 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
             written.common.owner_handle = object.common.owner_handle;
             written.common.reactors = object.common.reactors.clone();
             written.common.xdictionary_handle = object.common.xdictionary_handle;
-            *object = Box::new(*written);
+            **object = *written;
         }
         copy_foreign_fields(document, content, |field| {
             owners.get(&field) == Some(&content)

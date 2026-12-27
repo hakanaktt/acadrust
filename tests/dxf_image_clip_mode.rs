@@ -45,7 +45,7 @@ fn image_groups(text: &str) -> Vec<(i32, String)> {
         .position(|w| w[0] == "0" && w[1] == "IMAGE")
         .expect("IMAGE entity");
     lines[start + 2..]
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| (pair[0].parse().unwrap(), pair[1].to_string()))
         .take_while(|(code, _)| *code != 0)
         .collect()

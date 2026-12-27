@@ -766,7 +766,7 @@ fn versions_of(a: &crate::classes::ToolsetObject) -> (Option<String>, Vec<(Strin
         _ => return (None, Vec::new()),
     };
     let components = groups
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .map(|c| (c[0].clone(), [c[1].clone(), c[2].clone(), c[3].clone()]))
         .collect();
     (app_version, components)

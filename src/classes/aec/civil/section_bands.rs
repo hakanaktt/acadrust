@@ -153,7 +153,7 @@ pub(super) fn group(data: &[u8], start: usize, end: usize) -> Option<SectionData
     header(&mut bits, &mut guid)?;
     let labels = (0..bits.bit_long()?).map(|_| label(&mut bits)).collect::<Option<Vec<_>>>()?;
     let (words, doubles, stagger, range, band) = settings(&mut bits)?;
-    (bits.bit()? == false).then_some(())?;
+    (!bits.bit()?).then_some(())?;
     (bits.bit_short()? == 0x04BE && bits.remaining() == 0).then_some(())?;
     Some(SectionDataBandGroup { labels, words, doubles, stagger, range, band, guid })
 }
@@ -165,7 +165,7 @@ mod tests {
     /// Bits as written, padded to whole bytes.
     fn bytes(bits: &str) -> Vec<u8> {
         let mut bits = bits.to_string();
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes()

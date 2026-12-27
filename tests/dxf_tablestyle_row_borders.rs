@@ -110,11 +110,11 @@ fn a_row_without_a_fill_has_no_colour_for_it() {
         _ => None,
     });
     let style = style.unwrap();
-    *style = Box::new(TableStyle {
+    **style = TableStyle {
         handle: style.handle,
         owner_handle: style.owner_handle,
         ..TableStyle::new("Standard")
-    });
+    };
     style.data_row_style.fill_color = Color::None;
     assert_eq!(
         standard(&through_dxf(&doc)).data_row_style.fill_color,

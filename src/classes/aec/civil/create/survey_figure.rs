@@ -3790,7 +3790,7 @@ mod tests {
             panic!("entity")
         };
         assert_eq!(x.common.handle, fig);
-        let polylines = graphic_polylines(&x.common.graphic_data.as_ref().unwrap());
+        let polylines = graphic_polylines(x.common.graphic_data.as_ref().unwrap());
         assert_eq!(polylines.len(), 6, "two rings + four connectors");
         assert_eq!(polylines[0].len(), 5);
         assert_eq!(polylines[0][0].z, 0.0);
@@ -3870,7 +3870,7 @@ mod tests {
         let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else {
             panic!("entity")
         };
-        let polylines = graphic_polylines(&x.common.graphic_data.as_ref().unwrap());
+        let polylines = graphic_polylines(x.common.graphic_data.as_ref().unwrap());
         assert_eq!(polylines[0][0].z, -1.0, "the low ring at the new minimum");
         assert_eq!(polylines[1][0].z, 2.5, "the high ring at the maximum");
     }
@@ -4626,10 +4626,7 @@ mod tests {
         let (mut doc, face, _display, style) = setup();
         // unknown handle, and the coordinate gates first
         let (fig, sat) = write_straight_pair(&mut doc, face, style, "INS", &SYNTH_STRAIGHT_PIS);
-        assert!(matches!(
-            insert_survey_figure_point(&mut doc, Handle::new(0xdead), 1, 1.0, 1.0),
-            Err(_)
-        ));
+        assert!(insert_survey_figure_point(&mut doc, Handle::new(0xdead), 1, 1.0, 1.0).is_err());
         let err = insert_survey_figure_point(&mut doc, fig, 1, f64::NAN, 1.0).unwrap_err();
         assert!(err.to_string().contains("must be finite"), "{err}");
         let err = insert_survey_figure_point(&mut doc, fig, 1, 1.0, f64::INFINITY).unwrap_err();
@@ -4640,10 +4637,7 @@ mod tests {
         assert!(err.to_string().contains("before the first vertex"), "{err}");
         let err = insert_survey_figure_point(&mut doc, fig, 4, 1250.0, 830.0).unwrap_err();
         assert!(err.to_string().contains("out of range"), "{err}");
-        assert!(matches!(
-            insert_survey_figure_point(&mut doc, fig, 40, 1250.0, 830.0),
-            Err(_)
-        ));
+        assert!(insert_survey_figure_point(&mut doc, fig, 40, 1250.0, 830.0).is_err());
         // a curved figure (the recorded wall)
         let (cfig, _csat) = add_survey_figure_curved(
             &mut doc,
@@ -4745,7 +4739,7 @@ mod tests {
         });
         assert_eq!(t.as_ref().map(|t| t.edge_flags[0] & 0x800 != 0), Some(true));
         // the graphic: the flat ring over the moved nodes' bbox
-        let rings = graphic_polylines(&x.common.graphic_data.as_ref().unwrap());
+        let rings = graphic_polylines(x.common.graphic_data.as_ref().unwrap());
         assert_eq!(rings.len(), 1);
         let (min_x, _max_x) = (
             SYNTH_STRAIGHT_PIS.iter().map(|p| p.0).fold(f64::INFINITY, f64::min).min(1250.0),
@@ -4795,7 +4789,7 @@ mod tests {
         assert!(err.to_string().contains("must be finite"), "{err}");
         let err = move_survey_figure_vertex(&mut doc, fig, 4, 1250.0, 830.0).unwrap_err();
         assert!(err.to_string().contains("out of range"), "{err}");
-        assert!(matches!(move_survey_figure_vertex(&mut doc, fig, 40, 1.0, 1.0), Err(_)));
+        assert!(move_survey_figure_vertex(&mut doc, fig, 40, 1.0, 1.0).is_err());
         // a curved figure (the recorded wall)
         let (cfig, _csat) = add_survey_figure_curved(
             &mut doc,
@@ -4873,8 +4867,8 @@ mod tests {
         let theirs = satellite_bits(&app_doc, sat);
         if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
             if let Err(dump_err) = std::fs::create_dir_all("/tmp/opencode/insdecode")
-                .and_then(|()| std::fs::write(format!("/tmp/opencode/insdecode/mov_mine_sat.txt"), &mine))
-                .and_then(|()| std::fs::write(format!("/tmp/opencode/insdecode/mov_theirs_sat.txt"), &theirs))
+                .and_then(|()| std::fs::write("/tmp/opencode/insdecode/mov_mine_sat.txt", &mine))
+                .and_then(|()| std::fs::write("/tmp/opencode/insdecode/mov_theirs_sat.txt", &theirs))
             {
                 eprintln!("the debug bit dump stayed unwritten: {dump_err}");
             }

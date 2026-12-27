@@ -159,7 +159,7 @@ pub(super) fn read(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene> {
                 }
                 let count = positions.len() / 3;
                 let base = mesh.positions.len() as u32;
-                for p in positions.chunks_exact(3) {
+                for p in positions.as_chunks::<3>().0 {
                     mesh.positions.push([p[0], p[1], p[2]]);
                 }
                 match attributes
@@ -169,12 +169,12 @@ pub(super) fn read(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene> {
                     .transpose()?
                 {
                     Some(n) if n.len() == count * 3 => normals.extend(
-                        n.chunks_exact(3)
+                        n.as_chunks::<3>().0.iter()
                             .map(|n| [n[0] as f32, n[1] as f32, n[2] as f32]),
                     ),
                     _ => {
                         all_normals = false;
-                        normals.extend(std::iter::repeat([0.0f32; 3]).take(count));
+                        normals.extend(std::iter::repeat_n([0.0f32; 3], count));
                     }
                 }
                 match attributes
@@ -184,11 +184,11 @@ pub(super) fn read(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene> {
                     .transpose()?
                 {
                     Some(t) if t.len() == count * 2 => {
-                        uvs.extend(t.chunks_exact(2).map(|t| [t[0] as f32, t[1] as f32]))
+                        uvs.extend(t.as_chunks::<2>().0.iter().map(|t| [t[0] as f32, t[1] as f32]))
                     }
                     _ => {
                         all_uvs = false;
-                        uvs.extend(std::iter::repeat([0.0f32; 2]).take(count));
+                        uvs.extend(std::iter::repeat_n([0.0f32; 2], count));
                     }
                 }
                 let indices: Vec<u32> = match primitive.get("indices").and_then(Value::as_u64) {
@@ -361,7 +361,7 @@ fn node_matrix(node: &Value) -> [f64; 16] {
 fn triangulate(indices: &[u32], mode: u64) -> Vec<[u32; 3]> {
     let mut out = Vec::new();
     match mode {
-        4 => out.extend(indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]])),
+        4 => out.extend(indices.as_chunks::<3>().0.iter().map(|t| [t[0], t[1], t[2]])),
         5 => {
             for i in 0..indices.len().saturating_sub(2) {
                 let (a, b, c) = (indices[i], indices[i + 1], indices[i + 2]);

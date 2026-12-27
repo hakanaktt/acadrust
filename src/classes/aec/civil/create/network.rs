@@ -712,7 +712,7 @@ pub fn connect_pipe(doc: &mut CadDocument, pipe: Handle, start: Option<Handle>, 
     if start.is_some() && start == end {
         return Err(invalid("a pipe cannot meet one structure at both ends"));
     }
-    if connectors_of(doc, pipe, false).ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?.len() != 0 {
+    if !connectors_of(doc, pipe, false).ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?.is_empty() {
         return Err(invalid("the pipe is connected already"));
     }
     for s in [start, end].into_iter().flatten() {
@@ -767,7 +767,7 @@ pub fn set_network_part_name(doc: &mut CadDocument, part: Handle, name: &str) ->
     let (data, start, end) = a.main_stream().ok_or_else(refused)?;
     let mut strings = a.decode().strings;
     let structure = a.dxf_name == "AECC_STRUCTURE";
-    let slot = super::super::network::part_name_slot(&data, start, end, &strings, structure).ok_or_else(refused)?;
+    let slot = super::super::network::part_name_slot(data, start, end, &strings, structure).ok_or_else(refused)?;
     strings[slot] = name.to_string();
     let dxf = a.dxf_name.clone();
     let common = doc.get_entity(part).ok_or_else(refused)?.common().clone();
@@ -2828,7 +2828,7 @@ mod tests {
         let a = aec_entity(&doc, s1).unwrap();
         let (data, start, end) = a.main_stream().unwrap();
         let slots = crate::classes::aec::civil::structure_slots(data, start, end).unwrap();
-        for (i, arc) in outline_slots(&data, start, &slots, end)
+        for (i, arc) in outline_slots(data, start, &slots, end)
             .unwrap()
             .iter()
             .enumerate()
@@ -3259,10 +3259,10 @@ mod tests {
                     .main_stream()
                     .unwrap_or_else(|| panic!("{name} does not read"));
                 if structure {
-                    crate::classes::aec::civil::structure_slots(&data, start, end)
+                    crate::classes::aec::civil::structure_slots(data, start, end)
                         .unwrap_or_else(|| panic!("{name} structure does not walk"));
                 } else {
-                    crate::classes::aec::civil::pipe_slots(&data, start, end)
+                    crate::classes::aec::civil::pipe_slots(data, start, end)
                         .unwrap_or_else(|| panic!("{name} pipe does not walk"));
                 }
                 let mut copy = doc.clone();
@@ -3309,7 +3309,7 @@ mod tests {
         let s2 = open("pn3b_stage2_pipestart.dwg");
         let a2 = part(&s2, 0xEEE);
         let (data, start, end) = a2.main_stream().unwrap();
-        let slots = crate::classes::aec::civil::pipe_slots(&data, start, end).unwrap();
+        let slots = crate::classes::aec::civil::pipe_slots(data, start, end).unwrap();
         let start_z = crate::classes::aec::civil::bd_at_span(data, slots.start[2]).unwrap();
         let end_z = crate::classes::aec::civil::bd_at_span(data, slots.end[2]).unwrap();
         assert_eq!((start_z, end_z), (647.4360544286053, 643.8116513831129));
@@ -3497,31 +3497,13 @@ mod tests {
         // value the catalog does not list, a family with no structure
         // record, a handle that is no structure, and a record that is not
         // laid out as a structure.
-        assert!(matches!(
-            set_structure_part_size(&mut doc, s, "Concentric Cylindrical Structure", &[("SID", 48.0)]),
-            Err(_)
-        ));
-        assert!(matches!(
-            set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SID", 48.0)]),
-            Err(_)
-        ));
-        assert!(matches!(
-            set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 45.0)]),
-            Err(_)
-        ));
-        assert!(matches!(
-            set_structure_part_size(&mut doc, s, "Null Structure", &[("SBSH", 37.0)]),
-            Err(_)
-        ));
-        assert!(matches!(
-            set_structure_part_size(&mut doc, n, "Concrete Rectangular Headwall", &[("SHBW", 56.0)]),
-            Err(_)
-        ));
+        assert!(set_structure_part_size(&mut doc, s, "Concentric Cylindrical Structure", &[("SID", 48.0)]).is_err());
+        assert!(set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SID", 48.0)]).is_err());
+        assert!(set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 45.0)]).is_err());
+        assert!(set_structure_part_size(&mut doc, s, "Null Structure", &[("SBSH", 37.0)]).is_err());
+        assert!(set_structure_part_size(&mut doc, n, "Concrete Rectangular Headwall", &[("SHBW", 56.0)]).is_err());
         rebody(&mut doc, s, vec![false; 512], texts(STRUCTURE_STRINGS));
-        assert!(matches!(
-            set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0)]),
-            Err(_)
-        ));
+        assert!(set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0)]).is_err());
     }
 
     /// The captured application records (the STRUCTSWAP_CAP_DIR ladder:

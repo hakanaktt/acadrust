@@ -2525,7 +2525,7 @@ fn write_ac18<W: Write + Seek>(
     // it). `add_section` aligns via `write_magic_number` (pads by `pos % 0x20`)
     // then writes a 0x20 page header; the header's preview seeker points at
     // `page + 0x20`, which is where the container lands.
-    let cur = output.seek(std::io::SeekFrom::Current(0))?;
+    let cur = output.stream_position()?;
     let preview_base = (cur + cur % 0x20) + 0x20;
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
@@ -2704,7 +2704,7 @@ fn write_ac21_impl<W: Write + Seek>(
     // AC21 encoding=1 stores contiguous data followed by RS parity. The preview
     // stays in one page, so its image offsets address the data at this position.
     // Compute them before encoding, since the page CRC covers the final bytes.
-    let preview_base = output.seek(std::io::SeekFrom::Current(0))?;
+    let preview_base = output.stream_position()?;
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
     fhw.add_section(output, section_names::PREVIEW, &preview_data)?;
@@ -3157,7 +3157,7 @@ fn build_acds_data2_segment(entries: &[(Handle, Vec<u8>)]) -> Vec<u8> {
     }
 
     // Padding with 0x70 to 16-byte alignment
-    seg.extend(std::iter::repeat(0x70u8).take(padding));
+    seg.extend(std::iter::repeat_n(0x70u8, padding));
 
     debug_assert_eq!(seg.len(), seg_size);
     seg

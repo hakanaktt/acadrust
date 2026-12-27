@@ -56,11 +56,11 @@ impl Mesh {
             })
         };
         let indexed = triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|t| [id(t[0]), id(t[1]), id(t[2])])
             .collect();
         let corner_normals = normals
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|n| [n[0], n[1], n[2]])
             .collect();
         Self {

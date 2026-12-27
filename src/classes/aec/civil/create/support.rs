@@ -433,9 +433,9 @@ pub(super) fn rewrite_object_keeping_handle_tail(
     };
     // The tail is only faithful when the reference values it carries are
     // the references the body wants; otherwise fall back to re-encoding.
-    let refs_unchanged = carried.as_ref().map_or(false, |_| {
+    let refs_unchanged = carried.as_ref().is_some_and(|_| {
         let kind = |r: &Ref| r.0.code();
-        refs_of(&old).map_or(false, |r| {
+        refs_of(&old).is_some_and(|r| {
             r.len() == body.refs.len()
                 && r.iter().zip(&body.refs).all(|(a, b)| kind(a) == kind(b) && a.1 == b.1)
         })
@@ -567,7 +567,7 @@ pub(super) fn put_new_entities(
 }
 
 /// The civil object at `handle`.
-pub(super) fn object<'a>(doc: &'a CadDocument, handle: Handle) -> Option<&'a ToolsetObject> {
+pub(super) fn object(doc: &CadDocument, handle: Handle) -> Option<&ToolsetObject> {
     match doc.objects.get(&handle) {
         Some(ObjectType::Civil(a)) => Some(a),
         _ => None,

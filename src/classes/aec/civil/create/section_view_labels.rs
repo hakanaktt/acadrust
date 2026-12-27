@@ -543,7 +543,7 @@ mod tests {
                 let style = if depth { Handle::new(0) } else { Handle::new(refs[7].0) };
                 let off = (!depth).then(|| a.offset_elevation_label().unwrap());
                 let dep = depth.then(|| a.section_view_depth_label().unwrap());
-                typed.push((off.unwrap_or_else(|| corpus_offset()), dep, view, collector, style, layer));
+                typed.push((off.unwrap_or_else(corpus_offset), dep, view, collector, style, layer));
             }
             assert_eq!(typed.len(), count, "{file}: the corpus's label census");
             let source_bodies = class_bodies(&doc, class);

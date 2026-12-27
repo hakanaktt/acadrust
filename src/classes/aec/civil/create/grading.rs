@@ -883,7 +883,7 @@ mod tests {
         assert_eq!(class.cpp_class_name, "AeccDbGradingGroup");
         assert_eq!(class.application_name, "AeccLand130");
         assert_eq!(class.proxy_flags, crate::classes::ProxyFlags(0x81));
-        assert_eq!(class.is_an_entity, false);
+        assert!(!class.is_an_entity);
         // Decode equality on every typed field.
         let record = tree(&back).unwrap();
         assert_eq!(record.handle, made);
@@ -1324,7 +1324,7 @@ mod tests {
     }
 
     fn criteria_records(doc: &CadDocument) -> Vec<crate::classes::ToolsetObject> {
-        let mut records: Vec<_> = doc.objects.iter().filter_map(|(_, o)| match o {
+        let mut records: Vec<_> = doc.objects.values().filter_map(|o| match o {
             crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
             _ => None,
         }).collect();
@@ -1413,7 +1413,7 @@ mod tests {
         let class = back.classes.get_by_name("AECC_GRADING_CRITERIA_SET").unwrap();
         assert_eq!(class.cpp_class_name, "AeccDbGradingCriteriaSet");
         assert_eq!(class.proxy_flags, crate::classes::ProxyFlags(0x81));
-        assert_eq!(class.is_an_entity, false);
+        assert!(!class.is_an_entity);
         let records = criteria_records(&back);
         assert_eq!(records.len(), 2);
         let set = records.iter().find(|r| r.handle == made).unwrap();

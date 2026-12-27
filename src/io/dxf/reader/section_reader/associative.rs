@@ -1500,7 +1500,7 @@ impl SectionReader<'_> {
                     && cursor
                         .entries
                         .get(cursor.position + 1)
-                        .map_or(true, |entry| entry.0 == 1);
+                        .is_none_or(|entry| entry.0 == 1);
                 if inline_nodes {
                     let count = cursor.i32(90).max(0).min(100_000);
                     if count > 0 {

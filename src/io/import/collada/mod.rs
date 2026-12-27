@@ -221,7 +221,7 @@ fn build_mesh_from_indices(
     tolerance: f64,
 ) -> Mesh {
     let triangles: Vec<[usize; 3]> = vertex_indices
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|tri| [tri[0], tri[1], tri[2]])
         .collect();
     let transformed;

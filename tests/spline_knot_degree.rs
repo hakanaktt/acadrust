@@ -35,7 +35,7 @@ fn knotless_two_point_cubic_spline_roundtrips_through_dwg() {
         assert_eq!(n, 2, "{version:?}: control points");
         assert!(spline.degree >= 1, "{version:?}: degree {}", spline.degree);
         assert!(
-            spline.degree as usize <= n - 1,
+            (spline.degree as usize) < n,
             "{version:?}: degree {}",
             spline.degree
         );

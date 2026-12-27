@@ -274,7 +274,7 @@ fn geometry_mesh(node: &FbxNode, name: &str, materials: &[usize]) -> Option<supe
     let vertices = node.child("Vertices")?.prop_f64_array(0)?;
     let indices = node.child("PolygonVertexIndex")?.prop_i32_array(0)?;
     let positions: Vec<[f64; 3]> = vertices
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|c| [c[0], c[1], c[2]])
         .collect();
     let normals_layer = layer(node, "LayerElementNormal", "Normals", "NormalsIndex");
@@ -283,7 +283,7 @@ fn geometry_mesh(node: &FbxNode, name: &str, materials: &[usize]) -> Option<supe
         .as_ref()
         .map(|l| {
             l.values
-                .chunks_exact(3)
+                .as_chunks::<3>().0.iter()
                 .map(|n| [n[0] as f32, n[1] as f32, n[2] as f32])
                 .collect()
         })
@@ -292,7 +292,7 @@ fn geometry_mesh(node: &FbxNode, name: &str, materials: &[usize]) -> Option<supe
         .as_ref()
         .map(|l| {
             l.values
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|t| [t[0] as f32, t[1] as f32])
                 .collect()
         })

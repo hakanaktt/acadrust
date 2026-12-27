@@ -355,8 +355,8 @@ mod tests {
         for (i, (w, t)) in wrec.labels.iter().zip(&trec.labels).enumerate() {
             assert_eq!(w.node.head, t.node.head, "label {i} head differs");
             assert_eq!(w.node.keys, t.node.keys, "label {i} keys differ");
-            let mut wi: Vec<u32> = w.node.ids.iter().copied().collect();
-            let mut ti: Vec<u32> = t.node.ids.iter().copied().collect();
+            let mut wi: Vec<u32> = w.node.ids.to_vec();
+            let mut ti: Vec<u32> = t.node.ids.to_vec();
             wi.sort_unstable();
             ti.sort_unstable();
             assert_eq!(wi, ti, "label {i} ids differ");
@@ -430,32 +430,20 @@ mod tests {
         // group: both writers refuse it (deleting the match line itself
         // is not a captured form).
         let mut doc = base.clone();
-        assert!(matches!(
-            set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4968), &PlanProdLabelDrag { label: 0, offset }),
-            Err(_)
-        ));
-        assert!(matches!(remove_plan_prod_label_group(&mut doc, Handle::new(0x4968)), Err(_)));
+        assert!(set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4968), &PlanProdLabelDrag { label: 0, offset }).is_err());
+        assert!(remove_plan_prod_label_group(&mut doc, Handle::new(0x4968)).is_err());
         // A missing handle.
         let mut doc = base.clone();
-        assert!(matches!(remove_plan_prod_label_group(&mut doc, Handle::new(0x9999)), Err(_)));
+        assert!(remove_plan_prod_label_group(&mut doc, Handle::new(0x9999)).is_err());
         // A label index outside the record.
         let mut doc = base.clone();
-        assert!(matches!(
-            set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4974), &PlanProdLabelDrag { label: 4, offset }),
-            Err(_)
-        ));
+        assert!(set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4974), &PlanProdLabelDrag { label: 4, offset }).is_err());
         // A non-finite offset.
         let mut doc = base;
-        assert!(matches!(
-            set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4974), &PlanProdLabelDrag { label: 0, offset: [f64::NAN, 0.0, 0.0] }),
-            Err(_)
-        ));
+        assert!(set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4974), &PlanProdLabelDrag { label: 0, offset: [f64::NAN, 0.0, 0.0] }).is_err());
         // A second drag: the group whose list already carries a dragged
         // label's saved anchor pair is not a base form.
         let mut doc = dragged;
-        assert!(matches!(
-            set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4974), &PlanProdLabelDrag { label: 2, offset }),
-            Err(_)
-        ));
+        assert!(set_plan_prod_label_group_drag(&mut doc, Handle::new(0x4974), &PlanProdLabelDrag { label: 2, offset }).is_err());
     }
 }

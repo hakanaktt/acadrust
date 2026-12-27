@@ -1793,7 +1793,7 @@ fn hatch_entities(hatch: &Hatch) -> Vec<EntityType> {
                 })
                 .collect();
             xs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for pair in xs.chunks_exact(2) {
+            for pair in xs.as_chunks::<2>().0 {
                 let (l, r) = (pair[0], pair[1]);
                 out.push(EntityType::Solid(Solid {
                     common: common.clone(),
@@ -1862,7 +1862,7 @@ fn hatch_entities(hatch: &Hatch) -> Vec<EntityType> {
                 })
                 .collect();
             ts.sort_by(|a, b| a.total_cmp(b));
-            for span in ts.chunks_exact(2) {
+            for span in ts.as_chunks::<2>().0 {
                 let (t0, t1) = (span[0], span[1]);
                 let at = |t: f64| (qx + dx * t, qy + dy * t);
                 if pl.dash_lengths.is_empty() || period <= 1e-12 {

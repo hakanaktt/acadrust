@@ -616,17 +616,17 @@ mod tests {
             .unwrap();
         // Not a civil record, and a record of another class.
         let text = NetworkLabelUpdate { overrides: vec![vec![text_block()]] };
-        assert!(matches!(set_network_label(&mut doc, Handle::new(0xDEAD), &text), Err(_)));
-        assert!(matches!(set_network_label(&mut doc, other, &text), Err(_)));
-        assert!(matches!(remove_network_label(&mut doc, Handle::new(0xDEAD)), Err(_)));
-        assert!(matches!(remove_network_label(&mut doc, other), Err(_)));
+        assert!(set_network_label(&mut doc, Handle::new(0xDEAD), &text).is_err());
+        assert!(set_network_label(&mut doc, other, &text).is_err());
+        assert!(remove_network_label(&mut doc, Handle::new(0xDEAD)).is_err());
+        assert!(remove_network_label(&mut doc, other).is_err());
         // An update that is not the captured text form (a drag's id-2
         // offset property): refused with the capture named.
         let drag = NetworkLabelUpdate {
             overrides: vec![vec![vec![LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([1.0, 2.0, 0.0]) }]]],
         };
         let h = handle_of(&doc, 0x1078);
-        assert!(matches!(set_network_label(&mut doc, h, &drag), Err(_)));
+        assert!(set_network_label(&mut doc, h, &drag).is_err());
         // A corrupt record: a flipped bit in the raw body.
         let a = doc
             .entities()
@@ -649,7 +649,7 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        assert!(matches!(set_network_label(&mut doc, h, &text), Err(_)));
-        assert!(matches!(remove_network_label(&mut doc, h), Err(_)));
+        assert!(set_network_label(&mut doc, h, &text).is_err());
+        assert!(remove_network_label(&mut doc, h).is_err());
     }
 }

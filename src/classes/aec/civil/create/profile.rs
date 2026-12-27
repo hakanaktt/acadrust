@@ -2316,7 +2316,7 @@ fn an_update_refuses_the_forms_it_cannot_write() {
         let mut entries: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).collect();
         entries.sort();
         for path in entries {
-            if path.extension().map_or(true, |e| !e.eq_ignore_ascii_case("dwg")) {
+            if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("dwg")) {
                 continue;
             }
             let name = path.file_stem().unwrap().to_string_lossy().to_string();

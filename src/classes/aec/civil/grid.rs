@@ -307,14 +307,14 @@ pub(super) fn from_file(data: &[u8], start: usize, end: usize, grs: &[u8]) -> Op
     let table = |n: usize, at: &mut usize| -> Option<Vec<i32>> {
         let bytes = grs.get(*at..*at + n.checked_mul(4)?)?;
         *at += n * 4;
-        Some(bytes.chunks_exact(4).map(|b| i32::from_le_bytes(b.try_into().unwrap())).collect())
+        Some(bytes.as_chunks::<4>().0.iter().map(|b| i32::from_le_bytes(*b)).collect())
     };
     let starts = table(count, &mut at)?;
     let offsets: Vec<usize> = table(count + 1, &mut at)?.into_iter().map(usize::try_from).collect::<Result<_, _>>().ok()?;
     let total = *offsets.last()?;
     (offsets.windows(2).all(|w| w[0] <= w[1]) && grs.len() >= at + total.checked_mul(16)?).then_some(())?;
     let nodes: Vec<Option<f64>> = grs[at..at + total * 16]
-        .chunks_exact(16)
+        .as_chunks::<16>().0.iter()
         .map(|n| {
             let z = f64::from_le_bytes(n[0..8].try_into().unwrap());
             (i32::from_le_bytes(n[8..12].try_into().unwrap()) & 1 == 1).then_some(z)

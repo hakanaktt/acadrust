@@ -11,7 +11,7 @@ fn pairs(bytes: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|c| (c[0].to_string(), c[1].to_string()))
         .collect()
 }

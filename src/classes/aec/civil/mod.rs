@@ -2447,7 +2447,7 @@ impl ToolsetEntity {
         }
         let graphic = super::decode::entity_graphic_data(self)?;
         let (data, start, end) = self.main_stream()?;
-        survey::geometry(&data, start, end, &graphic)
+        survey::geometry(data, start, end, &graphic)
     }
 
     /// Name of a survey network (`AECC_SVNETWORK`).
@@ -2609,7 +2609,7 @@ impl ToolsetEntity {
         }
         let strings = self.decode().strings;
         let (data, start, end) = self.main_stream()?;
-        network::part_name_slot(&data, start, end, &strings, structure)
+        network::part_name_slot(data, start, end, &strings, structure)
             .map(|slot| strings[slot].clone())
     }
 
@@ -2747,7 +2747,7 @@ impl ToolsetEntity {
         }
         let graphic = super::decode::entity_graphic_data(self)?;
         let (data, start, end) = self.main_stream()?;
-        parcel_segments::geometry(&data, start, end, &graphic)
+        parcel_segments::geometry(data, start, end, &graphic)
     }
 
     /// What a segment label (`AECC_PARCEL_SEGMENT_LABEL` or
@@ -3037,7 +3037,7 @@ impl ToolsetObject {
         let decoded = self.decode();
         let n = words.len();
         (decoded.handles.len() == n).then_some(())?;
-        (decoded.strings.len() >= n + 1).then_some(())?;
+        (decoded.strings.len() > n).then_some(())?;
         let guids = &decoded.strings[1..=n];
         guids.iter().all(|t| t.len() == 32 && t.chars().all(|c| c.is_ascii_hexdigit())).then_some(())?;
         Some(FeatureStyleRoot {
@@ -3726,7 +3726,7 @@ fn parcel_body_ok(data: &[u8], at: usize, end: usize) -> Option<()> {
         b.bit_long()?;
     }
     (b.bit_long()? == 0).then_some(())?;
-    (b.bit()? == false).then_some(())?;
+    (!b.bit()?).then_some(())?;
     (b.bit_short()? == 0x04BE).then_some(())?;
     (b.remaining() == 0).then_some(())
 }

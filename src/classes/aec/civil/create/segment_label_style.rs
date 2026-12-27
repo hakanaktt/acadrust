@@ -257,21 +257,12 @@ mod tests {
         let mut doc = pre;
 
         // a handle that is not in the drawing
-        assert!(matches!(
-            set_segment_label_line_style(&mut doc, Handle::new(0xDEAD), new_style),
-            Err(_)
-        ));
+        assert!(set_segment_label_line_style(&mut doc, Handle::new(0xDEAD), new_style).is_err());
         // a record of another class (the labeled lot line)
-        assert!(matches!(
-            set_segment_label_line_style(&mut doc, Handle::new(0x4678), new_style),
-            Err(_)
-        ));
+        assert!(set_segment_label_line_style(&mut doc, Handle::new(0x4678), new_style).is_err());
         // a style that is not a label collector style record (the
         // labeled lot line's handle again)
-        assert!(matches!(
-            set_segment_label_line_style(&mut doc, Handle::new(0x5422), Handle::new(0x4678)),
-            Err(_)
-        ));
+        assert!(set_segment_label_line_style(&mut doc, Handle::new(0x5422), Handle::new(0x4678)).is_err());
         // the refusals wrote nothing: the record still carries the
         // pre-edit class body and reference slots
         assert_eq!(record_of(&doc, 0x5422), (pre_body, pre_refs), "a refused restyle must leave the record as it was");

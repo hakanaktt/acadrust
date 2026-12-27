@@ -33,7 +33,7 @@ fn written_flags(bytes: &[u8], kind: &str) -> i16 {
     let text = std::str::from_utf8(bytes).unwrap();
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let mut in_entity = false;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         if pair[0] == "0" {
             in_entity = pair[1] == kind;
         }

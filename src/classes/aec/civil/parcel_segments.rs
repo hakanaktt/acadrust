@@ -145,7 +145,7 @@ mod tests {
             bl(v, &mut bits);
         }
         bits.push_str("010010"); // the unkeyed tag
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes()
@@ -217,7 +217,7 @@ mod tests {
                 write!(bits, "{b:08b}").unwrap();
             }
         }
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         let data: Vec<u8> = bits

@@ -569,7 +569,7 @@ fn add_clip(glb: &[u8], clip: &Clip) -> Vec<u8> {
     }]);
     json["buffers"] = json!([{ "byteLength": bin.len() }]);
     let mut json_bytes = serde_json::to_vec(&json).unwrap();
-    while json_bytes.len() % 4 != 0 {
+    while !json_bytes.len().is_multiple_of(4) {
         json_bytes.push(b' ');
     }
     while bin.len() % 4 != 0 {

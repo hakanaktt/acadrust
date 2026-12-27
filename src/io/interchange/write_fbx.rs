@@ -222,7 +222,7 @@ pub(super) fn to_ascii_fbx(source: &Scene) -> String {
                 .material
                 .and_then(|m| used.iter().position(|&u| u == m))
                 .unwrap_or(0) as i64;
-            std::iter::repeat(local).take(grp.triangles.len())
+            std::iter::repeat_n(local, grp.triangles.len())
         });
         let _ = writeln!(
             out,

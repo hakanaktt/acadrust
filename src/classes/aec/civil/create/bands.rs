@@ -456,7 +456,7 @@ fn horizontal_labels(alignment: &ToolsetEntity, number: i32) -> Option<Vec<(f64,
         }
         let numbered = if curve { lines + curve_no } else { line_no };
         let middle = start + length / 2.0;
-        let previous = i.checked_sub(1).unwrap_or(0);
+        let previous = i.saturating_sub(1);
         let turn = if finite(a) != 0.0 { finite(a) } else { finite(b) };
         let kind_key = match kind {
             0 => (0x0101_780B, KeyValue::Long(0)),

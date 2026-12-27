@@ -1376,10 +1376,7 @@ mod tests {
             inserted_bits: body_bits - 99,
         };
         // the stage's target is a feature line — refused by kind
-        assert!(matches!(
-            add_general_segment_note(&mut doc, target, &note(183), style, style, None),
-            Err(_)
-        ));
+        add_general_segment_note(&mut doc, target, &note(183), style, style, None).unwrap_err();
         let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let Ok(mut read) = DwgReader::from_file(dir.join("Survey-4D.dwg")) else { return };
@@ -1396,24 +1393,15 @@ mod tests {
         }).expect("the corpus's note records carry a figure and styles");
         // a body run of a width that is not 99 + one of the five note
         // run widths
-        assert!(matches!(
-            add_general_segment_note(&mut doc, labeled, &note(100), style, alt_style, None),
-            Err(_)
-        ));
+        add_general_segment_note(&mut doc, labeled, &note(100), style, alt_style, None).unwrap_err();
         // a ratio past the traverse
         let mut past = note(183);
         past.ratio = 100.5;
-        assert!(matches!(
-            add_general_segment_note(&mut doc, labeled, &past, style, alt_style, None),
-            Err(_)
-        ));
+        add_general_segment_note(&mut doc, labeled, &past, style, alt_style, None).unwrap_err();
         // a 0 double (the bit writer's short BD form)
         let mut zero = note(183);
         zero.anchor_point = [0.0, 7.5];
-        assert!(matches!(
-            add_general_segment_note(&mut doc, labeled, &zero, style, alt_style, None),
-            Err(_)
-        ));
+        add_general_segment_note(&mut doc, labeled, &zero, style, alt_style, None).unwrap_err();
         // the correct form writes and reads back as the figure form's
         // note layout (the written record decodes to the same values)
         let h = add_general_segment_note(&mut doc, labeled, &note(183), style, alt_style, None).unwrap();

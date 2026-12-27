@@ -271,7 +271,7 @@ fn read_history_entity(
     // There is no bit-length prefix and no wireframe tail. Later writers
     // use the sized embedded-entity form, which does not start with the
     // ACIS/ASM signature, so that form stays on the path below.
-    if matches!(type_code, 37 | 38 | 39) {
+    if matches!(type_code, 37..=39) {
         if let Some(acis_data) = read_inline_history_modeler(reader) {
             return Some(crate::entities::EmbeddedEntity::Body {
                 type_code,

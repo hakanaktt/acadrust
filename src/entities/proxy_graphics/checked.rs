@@ -244,8 +244,8 @@ fn validate_payload(kind: u32, data: &[u8]) -> Result<(), ProxyGraphicErrorReaso
             }
             let tail = &data[UNICODE_TEXT_FIXED_SIZE..];
             let terminator = tail
-                .chunks_exact(2)
-                .position(|b| b == [0, 0])
+                .as_chunks::<2>().0.iter()
+                .position(|b| *b == [0, 0])
                 .ok_or(R::InvalidString)?;
             let text_end = UNICODE_TEXT_FIXED_SIZE + 2 * (terminator + 1);
             let padded_end = text_end.checked_add(3).ok_or(R::Overflow)? & !3;

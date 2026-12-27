@@ -951,7 +951,7 @@ pub fn network_preview_points(data: &crate::classes::ToolsetEntity) -> Option<Ve
         // to guess; the captures have none.
         let needed = 4usize.checked_add(count.checked_mul(24)?)?;
         (needed == data.len()).then_some(())?;
-        for (index, chunk) in data[4..].chunks_exact(24).enumerate() {
+        for (index, chunk) in data[4..].as_chunks::<24>().0.iter().enumerate() {
             let le = |b: &[u8]| -> Option<f64> { Some(f64::from_le_bytes(b.try_into().ok()?)) };
             let point = Vector3::new(le(&chunk[0..8])?, le(&chunk[8..16])?, le(&chunk[16..24])?);
             (point.x.is_finite() && point.y.is_finite() && point.z.is_finite()).then_some(())?;
@@ -976,7 +976,7 @@ impl crate::classes::ToolsetEntity {
             return None;
         }
         let (data, start, end) = self.main_stream()?;
-        network_fields(&data, start, end)
+        network_fields(data, start, end)
     }
 
     /// The record's [`NetworkPreviewPoint`]s — every point of the
@@ -995,7 +995,7 @@ mod tests {
     /// Bits as written, padded to whole bytes.
     fn bytes(bits: &str) -> Vec<u8> {
         let mut bits = bits.to_string();
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes()

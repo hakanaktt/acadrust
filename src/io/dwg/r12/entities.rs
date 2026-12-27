@@ -1427,12 +1427,12 @@ fn decode_eed(
 }
 
 fn parse_hex(value: &str) -> Result<Vec<u8>> {
-    if value.len() % 2 != 0 {
+    if !value.len().is_multiple_of(2) {
         return Err(invalid("Invalid R12 binary hex string"));
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| {
             let s =
                 std::str::from_utf8(pair).map_err(|_not_utf8| invalid("Invalid R12 binary hex string"))?;
@@ -2143,7 +2143,7 @@ mod tests {
         // Independent AutoCAD check: an AC1009 ARC/CIRCLE with both fields
         // consumes elevation before thickness. Keep distinct values so a
         // symmetric reader/writer mistake cannot pass as a round trip.
-        let flags = u8::from(elevation != 0.0) * 4 | u8::from(thickness != 0.0) * 8;
+        let flags = (u8::from(elevation != 0.0) * 4) | (u8::from(thickness != 0.0) * 8);
         let mut raw = vec![kind, flags, 0, 0, 0, 0, 0, 0];
         if elevation != 0.0 {
             raw.extend_from_slice(&elevation.to_le_bytes());

@@ -904,7 +904,7 @@ impl DwgBitReader {
             let bytes = self.read_bytes(byte_count);
             // Decode UTF-16LE
             let utf16: Vec<u16> = bytes
-                .chunks_exact(2)
+                .as_chunks::<2>().0.iter()
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
             String::from_utf16_lossy(&utf16).replace('\0', "")
@@ -944,7 +944,7 @@ impl DwgBitReader {
                     let byte_count = (char_count as usize) * 2;
                     let bytes = self.read_bytes(byte_count);
                     let utf16: Vec<u16> = bytes
-                        .chunks_exact(2)
+                        .as_chunks::<2>().0.iter()
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .collect();
                     decode_mif(String::from_utf16_lossy(&utf16).replace('\0', ""))
@@ -963,7 +963,7 @@ impl DwgBitReader {
                 let byte_count = (char_count as usize) * 2;
                 let bytes = self.read_bytes(byte_count);
                 let utf16: Vec<u16> = bytes
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|c| u16::from_le_bytes([c[0], c[1]]))
                     .collect();
                 decode_mif(String::from_utf16_lossy(&utf16).replace('\0', ""))
@@ -1050,7 +1050,7 @@ impl DwgBitReader {
         }
         let bytes = self.read_bytes(byte_count);
         let utf16: Vec<u16> = bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         Some(decode_mif(
