@@ -347,9 +347,14 @@ pub(super) fn color_word(c: Color) -> u32 {
 /// Writes the point style collection, the COGO point class node and the
 /// points settings when the drawing has none of the style tree, class
 /// nodes and settings. Returns `false` (and writes nothing) when one of
-/// them exists: the drawing then holds a tree the application built.
+/// them exists: the drawing then holds a tree the application built. `true`
+/// as well when the drawing's own tree was kept as proxies and is back.
 pub(super) fn ensure_point_tree(doc: &mut CadDocument) -> Result<bool, DxfError> {
+    let had = root_node(doc, KEY_STYLES).is_some();
     let root = ensure_civil(doc)?;
+    if !had && root_node(doc, KEY_STYLES).is_some() {
+        return Ok(true);
+    }
     if [KEY_STYLES, KEY_CLASSES, KEY_SETTINGS].iter().any(|k| root_node(doc, *k).is_some()) {
         return Ok(false);
     }

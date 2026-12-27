@@ -58,6 +58,7 @@ mod pressure_fittings;
 mod pressure_sizes;
 mod profile;
 mod profile_view;
+mod proxies;
 mod sample_line_labels;
 mod sample_lines;
 mod section_band;
@@ -108,6 +109,7 @@ pub use single_label_edit::{
     StationOffsetLabelUpdate,
 };
 
+pub use proxies::adopt_proxies;
 pub use alignment::{
     add_alignment, add_alignment_of_kind, add_alignment_with_best_fit_regression,
     add_alignment_with_curves, add_alignment_with_curves_at, add_alignment_with_style,
