@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG: ACAD data that is over the size limit only with the version mark is reported** - the pair `AcDbSavedByObjectVersion`, 0 of a light, a surface, a visual style or a history record in an older version counts towards the 32,767 bytes. The data and the mark were left out without an error (#1940).
 - **DWG and DXF: an application name from an external reference keeps its `|` and its block** - `REF|TAG` was saved as the local `REFTAG`, away from the extended data that names it. The external reference flags are kept as well (#1913).
 - **DXF: an unloaded external reference stays unloaded** - in group 71 of the BLOCK, and an overlay has the reference bit beside its own in group 70 (#1915).
 - **DWG R2018: a multiline attribute keeps its own insertion point** - it was replaced by the one worked out from its MTEXT, which only the older versions need (#1919).
