@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **DWG: ACAD data that is over the size limit only with the version mark is reported** - the pair `AcDbSavedByObjectVersion`, 0 of a light, a surface, a visual style or a history record in an older version counts towards the 32,767 bytes. The data and the mark were left out without an error (#1940).
+
 ### 0.7.0
 
 #### Breaking API changes
