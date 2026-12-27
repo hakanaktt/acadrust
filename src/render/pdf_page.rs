@@ -187,44 +187,47 @@ fn interpret(stream: &[u8]) -> PdfVectors {
                     subpath.push(cursor);
                 }
             }
-            #[expect(clippy::if_same_then_else, reason = "the empty-subpath branch is kept apart: it may need to start the subpath at the previous point")]
             "l" => {
                 if stack.len() >= 2 {
                     let y = stack.pop().unwrap();
                     let x = stack.pop().unwrap();
-                    cursor = apply_ctm(ctm, (x, y));
+                    // After a rectangle or a closed subpath, a new one starts
+                    // where that one did.
                     if subpath.is_empty() {
                         subpath.push(cursor);
-                    } else {
-                        subpath.push(cursor);
                     }
+                    cursor = apply_ctm(ctm, (x, y));
+                    subpath.push(cursor);
                 }
             }
-            "c" => {
-                if stack.len() >= 6 {
-                    let y3 = stack.pop().unwrap();
-                    let x3 = stack.pop().unwrap();
-                    let y2 = stack.pop().unwrap();
-                    let x2 = stack.pop().unwrap();
-                    let y1 = stack.pop().unwrap();
-                    let x1 = stack.pop().unwrap();
+            // `v` starts in the direction of its second control point, `y`
+            // ends in the one of its first.
+            "c" | "v" | "y" => {
+                let count = if token == "c" { 6 } else { 4 };
+                if stack.len() >= count {
+                    let given = stack.split_off(stack.len() - count);
+                    let points: Vec<_> = given.as_chunks::<2>().0.iter().map(|&[x, y]| apply_ctm(ctm, (x, y))).collect();
                     let start = cursor;
-                    for step in 1..=8 {
-                        let t = step as f64 / 8.0;
-                        subpath.push(cubic(
-                            start,
-                            apply_ctm(ctm, (x1, y1)),
-                            apply_ctm(ctm, (x2, y2)),
-                            apply_ctm(ctm, (x3, y3)),
-                            t,
-                        ));
+                    let [p1, p2, p3] = match (token.as_str(), points.as_slice()) {
+                        ("v", &[p2, p3]) => [start, p2, p3],
+                        ("y", &[p1, p3]) => [p1, p3, p3],
+                        (_, &[p1, p2, p3]) => [p1, p2, p3],
+                        _ => continue,
+                    };
+                    if subpath.is_empty() {
+                        subpath.push(start);
                     }
-                    cursor = (x3, y3);
+                    for step in 1..=8 {
+                        subpath.push(cubic(start, p1, p2, p3, f64::from(step) / 8.0));
+                    }
+                    cursor = p3;
                 }
             }
             "h" => {
                 if let Some(first) = subpath.first().copied() {
                     subpath.push(first);
+                    path.push(std::mem::take(&mut subpath));
+                    cursor = first;
                 }
             }
             "re" => {
@@ -236,6 +239,7 @@ fn interpret(stream: &[u8]) -> PdfVectors {
                     if subpath.len() > 1 {
                         path.push(std::mem::take(&mut subpath));
                     }
+                    subpath.clear();
                     path.push(vec![
                         apply_ctm(ctm, (x, y)),
                         apply_ctm(ctm, (x + width, y)),
@@ -371,5 +375,38 @@ trailer << /Root 1 0 R >>\n";
         assert_eq!(page.strokes.len(), 1);
         assert_eq!(page.strokes[0][0], (10.0, 10.0));
         assert_eq!(page.strokes[0][1], (40.0, 10.0));
+    }
+
+    /// The strokes of a content stream.
+    fn strokes(stream: &str) -> Vec<Vec<(f64, f64)>> {
+        interpret(stream.as_bytes()).strokes
+    }
+
+    #[test]
+    fn a_line_after_a_rectangle_or_a_closed_path_starts_where_that_began() {
+        let after_rectangle = strokes("5 5 10 10 re 0 0 l S");
+        assert_eq!(after_rectangle.len(), 2);
+        assert_eq!(after_rectangle[1], [(5.0, 5.0), (0.0, 0.0)]);
+        let after_close = strokes("1 1 m 4 1 l 4 4 l h 0 0 l S");
+        assert_eq!(after_close, [vec![(1.0, 1.0), (4.0, 1.0), (4.0, 4.0), (1.0, 1.0)], vec![(1.0, 1.0), (0.0, 0.0)]]);
+        // The point of an `m` nothing was drawn from is dropped.
+        assert_eq!(strokes("9 9 m 5 5 10 10 re 0 0 l S")[1], [(5.0, 5.0), (0.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_curve_goes_on_from_the_placed_end_of_the_one_before_it() {
+        // Two straight curves in a row under a doubling, moving matrix.
+        let drawn = strokes("2 0 0 2 100 0 cm 0 0 m 1 0 2 0 3 0 c 4 0 5 0 6 0 c S");
+        let [curve] = &drawn[..] else { panic!("{drawn:?}") };
+        assert_eq!((curve[8], curve[16]), ((106.0, 0.0), (112.0, 0.0)));
+        assert!(curve.windows(2).all(|p| p[0].0 < p[1].0), "{curve:?}");
+    }
+
+    #[test]
+    fn curves_with_one_control_point_left_out_are_read() {
+        let full = strokes("0 0 m 0 0 2 4 6 0 c S");
+        assert_eq!(strokes("0 0 m 2 4 6 0 v S"), full);
+        let full = strokes("0 0 m 2 4 6 0 6 0 c S");
+        assert_eq!(strokes("0 0 m 2 4 6 0 y S"), full);
     }
 }
