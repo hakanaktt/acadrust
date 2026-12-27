@@ -34,6 +34,8 @@ pub(crate) struct EntityTables {
     pub blocks: Vec<String>,
     pub dimstyles: Vec<String>,
     pub appids: Vec<String>,
+    /// APPID rows are missing, so an index without a name is not an error.
+    pub unread_appids: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1395,7 +1397,15 @@ fn decode_eed(
                 );
                 out.put(1000, value);
             }
-            1 => out.put(1001, table_name(&tables.appids, r.short()?)?),
+            1 => {
+                let index = r.short()?;
+                match (table_name(&tables.appids, index), usize::try_from(index)) {
+                    (Err(_), Ok(index)) if tables.unread_appids => {
+                        out.put(1001, super::tables::unread_appid(index));
+                    }
+                    (name, _) => out.put(1001, name?),
+                }
+            }
             2 => out.put(1002, if r.byte()? == 0 { "{" } else { "}" }),
             3 => out.put(1003, table_name(&tables.layers, r.short()?)?),
             4 => {
@@ -1446,6 +1456,7 @@ mod tests {
             blocks: vec!["*MODEL_SPACE".into(), "*PAPER_SPACE".into(), "B".into()],
             dimstyles: vec!["STANDARD".into()],
             appids: vec!["ACAD".into()],
+            unread_appids: false,
         }
     }
 

@@ -15,6 +15,8 @@ use super::entities::{EntityRecord, EntityTables};
 use super::header::{Revision, TableLocator, R10_TABLE_COUNT, TABLE_BEGIN, TABLE_NAMES};
 
 pub(crate) const RECORD_SIZES: [u16; 10] = [45, 41, 198, 191, 153, 109, 253, 37, 324, 43];
+/// The place of APPID in [`TABLE_NAMES`].
+const APPID: usize = 7;
 /// Row sizes of the R10 tables (BLOCK … APPID).
 const R10_RECORD_SIZES: [u16; R10_TABLE_COUNT] = [37, 37, 194, 187, 149, 105, 249, 33];
 pub(crate) const TABLE_END: [[u8; 16]; 10] = [
@@ -89,6 +91,27 @@ pub(crate) fn entity_tables(records: &[Vec<EntityRecord>; 10]) -> EntityTables {
         linetypes: names(3),
         appids: names(7),
         dimstyles: names(8),
+        unread_appids: false,
+    }
+}
+
+/// What a recovering read found wrong with the tables, for the read report.
+#[derive(Debug, Default)]
+pub(crate) struct TableRecovery {
+    /// Tables whose sentinels are missing but whose rows were read.
+    pub unmarked: Vec<&'static str>,
+    /// How many APPID records are lost (one for a whole table), and why.
+    pub appid_rows: Option<(usize, String)>,
+}
+
+/// The name for an application whose APPID row could not be read, so that its
+/// extended data stays apart from that of others. The first row is ACAD's,
+/// whose data on viewports the reader needs.
+pub(crate) fn unread_appid(index: usize) -> String {
+    if index == 0 {
+        "ACAD".into()
+    } else {
+        format!("UNREAD_APPID_{index}")
     }
 }
 
@@ -99,16 +122,21 @@ pub(crate) fn decode_tables(
     locators: &[TableLocator; 10],
     code_page: &str,
 ) -> Result<[Vec<EntityRecord>; 10]> {
-    decode_tables_for(data, locators, code_page, Revision::R11R12)
+    decode_tables_for(data, locators, code_page, Revision::R11R12, None)
 }
 
 /// Decode table payloads of either revision. R10 has no sentinels and no
 /// CRCs to validate.
+///
+/// With `recovery`, missing sentinels are noted and the row CRCs alone decide,
+/// and APPID rows that cannot be read get a name of their own: only extended
+/// data refers to them, so they are no reason to lose the drawing.
 pub(crate) fn decode_tables_for(
     data: &[u8],
     locators: &[TableLocator; 10],
     code_page: &str,
     revision: Revision,
+    mut recovery: Option<&mut TableRecovery>,
 ) -> Result<[Vec<EntityRecord>; 10]> {
     if revision == Revision::R10
         && locators[R10_TABLE_COUNT..]
@@ -119,7 +147,16 @@ pub(crate) fn decode_tables_for(
     }
     let mut raw_names: [Vec<EntityRecord>; 10] = std::array::from_fn(|_| Vec::new());
     for (index, locator) in locators.iter().enumerate() {
-        let payload = table_payload(data, *locator, index, revision)?;
+        if let Err(error) = check_sentinels(data, *locator, index, revision) {
+            match recovery.as_deref_mut() {
+                Some(recovery) => recovery.unmarked.push(TABLE_NAMES[index]),
+                None => return Err(error),
+            }
+        }
+        if index == APPID && recovery.is_some() {
+            continue;
+        }
+        let payload = table_payload(data, *locator)?;
         let size = usize::from(locator.record_size);
         // Flag and name; R10 APPID rows hold nothing else.
         let min_size = if revision == Revision::R10 { 33 } else { 37 };
@@ -137,12 +174,27 @@ pub(crate) fn decode_tables_for(
             raw_names[index].push(record);
         }
     }
+    // No table row refers to an application, so the APPID names may be absent.
     let tables = entity_tables(&raw_names);
     let mut decoded: [Vec<EntityRecord>; 10] = std::array::from_fn(|_| Vec::new());
     for (index, locator) in locators.iter().enumerate() {
+        if index == APPID {
+            if let Some(recovery) = recovery.as_deref_mut() {
+                let (rows, damage) = recover_appids(
+                    table_payload(data, *locator)?,
+                    *locator,
+                    &tables,
+                    code_page,
+                    revision,
+                );
+                decoded[index] = rows;
+                recovery.appid_rows = damage;
+                continue;
+            }
+        }
         decoded[index] = decode_table_for(
             TABLE_NAMES[index],
-            table_payload(data, *locator, index, revision)?,
+            table_payload(data, *locator)?,
             locator.record_size,
             locator.count,
             &tables,
@@ -153,12 +205,54 @@ pub(crate) fn decode_tables_for(
     Ok(decoded)
 }
 
-fn table_payload(
-    data: &[u8],
+/// The APPID rows that can be read, in their places, with [`unread_appid`]
+/// names for the others. A row size that is not APPID's leaves no rows.
+fn recover_appids(
+    payload: &[u8],
     locator: TableLocator,
-    index: usize,
+    tables: &EntityTables,
+    code_page: &str,
     revision: Revision,
-) -> Result<&[u8]> {
+) -> (Vec<EntityRecord>, Option<(usize, String)>) {
+    let mut damaged = 0;
+    let mut reason = String::new();
+    let mut rows = Vec::new();
+    for (row, raw) in payload
+        .chunks_exact(usize::from(locator.record_size).max(1))
+        .enumerate()
+    {
+        match decode_table_for(
+            TABLE_NAMES[APPID],
+            raw,
+            locator.record_size,
+            1,
+            tables,
+            code_page,
+            revision,
+        ) {
+            Ok(decoded) => rows.extend(decoded),
+            Err(error) => {
+                if damaged == 0 {
+                    reason = error.to_string();
+                }
+                damaged += 1;
+                let mut record = EntityRecord::new(TABLE_NAMES[APPID]);
+                put(&mut record, 2, unread_appid(row));
+                put(&mut record, 70, 0);
+                rows.push(record);
+            }
+        }
+    }
+    if damaged == rows.len() && damaged != 0 {
+        // Nothing here is an application, so the row count may be wrong too:
+        // the table counts as one record.
+        rows.clear();
+        damaged = 1;
+    }
+    (rows, (damaged != 0).then_some((damaged, reason)))
+}
+
+fn table_payload(data: &[u8], locator: TableLocator) -> Result<&[u8]> {
     if locator.count == 0 {
         return Ok(&[]);
     }
@@ -169,6 +263,22 @@ fn table_payload(
     let end = start
         .checked_add(size)
         .ok_or_else(|| invalid("AC1009 table offset overflow"))?;
+    data.get(start..end)
+        .ok_or_else(|| invalid("AC1009 table exceeds file bounds"))
+}
+
+fn check_sentinels(
+    data: &[u8],
+    locator: TableLocator,
+    index: usize,
+    revision: Revision,
+) -> Result<()> {
+    // VX is the one exception: BricsCAD places the BLOCK begin sentinel at
+    // the end of the VX payload and the section walker validates that shared
+    // marker when it opens the BLOCK stream.
+    if locator.count == 0 || revision != Revision::R11R12 || index == 9 {
+        return Ok(());
+    }
     // BricsCAD and several R12 writers emit table sentinels in a shared
     // stream whose order is independent of the address order in the header.
     // Require both markers to occur in that stream; the row CRC remains the
@@ -180,17 +290,13 @@ fn table_payload(
     let end_present = data
         .windows(TABLE_END[index].len())
         .any(|window| window == TABLE_END[index].as_slice());
-    // VX is the one exception: BricsCAD places the BLOCK begin sentinel at
-    // the end of the VX payload and the section walker validates that shared
-    // marker when it opens the BLOCK stream.
-    if revision == Revision::R11R12 && index != 9 && (!begin_present || !end_present) {
+    if !begin_present || !end_present {
         return Err(invalid(format!(
             "Invalid AC1009 {} table sentinels",
             TABLE_NAMES[index]
         )));
     }
-    data.get(start..end)
-        .ok_or_else(|| invalid("AC1009 table exceeds file bounds"))
+    Ok(())
 }
 
 /// Encode each table's payload, excluding its begin/end sentinels.
