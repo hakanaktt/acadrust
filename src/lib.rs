@@ -29,9 +29,10 @@
 //! | `parallel` | Yes | Rayon parallelism for native DWG reading and writing. |
 //! | `serde` | No | Enables `serde::Serialize` and `serde::Deserialize` implementations. |
 //! | `import` | No | Enables STL, COLLADA, OBJ, glTF/GLB, and FBX importers. |
-//! | `render` | No | Enables the display compiler (`render`), which has no GPU dependency. |
+//! | `render-compile` | No | Enables the display compiler (`render`) with SHX fonts only. |
+//! | `render` | No | Adds TrueType fonts and image decoding to the display compiler, with no GPU dependency; implies `render-compile`. |
 //! | `gpu` | No | Adds the wgpu draw path (`Renderer`, `render_rgba`); implies `render`. |
-//! | `export` | No | Enables GLB export of 3D solids and meshes (`io::export`); implies `render`. |
+//! | `export` | No | Enables GLB export of 3D solids and meshes (`io::export`); implies `render-compile`. |
 //! | `aec` | No | Shared AEC platform records, property sets, multi-view blocks, and native record edits (`classes::aec`). |
 //! | `arch` | No | Architecture records, constructors, and edits (`classes::aec::arch`); implies `aec`. |
 //! | `mep` | No | MEP (building systems) records; implies `aec`. |
@@ -44,7 +45,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! acadrust = { version = "0.6.9", features = ["serde", "import"] }
+//! acadrust = { version = "0.7.0", features = ["serde", "import"] }
 //! ```
 //!
 //! Use `default-features = false` to omit acadrust's Rayon dependency and run
@@ -52,7 +53,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! acadrust = { version = "0.6.9", default-features = false }
+//! acadrust = { version = "0.7.0", default-features = false }
 //! ```
 //!
 //! Cargo features are additive, so another dependency can enable `parallel`.
