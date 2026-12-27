@@ -677,6 +677,7 @@ impl ObjectType {
 
     /// The variant of `toolset` holding `record`; the record back when this
     /// build does not have the toolset's feature.
+    #[expect(clippy::result_large_err, reason = "the error hands the record back by value; boxing it would change the signature of this public function")]
     pub fn from_toolset(
         toolset: crate::classes::Toolset,
         record: crate::classes::ToolsetObject,

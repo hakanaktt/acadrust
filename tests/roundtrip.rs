@@ -3509,7 +3509,6 @@ fn vertex_action_param_survives_dwg_and_dxf_roundtrips() {
             dependency_class_version: 3,
             dependency: Handle::new(0x77),
             class_version: 2,
-            ..Default::default()
         },
         point: Vector3::new(3.0, 4.0, 0.0),
     });

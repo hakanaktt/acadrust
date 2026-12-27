@@ -231,16 +231,15 @@ mod tests {
     #[test]
     fn test_handle_reader_basic() {
         // Build a chunk with 2 handle-offset pairs using correct MC/SMC encoding
-        let mut chunk_data = Vec::new();
-
-        // Handle 1: MC delta=5 (0x05), SMC offset=100 (0xE4, 0x00)
-        chunk_data.push(0x05); // MC: 5
-        chunk_data.push(0xE4); // SMC: 100 (multi-byte)
-        chunk_data.push(0x00);
-
-        // Handle 2: MC delta=3 (0x03), SMC offset=50 (0x32, positive, single byte)
-        chunk_data.push(0x03); // MC: 3
-        chunk_data.push(0x32); // SMC: 50
+        let chunk_data: Vec<u8> = vec![
+            // Handle 1: MC delta=5 (0x05), SMC offset=100 (0xE4, 0x00)
+            0x05, // MC: 5
+            0xE4, // SMC: 100 (multi-byte)
+            0x00,
+            // Handle 2: MC delta=3 (0x03), SMC offset=50 (0x32, positive, single byte)
+            0x03, // MC: 3
+            0x32, // SMC: 50
+        ];
 
         // Build full section: big-endian size + chunk + CRC
         // Size includes the 2-byte size header itself (matching writer convention)

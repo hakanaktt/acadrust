@@ -687,7 +687,7 @@ pub(super) fn criteria_bits(data: &[u8], start: usize, end: usize) -> Option<[bo
 pub(super) fn keys_with_values(data: &[u8], start: usize, end: usize) -> Option<Vec<(u32, super::alignment::KeyValue)>> {
     let mut bits = Bits::new(data, start, end);
     (super::alignment::class_header(&mut bits)? == super::alignment::KEYED).then_some(())?;
-    let n = usize::try_from(bits.bits_value(8)?).ok()?;
+    let n = usize::from(bits.bits_value(8)?);
     (0..n).map(|_| super::alignment::read_key(&mut bits)).collect()
 }
 
@@ -1811,23 +1811,23 @@ pub(super) fn curve_minimum_k(data: &[u8], start: usize, end: usize) -> Vec<Curv
         .collect()
 }
 
-/// The `AECC_PROFILE_VIEW` class body (`AeccDbGraphProfile`), read as a
-/// typed walk from the class body's first bit: the decode-model ruling of
-/// PR #1646. The walk arrives at the graph-list count by position; it is
-/// never scanned for.
-///
-/// The walk is pinned. Its fields are `bit_short`s whose length and value
-/// are fixed by the four captured delete records (the view at handle
-/// `476F` in `ENTDEL_d9pipe_1/2` and `ENTDEL_d9structure_1/2`): the
-/// records' selector bits are identical in all four, and every row's
-/// value but the graph-list count is constant. Fields whose meaning is
-/// not studied keep their measured shape and value; nothing is invented.
-/// The head is [`graph_head`]'s shape with one difference: these records
-/// close the head's second value in a 16-bit word (`bit_short`), where
-/// [`graph_head`] reads a 32-bit `bit_long` and fails. The run between
-/// the two row tables closes no field walk (every field form the crate
-/// reads dead-ends there), so it is skipped by length, the way
-/// `alignment::read_keys` skips its 65-bit run.
+// The `AECC_PROFILE_VIEW` class body (`AeccDbGraphProfile`), read as a
+// typed walk from the class body's first bit: the decode-model ruling of
+// PR #1646. The walk arrives at the graph-list count by position; it is
+// never scanned for.
+//
+// The walk is pinned. Its fields are `bit_short`s whose length and value
+// are fixed by the four captured delete records (the view at handle
+// `476F` in `ENTDEL_d9pipe_1/2` and `ENTDEL_d9structure_1/2`): the
+// records' selector bits are identical in all four, and every row's
+// value but the graph-list count is constant. Fields whose meaning is
+// not studied keep their measured shape and value; nothing is invented.
+// The head is [`graph_head`]'s shape with one difference: these records
+// close the head's second value in a 16-bit word (`bit_short`), where
+// [`graph_head`] reads a 32-bit `bit_long` and fails. The run between
+// the two row tables closes no field walk (every field form the crate
+// reads dead-ends there), so it is skipped by length, the way
+// `alignment::read_keys` skips its 65-bit run.
 
 /// One pinned row of the view body walk: a `bit_short` and the length
 /// and value it must take.

@@ -347,7 +347,7 @@ fn orient_closed_shell(tess: &mut Tessellation) {
     for (corners, normals) in tess
         .triangles
         .as_chunks_mut::<3>().0.iter_mut()
-        .zip(tess.normals.chunks_exact_mut(3))
+        .zip(tess.normals.as_chunks_mut::<3>().0.iter_mut())
     {
         corners.swap(1, 2);
         normals.swap(1, 2);
@@ -1629,7 +1629,7 @@ fn orient_uv_ccw(parameters: &[(f64, f64)], triangles: &mut [[usize; 3]]) {
 /// collinear boundary restoration while keeping all boundary edges fixed.
 fn delaunay_flip_interior(
     parameters: &[(f64, f64)],
-    triangles: &mut Vec<[usize; 3]>,
+    triangles: &mut [[usize; 3]],
     boundary_edges: &std::collections::HashSet<(usize, usize)>,
 ) {
     if triangles.len() < 2 {
@@ -4531,7 +4531,7 @@ mod tests {
         for (corners, normals) in tess
             .triangles
             .as_chunks_mut::<3>().0.iter_mut()
-            .zip(tess.normals.chunks_exact_mut(3))
+            .zip(tess.normals.as_chunks_mut::<3>().0.iter_mut())
         {
             corners.swap(1, 2);
             normals.swap(1, 2);
@@ -4545,7 +4545,7 @@ mod tests {
         for (corners, normals) in tess
             .triangles
             .as_chunks::<3>().0.iter()
-            .zip(tess.normals.chunks_exact(3))
+            .zip(tess.normals.as_chunks::<3>().0.iter())
         {
             let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
             assert!(normals.iter().all(|n| n.dot(&geometric) > 0.0));
@@ -4561,7 +4561,7 @@ mod tests {
         let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
         let mut triangles = Vec::new();
         let mut normals = Vec::new();
-        for (corners, n) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.chunks_exact(3)) {
+        for (corners, n) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.as_chunks::<3>().0.iter()) {
             if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
                 // Split each top triangle at its edge midpoints.
                 let [a, b, c] = [corners[0], corners[1], corners[2]];
@@ -4581,7 +4581,7 @@ mod tests {
         for (corners, normals) in tess
             .triangles
             .as_chunks_mut::<3>().0.iter_mut()
-            .zip(tess.normals.chunks_exact_mut(3))
+            .zip(tess.normals.as_chunks_mut::<3>().0.iter_mut())
         {
             corners.swap(1, 2);
             normals.swap(1, 2);
@@ -4602,7 +4602,7 @@ mod tests {
         let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
         let mut triangles = Vec::new();
         let mut normals = Vec::new();
-        for (corners, n) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.chunks_exact(3)) {
+        for (corners, n) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.as_chunks::<3>().0.iter()) {
             if corners.iter().all(|p| (p.x.abs() - 100.0).abs() < 1e-9) {
                 continue;
             }
@@ -4614,7 +4614,7 @@ mod tests {
         tess.normals = normals;
         tess.face_ranges = vec![(0, count / 2, false), (count / 2, count, false)];
         orient_closed_shell(&mut tess);
-        for (corners, normals) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.chunks_exact(3)) {
+        for (corners, normals) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.as_chunks::<3>().0.iter()) {
             let centroid = (corners[0] + corners[1] + corners[2]) / 3.0;
             let outward = Vector3::new(0.0, centroid.y, centroid.z);
             let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
@@ -4829,7 +4829,7 @@ mod tests {
         for (corners, normals) in tess
             .triangles
             .as_chunks::<3>().0.iter()
-            .zip(tess.normals.chunks_exact(3))
+            .zip(tess.normals.as_chunks::<3>().0.iter())
         {
             if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
                 let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
@@ -5199,7 +5199,7 @@ mod tests {
         for (corners, normals) in tess
             .triangles
             .as_chunks::<3>().0.iter()
-            .zip(tess.normals.chunks_exact(3))
+            .zip(tess.normals.as_chunks::<3>().0.iter())
         {
             let centroid = (corners[0] + corners[1] + corners[2]) / 3.0;
             let u = centroid.y.atan2(centroid.x);
@@ -5310,7 +5310,7 @@ mod tests {
             triangulate_cone_loop(&boundary, &frame, false, tolerance).unwrap();
         assert!(!triangles.is_empty());
         assert_eq!(triangles.len(), normals.len());
-        for (triangle, normal) in triangles.as_chunks::<3>().0.iter().zip(normals.chunks_exact(3)) {
+        for (triangle, normal) in triangles.as_chunks::<3>().0.iter().zip(normals.as_chunks::<3>().0.iter()) {
             let center = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
             let radius = center.x.hypot(center.y);
             assert!(
@@ -6270,7 +6270,7 @@ mod audit {
                 for (corners, normals) in tess
                     .triangles
                     .as_chunks::<3>().0.iter()
-                    .zip(tess.normals.chunks_exact(3))
+                    .zip(tess.normals.as_chunks::<3>().0.iter())
                 {
                     let (a, b, c) = (corners[0], corners[1], corners[2]);
                     volume += a.dot(&b.cross(&c)) / 6.0;

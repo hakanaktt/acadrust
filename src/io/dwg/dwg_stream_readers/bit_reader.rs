@@ -1020,9 +1020,7 @@ impl DwgBitReader {
                 self.try_read_unicode_text()
             }
         } else {
-            let Some(length) = self.try_read_bit_short() else {
-                return None;
-            };
+            let length = self.try_read_bit_short()?;
             if length <= 0 {
                 return Some(String::new());
             }
@@ -1398,6 +1396,96 @@ impl DwgBitReader {
 //  Tests — round-trip with DwgBitWriter
 // ════════════════════════════════════════════════════════════════════════════
 
+/// The eight bits of `data` from `bit` on, zeros past its end.
+#[cfg(feature = "aec")]
+fn byte_at(data: &[u8], bit: usize) -> u8 {
+    let held = |i: usize| u16::from(data.get(i).copied().unwrap_or(0));
+    ((held(bit / 8) << 8 | held(bit / 8 + 1)) >> (8 - bit % 8)) as u8
+}
+
+/// The texts of a record's R2007+ text stream, each decoded when asked for: a
+/// built corridor holds millions, and most of its readers need a few.
+#[cfg(feature = "aec")]
+pub(crate) struct TextList {
+    data: Arc<[u8]>,
+    /// The bit each text starts at and its number of UTF-16 units.
+    at: Vec<(u64, u32)>,
+    /// The texts reach the end of the stream.
+    #[cfg(feature = "civil")]
+    whole: bool,
+}
+
+#[cfg(feature = "aec")]
+impl TextList {
+    /// The list of a record without a text stream.
+    #[cfg(feature = "civil")]
+    pub(crate) fn empty() -> Self {
+        TextList { data: Arc::from([]), at: Vec::new(), whole: true }
+    }
+
+    #[cfg(feature = "civil")]
+    pub(crate) fn whole(&self) -> bool {
+        self.whole
+    }
+
+    #[cfg(feature = "civil")]
+    pub(crate) fn len(&self) -> usize {
+        self.at.len()
+    }
+
+    #[cfg(feature = "civil")]
+    pub(crate) fn get(&self, index: usize) -> Option<String> {
+        self.at.get(index).map(|&at| self.text(at))
+    }
+
+    /// The texts of a range, `None` when it is not whole.
+    #[cfg(feature = "civil")]
+    pub(crate) fn range(&self, range: std::ops::Range<usize>) -> Option<Vec<String>> {
+        Some(self.at.get(range)?.iter().map(|&at| self.text(at)).collect())
+    }
+
+    pub(crate) fn all(&self) -> Vec<String> {
+        self.at.iter().map(|&at| self.text(at)).collect()
+    }
+
+    fn text(&self, (bit, units): (u64, u32)) -> String {
+        let (bit, units) = (bit as usize, units as usize);
+        if units == 0 {
+            return String::new();
+        }
+        // ASCII, as nearly every text is, is copied as it is read.
+        let (first, shift) = (bit / 8, bit % 8);
+        if let Some(held) = self.data.get(first..first + 2 * units + 1) {
+            let mut plain = Vec::with_capacity(units);
+            let mut other = false;
+            for k in 0..units {
+                let bits = (u32::from(held[2 * k]) << 16 | u32::from(held[2 * k + 1]) << 8 | u32::from(held[2 * k + 2])) >> (8 - shift);
+                let (low, high) = ((bits >> 8) as u8, bits as u8);
+                // An escape and a null character are left to the reading below.
+                other |= high != 0 || !low.is_ascii() || low == 0 || low == b'\\';
+                plain.push(low);
+            }
+            if !other {
+                if let Ok(text) = String::from_utf8(plain) {
+                    return text;
+                }
+            }
+        }
+        let utf16: Vec<u16> = (0..units).map(|k| u16::from_le_bytes([byte_at(&self.data, bit + 16 * k), byte_at(&self.data, bit + 16 * k + 8)])).collect();
+        decode_mif(String::from_utf16_lossy(&utf16).replace('\0', ""))
+    }
+}
+
+/// R2007+ text is UTF-16 and holds every character, so a `\U+XXXX` in it is
+/// content; only the `\M+` double-byte escapes are transport.
+fn decode_mif(text: String) -> String {
+    if text.contains("\\M+") {
+        crate::io::dxf::code_page::decode_mif_escapes(&text)
+    } else {
+        text
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1721,95 +1809,5 @@ mod tests {
         assert!(!reader.read_bit());
         assert_eq!(reader.position_in_bits(), position);
         assert!(reader.read_bytes(2).is_empty());
-    }
-}
-
-/// The eight bits of `data` from `bit` on, zeros past its end.
-#[cfg(feature = "aec")]
-fn byte_at(data: &[u8], bit: usize) -> u8 {
-    let held = |i: usize| u16::from(data.get(i).copied().unwrap_or(0));
-    ((held(bit / 8) << 8 | held(bit / 8 + 1)) >> (8 - bit % 8)) as u8
-}
-
-/// The texts of a record's R2007+ text stream, each decoded when asked for: a
-/// built corridor holds millions, and most of its readers need a few.
-#[cfg(feature = "aec")]
-pub(crate) struct TextList {
-    data: Arc<[u8]>,
-    /// The bit each text starts at and its number of UTF-16 units.
-    at: Vec<(u64, u32)>,
-    /// The texts reach the end of the stream.
-    #[cfg(feature = "civil")]
-    whole: bool,
-}
-
-#[cfg(feature = "aec")]
-impl TextList {
-    /// The list of a record without a text stream.
-    #[cfg(feature = "civil")]
-    pub(crate) fn empty() -> Self {
-        TextList { data: Arc::from([]), at: Vec::new(), whole: true }
-    }
-
-    #[cfg(feature = "civil")]
-    pub(crate) fn whole(&self) -> bool {
-        self.whole
-    }
-
-    #[cfg(feature = "civil")]
-    pub(crate) fn len(&self) -> usize {
-        self.at.len()
-    }
-
-    #[cfg(feature = "civil")]
-    pub(crate) fn get(&self, index: usize) -> Option<String> {
-        self.at.get(index).map(|&at| self.text(at))
-    }
-
-    /// The texts of a range, `None` when it is not whole.
-    #[cfg(feature = "civil")]
-    pub(crate) fn range(&self, range: std::ops::Range<usize>) -> Option<Vec<String>> {
-        Some(self.at.get(range)?.iter().map(|&at| self.text(at)).collect())
-    }
-
-    pub(crate) fn all(&self) -> Vec<String> {
-        self.at.iter().map(|&at| self.text(at)).collect()
-    }
-
-    fn text(&self, (bit, units): (u64, u32)) -> String {
-        let (bit, units) = (bit as usize, units as usize);
-        if units == 0 {
-            return String::new();
-        }
-        // ASCII, as nearly every text is, is copied as it is read.
-        let (first, shift) = (bit / 8, bit % 8);
-        if let Some(held) = self.data.get(first..first + 2 * units + 1) {
-            let mut plain = Vec::with_capacity(units);
-            let mut other = false;
-            for k in 0..units {
-                let bits = (u32::from(held[2 * k]) << 16 | u32::from(held[2 * k + 1]) << 8 | u32::from(held[2 * k + 2])) >> (8 - shift);
-                let (low, high) = ((bits >> 8) as u8, bits as u8);
-                // An escape and a null character are left to the reading below.
-                other |= high != 0 || !low.is_ascii() || low == 0 || low == b'\\';
-                plain.push(low);
-            }
-            if !other {
-                if let Ok(text) = String::from_utf8(plain) {
-                    return text;
-                }
-            }
-        }
-        let utf16: Vec<u16> = (0..units).map(|k| u16::from_le_bytes([byte_at(&self.data, bit + 16 * k), byte_at(&self.data, bit + 16 * k + 8)])).collect();
-        decode_mif(String::from_utf16_lossy(&utf16).replace('\0', ""))
-    }
-}
-
-/// R2007+ text is UTF-16 and holds every character, so a `\U+XXXX` in it is
-/// content; only the `\M+` double-byte escapes are transport.
-fn decode_mif(text: String) -> String {
-    if text.contains("\\M+") {
-        crate::io::dxf::code_page::decode_mif_escapes(&text)
-    } else {
-        text
     }
 }

@@ -3475,8 +3475,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Underlay (PDF / DWF / DGN) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    /// Write an UNDERLAY reference (AcDbUnderlayReference).
-    ///
+    // Write an UNDERLAY reference (AcDbUnderlayReference).
     // ── Table (ACAD_TABLE) ──────────────────────────────────────────
     //
     // Inverse of the table reader. Cell styles / borders acadrust does not

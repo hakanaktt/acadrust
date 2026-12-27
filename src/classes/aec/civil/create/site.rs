@@ -1732,7 +1732,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                             if meets(edge.vertices.last()) {
                                 edge.vertices.len().checked_sub(2)
                             } else if meets(edge.vertices.first()) {
-                                Some(1).filter(|_| edge.vertices.len() > 1)
+                                (edge.vertices.len() > 1).then_some(1)
                             } else {
                                 None
                             }

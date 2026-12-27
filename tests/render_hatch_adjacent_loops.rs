@@ -22,7 +22,7 @@ fn filled_area(loops: &[&[(f64, f64)]]) -> f64 {
     compile(&doc, &CompileOptions::default())
         .fills
         .iter()
-        .flat_map(|fill| fill.triangles.chunks_exact(3))
+        .flat_map(|fill| fill.triangles.as_chunks::<3>().0.iter())
         .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
         .sum()
 }

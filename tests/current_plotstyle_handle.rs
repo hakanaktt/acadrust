@@ -60,7 +60,7 @@ fn current_plotstyle_round_trips_dxf_and_dwg() {
 #[test]
 fn dangling_current_plotstyle_falls_back_to_bylayer() {
     let mut doc = named();
-    doc.header.current_plotstyle_handle = Handle::new(0xFFFF_FF);
+    doc.header.current_plotstyle_handle = Handle::new(0x00FF_FFFF);
     let dwg = DwgWriter::write_to_vec(&doc).unwrap();
     let read = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
     assert_eq!(read.header.current_plotstyle_type, 0);

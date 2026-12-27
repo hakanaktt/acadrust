@@ -8397,12 +8397,8 @@ impl<'a> SectionReader<'a> {
                     300 => {
                         let mut items = Vec::new();
                         let mut name = kind.value_string;
-                        loop {
-                            if let Some(texture) = self.read_material_dxf_texture(depth + 1)? {
-                                items.push((name, texture));
-                            } else {
-                                break;
-                            }
+                        while let Some(texture) = self.read_material_dxf_texture(depth + 1)? {
+                            items.push((name, texture));
                             let Some(next) = self.reader.read_pair()? else {
                                 break;
                             };
@@ -17170,43 +17166,39 @@ impl<'a> SectionReader<'a> {
 
         // Collect trailing ATTRIB entities (terminated by SEQEND)
         if has_attributes {
-            loop {
-                // Peek at the next entity type
-                if let Some(pair) = self.reader.read_pair()? {
-                    if pair.code == 0 {
-                        let entity_name = pair.value_string.trim().to_uppercase();
-                        match entity_name.as_str() {
-                            "ATTRIB" => {
-                                if let Some(att) = self.read_attrib()? {
-                                    insert.attributes.push(att);
-                                }
-                            }
-                            "SEQEND" => {
-                                // The sequence marker has its own persistent identity.
-                                while let Some(pair) = self.reader.read_pair()? {
-                                    if pair.code == 0 {
-                                        self.reader.push_back(pair);
-                                        break;
-                                    }
-                                    if pair.code == 5 {
-                                        insert.seqend_handle = pair.as_handle().map(Handle::new);
-                                    }
-                                }
-                                break;
-                            }
-                            _ => {
-                                // Unexpected entity – push back and stop
-                                self.reader.push_back(pair);
-                                break;
+            // Peek at the next entity type
+            while let Some(pair) = self.reader.read_pair()? {
+                if pair.code == 0 {
+                    let entity_name = pair.value_string.trim().to_uppercase();
+                    match entity_name.as_str() {
+                        "ATTRIB" => {
+                            if let Some(att) = self.read_attrib()? {
+                                insert.attributes.push(att);
                             }
                         }
-                    } else {
-                        // Not a code-0 pair; shouldn't happen, push back
-                        self.reader.push_back(pair);
-                        break;
+                        "SEQEND" => {
+                            // The sequence marker has its own persistent identity.
+                            while let Some(pair) = self.reader.read_pair()? {
+                                if pair.code == 0 {
+                                    self.reader.push_back(pair);
+                                    break;
+                                }
+                                if pair.code == 5 {
+                                    insert.seqend_handle = pair.as_handle().map(Handle::new);
+                                }
+                            }
+                            break;
+                        }
+                        _ => {
+                            // Unexpected entity – push back and stop
+                            self.reader.push_back(pair);
+                            break;
+                        }
                     }
                 } else {
-                    break; // EOF
+                    // Not a code-0 pair; shouldn't happen, push back
+                    self.reader.push_back(pair);
+                    break;
                 }
             }
         }
@@ -22986,6 +22978,22 @@ fn read_view_rep_model_dxf(fields: &mut ClassDxfFields, section: &str) -> ViewRe
     }
 }
 
+/// The toolset and C++ class of a custom DXF class, when this build reads
+/// that toolset. The CLASSES entry decides; a class the section does not list
+/// goes by its DXF name.
+fn dxf_toolset_class(
+    classes: &crate::classes::DxfClassCollection,
+    dxf_name: &str,
+) -> Option<(crate::classes::Toolset, String)> {
+    let (cpp, app) = classes
+        .get_by_name(dxf_name)
+        .map(|class| (class.cpp_class_name.as_str(), class.application_name.as_str()))
+        .unwrap_or(("", ""));
+    crate::classes::toolset_of(dxf_name, cpp, app)
+        .filter(|toolset| toolset.enabled())
+        .map(|toolset| (toolset, cpp.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -23868,20 +23876,4 @@ mod tests {
             ]
         );
     }
-}
-
-/// The toolset and C++ class of a custom DXF class, when this build reads
-/// that toolset. The CLASSES entry decides; a class the section does not list
-/// goes by its DXF name.
-fn dxf_toolset_class(
-    classes: &crate::classes::DxfClassCollection,
-    dxf_name: &str,
-) -> Option<(crate::classes::Toolset, String)> {
-    let (cpp, app) = classes
-        .get_by_name(dxf_name)
-        .map(|class| (class.cpp_class_name.as_str(), class.application_name.as_str()))
-        .unwrap_or(("", ""));
-    crate::classes::toolset_of(dxf_name, cpp, app)
-        .filter(|toolset| toolset.enabled())
-        .map(|toolset| (toolset, cpp.to_string()))
 }

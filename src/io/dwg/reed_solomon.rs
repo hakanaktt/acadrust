@@ -206,7 +206,7 @@ fn rs_encode_block(data: &[u8], nsym: usize, gen: &[u8], gf: &GfTables) -> [u8; 
 /// * `factor`     — number of interleaved sub-streams
 /// * `block_size` — RS data size k (239 for system pages, 251 for data pages)
 /// * `prim_poly`  — GF(2^8) primitive polynomial (use [`RS_SYSTEM_PRIM_POLY`]
-///                  or [`RS_DATA_PRIM_POLY`])
+///   or [`RS_DATA_PRIM_POLY`])
 ///
 /// # Panics
 ///
@@ -281,10 +281,9 @@ pub fn reed_solomon_decode(encoded: &[u8], buffer: &mut [u8], factor: usize, blo
         return;
     }
     let mut index = 0;
-    let mut n = 0;
     let mut length = buffer.len();
 
-    for _i in 0..factor {
+    for n in 0..factor {
         let mut cindex = n;
         if n < encoded.len() {
             let size = length.min(block_size);
@@ -296,7 +295,6 @@ pub fn reed_solomon_decode(encoded: &[u8], buffer: &mut [u8], factor: usize, blo
                 cindex += factor;
             }
         }
-        n += 1;
     }
 }
 

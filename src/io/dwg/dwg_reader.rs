@@ -4570,9 +4570,9 @@ pub(crate) fn restored_text(
 ) -> Option<String> {
     use crate::objects::{ObjectType, XRecordValue};
 
-    let Some(xd) = m.common.xdictionary_handle else { return None };
+    let xd = m.common.xdictionary_handle?;
     let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { return None };
-    let Some(rt) = d.get("ACAD_MTEXT_2008_RT") else { return None };
+    let rt = d.get("ACAD_MTEXT_2008_RT")?;
     let Some(ObjectType::XRecord(xr)) = document.objects.get(&rt) else { return None };
     let Some(XRecordValue::Double(sum)) = xr.entries.first().filter(|e| e.code == 40).map(|e| &e.value)
     else {

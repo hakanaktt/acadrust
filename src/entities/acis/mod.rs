@@ -75,6 +75,7 @@ pub use writer::{SatWriter, SplineNet};
 ///
 /// The v600 "unknown" string becomes `7 unknown` in legacy SAT (counted string),
 /// which BricsCAD's v400 parser misinterprets as extra tokens.
+#[expect(clippy::ptr_arg, reason = "taking a slice would change the signature of this public function")]
 pub fn downgrade_records_to_v400(records: &mut Vec<SatRecord>) {
     for record in records.iter_mut() {
         if record.entity_type == "edge" {

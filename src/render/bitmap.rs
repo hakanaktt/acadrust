@@ -32,9 +32,9 @@ fn is_container(bytes: &[u8]) -> bool {
 
 fn decode_container(bytes: &[u8]) -> Result<RgbaImage, &'static str> {
     let reason = match bytes {
-        value if value.starts_with(&[0xFF, 0xD8, 0xFF]) => "jpeg pixels were not decoded",
+        [0xFF, 0xD8, 0xFF, ..] => "jpeg pixels were not decoded",
         value if value.starts_with(b"GIF8") => "gif pixels were not decoded",
-        value if value.starts_with(&[0x89, b'P', b'N', b'G']) => "png pixels were not decoded",
+        [0x89, b'P', b'N', b'G', ..] => "png pixels were not decoded",
         value if value.starts_with(b"II*\0") || value.starts_with(b"MM\0*") => {
             "tiff pixels were not decoded"
         }

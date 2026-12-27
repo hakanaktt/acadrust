@@ -110,8 +110,8 @@ fn carries_other(update: &NetworkLabelUpdate, record: &LabelGroupRecord) -> bool
         .flat_map(|l| &l.overrides)
         .flat_map(|o| &o.blocks)
         .flat_map(|b| &b.properties)
-        .filter_map(|p| {
-            Some(LabelOverrideProperty {
+        .map(|p| {
+            LabelOverrideProperty {
                 id: p.id,
                 set: p.set,
                 value: match &p.value {
@@ -125,7 +125,7 @@ fn carries_other(update: &NetworkLabelUpdate, record: &LabelGroupRecord) -> bool
                     crate::classes::aec::civil::LabelValue::Long25(v) => LabelOverrideValue::Long(*v),
                     crate::classes::aec::civil::LabelValue::Byte26(v) => LabelOverrideValue::Byte(*v),
                 },
-            })
+            }
         })
         .collect();
     let same = |a: &LabelOverrideProperty, b: &LabelOverrideProperty| -> bool {

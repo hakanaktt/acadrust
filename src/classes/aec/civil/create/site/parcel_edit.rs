@@ -268,12 +268,11 @@ pub fn dissolve_parcel_union(doc: &mut CadDocument, parcel: Handle, layer: Optio
     let mut all = site_parcels(doc, &parcels)?;
     let style = default_style_of(doc, KEY_PARCEL_STYLES).unwrap_or(p.style);
     let label_style = PARCEL_AREA_LABELS.iter().find_map(|q| super::super::labels::default_label_style(doc, *q)).unwrap_or(p.label_style);
-    let mut number = all.iter().map(|q| q.number).max().unwrap_or(0);
+    let last_number = all.iter().map(|q| q.number).max().unwrap_or(0);
     all.retain(|q| q.handle != parcel.value());
     doc.remove_entity(parcel);
     let mut made = Vec::new();
-    for e in &p.parts {
-        number += 1;
+    for (e, number) in p.parts.iter().zip(last_number + 1..) {
         let common = EntityCommon { handle: doc.allocate_handle(), owner_handle: doc.header.model_space_block_handle, layer: layer.into(), layer_handle: Some(layer_handle), ..EntityCommon::default() };
         made.push(common.handle);
         all.push(SiteParcel { handle: common.handle.value(), number, style, label_style, parts: vec![e.clone()], common });

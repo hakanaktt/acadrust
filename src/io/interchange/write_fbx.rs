@@ -96,12 +96,10 @@ pub(super) fn to_ascii_fbx(source: &Scene) -> String {
     let mut geometries: Vec<MeshData> = Vec::new();
     let mut model_geometry: Vec<Option<usize>> = vec![None; scene.nodes.len()];
     if bake {
-        let mut instance = 0;
         let baked = scene.baked();
-        for (node, _) in scene.instances() {
+        for (instance, (node, _)) in scene.instances().into_iter().enumerate() {
             model_geometry[node] = Some(geometries.len());
             geometries.push(baked[instance].1.clone());
-            instance += 1;
         }
     } else {
         let mut slot = vec![None; scene.meshes.len()];

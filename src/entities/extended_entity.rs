@@ -16,6 +16,7 @@ pub struct ExtendedEntity {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[expect(clippy::large_enum_variant, reason = "boxing a variant would change the public API of this enum")]
 pub enum ExtendedEntityData {
     Camera {
         view_handle: Handle,
@@ -110,6 +111,7 @@ impl ExtendedEntityData {
 
     /// The variant of `toolset` holding `record`; the record back when this
     /// build does not have the toolset's feature.
+    #[expect(clippy::result_large_err, reason = "the error hands the record back by value; boxing it would change the signature of this public function")]
     pub fn from_toolset(
         toolset: crate::classes::Toolset,
         record: crate::classes::ToolsetEntity,

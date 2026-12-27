@@ -2779,6 +2779,47 @@ impl Default for TableBuilder {
 // Tests
 // ============================================================================
 
+pub fn legacy_override_properties(flags: i32) -> CellStylePropertyFlags {
+    let mut properties = CellStylePropertyFlags::NONE;
+    for (bit, property) in [
+        (0x01, CellStylePropertyFlags::ALIGNMENT),
+        (0x02, CellStylePropertyFlags::BACKGROUND_COLOR),
+        (0x04, CellStylePropertyFlags::BACKGROUND_COLOR),
+        (0x08, CellStylePropertyFlags::CONTENT_COLOR),
+        (0x10, CellStylePropertyFlags::TEXT_STYLE),
+        (0x20, CellStylePropertyFlags::TEXT_HEIGHT),
+    ] {
+        if flags & bit != 0 {
+            properties |= property;
+        }
+    }
+    properties
+}
+
+pub fn cell_override_bit(code: i32) -> Option<i32> {
+    Some(match code {
+        170 => 0x01,
+        283 => 0x02,
+        63 => 0x04,
+        64 => 0x08,
+        7 => 0x10,
+        140 => 0x20,
+        69 => 0x40,
+        65 => 0x80,
+        66 => 0x100,
+        68 => 0x200,
+        279 => 0x400,
+        275 => 0x800,
+        276 => 0x1000,
+        278 => 0x2000,
+        289 => 0x4000,
+        285 => 0x8000,
+        286 => 0x10000,
+        288 => 0x20000,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3376,45 +3417,4 @@ mod tests {
             );
         }
     }
-}
-
-pub fn legacy_override_properties(flags: i32) -> CellStylePropertyFlags {
-    let mut properties = CellStylePropertyFlags::NONE;
-    for (bit, property) in [
-        (0x01, CellStylePropertyFlags::ALIGNMENT),
-        (0x02, CellStylePropertyFlags::BACKGROUND_COLOR),
-        (0x04, CellStylePropertyFlags::BACKGROUND_COLOR),
-        (0x08, CellStylePropertyFlags::CONTENT_COLOR),
-        (0x10, CellStylePropertyFlags::TEXT_STYLE),
-        (0x20, CellStylePropertyFlags::TEXT_HEIGHT),
-    ] {
-        if flags & bit != 0 {
-            properties |= property;
-        }
-    }
-    properties
-}
-
-pub fn cell_override_bit(code: i32) -> Option<i32> {
-    Some(match code {
-        170 => 0x01,
-        283 => 0x02,
-        63 => 0x04,
-        64 => 0x08,
-        7 => 0x10,
-        140 => 0x20,
-        69 => 0x40,
-        65 => 0x80,
-        66 => 0x100,
-        68 => 0x200,
-        279 => 0x400,
-        275 => 0x800,
-        276 => 0x1000,
-        278 => 0x2000,
-        289 => 0x4000,
-        285 => 0x8000,
-        286 => 0x10000,
-        288 => 0x20000,
-        _ => return None,
-    })
 }

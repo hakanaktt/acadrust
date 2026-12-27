@@ -1206,7 +1206,7 @@ fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
     let area: f64 = scene
         .fills
         .iter()
-        .flat_map(|fill| fill.triangles.chunks_exact(3))
+        .flat_map(|fill| fill.triangles.as_chunks::<3>().0.iter())
         .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
         .sum();
     assert!((area - 200.0).abs() < 1e-6, "filled {area}, the two squares are 200");
@@ -2981,7 +2981,7 @@ fn sphere_mesh_area_and_centroid(
     for (triangle, normals) in tess
         .triangles
         .as_chunks::<3>().0.iter()
-        .zip(tess.normals.chunks_exact(3))
+        .zip(tess.normals.as_chunks::<3>().0.iter())
     {
         let cross = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
         assert!(cross.dot(&(normals[0] + normals[1] + normals[2])) > 0.0);
@@ -3228,7 +3228,7 @@ fn full_and_trimmed_spheres_follow_affine_body_placement() {
             for (triangle, normals) in tess
                 .triangles
                 .as_chunks::<3>().0.iter()
-                .zip(tess.normals.chunks_exact(3))
+                .zip(tess.normals.as_chunks::<3>().0.iter())
             {
                 assert!(
                     (triangle[1] - triangle[0])
@@ -3534,7 +3534,7 @@ fn assert_trimmed_torus_mesh(
     for (triangle, normals) in tess
         .triangles
         .as_chunks::<3>().0.iter()
-        .zip(tess.normals.chunks_exact(3))
+        .zip(tess.normals.as_chunks::<3>().0.iter())
     {
         let cross = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
         assert!(
