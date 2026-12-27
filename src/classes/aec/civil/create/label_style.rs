@@ -296,11 +296,10 @@ pub(super) fn copy_label_style(doc: &mut CadDocument, source: Handle, name: &str
         plan.push((source, Some(e), Some(next_id)));
         next_id += 1;
     }
-    let mut next_block = comps.iter().filter(|c| object(doc, Handle::new(**c)).is_some_and(|o| o.dxf_name == "AECC_LABEL_BLOCK_STYLE")).filter_map(|c| head_id(doc, Handle::new(*c))).filter(|k| !text_id(*k)).max().map_or(FIRST_BLOCK_ID, |k| k.max(FIRST_BLOCK_ID - 1) + 1);
-    for b in style.blocks.iter().filter(|b| b.id == 0) {
+    let first_block = comps.iter().filter(|c| object(doc, Handle::new(**c)).is_some_and(|o| o.dxf_name == "AECC_LABEL_BLOCK_STYLE")).filter_map(|c| head_id(doc, Handle::new(*c))).filter(|k| !text_id(*k)).max().map_or(FIRST_BLOCK_ID, |k| k.max(FIRST_BLOCK_ID - 1) + 1);
+    for (b, next_block) in style.blocks.iter().filter(|b| b.id == 0).zip(first_block..) {
         let source = skeleton.ok_or_else(|| invalid("a label style without text components takes no new block"))?;
         plan.push((source, Some(Edit::Block(b.clone())), Some(next_block)));
-        next_block += 1;
     }
 
     let handle = doc.allocate_handle();

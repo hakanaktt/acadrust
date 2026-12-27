@@ -774,7 +774,7 @@ fn build(
 
         for (corners, normals) in fill_triangles
             .as_chunks::<3>().0.iter()
-            .zip(fill_normals.chunks_exact(3))
+            .zip(fill_normals.as_chunks::<3>().0.iter())
         {
             let drawing: [V3; 3] = [0, 1, 2].map(|i| {
                 let p = corners[i];

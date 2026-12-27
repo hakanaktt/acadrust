@@ -195,7 +195,7 @@ fn field_diff(orig: &str, rt: &str) -> Vec<String> {
 
 fn print_document_summary(label: &str, doc: &CadDocument) {
     println!("╔══════════════════════════════════════════════════════════════╗");
-    println!("║  {}  ║", format!("{:<56}", label));
+    println!("║  {:<56}  ║", label);
     println!("╠══════════════════════════════════════════════════════════════╣");
     println!("║  Version:    {:?}", doc.version);
     println!("║  Entities:   {}", doc.entity_count());

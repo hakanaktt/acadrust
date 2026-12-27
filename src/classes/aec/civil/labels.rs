@@ -2653,7 +2653,7 @@ const STATION_CAPTURES: &[StationCapture] = &[
                         // the vertical geometry point groups with labels
                         // carry the alignment's stationing range; the
                         // corpus's three such class runs are identical
-                        LabelGroupRange { flags: 0b100, start: 0.0, end: 1462.331_274_150_979_7 }
+                        LabelGroupRange { flags: 0b100, start: 0.0, end: 1_462.331_274_150_979_7 }
                     } else {
                         LabelGroupRange { flags: 0b111, start: 0.0, end: 0.0 }
                     }),

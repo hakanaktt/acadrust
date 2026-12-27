@@ -1419,8 +1419,8 @@ pub(crate) mod tests {
     /// A graded site container in the layout of Grading-4 and Grading-5:
     /// the table, then `BL 4, BL 3` and three elements — a face (id 1,
     /// flags 801 with its BD 90, its body, its own graph of two nodes and
-    /// one edge, parent 2, next face 3), the group (id 2, kind 2, its face
-    /// 1) and a face (id 3, an empty graph, parent 2, previous face 1) —
+    /// one edge, parent 2, next face 3), the group (id 2, kind 2, its face 1)
+    /// and a face (id 3, an empty graph, parent 2, previous face 1) —
     /// then the site graph, whose second edge carries the second of its
     /// three closing lists (`(), (1, 3), ()`). `topology` reads the site
     /// graph; one element too few leaves the walk short of the graph's

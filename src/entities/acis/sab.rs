@@ -1102,7 +1102,7 @@ impl SabReader {
         let mut pos = if data.starts_with(SAB_MAGIC) {
             SAB_MAGIC.len()
         } else if data.starts_with(ASM_BINARY_FILE_MAGIC) {
-            SAB_MAGIC.len() // 15 = 14-byte ASM magic + 1 trailing byte
+            ASM_BINARY_FILE_MAGIC.len() + 1 // 14-byte ASM magic + 1 trailing byte
         } else {
             return Err(SabError::InvalidMagic);
         };
@@ -1586,7 +1586,7 @@ fn name_spline_keywords(entity_type: &str, tokens: &mut [SatToken]) {
 ///   - edge sense: `forward` / `reversed`
 ///   - surface sense: `forward_v` / `reversed_v`
 ///   - surface bounds: `I` (infinite) / `F` (finite)
-fn convert_sab_booleans(entity_type: &str, tokens: &mut Vec<SatToken>) {
+fn convert_sab_booleans(entity_type: &str, tokens: &mut [SatToken]) {
     match base_entity_type(entity_type) {
         "face" => {
             // Modern faces end in sense, sidedness, and containment. The

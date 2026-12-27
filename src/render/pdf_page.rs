@@ -187,6 +187,7 @@ fn interpret(stream: &[u8]) -> PdfVectors {
                     subpath.push(cursor);
                 }
             }
+            #[expect(clippy::if_same_then_else, reason = "the empty-subpath branch is kept apart: it may need to start the subpath at the previous point")]
             "l" => {
                 if stack.len() >= 2 {
                     let y = stack.pop().unwrap();

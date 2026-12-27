@@ -349,11 +349,11 @@ mod tests {
             0,
             body.len() * 8,
             &pond_blob(),
-            &[0x202D_6CE, 0, 0],
+            &[0x0202_D6CE, 0, 0],
         )
         .unwrap();
         assert_eq!(storm.kind, StormWaterKind::Pond);
-        assert_eq!(storm.style, 0x202D_6CE);
+        assert_eq!(storm.style, 0x0202_D6CE);
         assert_eq!(storm.description, "AeccDbPond (AeccStormWaterControl130)");
         assert_eq!(storm.outlines.len(), 1);
     }
@@ -495,10 +495,10 @@ mod tests {
             0,
             body.len() * 8,
             &blob,
-            &[0x202A_A2C, 0],
+            &[0x0202_AA2C, 0],
         )
         .unwrap();
-        assert_eq!(storm.style, 0x202A_A2C);
+        assert_eq!(storm.style, 0x0202_AA2C);
     }
 
     #[test]
@@ -526,7 +526,7 @@ mod tests {
             0,
             body.len() * 8,
             &pond_blob(),
-            &[0x202D_6CE]
+            &[0x0202_D6CE]
         )
         .is_none());
     }

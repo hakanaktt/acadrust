@@ -465,6 +465,7 @@ impl AcisData {
     /// [`release`](crate::entities::acis::release). `None` when the version
     /// holds it as it is; an error when it holds only an older format that
     /// this data cannot be converted to.
+    #[expect(clippy::result_unit_err, reason = "a dedicated error type would change the signature of this public method")]
     pub fn for_version(&self, version: crate::types::DxfVersion) -> Result<Option<Self>, ()> {
         let Some(release) = crate::entities::acis::release::release_of(version) else {
             return Ok(None);

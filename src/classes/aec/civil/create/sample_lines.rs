@@ -1594,6 +1594,92 @@ pub fn remove_sample_line_group(doc: &mut CadDocument, group: Handle) -> Result<
     Ok(())
 }
 
+/// Writes the group's record again with one text more than the create
+/// form keeps, so [`read_group`] refuses it and the update writer treats
+/// it as the application's save form.
+#[cfg(test)]
+fn application_form_group(doc: &mut CadDocument, g: Handle) {
+    let group = read_group(doc, g).unwrap();
+    assert!(group.sources.is_empty() && group.plots.is_empty());
+    let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(group.alignment), hard_pointer(0)];
+    refs.extend(group.lines.iter().map(|&l| soft_pointer(l)));
+    refs.extend([soft_pointer(0), soft_pointer(0), soft_pointer(0), hard_pointer(group.line_style), hard_pointer(group.label_style)]);
+    let mut strings = vec!["AeccImpSampleLineGroup".to_string(), String::new(), group.name.clone(), String::new()];
+    strings.push("saved".to_string());
+    let common = group.common;
+    put_entity(
+        doc,
+        "AECC_SAMPLE_LINE_GROUP",
+        common,
+        |w| {
+            head(w, WORD_GROUP);
+            bits(w, "0101");
+            bits(w, "00000001");
+            for v in [STAMP, 2, 0, 0] {
+                w.write_bit_long(v);
+            }
+            bits(w, GROUP_HEAD);
+            w.write_bit_long(2);
+            w.write_bit_long(0);
+            bits(w, &GROUP_TAIL[..2]);
+            w.write_bit_long(0);
+            bits(w, &GROUP_TAIL[4..]);
+        },
+        Body { refs, strings },
+    )
+    .unwrap();
+}
+
+/// Writes `h`'s sample line record in the application's save form (the
+/// tests'): the head without the class word, a carried 281-bit prefix
+/// whose first word is the application's line word, then the station, the
+/// sides, the counts and `tail`, with the record's references and texts.
+#[cfg(test)]
+fn app_form_line(doc: &mut CadDocument, h: Handle, station: f64, left: &[(f64, f64)], right: &[(f64, f64)], tail: &str) {
+    use std::fmt::Write as _;
+    let l = read_line(doc, h).unwrap();
+    let mut prefix = String::from("00");
+    for b in 0x4000_813Du32.to_le_bytes() {
+        write!(prefix, "{b:08b}").unwrap();
+    }
+    prefix.push_str(&"0100110101".repeat(24));
+    prefix.push_str("0100110");
+    assert_eq!(prefix.len(), APP_PREFIX_BITS);
+    let sides = [left.to_vec(), right.to_vec()];
+    let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(0)];
+    refs.extend(sides.iter().flatten().map(|_| soft_pointer(0)));
+    refs.extend([hard_pointer(l.style), hard_pointer(l.group)]);
+    refs.extend(l.sections.iter().chain(&l.views).map(|&v| soft_pointer(v)));
+    let strings = ["AeccImpSampleLine", "", l.name.as_str(), ""].iter().map(|s| s.to_string()).collect();
+    let sections = l.sections.len();
+    let views = l.views.len();
+    put_entity(
+        doc,
+        "AECC_SAMPLE_LINE",
+        l.common.clone(),
+        |w| {
+            for v in [80, 0, 80, 80, 0, 0x1002_5F04] {
+                w.write_bit_long(v);
+            }
+            bits(w, &prefix);
+            w.write_bit_double(station);
+            for side in &sides {
+                w.write_bit_long(side.len() as i32);
+                for (offset, delta) in side {
+                    w.write_bit_double(0.0);
+                    w.write_bit_double(*offset);
+                    w.write_bit_double(*delta);
+                }
+            }
+            w.write_bit_long(sections as i32);
+            w.write_bit_long(views as i32);
+            bits(w, tail);
+        },
+        Body { refs, strings },
+    )
+    .unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2466,90 +2552,4 @@ mod tests {
         app_form_line(&mut doc, b, 600.0, &[], &[(300.0, 0.0)], LINE_TAIL);
         assert!(read_line(&doc, b).is_none());
     }
-}
-
-/// Writes the group's record again with one text more than the create
-/// form keeps, so [`read_group`] refuses it and the update writer treats
-/// it as the application's save form.
-#[cfg(test)]
-fn application_form_group(doc: &mut CadDocument, g: Handle) {
-    let group = read_group(doc, g).unwrap();
-    assert!(group.sources.is_empty() && group.plots.is_empty());
-    let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(group.alignment), hard_pointer(0)];
-    refs.extend(group.lines.iter().map(|&l| soft_pointer(l)));
-    refs.extend([soft_pointer(0), soft_pointer(0), soft_pointer(0), hard_pointer(group.line_style), hard_pointer(group.label_style)]);
-    let mut strings = vec!["AeccImpSampleLineGroup".to_string(), String::new(), group.name.clone(), String::new()];
-    strings.push("saved".to_string());
-    let common = group.common;
-    put_entity(
-        doc,
-        "AECC_SAMPLE_LINE_GROUP",
-        common,
-        |w| {
-            head(w, WORD_GROUP);
-            bits(w, "0101");
-            bits(w, "00000001");
-            for v in [STAMP, 2, 0, 0] {
-                w.write_bit_long(v);
-            }
-            bits(w, GROUP_HEAD);
-            w.write_bit_long(2);
-            w.write_bit_long(0);
-            bits(w, &GROUP_TAIL[..2]);
-            w.write_bit_long(0);
-            bits(w, &GROUP_TAIL[4..]);
-        },
-        Body { refs, strings },
-    )
-    .unwrap();
-}
-
-/// Writes `h`'s sample line record in the application's save form (the
-/// tests'): the head without the class word, a carried 281-bit prefix
-/// whose first word is the application's line word, then the station, the
-/// sides, the counts and `tail`, with the record's references and texts.
-#[cfg(test)]
-fn app_form_line(doc: &mut CadDocument, h: Handle, station: f64, left: &[(f64, f64)], right: &[(f64, f64)], tail: &str) {
-    use std::fmt::Write as _;
-    let l = read_line(doc, h).unwrap();
-    let mut prefix = String::from("00");
-    for b in 0x4000_813Du32.to_le_bytes() {
-        write!(prefix, "{b:08b}").unwrap();
-    }
-    prefix.push_str(&"0100110101".repeat(24));
-    prefix.push_str("0100110");
-    assert_eq!(prefix.len(), APP_PREFIX_BITS);
-    let sides = [left.to_vec(), right.to_vec()];
-    let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(0)];
-    refs.extend(sides.iter().flatten().map(|_| soft_pointer(0)));
-    refs.extend([hard_pointer(l.style), hard_pointer(l.group)]);
-    refs.extend(l.sections.iter().chain(&l.views).map(|&v| soft_pointer(v)));
-    let strings = ["AeccImpSampleLine", "", l.name.as_str(), ""].iter().map(|s| s.to_string()).collect();
-    let sections = l.sections.len();
-    let views = l.views.len();
-    put_entity(
-        doc,
-        "AECC_SAMPLE_LINE",
-        l.common.clone(),
-        |w| {
-            for v in [80, 0, 80, 80, 0, 0x1002_5F04] {
-                w.write_bit_long(v);
-            }
-            bits(w, &prefix);
-            w.write_bit_double(station);
-            for side in &sides {
-                w.write_bit_long(side.len() as i32);
-                for (offset, delta) in side {
-                    w.write_bit_double(0.0);
-                    w.write_bit_double(*offset);
-                    w.write_bit_double(*delta);
-                }
-            }
-            w.write_bit_long(sections as i32);
-            w.write_bit_long(views as i32);
-            bits(w, tail);
-        },
-        Body { refs, strings },
-    )
-    .unwrap();
 }

@@ -240,9 +240,8 @@ impl CrcRandomEncoder {
                 self.table[self.index]
             };
             let bytes = val.to_le_bytes();
-            for j in 0..(buffer.len() - buf_idx) {
-                buffer[buf_idx + j] = bytes[j];
-            }
+            let rest = buffer.len() - buf_idx;
+            buffer[buf_idx..].copy_from_slice(&bytes[..rest]);
         }
     }
 }
@@ -892,13 +891,11 @@ impl DwgFileHeaderWriterAC21 {
         // correction_factor = floor(max_factor * RS_SYSTEM_K / align8(compressed_size))
         // This maximizes error correction redundancy, matching ref file behavior.
         let aligned_comp = ((page_data.len() as u64 + 7) & !7) as usize;
-        let correction_factor: u64 = if aligned_comp == 0 {
-            1
-        } else {
-            let max_rs_blocks = target_page_size / RS_N; // floor(target / 255)
-            let max_data_capacity = max_rs_blocks * RS_SYSTEM_K;
-            let cf = max_data_capacity / aligned_comp;
-            cf.max(2) as u64 // minimum correction factor of 2
+        let max_rs_blocks = target_page_size / RS_N; // floor(target / 255)
+        let max_data_capacity = max_rs_blocks * RS_SYSTEM_K;
+        let correction_factor: u64 = match max_data_capacity.checked_div(aligned_comp) {
+            Some(cf) => cf.max(2) as u64, // minimum correction factor of 2
+            None => 1,
         };
         let total_size = aligned_comp * correction_factor as usize;
         let factor = total_size.div_ceil(RS_SYSTEM_K);

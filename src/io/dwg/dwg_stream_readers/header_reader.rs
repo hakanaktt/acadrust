@@ -73,7 +73,7 @@ enum SectionReaderInner {
     /// Pre-R2007: single stream, everything inline
     BitReader(DwgBitReader),
     /// R2007+: three-stream merge (main + text + handle)
-    MergedReader(DwgMergedReader),
+    MergedReader(Box<DwgMergedReader>),
 }
 
 struct SectionReader {
@@ -96,7 +96,7 @@ impl SectionReader {
             let total_size_bits = merged.main_mut().read_raw_long();
             merged.setup_text_and_handle(total_size_bits);
             Ok(SectionReader {
-                inner: SectionReaderInner::MergedReader(merged),
+                inner: SectionReaderInner::MergedReader(Box::new(merged)),
             })
         } else {
             // Pre-R2007: single stream, everything inline

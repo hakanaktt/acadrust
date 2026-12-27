@@ -174,7 +174,7 @@ impl SatParser {
         let normal = parts
             .get(1)
             .and_then(|s| s.parse().ok())
-            .unwrap_or(9.9999999999999995e-07);
+            .unwrap_or(1e-6);
         let resfit = parts.get(2).and_then(|s| s.parse().ok());
         Ok((spatial, normal, resfit))
     }
@@ -834,14 +834,14 @@ mod tests {
         let (spatial, normal, resfit) =
             SatParser::parse_tolerance_line("1e-06 9.9999999999999995e-07").unwrap();
         assert!((spatial - 1e-06).abs() < 1e-20);
-        assert!((normal - 9.9999999999999995e-07).abs() < 1e-20);
+        assert!((normal - 1e-6).abs() < 1e-20);
         assert!(resfit.is_none());
 
         // With resfit value (v7+ format)
         let (spatial, normal, resfit) =
             SatParser::parse_tolerance_line("1e-06 9.9999999999999995e-07 1e-10").unwrap();
         assert!((spatial - 1e-06).abs() < 1e-20);
-        assert!((normal - 9.9999999999999995e-07).abs() < 1e-20);
+        assert!((normal - 1e-6).abs() < 1e-20);
         assert!((resfit.unwrap() - 1e-10).abs() < 1e-24);
     }
 

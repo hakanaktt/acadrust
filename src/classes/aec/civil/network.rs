@@ -618,7 +618,7 @@ pub(crate) fn raw_at_span(data: &[u8], span: (usize, usize)) -> Option<f64> {
 /// record's head does not fit (the head's words are 10-bit `bit_long`s
 /// closing a 16-bit `bit_short` word, and the tag is 6 bits), the head
 /// here is its own read.
-
+///
 /// The network record's typed walk; see
 /// [`ToolsetEntity::network_fields`].
 #[derive(Debug, Clone, PartialEq)]

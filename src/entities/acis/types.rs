@@ -145,7 +145,7 @@ impl SatHeader {
             product_version: "ACIS 7.0".to_string(),
             date: "Thu Jan 01 00:00:00 2023".to_string(),
             spatial_resolution: 10.0,
-            normal_tolerance: 9.9999999999999995e-07,
+            normal_tolerance: 1e-6,
             resfit_tolerance: Some(1e-10),
         }
     }
@@ -724,6 +724,7 @@ pub enum Sense {
 
 impl Sense {
     /// Parse from SAT token.
+    #[expect(clippy::should_implement_trait, reason = "renaming this public method or replacing it with a `FromStr` impl would change the public API")]
     pub fn from_str(s: &str) -> Self {
         match s {
             // Keyword form (ACIS 4.0+) and the numeric form pre-4.0 SAT uses
@@ -758,6 +759,7 @@ pub enum Sidedness {
 
 impl Sidedness {
     /// Parse from SAT token.
+    #[expect(clippy::should_implement_trait, reason = "renaming this public method or replacing it with a `FromStr` impl would change the public API")]
     pub fn from_str(s: &str) -> Self {
         match s {
             "double" | "DOUBLE" => Self::Double,

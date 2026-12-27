@@ -496,7 +496,7 @@ fn the_edit_writers_refuse_by_name() {
     assert!(remove_general_segment_label(&mut doc, feature_line).is_err(), "a non-label refuses");
 
     // a missing handle
-    let missing = Handle::new(0xDEAD_0);
+    let missing = Handle::new(0x000D_EAD0);
     assert!(
         set_general_segment_label_position(&mut doc, missing, GeneralSegmentPosition::Ratio(1.5)).is_err(),
         "a missing handle refuses"

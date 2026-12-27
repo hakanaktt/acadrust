@@ -10,12 +10,12 @@ use std::fmt::Write as _;
 /// Compose `transform` into an ACIS body's placement (the SAT `transform`
 /// record) so the solid's actual geometry moves/rotates/scales, instead of
 /// only nudging a reference point. ACIS keeps geometry in body-local space
-/// and a `transform` record places it into the world as `world = scale·(p·M)
-/// + T`; we fold the incoming world transform into that placement and bake
-/// the result into a single 3×3 (scale = 1), which the tessellator applies
-/// verbatim. Binary SAB is decoded, composed, and rewritten as text SAT
-/// (the SAB writer is not lossless for this edit). A parse failure leaves
-/// the data unchanged.
+/// and a `transform` record places it into the world as
+/// `world = scale·(p·M) + T`; we fold the incoming world transform into
+/// that placement and bake the result into a single 3×3 (scale = 1), which
+/// the tessellator applies verbatim. Binary SAB is decoded, composed, and
+/// rewritten as text SAT (the SAB writer is not lossless for this edit). A
+/// parse failure leaves the data unchanged.
 pub(crate) fn compose_acis_placement(acis: &mut AcisData, transform: &Transform) {
     let Some(mut doc) = acis.parse() else {
         return;

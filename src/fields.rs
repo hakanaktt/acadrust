@@ -4651,6 +4651,21 @@ pub fn evaluate_code(
     })
 }
 
+fn attachment(align: i32) -> crate::entities::AttachmentPoint {
+    use crate::entities::AttachmentPoint as A;
+    match align {
+        1 => A::TopLeft,
+        2 => A::TopCenter,
+        3 => A::TopRight,
+        4 => A::MiddleLeft,
+        6 => A::MiddleRight,
+        7 => A::BottomLeft,
+        8 => A::BottomCenter,
+        9 => A::BottomRight,
+        _ => A::MiddleCenter,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4707,20 +4722,5 @@ mod tests {
         }
         assert_eq!(number_in_text("----"), None);
         assert_eq!(mtext_plain("{\\fArial|b0;A}\\PB"), "A B");
-    }
-}
-
-fn attachment(align: i32) -> crate::entities::AttachmentPoint {
-    use crate::entities::AttachmentPoint as A;
-    match align {
-        1 => A::TopLeft,
-        2 => A::TopCenter,
-        3 => A::TopRight,
-        4 => A::MiddleLeft,
-        6 => A::MiddleRight,
-        7 => A::BottomLeft,
-        8 => A::BottomCenter,
-        9 => A::BottomRight,
-        _ => A::MiddleCenter,
     }
 }

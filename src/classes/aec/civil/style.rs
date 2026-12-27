@@ -697,74 +697,6 @@ pub(super) fn marker(data: &[u8], start: usize, end: usize) -> Option<Marker> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn packed(s: &str) -> (Vec<u8>, usize) {
-        let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
-        (s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect(), s.len())
-    }
-
-    #[test]
-    fn reads_both_extra_key_forms() {
-        // B 1, B 1.
-        let (b, len) = packed("1 1");
-        let mut bits = Bits::new(&b, 0, len);
-        assert_eq!(extra_keys(&mut bits), Some(0));
-        assert_eq!(bits.pos, 2);
-        // B 1, BL 1, key 0x10010101 (a reference, no value), BL 1, B 1.
-        let (b, len) = packed("1 0100000001 00 00000001 00000001 00000001 00010000 0100000001 1");
-        let mut bits = Bits::new(&b, 0, len);
-        assert_eq!(extra_keys(&mut bits), Some(1));
-        assert_eq!(bits.pos, len);
-        // A list (BL 32 opens it) is not the block.
-        let (b, len) = packed("0100100000");
-        assert_eq!(extra_keys(&mut Bits::new(&b, 0, len)), None);
-    }
-
-    /// One component record with tag value `v`: visible, ByLayer, lineweight
-    /// -1, linetype scale 1.
-    fn record_bits(v: u8) -> Vec<u8> {
-        let mut bits = String::new();
-        let byte = |b: u8| format!("{b:08b}");
-        for tag in [v, v, 0, v] {
-            if tag == 0 {
-                bits += "10";
-            } else {
-                bits += "01";
-                bits += &byte(tag);
-            }
-        }
-        bits += "1"; // visible
-        bits += "10"; // BS 0
-        bits += "00";
-        for b in 0xC000_0000u32.to_le_bytes() {
-            bits += &byte(b);
-        }
-        bits += &byte(0); // name flags
-        bits += "00";
-        for b in (-1i16).to_le_bytes() {
-            bits += &byte(b);
-        }
-        bits += "01"; // BD 1.0
-        while !bits.len().is_multiple_of(8) {
-            bits.push('0');
-        }
-        bits.as_bytes().chunks(8).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap()).collect()
-    }
-
-    #[test]
-    fn reads_2013_and_2018_component_tags() {
-        for v in [70, 80] {
-            let data = record_bits(v);
-            assert_eq!(record(&mut Bits::new(&data, 0, data.len() * 8)), Some((true, Color::ByLayer, -1, 1.0)), "tag {v}");
-        }
-        let data = record_bits(60);
-        assert_eq!(record(&mut Bits::new(&data, 0, data.len() * 8)), None);
-    }
-}
-
 /// Where a style record's parts lie (bit positions in its main stream).
 pub(crate) struct StyleSpans {
     /// Each settings key, its value and the bits the value takes.
@@ -864,4 +796,72 @@ pub(crate) fn spans(data: &[u8], start: usize, end: usize) -> Option<StyleSpans>
         }
     }
     Some(StyleSpans { keys, refs, header, components, end: bits.pos })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packed(s: &str) -> (Vec<u8>, usize) {
+        let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
+        (s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect(), s.len())
+    }
+
+    #[test]
+    fn reads_both_extra_key_forms() {
+        // B 1, B 1.
+        let (b, len) = packed("1 1");
+        let mut bits = Bits::new(&b, 0, len);
+        assert_eq!(extra_keys(&mut bits), Some(0));
+        assert_eq!(bits.pos, 2);
+        // B 1, BL 1, key 0x10010101 (a reference, no value), BL 1, B 1.
+        let (b, len) = packed("1 0100000001 00 00000001 00000001 00000001 00010000 0100000001 1");
+        let mut bits = Bits::new(&b, 0, len);
+        assert_eq!(extra_keys(&mut bits), Some(1));
+        assert_eq!(bits.pos, len);
+        // A list (BL 32 opens it) is not the block.
+        let (b, len) = packed("0100100000");
+        assert_eq!(extra_keys(&mut Bits::new(&b, 0, len)), None);
+    }
+
+    /// One component record with tag value `v`: visible, ByLayer, lineweight
+    /// -1, linetype scale 1.
+    fn record_bits(v: u8) -> Vec<u8> {
+        let mut bits = String::new();
+        let byte = |b: u8| format!("{b:08b}");
+        for tag in [v, v, 0, v] {
+            if tag == 0 {
+                bits += "10";
+            } else {
+                bits += "01";
+                bits += &byte(tag);
+            }
+        }
+        bits += "1"; // visible
+        bits += "10"; // BS 0
+        bits += "00";
+        for b in 0xC000_0000u32.to_le_bytes() {
+            bits += &byte(b);
+        }
+        bits += &byte(0); // name flags
+        bits += "00";
+        for b in (-1i16).to_le_bytes() {
+            bits += &byte(b);
+        }
+        bits += "01"; // BD 1.0
+        while !bits.len().is_multiple_of(8) {
+            bits.push('0');
+        }
+        bits.as_bytes().chunks(8).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap()).collect()
+    }
+
+    #[test]
+    fn reads_2013_and_2018_component_tags() {
+        for v in [70, 80] {
+            let data = record_bits(v);
+            assert_eq!(record(&mut Bits::new(&data, 0, data.len() * 8)), Some((true, Color::ByLayer, -1, 1.0)), "tag {v}");
+        }
+        let data = record_bits(60);
+        assert_eq!(record(&mut Bits::new(&data, 0, data.len() * 8)), None);
+    }
 }

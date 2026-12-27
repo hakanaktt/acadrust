@@ -271,25 +271,6 @@ pub(crate) fn decode_embedded_entity(
     }
 }
 
-#[cfg(test)]
-mod malformed_tests {
-    use super::*;
-
-    #[test]
-    fn truncated_embedded_curves_remain_opaque() {
-        for type_code in [common::OBJ_LINE, common::OBJ_SPLINE, common::OBJ_LWPOLYLINE] {
-            let decoded = decode_embedded_entity(
-                type_code as i32,
-                1,
-                vec![0],
-                DwgVersion::AC24,
-                DxfVersion::AC1024,
-            );
-            assert!(matches!(decoded, Some(EmbeddedEntity::Unknown { .. })));
-        }
-    }
-}
-
 /// Encode one typed embedded entity to its type-specific DWG body.
 pub(crate) fn encode_embedded_entity(
     entity: &EmbeddedEntity,
@@ -556,6 +537,25 @@ fn write_spline(
         writer.write_bit_long(entity.fit_points.len() as i32);
         for point in &entity.fit_points {
             writer.write_3bit_double(*point);
+        }
+    }
+}
+
+#[cfg(test)]
+mod malformed_tests {
+    use super::*;
+
+    #[test]
+    fn truncated_embedded_curves_remain_opaque() {
+        for type_code in [common::OBJ_LINE, common::OBJ_SPLINE, common::OBJ_LWPOLYLINE] {
+            let decoded = decode_embedded_entity(
+                type_code as i32,
+                1,
+                vec![0],
+                DwgVersion::AC24,
+                DxfVersion::AC1024,
+            );
+            assert!(matches!(decoded, Some(EmbeddedEntity::Unknown { .. })));
         }
     }
 }

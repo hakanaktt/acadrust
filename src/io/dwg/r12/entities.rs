@@ -458,6 +458,7 @@ fn encode_record(
         flag |= 2;
     }
     let is3d = matches!(record.kind.as_str(), "LINE" | "3DLINE" | "POINT" | "3DFACE");
+    #[expect(clippy::if_same_then_else, reason = "the POLYLINE branch is kept apart until its elevation source is confirmed")]
     let elevation = if record.kind == "POLYLINE" {
         record.number(30, record.number(38, 0.))
     } else {

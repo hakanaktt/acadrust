@@ -400,7 +400,7 @@ fn dxf_export_omits_arch_objects_without_a_dxf_body() {
         .unwrap()
         .read()
         .unwrap();
-    assert!(saved.objects.get(&handle).is_none());
+    assert!(!saved.objects.contains_key(&handle));
     let ObjectType::Dictionary(dictionary) = &saved.objects[&root] else {
         panic!()
     };

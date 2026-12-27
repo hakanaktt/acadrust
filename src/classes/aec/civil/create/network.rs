@@ -2587,7 +2587,7 @@ mod tests {
     /// One part-record field after the list's `BL 0`: kind, the two bits,
     /// the type and its value bits.
     fn field(kind: u16, two: &str, ty: u8, value: &str) -> String {
-        format!("{}{}{}{}{}{two}{}{}{}{value}{}", bl(0), bl(80), bs(0x04BE), bl(0), bs(kind), bl(0), "00001000", format!("{ty:08b}"), bl(1))
+        format!("{}{}{}{}{}{two}{}{}{ty:08b}{value}{}", bl(0), bl(80), bs(0x04BE), bl(0), bs(kind), bl(0), "00001000", bl(1))
     }
 
     /// A carrier record's head: class header without keys, the 3-bit tag

@@ -1212,6 +1212,32 @@ pub(super) fn point_number(doc: &CadDocument, point: Handle) -> Result<u32, DxfE
     .ok_or_else(|| invalid("handle is not a COGO point"))
 }
 
+/// The elevation limits of a command's build options (keys 0x03012B05
+/// exclude below, 0x02012B06 minimum, 0x03012B07 exclude above, 0x02012B08
+/// maximum) in the settings node named `command`, a key it lacks taken from
+/// the nodes it inherits from (its owners). No limits when no node keeps
+/// them.
+pub(super) fn command_elevation_limits(doc: &CadDocument, command: &str) -> crate::classes::aec::civil::ElevationLimits {
+    use crate::classes::aec::civil::alignment::KeyValue;
+    use crate::classes::aec::civil::ElevationLimits;
+    let mut at = settings_node(doc, command).map(|n| Handle::new(n.0));
+    let (mut below, mut minimum, mut above, mut maximum) = (None, None, None, None);
+    while let Some(node) = at {
+        for k in settings_keys(doc, node).map(|(_, keys)| keys).unwrap_or_default() {
+            match (k.key, k.value) {
+                (0x0301_2B05, KeyValue::Byte(v)) => below = below.or(Some(v != 0)),
+                (0x0201_2B06, KeyValue::Double(v)) => minimum = minimum.or(Some(v)),
+                (0x0301_2B07, KeyValue::Byte(v)) => above = above.or(Some(v != 0)),
+                (0x0201_2B08, KeyValue::Double(v)) => maximum = maximum.or(Some(v)),
+                _ => {}
+            }
+        }
+        at = object(doc, node).map(|o| o.owner).filter(|o| object(doc, *o).is_some_and(|a| a.dxf_name == "AECC_SETTINGS_NODE"));
+    }
+    let flag = |on: Option<bool>, f: i32| if on == Some(true) { f } else { 0 };
+    ElevationLimits { flags: flag(below, ElevationLimits::EXCLUDE_MINIMUM) | flag(above, ElevationLimits::EXCLUDE_MAXIMUM), minimum: minimum.unwrap_or(0.0), maximum: maximum.unwrap_or(0.0) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1616,30 +1642,4 @@ mod tests {
         assert_eq!(object(&back, groups[0]).unwrap().point_group_numbers(), vec![1, 2, 7]);
     }
 
-}
-
-/// The elevation limits of a command's build options (keys 0x03012B05
-/// exclude below, 0x02012B06 minimum, 0x03012B07 exclude above, 0x02012B08
-/// maximum) in the settings node named `command`, a key it lacks taken from
-/// the nodes it inherits from (its owners). No limits when no node keeps
-/// them.
-pub(super) fn command_elevation_limits(doc: &CadDocument, command: &str) -> crate::classes::aec::civil::ElevationLimits {
-    use crate::classes::aec::civil::alignment::KeyValue;
-    use crate::classes::aec::civil::ElevationLimits;
-    let mut at = settings_node(doc, command).map(|n| Handle::new(n.0));
-    let (mut below, mut minimum, mut above, mut maximum) = (None, None, None, None);
-    while let Some(node) = at {
-        for k in settings_keys(doc, node).map(|(_, keys)| keys).unwrap_or_default() {
-            match (k.key, k.value) {
-                (0x0301_2B05, KeyValue::Byte(v)) => below = below.or(Some(v != 0)),
-                (0x0201_2B06, KeyValue::Double(v)) => minimum = minimum.or(Some(v)),
-                (0x0301_2B07, KeyValue::Byte(v)) => above = above.or(Some(v != 0)),
-                (0x0201_2B08, KeyValue::Double(v)) => maximum = maximum.or(Some(v)),
-                _ => {}
-            }
-        }
-        at = object(doc, node).map(|o| o.owner).filter(|o| object(doc, *o).is_some_and(|a| a.dxf_name == "AECC_SETTINGS_NODE"));
-    }
-    let flag = |on: Option<bool>, f: i32| if on == Some(true) { f } else { 0 };
-    ElevationLimits { flags: flag(below, ElevationLimits::EXCLUDE_MINIMUM) | flag(above, ElevationLimits::EXCLUDE_MAXIMUM), minimum: minimum.unwrap_or(0.0), maximum: maximum.unwrap_or(0.0) }
 }

@@ -17,7 +17,7 @@ fn filled(corners: [(f64, f64); 4], at: (f64, f64)) -> (f64, bool) {
     scene
         .fills
         .iter()
-        .flat_map(|fill| fill.triangles.chunks_exact(3))
+        .flat_map(|fill| fill.triangles.as_chunks::<3>().0.iter())
         .fold((0.0, false), |(area, covered), t| {
             let sides = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
             let inside = sides.iter().all(|s| *s > 0.0) || sides.iter().all(|s| *s < 0.0);

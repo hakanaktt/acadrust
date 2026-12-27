@@ -460,13 +460,10 @@ fn fill_holes(mesh: &mut Mesh, limit: f64) -> usize {
     let mut starts: Vec<usize> = next.keys().copied().collect();
     starts.sort_unstable();
     for start in starts {
-        loop {
-            let Some(&first) = next[&start]
-                .iter()
-                .find(|&&to| !walked.contains_key(&(start, to)))
-            else {
-                break;
-            };
+        while let Some(&first) = next[&start]
+            .iter()
+            .find(|&&to| !walked.contains_key(&(start, to)))
+        {
             walked.insert((start, first), true);
             let mut ring = vec![start];
             let mut current = first;

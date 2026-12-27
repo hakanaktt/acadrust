@@ -6067,7 +6067,7 @@ fn transform_normals(transform: &Transform, normals: &[Vector3]) -> Vec<Vector3>
 /// Aligning the three normals as a group avoids abrupt lighting inversions at
 /// loop seams and keeps Gooch shading stable for conceptual views.
 fn align_normals_to_triangles(triangles: &[Vector3], mut normals: Vec<Vector3>) -> Vec<Vector3> {
-    for (triangle, normal_triplet) in triangles.as_chunks::<3>().0.iter().zip(normals.chunks_exact_mut(3)) {
+    for (triangle, normal_triplet) in triangles.as_chunks::<3>().0.iter().zip(normals.as_chunks_mut::<3>().0.iter_mut()) {
         let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
         if geometric.length_squared() <= 1e-24 {
             continue;
@@ -6931,60 +6931,6 @@ fn find_font_file(
     None
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{align_normals_to_triangles, find_font_file, transform_normals};
-    use crate::types::{Transform, Vector3};
-
-    #[test]
-    fn normal_alignment_uses_all_three_vertex_normals() {
-        let triangle = [Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y];
-        let normals = [
-            Vector3::new(-0.6, 0.0, -0.8),
-            Vector3::new(0.6, 0.0, 0.8),
-            Vector3::UNIT_Z,
-        ];
-        // A wide curved triangle can have one corner normal opposing its
-        // winding while the interpolated normal at its center agrees.
-        for offset in 0..3 {
-            let ordered: Vec<_> = (0..3).map(|i| normals[(i + offset) % 3]).collect();
-            assert_eq!(
-                align_normals_to_triangles(&triangle, ordered.clone()),
-                ordered,
-            );
-            let reversed: Vec<_> = ordered.iter().map(|normal| -*normal).collect();
-            assert_eq!(align_normals_to_triangles(&triangle, reversed), ordered);
-        }
-    }
-
-    #[test]
-    fn mirrored_transform_keeps_normals_aligned_with_face_winding() {
-        let transform = Transform::from_scaling(Vector3::new(-1.0, 1.0, 1.0));
-        let transformed = transform_normals(&transform, &[Vector3::UNIT_Z]);
-        assert_eq!(transformed, vec![-Vector3::UNIT_Z]);
-    }
-
-    #[test]
-    fn font_lookup_retries_an_absolute_path_by_basename() {
-        let root = std::env::temp_dir().join(format!(
-            "acadrust-render-font-lookup-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let expected = root.join("mini.shx");
-        std::fs::write(&expected, b"font").unwrap();
-        let missing_path = root.join("other-machine").join("mini.shx");
-        let found = find_font_file(
-            std::slice::from_ref(&root),
-            &missing_path.to_string_lossy(),
-            &["shp", "shx", ""],
-        );
-        assert_eq!(found, Some(expected));
-        std::fs::remove_file(root.join("mini.shx")).unwrap();
-        std::fs::remove_dir(root).unwrap();
-    }
-}
-
 /// A linetype mark that draws text or a shape.
 fn is_complex_mark(mark: &super::style::PatternMark) -> bool {
     mark.text.is_some() || mark.shape_number.is_some()
@@ -7366,7 +7312,7 @@ fn clip_recent_convex(
         for (triangle, uv) in picture
             .triangles
             .as_chunks::<3>().0.iter()
-            .zip(picture.uvs.chunks_exact(3))
+            .zip(picture.uvs.as_chunks::<3>().0.iter())
         {
             let clipped = clip_picture_triangle(triangle, uv, polygon);
             for (points, coords) in clipped {
@@ -8286,4 +8232,58 @@ fn colour_at(point: Vector3, corner: &[Vector3], rgb: &[[u8; 3]]) -> [u8; 3] {
         let value: f64 = (0..3).map(|i| weight[i] * f64::from(rgb[i][channel])).sum();
         value.round().clamp(0.0, 255.0) as u8
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{align_normals_to_triangles, find_font_file, transform_normals};
+    use crate::types::{Transform, Vector3};
+
+    #[test]
+    fn normal_alignment_uses_all_three_vertex_normals() {
+        let triangle = [Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y];
+        let normals = [
+            Vector3::new(-0.6, 0.0, -0.8),
+            Vector3::new(0.6, 0.0, 0.8),
+            Vector3::UNIT_Z,
+        ];
+        // A wide curved triangle can have one corner normal opposing its
+        // winding while the interpolated normal at its center agrees.
+        for offset in 0..3 {
+            let ordered: Vec<_> = (0..3).map(|i| normals[(i + offset) % 3]).collect();
+            assert_eq!(
+                align_normals_to_triangles(&triangle, ordered.clone()),
+                ordered,
+            );
+            let reversed: Vec<_> = ordered.iter().map(|normal| -*normal).collect();
+            assert_eq!(align_normals_to_triangles(&triangle, reversed), ordered);
+        }
+    }
+
+    #[test]
+    fn mirrored_transform_keeps_normals_aligned_with_face_winding() {
+        let transform = Transform::from_scaling(Vector3::new(-1.0, 1.0, 1.0));
+        let transformed = transform_normals(&transform, &[Vector3::UNIT_Z]);
+        assert_eq!(transformed, vec![-Vector3::UNIT_Z]);
+    }
+
+    #[test]
+    fn font_lookup_retries_an_absolute_path_by_basename() {
+        let root = std::env::temp_dir().join(format!(
+            "acadrust-render-font-lookup-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let expected = root.join("mini.shx");
+        std::fs::write(&expected, b"font").unwrap();
+        let missing_path = root.join("other-machine").join("mini.shx");
+        let found = find_font_file(
+            std::slice::from_ref(&root),
+            &missing_path.to_string_lossy(),
+            &["shp", "shx", ""],
+        );
+        assert_eq!(found, Some(expected));
+        std::fs::remove_file(root.join("mini.shx")).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 }
