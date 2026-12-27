@@ -10,7 +10,6 @@ use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_internal_version;
 use crate::io::dwg::dwg_stream_writers::{object_writer::DwgObjectWriter, DwgMergedWriter};
-use crate::io::dwg::DwgWriter;
 use crate::objects::ObjectType;
 use crate::types::{DxfVersion, Handle};
 use crate::CadDocument;
@@ -690,20 +689,16 @@ pub fn ensure_civil(doc: &mut CadDocument) -> Result<Handle, DxfError> {
     Ok(handle)
 }
 
-/// Turns the proxy objects of civil classes into civil objects.
-///
-/// Only a proxy whose data is in the form of the drawing's own version is a
-/// record of its class here; a DWG save writes it as that class for the same
-/// reason. When one is in another form nothing is changed.
+/// Turns the proxies of civil classes into civil records
+/// ([`super::proxies::adopt_proxies`]), or says why they have to stay.
 fn revive_proxies(doc: &mut CadDocument) -> Result<(), DxfError> {
     let filed = i32::from(dwg_internal_version(doc.version));
-    let mut found = Vec::new();
-    for (handle, object) in crate::document::in_key_order(&doc.objects) {
+    for (_, object) in crate::document::in_key_order(&doc.objects) {
         let ObjectType::ProxyObject(proxy) = object else { continue };
         let class = doc.classes.iter().find(|class| i32::from(class.class_number) == proxy.class_id);
-        let Some(class) = class.filter(|c| toolset_of(&c.dxf_name, &c.cpp_class_name, &c.application_name) == Some(Toolset::Civil)) else {
+        if !class.is_some_and(|c| toolset_of(&c.dxf_name, &c.cpp_class_name, &c.application_name) == Some(Toolset::Civil)) {
             continue;
-        };
+        }
         if proxy.dwg_version != filed {
             let form = match proxy.dwg_version {
                 27 => "2007",
@@ -717,21 +712,11 @@ fn revive_proxies(doc: &mut CadDocument) -> Result<(), DxfError> {
         if proxy.from_dxf || !proxy.dxf_data.is_empty() {
             return Err(invalid("the civil objects of the drawing are proxies in DXF form"));
         }
-        let mut civil = ToolsetObject::new(class.dxf_name.as_str(), *handle, proxy.owner);
-        civil.cpp_class_name.clone_from(&class.cpp_class_name);
-        civil.reactors.clone_from(&proxy.reactors);
-        civil.xdictionary_handle = proxy.xdictionary_handle;
-        found.push(civil);
     }
-    let mut records = DwgWriter::encode_records(doc, found.iter().map(|civil| civil.handle))?;
-    for mut civil in found {
-        let record = records.remove(&civil.handle).ok_or_else(|| invalid("a civil proxy object cannot be read"))?;
-        civil.raw_dwg_data = Some(record.data);
-        civil.raw_dwg_handle_bits = record.handle_bits;
-        civil.raw_dwg_version = Some(record.version);
-        doc.objects.insert(civil.handle, ObjectType::Civil(civil));
+    match super::proxies::adopt_proxies(doc)? {
+        0 => Err(invalid("the civil objects of the drawing are proxies that cannot be taken back")),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// A node's fields after its child keys, its references after its

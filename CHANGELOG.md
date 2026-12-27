@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Civil: `adopt_proxies` takes civil records back from proxies** - a DXF, and a DWG saved by a program without the civil classes, hold them as `ACAD_PROXY_OBJECT` and `ACAD_PROXY_ENTITY`, so nothing civil could be read from such a drawing or added to it.
 - **Civil: objects are made in a drawing that came back from a DXF** - its civil tree is then kept as proxy objects, and every writer refused it with "root tree node cannot be read". `ensure_civil` turns them back into civil objects when they are in the form of the drawing's own version. A tree in the form of another version, and a drawing before DWG 2007, are refused with the version to save it as, and one written by another release of the application is named as such (HakanSeven12/OpenCADStudio#6068).
 - **Render: more of a PDF underlay is drawn** - a curve went on from an end that had not been placed, a line after a rectangle or a closed path lost its first piece, and the `v` and `y` curves were left out.
 - **DXF: a table's on/off values in integer groups are read** - the title and header rows a table turns off (280, 281), its rows without a background (283) and the hidden borders of its content (93) were lost (#1943).
