@@ -66,11 +66,10 @@ impl SatDocument {
                 }
             }
             // which end of the edge the vertex is
-            if from > 208 && release <= 208 && kind == "vertex" {
-                if tokens.get(2).is_some_and(is_integer) {
+            if from > 208 && release <= 208 && kind == "vertex"
+                && tokens.get(2).is_some_and(is_integer) {
                     tokens.remove(2);
                 }
-            }
             record.raw_text = None;
         }
         made.header.version = SatVersion::new(release, 0, 0);

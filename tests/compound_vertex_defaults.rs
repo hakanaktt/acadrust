@@ -81,7 +81,7 @@ fn assert_dxf_vertices(doc: &CadDocument, layer: &str, color_index: i16) {
     let lines: Vec<_> = text.lines().collect();
     let mut vertex = None;
     let mut count = 0;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         let code: i16 = pair[0].trim().parse().unwrap();
         let value = pair[1].trim();
         if code == 0 {

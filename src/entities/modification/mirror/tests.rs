@@ -1154,8 +1154,8 @@ fn mirror_invalidates_verbatim_dwg_geometry_records() {
         EntityType::Ellipse(Ellipse::new()),
         EntityType::LwPolyline(LwPolyline::new()),
         EntityType::Text(Text::new()),
-        EntityType::MText(Box::new(MText::new())),
-        EntityType::Hatch(Box::new(Hatch::new())),
+        EntityType::MText(Box::default()),
+        EntityType::Hatch(Box::default()),
         EntityType::Face3D(Face3D::triangle(
             Vector3::ZERO,
             Vector3::UNIT_X,
@@ -1587,7 +1587,7 @@ pub(crate) struct NativeMirrorCase {
 fn native_entity(fragment: &str) -> EntityType {
     let lines: Vec<_> = fragment.lines().collect();
     let fragment: String = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| {
             let value = pair[1]
                 .parse::<f64>()
@@ -1620,7 +1620,7 @@ fn canonical_entity_pairs(entity: EntityType) -> Vec<(i32, String)> {
     let text = String::from_utf8(bytes).unwrap();
     let lines: Vec<_> = text.lines().collect();
     let pairs: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| {
             (
                 pair[0].trim().parse::<i32>().unwrap(),

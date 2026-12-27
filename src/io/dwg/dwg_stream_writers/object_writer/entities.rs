@@ -53,7 +53,7 @@ fn entity_stored_header(
     // A true colour's word (0x8000, no book colour) can keep an index.
     let true_color_index = (common.color_word & 0xC000 == 0x8000
         && common.color_word & 0x1FFF != 0)
-        .then(|| (common.color, common.color_word & 0x1FFF));
+        .then_some((common.color, common.color_word & 0x1FFF));
     let mut handles = Vec::new();
     if let Ok((_, mut reader)) = objects.read_raw_record(raw, handle_bits) {
         reader.set_ref_handle(common.common.handle);

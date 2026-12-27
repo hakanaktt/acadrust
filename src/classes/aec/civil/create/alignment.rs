@@ -243,7 +243,7 @@ pub(super) fn default_style(doc: &CadDocument) -> Option<u64> {
     let tree = root_node(doc, 31)?;
     let o = object(doc, tree)?;
     let (data, start, end) = fields_of(o)?;
-    let mut b = super::super::bits::Bits::new(&data, start, end);
+    let mut b = super::super::bits::Bits::new(data, start, end);
     (b.bit_long()? == 31).then_some(())?;
     let n = usize::try_from(b.bit_long()?).ok()?;
     let keys = (0..n).map(|_| b.bit_long()).collect::<Option<Vec<_>>>()?;
@@ -3479,7 +3479,7 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     let d = a.decode();
     let name = d.strings.get(3)?.clone();
     let (data, start, end) = a.main_stream()?;
-    let mut b = super::super::bits::Bits::new(&data, start, end);
+    let mut b = super::super::bits::Bits::new(data, start, end);
     for _ in 0..6 {
         b.bit_long()?;
     }
@@ -3676,7 +3676,7 @@ fn rewrite_with_timing(doc: &mut CadDocument, alignment: Handle, w: Written, bef
     for p in profiles.iter().filter(|p| p.id != [0; 16] && w.anchors.iter().all(|a| a.id != p.id)) {
         anchors.push(anchor_at(&w.elements, start, PROFILE_ANCHOR, p.id, start).ok_or_else(|| invalid("the alignment's start cannot be placed"))?);
     }
-    anchors.sort_by(|a, b| a.id.cmp(&b.id));
+    anchors.sort_by_key(|a| a.id);
     // New superelevation curves replace the alignment's; the keys carry
     // the superelevation type key when the record gains its block.
     let keys = if timing.superelevation.is_empty() { &w.keys } else { &w.keys_superelevation };
@@ -4585,10 +4585,7 @@ mod subrow_update {
         };
         let mut windows: Vec<(usize, usize)> = Vec::new();
         for d in [&doc, &app] {
-            match keys_span(d) {
-                Some((lo, hi)) => windows.push((lo, hi)),
-                None => {}
-            }
+            if let Some((lo, hi)) = keys_span(d) { windows.push((lo, hi)) }
         }
         // Mask windows from both records' known identifiers: decode each
         // record's anchors and timing-with-ids via a full read.

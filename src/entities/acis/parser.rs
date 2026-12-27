@@ -199,7 +199,7 @@ impl SatParser {
         // word can be split across entries (e.g., "reversed" → "rev\nersed").
         // Since records are '#'-terminated, newlines within record text are
         // purely DXF line-boundary artifacts and can be safely removed.
-        let remaining = remaining.replace('\n', "").replace('\r', "");
+        let remaining = remaining.replace(['\n', '\r'], "");
 
         // Split by '#' to get individual records, then heal splits that landed
         // inside a string.

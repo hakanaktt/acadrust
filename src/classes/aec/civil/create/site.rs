@@ -935,7 +935,7 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
                 if !split {
                     let joined = face_cycles(old, o).len() > face_cycles(a, f).len();
                     match intact.and_then(|e| round.iter().position(|h| *h == e)) {
-                        Some(i) if joined => (i..i + round.len()).map(|s| round[s % round.len()]).filter(|h| on_line(*h)).last(),
+                        Some(i) if joined => (i..i + round.len()).map(|s| round[s % round.len()]).rfind(|h| on_line(*h)),
                         Some(i) => Some(round[i]),
                         None => after(),
                     }
@@ -1324,7 +1324,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     let on_feature_lines: Vec<i32> = members.iter().zip(&arrangement.edges).filter(|(m, _)| m.kind == MemberKind::FeatureLine).flat_map(|(_, e)| e.vertices.iter().map(|v| v.node)).collect();
     let splits = new_line.is_some_and(|k| arrangement_of(&members[..k], next.outside).is_ok_and(|before| before.faces.len() < arrangement.faces.len()));
     let met_by_new: Vec<bool> = arrangement.edges.iter().map(|e| new_line.is_some_and(|k| e.vertices.iter().any(|v| arrangement.edges[k].vertices.iter().any(|w| w.node == v.node)))).collect();
-    if let Some((k, _)) = members.iter().enumerate().last().filter(|(_, m)| m.kind == MemberKind::FeatureLine && m.ids.is_empty()) {
+    if let Some((k, _)) = members.iter().enumerate().next_back().filter(|(_, m)| m.kind == MemberKind::FeatureLine && m.ids.is_empty()) {
         let on_feature_lines: Vec<i32> = members.iter().zip(&arrangement.edges).filter(|(m, _)| m.kind == MemberKind::FeatureLine).flat_map(|(_, e)| e.vertices.iter().filter(|v| v.inserted).map(|v| v.node)).collect();
         let lot_lines: Vec<&super::arrangement::Edge> = members.iter().zip(&arrangement.edges).filter(|(m, _)| matches!(m.kind, MemberKind::LotLine { .. })).map(|(_, e)| e).collect();
         let new_line = &arrangement.edges[k];
@@ -7387,7 +7387,7 @@ mod tests {
         // The surviving piece stands; the rewritten line re-bases its
         // station at its own first point (the piece's `station` is the
         // distance along the line from the line's first point).
-        assert_eq!((after[0].start, after[0].end, after[0].bulge, after[0].length), ((pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length)));
+        assert_eq!((after[0].start, after[0].end, after[0].bulge, after[0].length), (pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length));
         assert_eq!(after[0].station, 0.0);
         let path = std::env::temp_dir().join(format!("civil-lot-piece-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -7395,7 +7395,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let read = lot_line_pieces(&back, t_line).expect("the line survives the round trip");
         assert_eq!(read.len(), 1);
-        assert_eq!((read[0].start, read[0].end, read[0].bulge, read[0].length), ((pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length)));
+        assert_eq!((read[0].start, read[0].end, read[0].bulge, read[0].length), (pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length));
     }
     /// What the application changes when a parcel is erased (the
     /// 2026-12-13 user-click pair; the drawing is read under
@@ -7617,7 +7617,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            v.sort_by(|a, b| a.0.value().cmp(&b.0.value()));
+            v.sort_by_key(|a| a.0.value());
             v
         };
         let parcels_of = |doc: &CadDocument| {
@@ -7634,7 +7634,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            v.sort_by(|a, b| a.0.value().cmp(&b.0.value()));
+            v.sort_by_key(|a| a.0.value());
             v
         };
         let before_sites = sites_of(&before);

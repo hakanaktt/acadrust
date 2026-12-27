@@ -383,7 +383,7 @@ pub(super) fn read_group(doc: &CadDocument, group: Handle) -> Option<Group> {
     let is_line = |h: u64| arch(doc, Handle::new(h)).is_some_and(|l| l.dxf_name == "AECC_SAMPLE_LINE");
     let n = middle.iter().take_while(|h| is_line(**h)).count();
     let rest = &middle[n..];
-    (rest.len() % 2 == 0).then_some(())?;
+    rest.len().is_multiple_of(2).then_some(())?;
     let sources: Vec<(u64, u64)> = rest.chunks(2).map(|c| (c[0], c[1])).collect();
     let strings = a.decode().strings;
     let mut want = vec![String::new()];
@@ -927,7 +927,7 @@ fn sections_count_slot(data: &ToolsetEntity) -> Option<(usize, i32)> {
     } else {
         return None;
     };
-    crate::classes::aec::civil::sample_lines::sections_count_at(&stream, start, end)
+    crate::classes::aec::civil::sample_lines::sections_count_at(stream, start, end)
 }
 
 /// Decrements the packed `BL` at the payload's bit offset `at` by `by`,
@@ -2062,8 +2062,7 @@ mod tests {
             g,
             &[SampleLineUpdate { line: a, station: Some(90.0), swath: None }],
         )
-        .err()
-        .expect("a move across the neighbours must refuse");
+        .expect_err("a move across the neighbours must refuse");
         assert!(
             err.to_string().contains("the application's save form of the group"),
             "the refusal names the group's save form: {err}"
@@ -2111,14 +2110,12 @@ mod tests {
         // would have been written by now under a write-as-you-qualify
         // order.
         let err = set_sample_line_stations(&mut doc, g, &[upd(a, 40.0), upd(b, 45.0), upd(c, 150.0)])
-            .err()
-            .expect("the last line must refuse");
+            .expect_err("the last line must refuse");
         assert!(err.to_string().contains("off the alignment"), "{err}");
         assert_eq!(before, [g, a, b, c].map(|h| raw(&doc, h)).to_vec());
         // The same with a not-a-number station.
         let err = set_sample_line_stations(&mut doc, g, &[upd(a, 40.0), upd(b, 45.0), upd(c, f64::NAN)])
-            .err()
-            .expect("the last line must refuse");
+            .expect_err("the last line must refuse");
         assert!(err.to_string().contains("not a finite number"), "{err}");
         assert_eq!(before, [g, a, b, c].map(|h| raw(&doc, h)).to_vec());
     }
@@ -2312,8 +2309,7 @@ mod tests {
                         swath: None,
                     }],
                 )
-                .err()
-                .expect("{name}: a move across the neighbours must refuse");
+                .expect_err("{name}: a move across the neighbours must refuse");
                 println!("  {name}: the reorder refusal: {err}");
                 assert_eq!(before, all(&probe), "{name}: the refused move changed records");
                 reorder_refused += 1;

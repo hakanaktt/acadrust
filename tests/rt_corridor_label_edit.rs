@@ -431,7 +431,7 @@ fn the_delete_writer_removes_the_label_and_nothing_else() {
 
     remove_general_segment_label(&mut doc, removed).expect("the label removes");
     assert!(
-        matches!(doc.get_entity(removed), None),
+        doc.get_entity(removed).is_none(),
         "the record is gone"
     );
 

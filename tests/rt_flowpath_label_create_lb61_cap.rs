@@ -62,16 +62,6 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn aec_raw(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
-    match doc.get_entity(Handle::new(handle)) {
-        Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
 fn aec_of(doc: &CadDocument, handle: u64) -> Option<String> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {

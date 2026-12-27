@@ -188,7 +188,7 @@ fn plain_polyline2d_downsaves_to_lwpolyline_r2000_plus() {
 fn spline_fit_polyline2d_keeps_legacy_form() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let mut pl = plain_polyline();
-    pl.flags = pl.flags | PolylineFlags::SPLINE_FIT;
+    pl.flags |= PolylineFlags::SPLINE_FIT;
     doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
 
     let output = write_text(&doc);
@@ -205,7 +205,7 @@ fn spline_fit_polyline2d_keeps_legacy_form() {
 fn polyface_mesh_flags_keep_legacy_form() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let mut pl = plain_polyline();
-    pl.flags = pl.flags | PolylineFlags::POLYFACE_MESH;
+    pl.flags |= PolylineFlags::POLYFACE_MESH;
     doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
 
     let output = write_text(&doc);

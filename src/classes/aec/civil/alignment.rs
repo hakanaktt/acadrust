@@ -835,7 +835,7 @@ fn type_end(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 
 fn raw_bit_long(bits: &mut Bits<'_>) -> Option<i32> {
     // Only the full-width BL form: a type written compactly is not a header.
-    (bits.bit()? == false && bits.bit()? == false).then_some(())?;
+    (!bits.bit()? && !bits.bit()?).then_some(())?;
     bits.raw_long()
 }
 
@@ -3113,7 +3113,7 @@ fn spiral_line_spiral(from: State, to: State) -> Option<(Vec<Vector2>, State)> {
             let miss = end_of(a, l).distance(&to.point);
             let b = b_of(a);
             if a >= -1e-6 && l >= -1e-6 && b >= -1e-6 && miss < TOLERANCE
-                && best.map_or(true, |(_, _, m)| miss < m)
+                && best.is_none_or(|(_, _, m)| miss < m)
             {
                 best = Some((a.max(0.0), l.max(0.0), miss));
             }
@@ -3216,7 +3216,7 @@ fn reverse_curves(
                 ],
             );
             let miss = cross(solved.1.point - b, v).abs();
-            if miss < TOLERANCE && best.as_ref().map_or(true, |(m, _)| miss < *m) {
+            if miss < TOLERANCE && best.as_ref().is_none_or(|(m, _)| miss < *m) {
                 best = Some((miss, solved));
             }
         }

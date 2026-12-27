@@ -60,7 +60,7 @@ pub(crate) fn resolve_style(
     sheet: bool,
 ) -> Style {
     let layer_name = effective_layer_ref(&common.layer, frame);
-    let layer = doc.layers.get(&layer_name);
+    let layer = doc.layers.get(layer_name);
     let color = inherit_color(common.color, frame);
     let color = if matches!(color, Color::ByLayer) {
         layer.map(|layer| layer.color).unwrap_or(Color::WHITE)
@@ -240,7 +240,7 @@ pub(crate) fn pattern_elements(
                 text: None,
                 shape_number: None,
                 style_name: std::borrow::Cow::Borrowed("Standard"),
-                scale: scale,
+                scale,
                 rotation: 0.0,
                 absolute: false,
                 upright: false,

@@ -896,19 +896,19 @@ mod tests {
         let mut lists: Vec<Vec<Vec<LabelOverrideProperty>>> = vec![Vec::new(); n];
         lists[0] = vec![vec![LabelOverrideProperty { id: 7, set: 0x0CC0, value: LabelOverrideValue::Double(1.0) }]];
         let u = BandSectionLabelGroupUpdate { overrides: Some(lists), ..Default::default() };
-        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+        assert!(set_band_section_label_group(&mut doc, groups[0], &u).is_err());
         // A drag on the one-slot data band record.
         let mut lists: Vec<Vec<Vec<LabelOverrideProperty>>> = vec![Vec::new(); n];
         lists[0] = vec![vec![LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([1.0, 2.0, 0.0]) }]];
         let u = BandSectionLabelGroupUpdate { overrides: Some(lists), ..Default::default() };
-        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+        assert!(set_band_section_label_group(&mut doc, groups[0], &u).is_err());
 
         let (mut doc, band_group, _grade_group) = section_stage();
         let u = BandSectionLabelGroupUpdate {
             overrides: Some(vec![vec![vec![LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([1.0, 2.0, 0.0]) }]]]),
             ..Default::default()
         };
-        assert!(matches!(set_band_section_label_group(&mut doc, band_group, &u), Err(_)));
+        assert!(set_band_section_label_group(&mut doc, band_group, &u).is_err());
     }
 
     /// A created group's removal leaves every other record: the record
@@ -947,13 +947,13 @@ mod tests {
             })
             .unwrap();
         // Not a civil record, and a record of another class.
-        assert!(matches!(set_band_section_label_group(&mut doc, Handle::new(0xDEAD), &BandSectionLabelGroupUpdate::default()), Err(_)));
-        assert!(matches!(set_band_section_label_group(&mut doc, al, &BandSectionLabelGroupUpdate::default()), Err(_)));
-        assert!(matches!(remove_band_section_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
-        assert!(matches!(remove_band_section_label_group(&mut doc, al), Err(_)));
+        assert!(set_band_section_label_group(&mut doc, Handle::new(0xDEAD), &BandSectionLabelGroupUpdate::default()).is_err());
+        assert!(set_band_section_label_group(&mut doc, al, &BandSectionLabelGroupUpdate::default()).is_err());
+        assert!(remove_band_section_label_group(&mut doc, Handle::new(0xDEAD)).is_err());
+        assert!(remove_band_section_label_group(&mut doc, al).is_err());
         // An override count the record does not hold.
         let u = BandSectionLabelGroupUpdate { overrides: Some(vec![Vec::new(); 5]), ..Default::default() };
-        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+        assert!(set_band_section_label_group(&mut doc, groups[0], &u).is_err());
         // A record that does not re-encode bit for bit.
         let (_, start, _) = entity(&doc, groups[0]).label_group_record_at().unwrap();
         let bit = start + 300;
@@ -967,8 +967,8 @@ mod tests {
             _ => panic!("missing"),
         }
         let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None, style: None };
-        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
-        assert!(matches!(remove_band_section_label_group(&mut doc, groups[0]), Err(_)));
+        assert!(set_band_section_label_group(&mut doc, groups[0], &u).is_err());
+        assert!(remove_band_section_label_group(&mut doc, groups[0]).is_err());
     }
 
     /// The captured application records (the LABELCD1_CAP_DIR stages:
@@ -1100,10 +1100,7 @@ mod tests {
         assert_eq!(group(&doc, 0x27EA).typed_handles(), group(&p2, 0x27EA).typed_handles(), "P2: the restyle's references");
         // A style that is not a collector style is refused by name (the
         // section — an entity, not a style object).
-        assert!(matches!(
-            set_band_section_label_group(&mut doc, Handle::new(0x27EA), &BandSectionLabelGroupUpdate { style: Some(Handle::new(0x1C9F)), ..Default::default() }),
-            Err(_)
-        ));
+        assert!(set_band_section_label_group(&mut doc, Handle::new(0x27EA), &BandSectionLabelGroupUpdate { style: Some(Handle::new(0x1C9F)), ..Default::default() }).is_err());
         // (2) the drag: P1's 0x27ED, its fourth label dragged by the
         // captured offset — the override block and the anchor pair
         // (soft 0, hard 0) after the label's slots, the closing view

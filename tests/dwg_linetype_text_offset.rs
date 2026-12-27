@@ -3,7 +3,7 @@
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::tables::{LineType, LineTypeComplexContent, LineTypeComplexData, LineTypeElement};
 use acadrust::types::DxfVersion;
-use acadrust::{CadDocument, TableEntry};
+use acadrust::CadDocument;
 
 const VERSIONS: [DxfVersion; 3] = [DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032];
 

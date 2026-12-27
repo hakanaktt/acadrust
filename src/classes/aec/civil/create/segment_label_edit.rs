@@ -409,7 +409,7 @@ mod tests {
                 // The text-style anchor slot the application appends with
                 // a text override: the collector's text style, hard-pointed
                 // after the styles.
-                assert_eq!(refs.last().map(|r| *r), Some((15094, 5)), "{stage}: the text-style anchor slot");
+                assert_eq!(refs.last().copied(), Some((15094, 5)), "{stage}: the text-style anchor slot");
             }
             let back = roundtrip(&doc, stage);
             let (back_record, _, _) = record_of(&back, 0x396D);
@@ -558,10 +558,10 @@ mod tests {
             })
             .unwrap();
         // Not a civil record, and a record of another class.
-        assert!(matches!(set_segment_label(&mut doc, Handle::new(0xDEAD), &SegmentLabelUpdate { overrides: Vec::new() }), Err(_)));
-        assert!(matches!(set_segment_label(&mut doc, other, &SegmentLabelUpdate { overrides: Vec::new() }), Err(_)));
-        assert!(matches!(remove_segment_label(&mut doc, Handle::new(0xDEAD)), Err(_)));
-        assert!(matches!(remove_segment_label(&mut doc, other), Err(_)));
+        assert!(set_segment_label(&mut doc, Handle::new(0xDEAD), &SegmentLabelUpdate { overrides: Vec::new() }).is_err());
+        assert!(set_segment_label(&mut doc, other, &SegmentLabelUpdate { overrides: Vec::new() }).is_err());
+        assert!(remove_segment_label(&mut doc, Handle::new(0xDEAD)).is_err());
+        assert!(remove_segment_label(&mut doc, other).is_err());
         // A record that does not re-encode bit for bit.
         let h = handle_of(&doc, 0x396D);
         let a = doc
@@ -585,7 +585,7 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        assert!(matches!(set_segment_label(&mut doc, h, &SegmentLabelUpdate { overrides: Vec::new() }), Err(_)));
-        assert!(matches!(remove_segment_label(&mut doc, h), Err(_)));
+        assert!(set_segment_label(&mut doc, h, &SegmentLabelUpdate { overrides: Vec::new() }).is_err());
+        assert!(remove_segment_label(&mut doc, h).is_err());
     }
 }

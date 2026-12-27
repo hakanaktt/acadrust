@@ -672,7 +672,7 @@ fn normals_are_unit_length_and_follow_the_winding() {
             continue;
         }
         let indices = glb.indices(primitive["indices"].as_u64().unwrap());
-        for triangle in indices.chunks_exact(3) {
+        for triangle in indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|corner| {
                 let p = &positions[triangle[corner] as usize];
                 [p[0] as f64, p[1] as f64, p[2] as f64]
@@ -1032,7 +1032,7 @@ fn tiny_triangles_are_written_without_panicking() {
 fn solid_fill(triangles: Vec<Vector3>) -> acadrust::render::Fill {
     use acadrust::render::{DrawPath, EntityRef, Fill, LightingModel, Style};
     let normals = triangles
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .flat_map(|t| {
             let n = (t[1] - t[0]).cross(&(t[2] - t[0])).normalize();
             [n, n, n]
@@ -1143,7 +1143,7 @@ fn glb_open_edges(glb: &Glb) -> usize {
                 .collect::<Vec<_>>()
         };
         let mut count: HashMap<(Vec<u32>, Vec<u32>), usize> = HashMap::new();
-        for t in indices.chunks_exact(3) {
+        for t in indices.as_chunks::<3>().0 {
             for k in 0..3 {
                 let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
                 let edge = if a < b { (a, b) } else { (b, a) };
@@ -1161,7 +1161,7 @@ fn glb_area(glb: &Glb) -> f64 {
     for primitive in glb.primitives() {
         let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
         let indices = glb.indices(primitive["indices"].as_u64().unwrap());
-        for t in indices.chunks_exact(3) {
+        for t in indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|k| {
                 let v = &positions[t[k] as usize];
                 [v[0] as f64, v[1] as f64, v[2] as f64]
@@ -1196,7 +1196,7 @@ fn covered(glb: &Glb, point: [f64; 3]) -> bool {
     for primitive in glb.primitives() {
         let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
         let indices = glb.indices(primitive["indices"].as_u64().unwrap());
-        for t in indices.chunks_exact(3) {
+        for t in indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|k| {
                 let v = &positions[t[k] as usize];
                 [v[0] as f64, v[1] as f64, v[2] as f64]

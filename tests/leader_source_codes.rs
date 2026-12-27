@@ -16,7 +16,7 @@ fn replace_dxf_values(drawing: &CadDocument, record: &str, changes: &[(i32, &str
     let text = String::from_utf8(DxfWriter::new(drawing).write_to_vec().unwrap()).unwrap();
     let lines: Vec<_> = text.lines().collect();
     let mut pairs: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|p| (p[0].trim().parse::<i32>().unwrap(), p[1]))
         .collect();
     let start = pairs

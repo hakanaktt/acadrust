@@ -383,7 +383,7 @@ fn override_property(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::
     let set = p.set.to_le_bytes();
     w.write_byte(set[0]);
     w.write_byte(set[1]);
-    bits(w, &format!("{:07b}", (&p.value).type_bits()));
+    bits(w, &format!("{:07b}", p.value.type_bits()));
     match &p.value {
         LabelOverrideValue::Byte(v) => w.write_byte(*v),
         LabelOverrideValue::Double(v) => w.write_bit_double(*v),
@@ -2301,8 +2301,8 @@ mod tests {
         let style = crate::classes::aec::civil::add_point_label_style(&mut doc, "REMOVE LABEL 2", |_| {}).unwrap();
         let h = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
         // Not a civil record, and a record of another class.
-        assert!(matches!(remove_alignment_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
-        assert!(matches!(remove_alignment_label_group(&mut doc, al), Err(_)));
+        assert!(remove_alignment_label_group(&mut doc, Handle::new(0xDEAD)).is_err());
+        assert!(remove_alignment_label_group(&mut doc, al).is_err());
         // A record that is not one this crate reads.
         let common = match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
@@ -2311,7 +2311,7 @@ mod tests {
         put_entity(&mut doc, "AECC_ALIGNMENT_STATION_LABEL_GROUP", common, |w| {
             w.write_bit_long(0x1234_5678);
         }, Body { refs: vec![], strings: vec![] }).unwrap();
-        assert!(matches!(remove_alignment_label_group(&mut doc, h), Err(_)));
+        assert!(remove_alignment_label_group(&mut doc, h).is_err());
         // A record that does not re-encode bit for bit (a corrupted
         // class body bit).
         let h2 = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
@@ -2326,7 +2326,7 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        assert!(matches!(remove_alignment_label_group(&mut doc, h2), Err(_)));
+        assert!(remove_alignment_label_group(&mut doc, h2).is_err());
     }
 
     /// The captured application records (the LABELCRUD_CAP_DIR stages:

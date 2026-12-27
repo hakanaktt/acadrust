@@ -46,7 +46,7 @@ fn preserves_embedded_body(
     if encoded.type_code != type_code
         || encoded.bit_length > bit_length
         || bit_length - encoded.bit_length > 7
-        || (encoded.bit_length != bit_length && bit_length % 8 != 0)
+        || (encoded.bit_length != bit_length && !bit_length.is_multiple_of(8))
         || bytes.len() < bit_length.div_ceil(8)
         || encoded.bytes.len() < encoded.bit_length.div_ceil(8)
     {

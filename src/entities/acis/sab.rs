@@ -375,7 +375,7 @@ impl SabWriter {
         let mut active_steps = layout.steps;
 
         // Skip the first Pointer token (v700 unknown/$-1) to count geometry tokens
-        let geom_start = tokens.iter().position(|t| Self::is_numeric(t));
+        let geom_start = tokens.iter().position(Self::is_numeric);
 
         while i < tokens.len() {
             // ACIS subtype names and geometry keywords use identifier tags,
@@ -849,7 +849,7 @@ impl SabWriter {
                 return Vec::new();
             };
             let values = position + 1..position + 1 + count;
-            if tokens.get(values.clone()).map_or(true, |values| {
+            if tokens.get(values.clone()).is_none_or(|values| {
                 values.iter().any(|value| value.as_float().is_none())
             }) {
                 return Vec::new();
@@ -1214,7 +1214,7 @@ impl SabReader {
         // We collect all 0x0E subtypes, then read the final 0x0D base type,
         // and join them with hyphens to reconstruct the SAT entity type name.
         let mut subtype_parts: Vec<String> = Vec::new();
-        let entity_type;
+        
 
         // Collect all subtype prefixes (0x0E)
         while pos < data.len() && data[pos] == tags::SUBTYPE {
@@ -1236,12 +1236,12 @@ impl SabReader {
         pos = new_pos;
 
         // Reconstruct compound name: subtypes joined with hyphens + base type
-        if subtype_parts.is_empty() {
-            entity_type = base_type;
+        let entity_type = if subtype_parts.is_empty() {
+            base_type
         } else {
             subtype_parts.push(base_type);
-            entity_type = subtype_parts.join("-");
-        }
+            subtype_parts.join("-")
+        };
 
         let subtype_name = entity_type
             .contains('-')

@@ -22,7 +22,7 @@ fn app_drawing(name: &str) -> Option<acadrust::CadDocument> {
     Some(DwgReader::from_file(&path).unwrap().read().unwrap())
 }
 
-fn by_number<'a>(points: &'a [CogoPoint], number: u32) -> &'a CogoPoint {
+fn by_number(points: &[CogoPoint], number: u32) -> &CogoPoint {
     points.iter().find(|p| p.number == number).unwrap_or_else(|| panic!("point {number} missing"))
 }
 

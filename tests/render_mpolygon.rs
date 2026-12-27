@@ -124,15 +124,15 @@ fn a_bow_tie_loop_fills_both_lobes() {
     let scene = compiled(hatch, None);
     let triangles = &scene.fills[0].triangles;
     let area: f64 = triangles
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|t| ((t[1] - t[0]).cross(&(t[2] - t[0]))).length() / 2.0)
         .sum();
     assert!((area - 50.0).abs() < 1e-9, "two lobes of 25, got {area}");
-    let left = triangles.chunks_exact(3).any(|t| t.iter().all(|p| p.x <= 5.0 + 1e-9));
-    let right = triangles.chunks_exact(3).any(|t| t.iter().all(|p| p.x >= 5.0 - 1e-9));
+    let left = triangles.as_chunks::<3>().0.iter().any(|t| t.iter().all(|p| p.x <= 5.0 + 1e-9));
+    let right = triangles.as_chunks::<3>().0.iter().any(|t| t.iter().all(|p| p.x >= 5.0 - 1e-9));
     assert!(left && right, "both lobes filled");
     assert!(
-        triangles.chunks_exact(3).all(|t| t.iter().all(|p| p.x <= 5.0 + 1e-9) || t.iter().all(|p| p.x >= 5.0 - 1e-9)),
+        triangles.as_chunks::<3>().0.iter().all(|t| t.iter().all(|p| p.x <= 5.0 + 1e-9) || t.iter().all(|p| p.x >= 5.0 - 1e-9)),
         "no triangle spans the crossing"
     );
 }

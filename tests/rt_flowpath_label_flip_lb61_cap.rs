@@ -183,7 +183,7 @@ fn the_captured_from_untouched_flip_rebuilds_the_application_s_label() {
     // bytes, the application's own save noise — the stage pairs prove
     // it), which the crate carries at stage 1's bytes, as any crate
     // write must.
-    let mut aec_raws = |doc: &CadDocument| -> std::collections::BTreeMap<u64, Option<Vec<u8>>> {
+    let aec_raws = |doc: &CadDocument| -> std::collections::BTreeMap<u64, Option<Vec<u8>>> {
         let mut m: std::collections::BTreeMap<u64, Option<Vec<u8>>> = doc
             .entities()
             .filter_map(|e| match e {

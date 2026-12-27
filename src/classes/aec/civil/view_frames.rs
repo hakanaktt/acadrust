@@ -379,7 +379,7 @@ mod tests {
         for v in [80, 0, 80, 80, 0, SCHEMA] {
             bl(v, &mut bits);
         }
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes()
@@ -723,7 +723,7 @@ mod tests {
         for v in [80, 0, 80, 80, 0, SCHEMA ^ 1] {
             bl(v, &mut bits);
         }
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         let data: Vec<u8> = bits

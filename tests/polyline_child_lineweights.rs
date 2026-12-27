@@ -22,7 +22,7 @@ fn heavy_polyline_retains_independent_child_lineweights() {
     let lines: Vec<_> = out.lines().map(str::trim).collect();
     let mut records = Vec::new();
     let mut child = false;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         if pair[0] == "0" {
             child = matches!(pair[1], "VERTEX" | "SEQEND");
             if child {

@@ -115,9 +115,9 @@ fn hatch_of(document: &CadDocument, insert: &Insert, dropped_apps: &[u64]) -> Op
     let base = document
         .block_records
         .get(&insert.block_name)
-        .and_then(|record| match document.get_entity(record.block_entity_handle) {
-            Some(EntityType::Block(block)) => Some(block.base_point),
-            _ => Some(record.base_point),
+        .map(|record| match document.get_entity(record.block_entity_handle) {
+            Some(EntityType::Block(block)) => block.base_point,
+            _ => record.base_point,
         })
         .unwrap_or(Vector3::ZERO);
     let to_world = Transform::from_matrix(

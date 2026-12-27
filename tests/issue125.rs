@@ -66,7 +66,7 @@ fn text_oblique_group_51_uses_degrees_in_all_dxf_versions() {
         let bytes = DxfWriter::new(&document).write_to_vec().unwrap();
         let text = String::from_utf8(bytes).unwrap();
         let lines: Vec<_> = text.lines().map(str::trim).collect();
-        let pairs: Vec<_> = lines.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        let pairs: Vec<_> = lines.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
         let mut records = BTreeMap::new();
         for (index, pair) in pairs.iter().enumerate() {
             if *pair != ("0", "TEXT") {

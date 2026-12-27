@@ -82,7 +82,7 @@ impl CadDocument {
             .copied()
             .collect();
         let mut numbers = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .map(|four| i32::from_le_bytes([four[0], four[1], four[2], four[3]]));
         let count = numbers.next()?;
         let ids: Vec<i32> = numbers.collect();

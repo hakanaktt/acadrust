@@ -1595,7 +1595,7 @@ mod tests {
     /// Bits as written, padded to whole bytes.
     fn bytes(bits: &str) -> Vec<u8> {
         let mut bits = bits.to_string();
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         bits.as_bytes()

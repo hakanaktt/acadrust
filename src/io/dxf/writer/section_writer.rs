@@ -8382,14 +8382,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
         for (handle, obj) in objects {
             if let ObjectType::Dictionary(dict) = obj {
-                if dict.owner.is_null() {
-                    if dict.entries.len() > best_count
-                        || (dict.entries.len() == best_count && handle.value() > best.value())
+                if dict.owner.is_null()
+                    && (dict.entries.len() > best_count
+                        || (dict.entries.len() == best_count && handle.value() > best.value()))
                     {
                         best = *handle;
                         best_count = dict.entries.len();
                     }
-                }
             }
         }
         best
@@ -9871,7 +9870,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_bool(code.unwrap_or(290), *value)?;
             }
             VisualStylePropertyValue::Color(value) => {
-                self.writer.write_color(code.unwrap_or(62), value.clone())?;
+                self.writer.write_color(code.unwrap_or(62), *value)?;
                 if let Some(true_color) = value.to_true_color_value() {
                     self.writer.write_i32(420, true_color)?;
                 }
@@ -10001,7 +10000,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.writer.write_double(469, *item)?;
                 }
                 Some(MaterialProceduralValue::Color(item)) => {
-                    self.writer.write_color(62, item.clone())?;
+                    self.writer.write_color(62, *item)?;
                     if let Some(true_color) = item.to_true_color_value() {
                         self.writer.write_i32(420, true_color)?;
                     }

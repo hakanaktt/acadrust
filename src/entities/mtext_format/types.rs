@@ -24,8 +24,10 @@ use std::fmt::Write;
 /// valid in MTEXT. MTEXT uses `\L`/`\l`, `\O`/`\o`, `\K`/`\k` instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum SpecialChar {
     /// Degree symbol (°) — `%%d`
+    #[default]
     Degree,
     /// Plus-minus symbol (±) — `%%p`
     PlusMinus,
@@ -68,11 +70,6 @@ impl SpecialChar {
     }
 }
 
-impl Default for SpecialChar {
-    fn default() -> Self {
-        SpecialChar::Degree
-    }
-}
 
 // ============================================================================
 // Stroke Flags (Underline, Overline, Strikethrough)
@@ -426,8 +423,10 @@ impl core::fmt::Display for TabStop {
 /// Represents an ACAD Color Index (ACI) color, true-color RGB, or ByLayer/ByBlock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum MTextColor {
     /// No color specified (inherits from entity or parent)
+    #[default]
     None,
     /// ACAD Color Index (1–255)
     Index(u16),
@@ -439,11 +438,6 @@ pub enum MTextColor {
     ByBlock,
 }
 
-impl Default for MTextColor {
-    fn default() -> Self {
-        MTextColor::None
-    }
-}
 
 impl MTextColor {
     /// Create from an ACI index (0–256).

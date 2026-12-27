@@ -58,9 +58,9 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
         0xF753_7E82, 0xBD3A_F235, 0x2AD7_D2BB, 0xEB86_D391,
     ];
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
-        for (i, part) in chunk.chunks_exact(4).enumerate() {
+        for (i, part) in chunk.as_chunks::<4>().0.iter().enumerate() {
             m[i] = u32::from_le_bytes([part[0], part[1], part[2], part[3]]);
         }
 
@@ -185,7 +185,7 @@ impl DwgSecurityInfo {
 
         // UTF-16LE provider name
         let u16_chars: Vec<u16> = name_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
             .take_while(|&c| c != 0)
             .collect();

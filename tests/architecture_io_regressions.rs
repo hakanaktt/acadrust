@@ -440,7 +440,7 @@ fn dxf_export_drops_xdata_handles_that_point_at_omitted_arch_objects() {
         .map(|pair| pair[1])
         .collect();
     assert!(
-        !handles.iter().any(|value| *value == "1000"),
+        !handles.contains(&"1000"),
         "omitted Arch handle was written: {handles:?}"
     );
     assert!(

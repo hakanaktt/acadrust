@@ -466,8 +466,8 @@ impl SectionReader<'_> {
                     }
                     _ => {}
                 }
-            } else if in_format {
-                if pair.code == 300 && pair.value_string == "CONTENTFORMAT" {
+            } else if in_format
+                && pair.code == 300 && pair.value_string == "CONTENTFORMAT" {
                     let format = self.read_table_content_format_dxf()?;
                     content.format_override_flags = format.format_override_flags;
                     content.format_property_flags = format.format_property_flags;
@@ -482,7 +482,6 @@ impl SectionReader<'_> {
                     content.text_style_name = format.text_style_name;
                     content.text_height = format.text_height;
                 }
-            }
         }
         Ok(content)
     }
@@ -864,12 +863,11 @@ impl SectionReader<'_> {
                     }
                     _ => {}
                 },
-                "AcDbTableContent" => {
-                    if pair.code == 340 {
+                "AcDbTableContent"
+                    if pair.code == 340 => {
                         let handle = parse_dxf_handle(&pair.value_string);
                         table.table_style_handle = (!handle.is_null()).then_some(handle);
                     }
-                }
                 _ => {}
             }
         }

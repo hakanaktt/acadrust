@@ -1668,7 +1668,7 @@ mod tests {
         let used = add_new_label_style(&mut doc, NewLabelKind::Point, "ZZU Used Point Label Style", |_| {}).unwrap();
         let spare = add_new_label_style(&mut doc, NewLabelKind::Point, "ZZU Spare Point Label Style", |_| {}).unwrap();
         crate::classes::aec::civil::set_cogo_point_label_style(&mut doc, point, used).unwrap();
-        assert!(matches!(remove_label_style(&mut doc, used), Err(_)));
+        assert!(remove_label_style(&mut doc, used).is_err());
         assert!(label_style(&doc, used).is_some(), "the refused style stays");
         assert!(matches!(remove_label_style(&mut doc, spare), Ok(())));
         assert!(label_style(&doc, spare).is_none(), "the unused style goes");
@@ -1742,7 +1742,7 @@ mod tests {
         let mut doc = CadDocument::new();
         ensure_civil(&mut doc).unwrap();
         crate::classes::aec::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
-        assert!(matches!(add_new_label_style(&mut doc, NewLabelKind::ParcelLine, " ", |_| {}), Err(_)));
+        add_new_label_style(&mut doc, NewLabelKind::ParcelLine, " ", |_| {}).unwrap_err();
     }
 
     /// The kinds of [`add_new_label_style`] in the captured E2 order:

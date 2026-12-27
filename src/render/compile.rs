@@ -1040,8 +1040,8 @@ impl Compiler<'_> {
         transform: &Transform,
         path: &[Handle],
     ) {
-        let saved = self.active_transform.clone();
-        self.active_transform = transform.clone();
+        let saved = self.active_transform;
+        self.active_transform = *transform;
         let rank = (!self.measuring).then(|| {
             self.order += 1;
             self.order
@@ -1127,7 +1127,7 @@ impl Compiler<'_> {
             return;
         }
         let layer = effective_layer_of(entity.common(), frame);
-        if !self.include_hidden_layers && layer_is_hidden(self.doc, &layer) {
+        if !self.include_hidden_layers && layer_is_hidden(self.doc, layer) {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
                 reason: format!("layer {layer} is off or frozen"),
@@ -1139,7 +1139,7 @@ impl Compiler<'_> {
         // `draw_viewport` leaves out its frame.
         if self.skip_non_plot_layers
             && !matches!(entity, EntityType::Viewport(_))
-            && layer_is_not_plotted(self.doc, &layer)
+            && layer_is_not_plotted(self.doc, layer)
         {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
@@ -1148,7 +1148,7 @@ impl Compiler<'_> {
             });
             return;
         }
-        if self.layer_frozen_in_viewport(&layer) {
+        if self.layer_frozen_in_viewport(layer) {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
                 reason: format!("layer {layer} is frozen in this viewport"),
@@ -1805,7 +1805,7 @@ impl Compiler<'_> {
         let rect = super::sheet::viewport_rectangle(viewport);
         let clip = super::sheet::map_polygon(transform, custom.as_deref().unwrap_or(&rect));
         let unplotted = self.skip_non_plot_layers
-            && layer_is_not_plotted(self.doc, &effective_layer_of(&viewport.common, frame));
+            && layer_is_not_plotted(self.doc, effective_layer_of(&viewport.common, frame));
         let border = (custom.is_none() && !viewport.common.invisible && !unplotted).then_some(rect);
         let center_z = viewport.center.z;
         let to_paper = super::sheet::model_to_paper(viewport).then(transform);
@@ -1850,7 +1850,7 @@ impl Compiler<'_> {
                     bounds,
                     axes: [Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z]
                         .map(|axis| to_paper.apply_rotation(axis)),
-                    to_paper: to_paper.clone(),
+                    to_paper,
                     low,
                     high,
                 });
@@ -3466,7 +3466,7 @@ impl Compiler<'_> {
         } else {
             tangent.y.atan2(tangent.x) + mark.rotation
         };
-        let glyph_transform = self.active_transform.clone();
+        let glyph_transform = self.active_transform;
         let glyph_scale = glyph_transform
             .apply_rotation(Vector3::UNIT_X)
             .length()
@@ -3780,7 +3780,7 @@ impl Compiler<'_> {
         let draw_faces =
             !wireframe && (self.visual.faces != visual_style::FaceShading::None || occluder);
         let analytic_surface = draw_faces
-            .then(|| tess.surface.as_ref())
+            .then_some(tess.surface.as_ref())
             .flatten()
             .and_then(|surface| transform_surface(transform, surface));
         if draw_faces && !tess.triangles.is_empty() {
@@ -4850,7 +4850,7 @@ impl Compiler<'_> {
                     .flags
                     .contains(crate::entities::ImageDisplayFlags::TRANSPARENCY_ON)
                 {
-                    for pixel in decoded.pixels.chunks_exact_mut(4) {
+                    for pixel in decoded.pixels.as_chunks_mut::<4>().0 {
                         pixel[3] = 255;
                     }
                 }
@@ -6067,7 +6067,7 @@ fn transform_normals(transform: &Transform, normals: &[Vector3]) -> Vec<Vector3>
 /// Aligning the three normals as a group avoids abrupt lighting inversions at
 /// loop seams and keeps Gooch shading stable for conceptual views.
 fn align_normals_to_triangles(triangles: &[Vector3], mut normals: Vec<Vector3>) -> Vec<Vector3> {
-    for (triangle, normal_triplet) in triangles.chunks_exact(3).zip(normals.chunks_exact_mut(3)) {
+    for (triangle, normal_triplet) in triangles.as_chunks::<3>().0.iter().zip(normals.chunks_exact_mut(3)) {
         let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
         if geometric.length_squared() <= 1e-24 {
             continue;
@@ -7327,7 +7327,7 @@ fn clip_recent_convex(
         let mut triangles = Vec::new();
         let mut colours = Vec::new();
         let shaded = fill.vertex_rgb.len() == fill.triangles.len();
-        for (number, corner) in fill.triangles.chunks_exact(3).enumerate() {
+        for (number, corner) in fill.triangles.as_chunks::<3>().0.iter().enumerate() {
             let clipped = super::clip::clip_polygon(corner, polygon);
             for index in 1..clipped.len().saturating_sub(1) {
                 let part = [clipped[0], clipped[index], clipped[index + 1]];
@@ -7343,7 +7343,7 @@ fn clip_recent_convex(
         fill.analytic = None;
         fill.vertex_rgb = colours;
         let mut normals = Vec::with_capacity(fill.triangles.len());
-        for triangle in fill.triangles.chunks_exact(3) {
+        for triangle in fill.triangles.as_chunks::<3>().0 {
             let normal = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
             let normal = if normal.length_squared() > 1e-18 {
                 normal * (1.0 / normal.length())
@@ -7365,7 +7365,7 @@ fn clip_recent_convex(
         let mut uvs = Vec::new();
         for (triangle, uv) in picture
             .triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .zip(picture.uvs.chunks_exact(3))
         {
             let clipped = clip_picture_triangle(triangle, uv, polygon);

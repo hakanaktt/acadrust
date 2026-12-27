@@ -4875,9 +4875,7 @@ impl CadDocument {
         }
         if dict_handle.is_null() {
             let mut candidates: Vec<Handle> = self
-                .objects
-                .iter()
-                .filter_map(|(_handle, object)| match object {
+                .objects.values().filter_map(|object| match object {
                     ObjectType::Layout(layout) if !layout.owner.is_null() => Some(layout.owner),
                     _ => None,
                 })
@@ -6635,7 +6633,7 @@ impl CadDocument {
 
         // Check objects
         #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-        for (handle, _) in &self.objects {
+        for handle in self.objects.keys() {
             let h = handle.value();
             if h >= max_handle {
                 max_handle = h + 1;
@@ -6849,7 +6847,7 @@ impl CadDocument {
         // orphaning entity->object links like Underlay/RasterImage definitions.
         let non_object_used = used_handles.clone();
         #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
-        for (h, _) in &self.objects {
+        for h in self.objects.keys() {
             let v = h.value();
             if v > 0 {
                 used_handles.insert(v);
@@ -7078,7 +7076,7 @@ impl CadDocument {
 
             // Update dictionary entry values that reference remapped handles
             #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
-            for (_, obj) in self.objects.iter_mut() {
+            for obj in self.objects.values_mut() {
                 match obj {
                     ObjectType::Dictionary(d) => {
                         if let Some(new_owner) = remap_map.get(&d.owner.value()) {

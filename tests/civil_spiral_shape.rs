@@ -1,6 +1,6 @@
 //! A spiral group keeps the spiral definition its record stores (#1346).
 
-#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg_attr(feature = "civil", expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does"))]
 #![cfg(feature = "civil")]
 
 use acadrust::classes::ToolsetEntity;

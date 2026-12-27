@@ -1178,10 +1178,7 @@ mod tests {
             "the drag does not re-anchor"
         );
         // A second drag is refused (the record already carries it).
-        assert!(matches!(
-            set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { drag: Some([1.0, 1.0, 0.0]), ..Default::default() }),
-            Err(_)
-        ));
+        assert!(set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { drag: Some([1.0, 1.0, 0.0]), ..Default::default() }).is_err());
         // The restyle swaps the style slot alone (the staoffanch
         // series' P1→P2 form; the anchored keys carry).
         let other = add_point_label_style(&mut doc, "STAOFF B", |_| {}).unwrap();

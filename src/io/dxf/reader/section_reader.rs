@@ -3517,7 +3517,7 @@ impl<'a> SectionReader<'a> {
             if let Some(p) = self.reader.read_pair()? {
                 let base = p.code % 100;
                 // Coordinate codes are 10–39 (X=1x, Y=2x, Z=3x); anything else belongs to the next token
-                if base >= 10 && base < 40 {
+                if (10..40).contains(&base) {
                     if let Some(v) = p.as_double() {
                         if base < 20 {
                             target.x = v;
@@ -7498,14 +7498,13 @@ impl<'a> SectionReader<'a> {
             #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
             for (handle, object) in &document.objects {
                 if let ObjectType::Dictionary(dict) = object {
-                    if dict.owner.is_null() {
-                        if dict.entries.len() > best_count
-                            || (dict.entries.len() == best_count && handle.value() > best.value())
+                    if dict.owner.is_null()
+                        && (dict.entries.len() > best_count
+                            || (dict.entries.len() == best_count && handle.value() > best.value()))
                         {
                             best = *handle;
                             best_count = dict.entries.len();
                         }
-                    }
                 }
             }
             if !best.is_null() {
@@ -7691,14 +7690,13 @@ impl<'a> SectionReader<'a> {
                                 layout.handle = Handle::new(h);
                             }
                         }
-                        330 => {
-                            if !owner_set {
+                        330
+                            if !owner_set => {
                                 if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
                                     layout.owner = Handle::new(h);
                                 }
                                 owner_set = true;
                             }
-                        }
                         _ => {}
                     }
                 }
@@ -8091,7 +8089,7 @@ impl<'a> SectionReader<'a> {
             }
             if extended_seen && property_count.is_none() {
                 match pair.code {
-                    40 | 41 | 42 | 43 | 44 => {
+                    40..=44 => {
                         pending_property = Some(VisualStylePropertyValue::Double(
                             pair.as_double().unwrap_or_default(),
                         ));
@@ -8879,7 +8877,7 @@ impl<'a> SectionReader<'a> {
             "LONG_TRANSACTION" => DataObjectData::LongTransaction,
             "OBJECT_PTR" => DataObjectData::ObjectPointer,
             "PARTIAL_VIEWING_FILTER" => {
-                DataObjectData::PartialViewingFilter(PartialViewingFilter::default())
+                DataObjectData::PartialViewingFilter(PartialViewingFilter)
             }
             "TABLEGEOMETRY" => DataObjectData::TableGeometry(TableGeometry::default()),
             _ => DataObjectData::BreakPointRef,
@@ -9398,7 +9396,7 @@ impl<'a> SectionReader<'a> {
                     }
                     _ => {}
                 },
-                43 | 44 | 45 | 46 => {
+                43..=46 => {
                     if let DataObjectData::TableGeometry(value) = &mut obj.data {
                         if let Some(geometry) = value
                             .cells
@@ -9906,11 +9904,10 @@ impl<'a> SectionReader<'a> {
                         .min(20_000)
                 }
                 290 => value.unknown = pair.value_string.trim().parse::<i32>().unwrap_or(0) != 0,
-                330 => {
-                    if value.fields.len() < count {
+                330
+                    if value.fields.len() < count => {
                         value.fields.push(parse_dxf_handle(&pair.value_string));
                     }
-                }
                 _ => {}
             }
         }
@@ -10401,7 +10398,7 @@ impl<'a> SectionReader<'a> {
                                 XDataValue::Integer16(n) => Some(*n),
                                 _ => None,
                             })
-                            .last()
+                            .next_back()
                             .is_some_and(|n| n != 0);
                     }
                     if let Some(face) = xdata.get_record("ACAD").and_then(|record| {
@@ -10457,7 +10454,7 @@ impl<'a> SectionReader<'a> {
                             .insert(block_record.handle, reactors);
                     }
                     let name = block_record.name.clone();
-                    if let Err(_) = document.block_records.add(block_record.clone()) {
+                    if document.block_records.add(block_record.clone()).is_err() {
                         // Entry already exists (from initialize_defaults),
                         // update it with the data from the file
                         if let Some(existing) = document.block_records.get_mut(&name) {
@@ -10497,7 +10494,7 @@ impl<'a> SectionReader<'a> {
 
         if old_model_handle != new_model_handle || old_paper_handle != new_paper_handle {
             #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
-            for (_, obj) in document.objects.iter_mut() {
+            for obj in document.objects.values_mut() {
                 if let ObjectType::Layout(layout) = obj {
                     if layout.block_record == old_model_handle {
                         layout.block_record = new_model_handle;
@@ -11051,11 +11048,10 @@ impl<'a> SectionReader<'a> {
                         ds.dimlwe = v;
                     }
                 }
-                1001 => {
-                    if pair.value_string == "AcadAnnotative" {
+                1001
+                    if pair.value_string == "AcadAnnotative" => {
                         ds.annotative = self.read_annotative_xdata(pair)?;
                     }
-                }
                 _ => {}
             }
         }
@@ -17972,7 +17968,7 @@ impl<'a> SectionReader<'a> {
                         XDataValue::Integer16(n) => Some(*n),
                         _ => None,
                     })
-                    .last()
+                    .next_back()
             })
             .map(|n| n != 0)
             .unwrap_or(false);
@@ -19754,13 +19750,10 @@ impl<'a> SectionReader<'a> {
                         mesh.blend_crease = v != 0;
                     }
                 }
-                91 => match reading_state {
-                    MeshReadState::Properties => {
-                        if let Some(v) = pair.as_i32() {
-                            mesh.subdivision_level = v;
-                        }
+                91 => if reading_state == MeshReadState::Properties {
+                    if let Some(v) = pair.as_i32() {
+                        mesh.subdivision_level = v;
                     }
-                    _ => {}
                 },
                 92 => {
                     if pair.as_i32().is_some() {
@@ -22615,11 +22608,10 @@ impl<'a> SectionReader<'a> {
                             Color::from_true_color_value(v);
                     }
                 }
-                1001 => {
-                    if pair.value_string == "AcadAnnotative" {
+                1001
+                    if pair.value_string == "AcadAnnotative" => {
                         ts.annotative = self.read_annotative_xdata(pair)?;
                     }
-                }
                 _ => {}
             }
         }
@@ -23767,7 +23759,7 @@ mod tests {
         let h = Handle::new(0xC1);
         doc.objects.insert(
             h,
-            ObjectType::SpatialFilter(Box::new(SpatialFilter::new())),
+            ObjectType::SpatialFilter(Box::default()),
         );
         let bytes = crate::io::dxf::writer::DxfWriter::new(&doc)
             .write_to_vec()

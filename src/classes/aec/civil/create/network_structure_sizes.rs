@@ -117,7 +117,7 @@ pub(super) fn sized_structure(part: &Family, sizes: &StructureSizes, fields: &[(
     // Changed values are written raw.
     let mut out: Vec<u8> = Vec::new();
     let mut put = |b: u8, n: &mut usize| {
-        if *n % 8 == 0 {
+        if (*n).is_multiple_of(8) {
             out.push(0);
         }
         let last = out.len() - 1;
