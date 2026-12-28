@@ -3792,16 +3792,15 @@ impl DwgDocumentBuilder {
                     if !records.is_empty() {
                         attach(&mut std::sync::Arc::make_mut(entity).common_mut().extended_data, records);
                     }
-                    // An INSERT holds its attributes itself: they are not among the entities.
-                    let has_eed = |a: &AttributeEntity| !a.common.extended_data.raw_dwg_eed.is_empty();
-                    if matches!(entity.as_ref(), EntityType::Insert(i) if i.attributes.iter().any(has_eed)) {
-                        if let EntityType::Insert(insert) = std::sync::Arc::make_mut(entity) {
-                            for attribute in &mut insert.attributes {
-                                let xd = &mut attribute.common.extended_data;
-                                let records = decoded(xd);
-                                attach(xd, records);
-                            }
-                        }
+                    // An INSERT holds its attributes itself, a mesh its vertices and faces:
+                    // they are not among the entities.
+                    if crate::document::part_commons(entity)
+                        .any(|part| !part.extended_data.raw_dwg_eed.is_empty())
+                    {
+                        crate::document::for_each_part_common(std::sync::Arc::make_mut(entity), &mut |part| {
+                            let records = decoded(&part.extended_data);
+                            attach(&mut part.extended_data, records);
+                        });
                     }
                     // Nor are the VERTEX and SEQEND records an entity holds itself.
                     if crate::document::subentity_records(entity)

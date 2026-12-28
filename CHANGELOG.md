@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **DWG: the extended data of mesh vertices and faces is decoded** - it stayed as raw bytes, so a save across the text encodings (before R2007 and from R2007 on) lost it (#1895).
+- **A copy added to its own drawing keeps its vertices, faces and attributes** - with the handles of the source's records still on them, one of the two was lost from the saved DWG, and a DXF held the handles twice (#1895).
 - **DXF: the viewports of a layout that was never displayed stay on** - they come with 68 = 0, 69 = 0 and, in some files, without 0x8000 in group 90. They were read as off, and a DWG made from the DXF plotted only their outlines (#1985).
 - **DWG/DXF: an annotative TEXT rebuilt from its scale copies has its height in drawing units** - it was divided by the default scale, so a text 50 high at 1:20 was read as 2.5 and drawn 20 times too small. A native save of the same drawing holds 50.
 - **AEC: tags of property sets are read, changed and made** - `classes::aec::property_tag` lists the multi-view block references whose attributes show a property (`SET:PROPERTY`) of the object they are anchored to, writes new texts into them and places new ones, with their anchor, multi-view block and display representation. `add_native_entities` adds AEC entities as `add_native_objects` adds objects.
