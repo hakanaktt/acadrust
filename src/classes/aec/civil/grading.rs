@@ -286,6 +286,7 @@ pub struct GradingGroup {
 ///   B automatic surface creation, B volume base surface,
 ///   BD spacing, BD angle
 /// long layout:  BL 0, BL 0, 7 bits, RC, BD spacing, BD angle
+/// edited:       BL 0, BL 0, 143 bits, then the long layout's rest
 /// ```
 ///
 /// The short layout is the application-saved form of every group of the
@@ -295,7 +296,10 @@ pub struct GradingGroup {
 /// two bits follow the switches). The long layout is the one the
 /// crate's create writers store (the earlier captures' create form); its
 /// doubles read as the default tessellation (10 units, 3 degrees), its
-/// other bits carry no mapped field.
+/// other bits carry no mapped field. A group whose properties were changed
+/// in the application is saved in the edited form (measured: the angle
+/// set to 6 degrees, then the spacing to 4, each read back from the
+/// doubles; the 143 bits carry no mapped field).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradingGroupSettings {
@@ -335,11 +339,14 @@ fn group_settings(data: &[u8], at: usize, start: usize, end: usize) -> Option<Gr
             return Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at });
         }
     }
-    // The long layout.
-    let mut long = Bits::new(data, after, end);
-    long.skip(7)?;
-    long.byte()?;
-    let (spacing, angle, doubles_at) = doubles(&mut long)?;
+    // The long layout, then the edited one.
+    let long = |at: usize| {
+        let mut long = Bits::new(data, at, end);
+        long.skip(7)?;
+        long.byte()?;
+        doubles(&mut long)
+    };
+    let (spacing, angle, doubles_at) = long(after).or_else(|| long(after + 143))?;
     Some(GradingGroupSettings { automatic_surface: None, volume_base: None, spacing, angle, doubles_at })
 }
 
