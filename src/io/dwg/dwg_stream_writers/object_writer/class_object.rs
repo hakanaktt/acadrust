@@ -442,7 +442,10 @@ impl DwgObjectWriter<'_> {
             ClassObjectData::VbaProject(value) => {
                 let data = value.storage.encode();
                 self.writer.write_bit_long(data.len() as i32);
-                self.writer.write_bytes(&data);
+                // From R2004 on the bytes are in the AcDb:VBAProject section.
+                if !self.version.r2004_plus() {
+                    self.writer.write_bytes(&data);
+                }
             }
             ClassObjectData::SectionManager(value) => {
                 self.writer.write_bit(value.is_live);

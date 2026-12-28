@@ -532,7 +532,12 @@ impl DwgFileHeaderWriterAC18 {
         output.write_u32::<LittleEndian>(summary_addr)?;
 
         // 0x24: VBA Project address (4 bytes, 0 if not present)
-        output.write_u32::<LittleEndian>(0)?;
+        let vba_addr = self
+            .descriptors
+            .get(names::VBA_PROJECT)
+            .and_then(|d| d.local_sections.first())
+            .map_or(0u32, |s| (s.seeker as u32) + 0x20);
+        output.write_u32::<LittleEndian>(vba_addr)?;
 
         // 0x28: 0x00000080 (4 bytes)
         output.write_i32::<LittleEndian>(0x80)?;

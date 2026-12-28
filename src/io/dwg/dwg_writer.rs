@@ -34,6 +34,7 @@ use super::dwg_stream_writers::{
 use super::file_headers::{
     section_names, DwgFileHeaderWriterAC15, DwgFileHeaderWriterAC18, DwgFileHeaderWriterAC21,
 };
+use super::size_limits::MAX_DATA_PAGE_SIZE;
 
 // ════════════════════════════════════════════════════════════════════════════
 //  Public API
@@ -2562,6 +2563,16 @@ fn write_ac18<W: Write + Seek>(
         preview_page,
     )?;
 
+    // ── Section: VBAProject ──
+    if let Some(vba) = super::vba_project::write(document) {
+        // One page as far as the reader takes it, sized as AutoCAD does:
+        // the project plus 0x80 (the section itself is 20 bytes longer).
+        let page = (vba.len() - 20 + 0x80)
+            .next_multiple_of(0x20)
+            .min(MAX_DATA_PAGE_SIZE);
+        fhw.add_section(output, section_names::VBA_PROJECT, &vba, false, page)?;
+    }
+
     // ── Section: AppInfo ──
     let app_info_data = app_info_writer::write_app_info(version);
     fhw.add_section(
@@ -2729,6 +2740,11 @@ fn write_ac21_impl<W: Write + Seek>(
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
     fhw.add_section(output, section_names::PREVIEW, &preview_data)?;
+
+    // VBAProject
+    if let Some(vba) = super::vba_project::write(document) {
+        fhw.add_section(output, section_names::VBA_PROJECT, &vba)?;
+    }
 
     // AppInfo
     let app_info_data = app_info_writer::write_app_info(version);
