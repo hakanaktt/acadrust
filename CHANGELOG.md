@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG/DXF: an annotative TEXT rebuilt from its scale copies has its height in drawing units** - it was divided by the default scale, so a text 50 high at 1:20 was read as 2.5 and drawn 20 times too small. A native save of the same drawing holds 50.
 - **AEC: tags of property sets are read, changed and made** - `classes::aec::property_tag` lists the multi-view block references whose attributes show a property (`SET:PROPERTY`) of the object they are anchored to, writes new texts into them and places new ones, with their anchor, multi-view block and display representation. `add_native_entities` adds AEC entities as `add_native_objects` adds objects.
 - **DWG from R2004 on: an empty template section keeps its page** - an imperial drawing without a template description was written with a section of 4 bytes and no page, which other readers report as missing. `get_section_buffer` also reads the empty `AcDb:Template` and `AcDb:FileDepList` that other programs store without a page (#1964).
 - **A MULTILEADER keeps its blocks in a DXF R12 and when it is exploded** - a balloon with its number, and an arrowhead that is a block, were lost in a DXF R12. `explode_entity` took the balloon apart, without its number and turned twice as far; it leaves a reference to the block now. The renderer draws the balloon too. The line of a leader without a landing ended short of its content (#1966).
