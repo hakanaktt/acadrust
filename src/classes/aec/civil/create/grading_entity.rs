@@ -243,6 +243,40 @@ fn read_to_sections(b: &mut super::super::bits::Bits<'_>) -> Option<([f64; 3], i
     (p == q && p.iter().all(|v| v.is_finite())).then_some((p, k, at))
 }
 
+/// The graph faces a grading record's sections name (their counters).
+pub(super) fn grading_faces(doc: &CadDocument, grading: Handle) -> Option<Vec<i16>> {
+    sections_and_run(doc, grading).map(|x| x.0)
+}
+
+/// A grading record's run: flag, a, b (`[0, 0, 0]` for the 744-bit form).
+pub(super) fn grading_run(doc: &CadDocument, grading: Handle) -> Option<[i16; 3]> {
+    sections_and_run(doc, grading).map(|x| x.1)
+}
+
+fn sections_and_run(doc: &CadDocument, grading: Handle) -> Option<(Vec<i16>, [i16; 3])> {
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
+    (a.dxf_name == "AECC_GRADING").then_some(())?;
+    let (data, start, end) = a.main_stream()?;
+    let mut b = super::super::bits::Bits::new(data, start, end);
+    let (_, k, _) = read_to_sections(&mut b)?;
+    let mut faces = Vec::new();
+    for i in 0..k {
+        b.bit_short()?;
+        b.bit_short()?;
+        faces.push(b.bit_short()?);
+        if i + 1 < k {
+            for _ in 0..3 {
+                b.bit_double()?;
+            }
+        }
+    }
+    (b.bit_short()? == 0).then_some(())?;
+    let (flag, a1) = (b.bit_short()?, b.bit_short()?);
+    let run = if flag == 0 && a1 == 0 { [0, 0, 0] } else { [flag, a1, b.bit_short()?] };
+    Some((faces, run))
+}
+
 /// What a face's grading keeps of the face once a closed footprint's
 /// grading changes it: the new face's label point, extents (min x, min y,
 /// max x, max y) and elevation.
@@ -405,6 +439,13 @@ pub fn add_grading_minimal(doc: &mut CadDocument, parcel: Handle, label_style: H
 }
 
 pub(super) fn write_grading(doc: &mut CadDocument, common: crate::entities::EntityCommon, parcel: Handle, label_style: Handle, skeleton: &GradingSkeleton, anchor: [f64; 3]) -> Result<Handle, DxfError> {
+    write_grading_refs(doc, common, parcel, label_style, skeleton, anchor, true)
+}
+
+/// [`write_grading`], the trailing null reference left out without
+/// `trailing` (a face's grading the application wrote keeps five, and an
+/// infill made of it too).
+pub(super) fn write_grading_refs(doc: &mut CadDocument, common: crate::entities::EntityCommon, parcel: Handle, label_style: Handle, skeleton: &GradingSkeleton, anchor: [f64; 3], trailing: bool) -> Result<Handle, DxfError> {
     if !anchor.iter().all(|v| v.is_finite()) {
         return Err(invalid("the grading anchor needs finite coordinates"));
     }
@@ -465,8 +506,10 @@ pub(super) fn write_grading(doc: &mut CadDocument, common: crate::entities::Enti
             Ref(crate::io::dwg::dwg_reference_type::DwgReferenceType::HardOwnership, 0),
             hard_pointer(0),
             hard_pointer(label_style.value()),
-            soft_pointer(0),
-        ],
+        ]
+        .into_iter()
+        .chain(trailing.then(|| soft_pointer(0)))
+        .collect(),
         strings: texts,
     })
 }
