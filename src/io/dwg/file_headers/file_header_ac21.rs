@@ -38,6 +38,7 @@ use crate::io::dwg::dwg21_metadata::{Dwg21CompressedMetadata, METADATA_SIZE};
 use crate::io::dwg::reed_solomon::{
     reed_solomon_encode, RS_DATA_K, RS_DATA_PRIM_POLY, RS_N, RS_SYSTEM_K, RS_SYSTEM_PRIM_POLY,
 };
+use crate::io::dwg::size_limits::MAX_DATA_PAGE_SIZE;
 use crate::types::DxfVersion;
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -523,6 +524,10 @@ impl DwgFileHeaderWriterAC21 {
             // Preview image offsets address contiguous bytes in the file.
             // Splitting it would insert RS parity in the middle of the image.
             max_page_size = max_page_size.max(align32(data.len()) as u64);
+        }
+        if name == names::VBA_PROJECT {
+            // No fixed page size: it follows the project.
+            max_page_size = align32(data.len() - 20 + 0x80).min(MAX_DATA_PAGE_SIZE) as u64;
         }
 
         let mut section = AC21SectionInfo {

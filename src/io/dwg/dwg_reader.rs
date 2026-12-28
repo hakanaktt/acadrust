@@ -1847,6 +1847,34 @@ impl<R: Read + Seek> DwgReader<R> {
                 ),
             }
         }
+        // From R2004 on the VBA project's bytes are in a section of their own.
+        // A damaged one costs the project, never the drawing.
+        if super::vba_project::wanted(&mut document)
+            && Self::find_section(&info, "AcDb:VBAProject").is_some()
+        {
+            // Marked 2 like AcDb:FileDepList above; plain without a password.
+            if self.decryption_key.is_none() {
+                for s in &mut info.section_descriptors {
+                    if s.name == "AcDb:VBAProject" && s.encrypted == 2 {
+                        s.encrypted = 0;
+                    }
+                }
+            }
+            let result = self
+                .get_section_buffer("AcDb:VBAProject", &info)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| super::vba_project::read(&mut document, &bytes));
+            if let Err(message) = result {
+                report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "vba-project-decode-failed",
+                    ReadStage::Objects,
+                    Some("AcDb:VBAProject"),
+                    message,
+                );
+            }
+        }
         self.report_progress(930);
         if perf {
             diagnostic!(

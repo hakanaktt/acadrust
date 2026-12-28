@@ -101,6 +101,7 @@ pub mod security;
 mod shard_plan;
 pub(crate) mod size_limits;
 pub(crate) mod typeface_eed;
+pub(crate) mod vba_project;
 
 pub use dwg_reader::DwgReadOptions;
 pub use dwg_reader::DwgReader;
