@@ -275,3 +275,19 @@ fn a_climbing_paragraph_is_saved_whichever_turn_its_angle_is_given_in() {
         }
     }
 }
+
+/// A program turns a paragraph it has read by setting `rotation`. The direction that came from the file no longer holds.
+#[test]
+fn an_angle_set_after_reading_is_saved() {
+    for version in [DxfVersion::AC1015, DxfVersion::AC1032] {
+        let (doc, handle) = with(version, EntityType::MText(Box::new(paragraph(Vector3::UNIT_X, Vector3::UNIT_Z))));
+        let mut read = read_dxf(dxf(&doc, false));
+        let Some(EntityType::MText(text)) = read.get_entity_mut(handle) else { panic!("an MTEXT") };
+        assert_eq!(text.dwg_x_direction, Some(Vector3::UNIT_X));
+        text.rotation = 0.5;
+        for (what, back) in [("DWG", through_dwg(&read)), ("DXF", read_dxf(dxf(&read, false)))] {
+            let rotation = mtext(&back, handle).rotation;
+            assert!((rotation - 0.5).abs() < 1e-12, "{what} {version:?}: rotation {rotation}, not 0.5");
+        }
+    }
+}
