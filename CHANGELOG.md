@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF: the viewports of a layout that was never displayed stay on** - they come with 68 = 0, 69 = 0 and, in some files, without 0x8000 in group 90. They were read as off, and a DWG made from the DXF plotted only their outlines (#1985).
 - **DWG/DXF: an annotative TEXT rebuilt from its scale copies has its height in drawing units** - it was divided by the default scale, so a text 50 high at 1:20 was read as 2.5 and drawn 20 times too small. A native save of the same drawing holds 50.
 - **AEC: tags of property sets are read, changed and made** - `classes::aec::property_tag` lists the multi-view block references whose attributes show a property (`SET:PROPERTY`) of the object they are anchored to, writes new texts into them and places new ones, with their anchor, multi-view block and display representation. `add_native_entities` adds AEC entities as `add_native_objects` adds objects.
 - **DWG from R2004 on: an empty template section keeps its page** - an imperial drawing without a template description was written with a section of 4 bytes and no page, which other readers report as missing. `get_section_buffer` also reads the empty `AcDb:Template` and `AcDb:FileDepList` that other programs store without a page (#1964).
