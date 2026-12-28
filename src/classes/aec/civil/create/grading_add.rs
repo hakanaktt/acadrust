@@ -299,6 +299,13 @@ pub struct GradingHandles {
 /// and as many feature lines as it makes; new handles otherwise.
 pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, handles: Option<&GradingHandles>) -> Result<Handle, DxfError> {
     g.target.check()?;
+    // The same record taken back is written from its own digits (its
+    // daylight as it was solved), who writes it and when the caller's.
+    let same = handles
+        .and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy))
+        .filter(|r| same_record(&r.record, g))
+        .map(|r| GradeToDistance { user: g.user.clone(), now: g.now, utc_offset: g.utc_offset, product: g.product.clone(), ..r.record.clone() });
+    let g = same.as_ref().unwrap_or(g);
     // The footprint and its site.
     let (container, edge) = match doc.get_entity(g.feature_line) {
         Some(EntityType::Extended(x)) => match &x.data {
@@ -404,7 +411,7 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     let strings = c.decode().strings;
     let bits = s.write(&new, g);
     // The criteria copy and its criteria.
-    write_copy(doc, &source, &body, copy, g, taken.as_ref().map(|t| &t.slot))?;
+    write_copy(doc, &source, &body, copy, g, taken.as_ref().map(|t| &t.slot), as_was.is_none())?;
     // The feature lines and the grading.
     let layer_handle = doc.layers.get(&g.layer).map(|l| l.handle).ok_or_else(|| invalid("the layer does not exist"))?;
     let space = doc.header.model_space_block_handle;
@@ -1144,8 +1151,9 @@ fn sibling_refs(doc: &CadDocument, site: Handle) -> (Handle, Handle) {
 
 /// The criteria copy at `copy` and the criteria's record listing it.
 /// One written again under its handle (`slot`) keeps its id, name and
-/// places.
-fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, body: &CriteriaBody, copy: Handle, g: &GradeToDistance, slot: Option<&CopySlot>) -> Result<(), DxfError> {
+/// places; one written back as it was (not `typed`) leaves the criteria's
+/// typed values.
+fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, body: &CriteriaBody, copy: Handle, g: &GradeToDistance, slot: Option<&CopySlot>, typed: bool) -> Result<(), DxfError> {
     // The copy's id: a derived id no criteria uses yet.
     let mut top = 0_i32;
     let mut names = 0_u64;
@@ -1207,7 +1215,7 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
     // names; the typed values its own (the stages' criteria keep the last
     // typed values).
     let mut b = body.clone();
-    for (ks, x) in values {
+    for (ks, x) in values.into_iter().filter(|_| typed) {
         b.set_value_keys(ks, x);
     }
     b.first.insert(slot.map_or(0, |s| s.first_at.min(b.first.len())), id);
