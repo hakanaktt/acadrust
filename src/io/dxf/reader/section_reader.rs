@@ -1602,6 +1602,9 @@ fn set_mtext_direction(mtext: &mut MText, direction: Option<Vector3>, angle: Opt
     }
 }
 
+/// An object's group-code pairs as read: (code, value).
+type CodePairs = Vec<(i32, String)>;
+
 impl<'a> SectionReader<'a> {
     /// Create a new section reader
     pub fn new(reader: &'a mut Box<dyn DxfStreamReader>) -> Self {
@@ -9959,7 +9962,7 @@ impl<'a> SectionReader<'a> {
 
     /// Read an unknown object, capturing handle, owner and all group-code pairs
     /// for lossless DXF round-trip.
-    fn read_unknown_object_full(&mut self) -> Result<(Handle, Handle, Vec<(i32, String)>)> {
+    fn read_unknown_object_full(&mut self) -> Result<(Handle, Handle, CodePairs)> {
         let mut handle = Handle::NULL;
         let mut owner = Handle::NULL;
         let mut raw_codes: Vec<(i32, String)> = Vec::new();

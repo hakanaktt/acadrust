@@ -30,6 +30,9 @@ const KEY_PART_CATALOG: i32 = 0x136;
 const STRUCTURE_TEMPLATE: (i32, &str) = (0x125, "Structure - (<[67112990(2449)]>)");
 const PIPE_TEMPLATE: (i32, &str) = (0x126, "Pipe - (<[67112990(2449)]>)");
 
+/// A run of record bits: its length in bits and its hex.
+type BitRun = (usize, &'static str);
+
 /// A part family the writer places (one size of it): its name, its id in
 /// the catalog, the key of its size's part definition and that
 /// definition's record and texts, a structure's texts and record runs
@@ -42,7 +45,7 @@ pub(super) struct Family {
     pub(super) definition: (usize, &'static str),
     pub(super) definition_strings: &'static [&'static str],
     pub(super) strings: &'static [&'static str],
-    pub(super) record: Option<((usize, &'static str), (usize, &'static str))>,
+    pub(super) record: Option<(BitRun, BitRun)>,
     pub(super) body: FamilyBody,
 }
 
@@ -3454,7 +3457,7 @@ mod tests {
         let (fields1, prtsn1, prtnm1) = fields_of(&doc, refs1[4].0);
         assert_eq!(prtnm1, prtnm0, "the family stands");
         assert_eq!(prtsn1.as_deref(), Some("56 x 6 x 37 inch Concrete Rectangular Headwall"));
-        let value = |fields: &[(String, String, String, (usize, usize), f64)], code: &str| {
+        let value = |fields: &[crate::classes::aec::civil::network::NumberFieldSlot], code: &str| {
             fields.iter().find(|f| f.0 == code).map(|f| f.4).unwrap_or(f64::NAN)
         };
         assert_eq!(value(&fields1, "SHBW"), 56.0);

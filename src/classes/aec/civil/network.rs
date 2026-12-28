@@ -101,8 +101,11 @@ fn data_field(bits: &mut Bits<'_>) -> Option<(Option<f64>, (usize, usize))> {
     matches!(bits.bit_long()?, 1 | 2).then_some((number, span))
 }
 
+/// A data field's number and the bit span of its `BD`.
+type DataField = (Option<f64>, (usize, usize));
+
 /// `BL n, n x { BL 0, field }`: each field's number and `BD` span.
-fn data_fields_of(bits: &mut Bits<'_>) -> Option<Vec<(Option<f64>, (usize, usize))>> {
+fn data_fields_of(bits: &mut Bits<'_>) -> Option<Vec<DataField>> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 60 <= bits.remaining())?;
     (0..n)
         .map(|_| {
@@ -113,7 +116,7 @@ fn data_fields_of(bits: &mut Bits<'_>) -> Option<Vec<(Option<f64>, (usize, usize
 }
 
 /// The fields of a part definition record (see the module docs).
-fn definition_fields(data: &[u8], start: usize, end: usize) -> Option<Vec<(Option<f64>, (usize, usize))>> {
+fn definition_fields(data: &[u8], start: usize, end: usize) -> Option<Vec<DataField>> {
     let mut bits = Bits::new(data, start, end);
     for want in [80, 0, 80, 80] {
         (bits.bit_long()? == want).then_some(())?;
@@ -130,11 +133,15 @@ pub(super) fn part_fields(data: &[u8], start: usize, end: usize, strings: &[Stri
         .collect()
 }
 
+/// A number field of a part definition: (code, context, unit, bit range
+/// of the value's `BD`, value).
+pub(super) type NumberFieldSlot = (String, String, String, (usize, usize), f64);
+
 /// The number fields of a part definition, with the bit range of each
 /// value's `BD`: (code, context, unit, range, value). Empty when the record
 /// is not laid out as the module docs describe or its fields do not match
 /// the text stream's groups.
-pub(super) fn number_field_slots(data: &[u8], start: usize, end: usize, strings: &[String]) -> Vec<(String, String, String, (usize, usize), f64)> {
+pub(super) fn number_field_slots(data: &[u8], start: usize, end: usize, strings: &[String]) -> Vec<NumberFieldSlot> {
     let Some(fields) = definition_fields(data, start, end) else {
         return Vec::new();
     };

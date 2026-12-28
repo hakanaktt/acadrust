@@ -213,6 +213,12 @@ pub struct DwgObjectWriter<'a> {
     pub(super) live_handles: std::sync::Arc<HashSet<u64>>,
 }
 
+/// Each written object's handle and the byte offset of its record.
+type HandleOffsets = Vec<(u64, u32)>;
+
+/// The SAB data of the ACIS entities written: (entity handle, SAB bytes).
+type SabEntries = Vec<(Handle, Vec<u8>)>;
+
 struct ParallelEntityBatch {
     output: Vec<u8>,
     handle_map: Vec<(u64, u32)>,
@@ -549,9 +555,9 @@ impl<'a> DwgObjectWriter<'a> {
         self,
     ) -> (
         Vec<u8>,
-        Vec<(u64, u32)>,
+        HandleOffsets,
         Option<BoundingBox3D>,
-        Vec<(Handle, Vec<u8>)>,
+        SabEntries,
     ) {
         let (output, handles, extents, sab_entries, _, _) = self.write_with_class_metadata();
         (output, handles, extents, sab_entries)
@@ -567,9 +573,9 @@ impl<'a> DwgObjectWriter<'a> {
         mut self,
     ) -> (
         Vec<u8>,
-        Vec<(u64, u32)>,
+        HandleOffsets,
         Option<BoundingBox3D>,
-        Vec<(Handle, Vec<u8>)>,
+        SabEntries,
         HashMap<i16, i32>,
         bool,
     ) {

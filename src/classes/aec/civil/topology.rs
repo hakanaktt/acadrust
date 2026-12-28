@@ -225,7 +225,10 @@ impl Topology {
     }
 }
 
-fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, f64)>, usize, i32)> {
+/// A node of a node list: its id, plan point and elevation.
+type ListNode = (i32, Vector2, f64);
+
+fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<ListNode>, usize, i32)> {
     let mut bits = Bits::new(data, pos, end);
     let next_free = bits.bit_long()?;
     let n = bits.bit_long()?;
@@ -564,11 +567,14 @@ pub struct ElementHead {
     pub parent: i32,
 }
 
+/// A modeler body's start bit and byte length.
+type BodySpan = (usize, usize);
+
 /// [`element`] with the element's modeler body's span: the position after
 /// the element and, when the element is a face with a modeler stream, the
 /// body's start bit and its byte length (the stream the SAB reader
 /// consumed, through its end marker).
-fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(usize, usize)>, Option<ElementHead>)> {
+fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<BodySpan>, Option<ElementHead>)> {
     let mut bits = Bits::new(data, pos, end);
     let id = bits.bit_long()?;
     let kind = bits.bit_long()?;
@@ -1068,9 +1074,12 @@ pub(super) fn container_frame(data: &[u8], start: usize, end: usize) -> Option<C
     Some(ContainerFrame { head, next_node, next_edge, next_face, next_key: t.next_key, counter_words })
 }
 
+/// An attached lot line record: `(id, angle, key, edge)`.
+type AttachmentRecord = (i32, f64, i32, i32);
+
 /// The element list's next free id and its attached lot line records
 /// `(id, angle, key, edge)` (see [`LotLineAttachment`]).
-fn attachments(data: &[u8], pos: usize, end: usize) -> Option<(i32, Vec<(i32, f64, i32, i32)>)> {
+fn attachments(data: &[u8], pos: usize, end: usize) -> Option<(i32, Vec<AttachmentRecord>)> {
     let mut bits = Bits::new(data, pos, end);
     let next = bits.bit_long()?;
     let n = bits.bit_long()?;
@@ -1538,7 +1547,10 @@ pub(crate) mod tests {
     // containers (`AECC_FEATURE_STYLE` records; the class body starts at
     // record bit 40; each span runs from the table head to the end of the
     // head's counted entries — `walked == count` on every container).
-    const TABLES: &[(&str, &str, i32, usize, &[(i32, i32, i32)])] = &[
+    /// A container's table: its name, its record's hex, its next key,
+    /// its length in bits and its entries `(key, vertex index, form)`.
+    type Table = (&'static str, &'static str, i32, usize, &'static [(i32, i32, i32)]);
+    const TABLES: &[Table] = &[
         // Grading-3.dwg C69: next_key 13, count 11, table 1987 bits, forms 21+21+21+21+21+21+21+21+21+21+21
         ("G3", "2f8111ea481d21a85a108a80000000000003081202a4228d847c66c73b68540480a2ac80a901a000000000038211012128a80000000000003881202a426883171aabe5b5854048522a0000000000001020480a90aa07cf70b86270a15012068ab202a40e8eac7787a45798540485a2a0000000000001120480a90ba24d2c2556f70e15012088a80000000000000081202a41285dc357cca979854048622a0000000000001220480a90ca126a073cfcb0e150120a8a80000000000001081202a4168535cbb205b84854048322a0000000000000820480a906a17385b6de8a8a150120e8a80000000000002881202a41e8c5555f3a0db3854040", 13, 1987, &[(8, 6, 21), (1, 1, 21), (9, 7, 21), (10, 8, 21), (3, 1, 21), (11, 9, 21), (4, 2, 21), (12, 10, 21), (5, 3, 21), (6, 4, 21), (7, 5, 21)]),
         // Grading-3A.dwg C69: next_key 33, count 19, table 2667 bits, forms 21+22+21+21+21+21+21+22+21+21+22+22+21+22+22+21+22+21+22
@@ -1824,6 +1836,7 @@ pub(crate) mod tests {
     /// The edge area at the record's graph, for head-word probes: the
     /// fixed prefix (empty table, no elements, the graph's gate, two
     /// chained nodes) parsed by the same functions `topology` uses.
+    #[expect(clippy::type_complexity, reason = "passes on the result tuple of `edges`, which keeps that shape under the same expect")]
     fn probe_edges(data: &[u8]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>, Vec<[Vec<i32>; 4]>)> {
         let end = data.len() * 8;
         let table = elevation_keys(data, 0, end)?;

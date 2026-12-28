@@ -77,9 +77,12 @@ fn surface_tin(doc: &CadDocument, h: Handle) -> Result<TinSurface, DxfError> {
     a.tin_surface().or_else(|| a.grid_surface().map(|g| g.to_tin())).filter(|t| t.visible_triangles().next().is_some()).ok_or_else(|| invalid("a volume source surface has no triangles"))
 }
 
+/// A surface's drawn triangles.
+type Triangles = Vec<[Vector3; 3]>;
+
 /// The base's and the comparison's drawn triangles, refused unless their
 /// plan extents share an area.
-fn volume_sources(doc: &CadDocument, base: Handle, comparison: Handle) -> Result<(Vec<[Vector3; 3]>, Vec<[Vector3; 3]>), DxfError> {
+fn volume_sources(doc: &CadDocument, base: Handle, comparison: Handle) -> Result<(Triangles, Triangles), DxfError> {
     if base == comparison {
         return Err(invalid("a volume surface needs two different surfaces"));
     }

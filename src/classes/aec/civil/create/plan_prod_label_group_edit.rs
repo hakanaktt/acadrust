@@ -106,11 +106,14 @@ pub struct PlanProdLabelDrag {
     pub offset: [f64; 3],
 }
 
+/// A reference list as `(handle, flag)` pairs.
+type Refs = Vec<(u64, u8)>;
+
 /// The group's reference list in its base form (the head of two null
 /// soft slots, the plan-production view frame group soft and the label
 /// style hard, then one unit per label, the class's own reader's
 /// layout), split into the head and the per-label units.
-fn base_refs(kind: PlanProdLabelGroupKind, refs: &[(u64, u8)]) -> Option<(Vec<(u64, u8)>, Vec<Vec<(u64, u8)>>)> {
+fn base_refs(kind: PlanProdLabelGroupKind, refs: &[(u64, u8)]) -> Option<(Refs, Vec<Refs>)> {
     if refs.len() < 4 {
         return None;
     }

@@ -3842,12 +3842,10 @@ fn read_table_cell(reader: &mut DwgMergedReader, version: DwgVersion) -> TableCe
     cell
 }
 
-/// The AcDbLinkedTableData / TABLECONTENT body. Returns the columns, rows and
-/// the trailing table-style handle.
-pub(crate) fn read_table_content(
-    reader: &mut DwgMergedReader,
-    version: DwgVersion,
-) -> (
+/// A TABLECONTENT body as read: name, description, columns, rows, field
+/// handles, base cell style (with its empty style type), merged ranges and
+/// the table-style handle.
+type TableContent = (
     String,
     String,
     Vec<TableColumn>,
@@ -3856,7 +3854,14 @@ pub(crate) fn read_table_content(
     (Option<CellStyle>, Option<i32>),
     Vec<crate::entities::table::CellRange>,
     u64,
-) {
+);
+
+/// The AcDbLinkedTableData / TABLECONTENT body. Returns the columns, rows and
+/// the trailing table-style handle.
+pub(crate) fn read_table_content(
+    reader: &mut DwgMergedReader,
+    version: DwgVersion,
+) -> TableContent {
     let name = reader.read_variable_text();
     let description = reader.read_variable_text();
 

@@ -999,11 +999,14 @@ pub(super) fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -
     Ok((common, style))
 }
 
+/// A triangulation and the hidden flags of its triangles.
+type FlaggedTriangulation = (Triangulation, Vec<bool>);
+
 /// The triangulation the definitions build, with their sources resolved
 /// in the drawing (point groups, line entities, pasted surfaces), the
 /// hidden flags, and the one snapshot's triangulation (a `Kind40`
 /// definition's), which keeps what the definitions before it build.
-pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Result<(Triangulation, Vec<bool>, Option<(Triangulation, Vec<bool>)>), DxfError> {
+pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Result<(Triangulation, Vec<bool>, Option<FlaggedTriangulation>), DxfError> {
     if definitions.len() > 31 {
         return Err(invalid("a surface holds at most 31 definitions"));
     }

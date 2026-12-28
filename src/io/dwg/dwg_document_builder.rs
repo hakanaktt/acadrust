@@ -1167,6 +1167,7 @@ impl DwgDocumentBuilder {
         self.build_with_optional_visitor(document, Some(visit))
     }
 
+    #[expect(clippy::type_complexity, reason = "an optional borrowed entity-visitor closure; an alias for the `dyn FnMut` would need a lifetime parameter to keep the borrow's object lifetime and would hide the closure's signature")]
     fn build_with_optional_visitor(
         mut self,
         document: &mut CadDocument,

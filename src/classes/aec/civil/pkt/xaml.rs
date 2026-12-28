@@ -503,7 +503,11 @@ fn assignment_element(a: &PktAssignment, variable: bool) -> Element {
 
 // ---- the document ----
 
-fn read_member(p: &Element) -> Result<Option<(String, PktDirection, String, Vec<PktAttribute>)>, DxfError> {
+/// A workflow argument as declared: its name, direction, type name and
+/// attributes.
+type Member = (String, PktDirection, String, Vec<PktAttribute>);
+
+fn read_member(p: &Element) -> Result<Option<Member>, DxfError> {
     let name = req(p, "Name")?.to_string();
     let ty = req(p, "Type")?;
     let (direction, type_name) = ty.split_once('(').ok_or_else(|| err("argument type"))?;
@@ -696,7 +700,7 @@ pub(super) fn write(pkg: &PktPackage) -> Result<String, DxfError> {
 mod tests {
     use super::*;
 
-    fn member_type(ty: &str) -> Result<Option<(String, PktDirection, String, Vec<PktAttribute>)>, DxfError> {
+    fn member_type(ty: &str) -> Result<Option<Member>, DxfError> {
         read_member(&Element::new("x:Property").attr("Name", "Width").attr("Type", ty))
     }
 

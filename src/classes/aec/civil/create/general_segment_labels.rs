@@ -472,6 +472,11 @@ impl QualifiedLabel {
     }
 }
 
+/// The fields an update writer carries or rewrites over a qualified
+/// corridor label: the entity's common part, the decoded body, the
+/// reference list as `(handle, flag)` pairs and the class texts.
+type CorridorQualified = (EntityCommon, QualifiedLabel, Vec<(u64, u8)>, Vec<String>);
+
 /// The qualified record behind an existing corridor feature line
 /// label: the common data, the decoded body, the reference slots and
 /// the class texts. This is the all-or-nothing gate of both edit
@@ -494,7 +499,7 @@ impl QualifiedLabel {
 fn qualified_corridor_label(
     doc: &CadDocument,
     label: Handle,
-) -> Result<(EntityCommon, QualifiedLabel, Vec<(u64, u8)>, Vec<String>), DxfError> {
+) -> Result<CorridorQualified, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the general segment label was not found"));
     };

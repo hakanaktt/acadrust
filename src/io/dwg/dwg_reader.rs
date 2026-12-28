@@ -1310,6 +1310,7 @@ impl<R: Read + Seek> DwgReader<R> {
         }
     }
 
+    #[expect(clippy::type_complexity, reason = "an optional borrowed entity-visitor closure; an alias for the `dyn FnMut` would need a lifetime parameter to keep the borrow's object lifetime and would hide the closure's signature")]
     fn read_with_optional_visitor(
         &mut self,
         visit: Option<
@@ -1334,6 +1335,7 @@ impl<R: Read + Seek> DwgReader<R> {
         }
     }
 
+    #[expect(clippy::type_complexity, reason = "an optional borrowed entity-visitor closure; an alias for the `dyn FnMut` would need a lifetime parameter to keep the borrow's object lifetime and would hide the closure's signature")]
     fn read_drawing(
         &mut self,
         visit: Option<

@@ -163,8 +163,11 @@ impl ObjImporter {
     }
 }
 
+/// OBJ text as parsed: vertices, face groups and mtllib references.
+type ParsedObj = (Vec<[f64; 3]>, Vec<FaceGroup>, Vec<String>);
+
 /// Parse OBJ text into vertices, face groups, and mtllib references.
-fn parse_obj(text: &str) -> Result<(Vec<[f64; 3]>, Vec<FaceGroup>, Vec<String>)> {
+fn parse_obj(text: &str) -> Result<ParsedObj> {
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut mtl_files: Vec<String> = Vec::new();
     let mut groups: Vec<FaceGroup> = Vec::new();

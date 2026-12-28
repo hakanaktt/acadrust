@@ -2929,7 +2929,8 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
     };
     // The pieces in station order: (stretch, parent element (none for a
     // transition), kind, bulge, own length).
-    let mut pieces: Vec<(usize, Option<i32>, AlignmentElementKind, Option<f64>, f64)> = Vec::new();
+    type OffsetPiece = (usize, Option<i32>, AlignmentElementKind, Option<f64>, f64);
+    let mut pieces: Vec<OffsetPiece> = Vec::new();
     for (si, st) in stretches.iter().enumerate() {
         if let Some(to_offset) = st.ramp {
             let (a, b) = (at(st.from, st.offset).ok_or_else(|| invalid("a transition cannot be placed"))?, at(st.to, to_offset).ok_or_else(|| invalid("a transition cannot be placed"))?);
@@ -3262,13 +3263,17 @@ pub fn add_station_equations(doc: &mut CadDocument, alignment: Handle, equations
     add_timing(doc, alignment, equations.iter().map(|(r, a, i)| (*r, None, Some((*a, *i)))).collect())
 }
 
+/// What [`add_timing`] adds at a raw station: a design speed or a station
+/// equation (ahead, increasing).
+type TimingItem = (f64, Option<f64>, Option<(f64, bool)>);
+
 /// Writes `alignment` again with design speeds (`Some` speed) or station
 /// equations (`Some` (ahead, increasing)) at the given raw stations. The
 /// equations join the alignment's table in station order wherever they
 /// fall (the application inserts them out of order the same way,
 /// 2026-12-07) and every equation's station back is recomputed over the
 /// merged table.
-fn add_timing(doc: &mut CadDocument, alignment: Handle, items: Vec<(f64, Option<f64>, Option<(f64, bool)>)>) -> Result<(), DxfError> {
+fn add_timing(doc: &mut CadDocument, alignment: Handle, items: Vec<TimingItem>) -> Result<(), DxfError> {
     let (written, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
     let seed = written.common.handle.value() ^ (written.anchors.len() as u64) << 20;
     let mut extra = Vec::new();
