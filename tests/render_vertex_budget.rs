@@ -70,7 +70,7 @@ fn budget_also_stops_inside_a_large_insert() {
         line.common.owner_handle = owner;
         doc.add_entity(EntityType::Line(line)).unwrap();
     }
-    doc.add_entity(EntityType::Insert(Insert::new("MANY", Vector3::ZERO)))
+    doc.add_entity(EntityType::Insert(Box::new(Insert::new("MANY", Vector3::ZERO))))
         .unwrap();
     let options = CompileOptions {
         max_vertices: Some(100),

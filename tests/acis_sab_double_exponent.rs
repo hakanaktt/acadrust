@@ -105,7 +105,7 @@ fn dxf_of_a_binary_body_writes_the_numbers_with_an_exponent() {
     )));
     assert!(region.acis_data.sat_data.is_empty());
     let mut document = CadDocument::with_version(DxfVersion::AC1015);
-    document.add_entity(EntityType::Region(region)).unwrap();
+    document.add_entity(EntityType::Region(Box::new(region))).unwrap();
     let dxf = String::from_utf8(DxfWriter::new(&document).write_to_vec().unwrap()).unwrap();
 
     let lines: Vec<&str> = dxf.lines().collect();

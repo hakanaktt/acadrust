@@ -26,7 +26,7 @@ fn document(version: DxfVersion, kind: UnderlayType) -> (CadDocument, Handle, Ve
     for _ in 0..2 {
         let mut underlay = Underlay::new(kind);
         underlay.definition_handle = definition;
-        underlays.push(doc.add_entity(EntityType::Underlay(underlay)).unwrap());
+        underlays.push(doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap());
     }
     def.reactors = underlays.clone();
     doc.objects

@@ -111,10 +111,10 @@ fn r2000_with_template_and_aux_header_after_handles_reads_fully() {
 fn text_document(code_page: &str, value: &str) -> CadDocument {
     let mut doc = CadDocument::with_version(DxfVersion::AC1015);
     doc.header.code_page = code_page.to_string();
-    doc.add_entity(EntityType::Text(Text::with_value(
+    doc.add_entity(EntityType::Text(Box::new(Text::with_value(
         value,
         Vector3::new(0.0, 0.0, 0.0),
-    )))
+    ))))
     .unwrap();
     doc
 }
@@ -208,7 +208,7 @@ fn gbk_layer_names_roundtrip() {
     }
     let mut text = Text::with_value("文本", Vector3::new(0.0, 0.0, 0.0));
     text.common.layer = "图层一".to_string();
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
 
     let rt = read_dwg(DwgWriter::write_to_vec(&doc).unwrap());
     for name in ["ASCII_LAYER", "图层一", "图层二"] {

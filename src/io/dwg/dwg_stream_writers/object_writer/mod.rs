@@ -2885,7 +2885,7 @@ mod tests {
     fn object_writer_allocates_above_an_existing_polyface_end() {
         let mut doc = CadDocument::with_version(DxfVersion::AC1032);
         let owner = doc
-            .add_entity(EntityType::PolyfaceMesh(crate::entities::PolyfaceMesh::new()))
+            .add_entity(EntityType::PolyfaceMesh(Box::new(crate::entities::PolyfaceMesh::new())))
             .unwrap();
         let marker = Handle::new(doc.next_handle());
         let Some(EntityType::PolyfaceMesh(mesh)) = doc.get_entity_mut(owner) else {

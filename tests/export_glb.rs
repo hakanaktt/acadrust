@@ -109,10 +109,10 @@ fn cabinet() -> CadDocument {
     add_layer(&mut doc, "Glass", Color::Index(4));
     add_layer(&mut doc, "Annotation", Color::Index(2));
 
-    doc.add_entity(EntityType::Solid3D(solid(
+    doc.add_entity(EntityType::Solid3D(Box::new(solid(
         primitives::build_box([300.0, 280.0, 360.0], 600.0, 560.0, 720.0),
         "Carcass",
-    )))
+    ))))
     .unwrap();
 
     let mut top = solid(
@@ -124,19 +124,19 @@ fn cabinet() -> CadDocument {
         g: 20,
         b: 30,
     };
-    doc.add_entity(EntityType::Solid3D(top)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(top))).unwrap();
 
-    doc.add_entity(EntityType::Solid3D(solid(
+    doc.add_entity(EntityType::Solid3D(Box::new(solid(
         primitives::build_cylinder([300.0, -20.0, 600.0], CYLINDER_RADIUS, 100.0),
         "Handles",
-    )))
+    ))))
     .unwrap();
 
-    doc.add_entity(EntityType::PolyfaceMesh(polyface_box(
+    doc.add_entity(EntityType::PolyfaceMesh(Box::new(polyface_box(
         [0.0, 560.0, 0.0],
         [600.0, 580.0, 720.0],
         "Panel",
-    )))
+    ))))
     .unwrap();
 
     // Block UNIT holds a 100 mm box on layer 0, which takes the insert's layer.
@@ -149,17 +149,17 @@ fn cabinet() -> CadDocument {
         "0",
     );
     unit_box.common.owner_handle = block;
-    doc.add_entity(EntityType::Solid3D(unit_box)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(unit_box))).unwrap();
     let mut insert = Insert::new("UNIT", Vector3::new(700.0, 100.0, 0.0));
     insert.common.layer = "Appliance".to_string();
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let mut glass = solid(
         primitives::build_box([900.0, 280.0, 360.0], 10.0, 560.0, 720.0),
         "Glass",
     );
     glass.common.transparency = Transparency::from_percent(0.5);
-    doc.add_entity(EntityType::Solid3D(glass)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(glass))).unwrap();
 
     // 2D content far outside the 3D extents. None of it may reach the GLB.
     let mut hatch = Hatch::solid();
@@ -179,7 +179,7 @@ fn cabinet() -> CadDocument {
     let mut text = Text::with_value("W600", Vector3::new(5000.0, 5000.0, 0.0));
     text.height = 50.0;
     text.common.layer = "Annotation".to_string();
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
 
     let mut line = Line::from_coords(-5000.0, -5000.0, 0.0, 6000.0, 6000.0, 3000.0);
     line.common.layer = "Annotation".to_string();
@@ -478,10 +478,10 @@ fn cylinder_triangle_count_grows_with_a_finer_tolerance() {
 #[test]
 fn compile_options_chord_tolerance_reaches_the_faceter() {
     let mut doc = CadDocument::new();
-    doc.add_entity(EntityType::Solid3D(solid(
+    doc.add_entity(EntityType::Solid3D(Box::new(solid(
         primitives::build_cylinder([0.0, 0.0, 0.0], CYLINDER_RADIUS, 100.0),
         "0",
-    )))
+    ))))
     .unwrap();
     let count = |tolerance: Option<f64>| {
         let options = CompileOptions {
@@ -1608,34 +1608,34 @@ fn tagged_parts() -> CadDocument {
 
     let mut a = cube(0.0, "Steel");
     named(&mut a.common, "MAT_NAME", "inox2");
-    doc.add_entity(EntityType::Solid3D(a)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(a))).unwrap();
     let mut b = cube(200.0, "Steel");
     named(&mut b.common, "MAT_NAME", "Steel Glossy");
-    doc.add_entity(EntityType::Solid3D(b)).unwrap();
-    doc.add_entity(EntityType::Solid3D(cube(400.0, "Steel")))
+    doc.add_entity(EntityType::Solid3D(Box::new(b))).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(cube(400.0, "Steel"))))
         .unwrap();
     let mut d = cube(600.0, "Trim");
     named(&mut d.common, "MAT_NAME", "inox2");
-    doc.add_entity(EntityType::Solid3D(d)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(d))).unwrap();
 
     let black = add_block(&mut doc, "BLACK");
     let mut inner = cube(0.0, "0");
     inner.common.owner_handle = black;
-    doc.add_entity(EntityType::Solid3D(inner)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(inner))).unwrap();
     let mut insert = Insert::new("BLACK", Vector3::new(800.0, 0.0, 0.0));
     insert.common.layer = "Steel".to_string();
     named(&mut insert.common, "MAT_NAME", "Gloss_black");
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let own = add_block(&mut doc, "OWN");
     let mut inner = cube(0.0, "0");
     inner.common.owner_handle = own;
     named(&mut inner.common, "MAT_NAME", "Plain_white");
-    doc.add_entity(EntityType::Solid3D(inner)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(inner))).unwrap();
     let mut insert = Insert::new("OWN", Vector3::new(1000.0, 0.0, 0.0));
     insert.common.layer = "Steel".to_string();
     named(&mut insert.common, "MAT_NAME", "ignored");
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let mut g = cube(1200.0, "Steel");
     tag(
@@ -1646,12 +1646,12 @@ fn tagged_parts() -> CadDocument {
             XDataValue::String("Bej Kahve".to_string()),
         ],
     );
-    doc.add_entity(EntityType::Solid3D(g)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(g))).unwrap();
 
     let mut h = cube(1400.0, "Steel");
     named(&mut h.common, "MAT_NAME", "  ");
     named(&mut h.common, "OTHER_APP", "Siyah (renkler)");
-    doc.add_entity(EntityType::Solid3D(h)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(h))).unwrap();
     doc
 }
 
@@ -1756,22 +1756,22 @@ fn material_xdata_tries_apps_in_order_over_the_insert_chain() {
     let mut both = cube(0.0, "Steel");
     named(&mut both.common, "MAT_NAME", "first");
     named(&mut both.common, "OTHER_APP", "second");
-    doc.add_entity(EntityType::Solid3D(both)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(both))).unwrap();
     // OUTER holds an insert of INNER; INNER holds a box tagged by OTHER_APP only.
     let inner_block = add_block(&mut doc, "INNER");
     let mut deep = cube(0.0, "0");
     deep.common.owner_handle = inner_block;
     named(&mut deep.common, "OTHER_APP", "deep other");
-    doc.add_entity(EntityType::Solid3D(deep)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(deep))).unwrap();
     let outer_block = add_block(&mut doc, "OUTER");
     let mut inner_insert = Insert::new("INNER", Vector3::new(0.0, 0.0, 0.0));
     inner_insert.common.owner_handle = outer_block;
     named(&mut inner_insert.common, "MAT_NAME", "inner insert");
-    doc.add_entity(EntityType::Insert(inner_insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(inner_insert))).unwrap();
     let mut outer_insert = Insert::new("OUTER", Vector3::new(500.0, 0.0, 0.0));
     outer_insert.common.layer = "Steel".to_string();
     named(&mut outer_insert.common, "MAT_NAME", "outer insert");
-    doc.add_entity(EntityType::Insert(outer_insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(outer_insert))).unwrap();
 
     let names = |apps: &[&str]| {
         let (_, glb) = run_export(&doc, &material_xdata(apps));
@@ -1840,7 +1840,7 @@ fn loose_faces() -> CadDocument {
     );
     quad.invisible_edges.set_fourth_invisible(true);
     quad.common.layer = "Glass".to_string();
-    doc.add_entity(EntityType::Face3D(quad)).unwrap();
+    doc.add_entity(EntityType::Face3D(Box::new(quad))).unwrap();
 
     let mut triangle = Face3D::triangle(
         point(200.0, 0.0, 0.0),
@@ -1848,7 +1848,7 @@ fn loose_faces() -> CadDocument {
         point(200.0, 0.0, 100.0),
     );
     triangle.common.layer = "Glass".to_string();
-    doc.add_entity(EntityType::Face3D(triangle)).unwrap();
+    doc.add_entity(EntityType::Face3D(Box::new(triangle))).unwrap();
 
     let mut tagged = Face3D::new(
         point(400.0, 0.0, 0.0),
@@ -1858,12 +1858,12 @@ fn loose_faces() -> CadDocument {
     );
     tagged.common.layer = "Glass".to_string();
     named(&mut tagged.common, "MAT_NAME", "Ayna");
-    doc.add_entity(EntityType::Face3D(tagged)).unwrap();
+    doc.add_entity(EntityType::Face3D(Box::new(tagged))).unwrap();
 
     let p = point(600.0, 0.0, 0.0);
     let mut collapsed = Face3D::new(p, p, p, p);
     collapsed.common.layer = "Glass".to_string();
-    doc.add_entity(EntityType::Face3D(collapsed)).unwrap();
+    doc.add_entity(EntityType::Face3D(Box::new(collapsed))).unwrap();
     doc
 }
 

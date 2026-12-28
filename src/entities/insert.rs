@@ -578,7 +578,7 @@ impl Insert {
                     };
                     super::transform::transform_ellipse(&mut ellipse, transform);
                     self.resolve_properties(&mut ellipse.common);
-                    Some(EntityType::Ellipse(ellipse))
+                    Some(EntityType::Ellipse(Box::new(ellipse)))
                 }
             }
 
@@ -752,7 +752,7 @@ impl Insert {
         };
         super::transform::transform_ellipse(&mut ellipse, transform);
         self.resolve_properties(&mut ellipse.common);
-        EntityType::Ellipse(ellipse)
+        EntityType::Ellipse(Box::new(ellipse))
     }
 
     /// The entities of this insert's block, read from `document` and moved
@@ -958,10 +958,10 @@ mod tests {
         insert.seqend_data = Some(Box::new(data.clone()));
 
         for (name, source) in [
-            ("2D polyline", EntityType::Polyline2D(p2)),
-            ("3D polyline", EntityType::Polyline3D(p3)),
-            ("polyface mesh", EntityType::PolyfaceMesh(mesh)),
-            ("insert", EntityType::Insert(insert)),
+            ("2D polyline", EntityType::Polyline2D(Box::new(p2))),
+            ("3D polyline", EntityType::Polyline3D(Box::new(p3))),
+            ("polyface mesh", EntityType::PolyfaceMesh(Box::new(mesh))),
+            ("insert", EntityType::Insert(Box::new(insert))),
         ] {
             let mut copy = source.clone();
             Insert::detach_exploded_identity(&mut copy);
@@ -1036,7 +1036,7 @@ mod tests {
             insert.column_count = columns;
             insert.column_spacing = 10.0;
         }
-        doc.add_entity(EntityType::Insert(insert)).unwrap();
+        doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write dwg");
         let back = DwgReader::from_stream(std::io::Cursor::new(bytes))
@@ -1044,7 +1044,7 @@ mod tests {
             .expect("read dwg");
         back.entities()
             .filter_map(|e| match e {
-                EntityType::Insert(i) => Some(i.clone()),
+                EntityType::Insert(i) => Some(i.as_ref().clone()),
                 _ => None,
             })
             .collect()
@@ -1120,16 +1120,16 @@ mod tests {
     #[test]
     fn explode_skips_block_markers_and_restores_attdefs() {
         let block_entities = vec![
-            EntityType::Block(Block::new("TestBlock", Vector3::ZERO)),
+            EntityType::Block(Box::new(Block::new("TestBlock", Vector3::ZERO))),
             EntityType::Line(Line::from_points(
                 Vector3::ZERO,
                 Vector3::new(1.0, 0.0, 0.0),
             )),
-            EntityType::AttributeDefinition(AttributeDefinition::new(
+            EntityType::AttributeDefinition(Box::new(AttributeDefinition::new(
                 "TAG".into(),
                 "prompt".into(),
                 "default".into(),
-            )),
+            ))),
             EntityType::BlockEnd(BlockEnd::new()),
         ];
 
@@ -1161,7 +1161,7 @@ mod tests {
         definition.common.color = Color::ByBlock;
         definition.common.line_weight = LineWeight::ByBlock;
         definition.flags.constant = true;
-        let input = vec![EntityType::AttributeDefinition(definition.clone())];
+        let input = vec![EntityType::AttributeDefinition(Box::new(definition.clone()))];
         let mut insert = Insert::new("B", Vector3::new(100.0, 100.0, 0.0))
             .with_uniform_scale(2.0)
             .with_rotation(FRAC_PI_2)
@@ -1210,7 +1210,7 @@ mod tests {
         document.block_records.add(record).unwrap();
         let mut block = Block::new("B", Vector3::new(10.0, 5.0, 0.0));
         block.common.owner_handle = owner;
-        let marker = document.add_entity(EntityType::Block(block)).unwrap();
+        let marker = document.add_entity(EntityType::Block(Box::new(block))).unwrap();
         document
             .block_records
             .get_mut("B")
@@ -1221,7 +1221,7 @@ mod tests {
         definition.common.owner_handle = owner;
         definition.insertion_point = Vector3::new(12.0, 8.0, 0.0);
         document
-            .add_entity(EntityType::AttributeDefinition(definition))
+            .add_entity(EntityType::AttributeDefinition(Box::new(definition)))
             .unwrap();
         let insert = Insert::new("b", Vector3::new(100.0, 100.0, 0.0))
             .with_uniform_scale(2.0)

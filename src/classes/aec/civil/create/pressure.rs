@@ -390,7 +390,7 @@ fn body_blocks(doc: &mut CadDocument, size: &Size) -> Result<[Handle; 2], DxfErr
     };
     let mut handles = [Handle::NULL; 2];
     let family = size.texts[5];
-    for (i, (name, entities)) in [(family.to_string(), vec![EntityType::Solid3D(solid)]), (format!("{family}_3"), symbol)].into_iter().enumerate() {
+    for (i, (name, entities)) in [(family.to_string(), vec![EntityType::Solid3D(Box::new(solid))]), (format!("{family}_3"), symbol)].into_iter().enumerate() {
         let existing = doc.block_records.iter().find(|b| b.name == name).map(|b| b.handle);
         handles[i] = match existing {
             Some(h) => h,
@@ -410,7 +410,7 @@ fn block_with(doc: &mut CadDocument, name: &str, entities: Vec<EntityType>) -> R
     doc.block_records.add(br).map_err(|e| invalid(&format!("cannot add a part body's block: {e}")))?;
     let mut marker = Block::new(name, Vector3::ZERO);
     (marker.common.handle, marker.common.owner_handle) = (start, record);
-    doc.add_entity(EntityType::Block(marker))?;
+    doc.add_entity(EntityType::Block(Box::new(marker)))?;
     for mut entity in entities {
         let c = entity.common_mut();
         c.owner_handle = record;

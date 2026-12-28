@@ -71,7 +71,7 @@ fn assert_placed(centre: Option<Vector3>) {
 
 #[test]
 fn a_binary_solid_in_a_block_explodes_to_a_copy_of_the_solid() {
-    let parts = reference("BOX").explode(&[EntityType::Solid3D(binary_box())]);
+    let parts = reference("BOX").explode(&[EntityType::Solid3D(Box::new(binary_box()))]);
     assert_eq!(kinds(&parts), ["3DSOLID"]);
     let copy = solid(&parts[0]);
     assert!(copy.acis_data.is_binary);
@@ -81,14 +81,14 @@ fn a_binary_solid_in_a_block_explodes_to_a_copy_of_the_solid() {
 #[test]
 fn a_sat_solid_in_a_block_is_not_broken_into_regions() {
     let member = Solid3D::from_sat(&box_sat().to_sat_string());
-    let parts = reference("BOX").explode(&[EntityType::Solid3D(member)]);
+    let parts = reference("BOX").explode(&[EntityType::Solid3D(Box::new(member))]);
     assert_eq!(kinds(&parts), ["3DSOLID"]);
     assert_placed(solid(&parts[0]).acis_data.geometry_centre());
 }
 
 #[test]
 fn a_region_in_a_block_stays_a_region() {
-    let faces = EntityType::Solid3D(Solid3D::from_sat(&box_sat().to_sat_string())).explode();
+    let faces = EntityType::Solid3D(Box::new(Solid3D::from_sat(&box_sat().to_sat_string()))).explode();
     let region = faces.into_iter().next().expect("a face of the box");
     assert_eq!(kinds(std::slice::from_ref(&region)), ["REGION"]);
     let parts = reference("FACE").explode(&[region]);
@@ -98,7 +98,7 @@ fn a_region_in_a_block_stays_a_region() {
 #[test]
 fn a_body_in_a_block_stays_a_body() {
     let member = Body::from_sat(&box_sat().to_sat_string());
-    let parts = reference("BOX").explode(&[EntityType::Body(member)]);
+    let parts = reference("BOX").explode(&[EntityType::Body(Box::new(member))]);
     assert_eq!(kinds(&parts), ["BODY"]);
     match &parts[0] {
         EntityType::Body(body) => assert_placed(body.acis_data.geometry_centre()),
@@ -112,7 +112,7 @@ fn a_body_in_a_block_stays_a_body() {
 fn an_exploded_solid_does_not_name_its_member_history() {
     let mut member = binary_box();
     member.history_handle = Some(Handle::new(0x4A));
-    let parts = reference("BOX").explode(&[EntityType::Solid3D(member)]);
+    let parts = reference("BOX").explode(&[EntityType::Solid3D(Box::new(member))]);
     assert_eq!(kinds(&parts), ["3DSOLID"]);
     assert_eq!(solid(&parts[0]).history_handle, None);
 }
@@ -136,7 +136,7 @@ fn add_block(document: &mut CadDocument, name: &str) -> Handle {
     document.block_records.add(record).unwrap();
     let mut marker = Block::new(name, Vector3::ZERO);
     marker.common.owner_handle = owner;
-    let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+    let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
     document
         .block_records
         .get_mut(name)
@@ -152,14 +152,14 @@ fn add_member(document: &mut CadDocument, block: Handle, mut entity: EntityType)
 
 fn explode_in_model_space(document: &mut CadDocument, mut insert: Insert) -> Vec<EntityType> {
     insert.common.owner_handle = document.header.model_space_block_handle;
-    document.explode_entity(&EntityType::Insert(insert))
+    document.explode_entity(&EntityType::Insert(Box::new(insert)))
 }
 
 #[test]
 fn exploding_a_reference_in_a_document_keeps_its_solid() {
     let mut document = CadDocument::new();
     let block = add_block(&mut document, "BOX");
-    let member = add_member(&mut document, block, EntityType::Solid3D(binary_box()));
+    let member = add_member(&mut document, block, EntityType::Solid3D(Box::new(binary_box())));
 
     let parts = explode_in_model_space(&mut document, reference("BOX"));
     assert_eq!(kinds(&parts), ["3DSOLID"]);
@@ -177,7 +177,7 @@ fn exploding_a_reference_in_a_document_keeps_its_solid() {
 fn exploding_a_nested_block_twice_gives_its_solid_back() {
     let mut document = CadDocument::new();
     let brace = add_block(&mut document, "BRACE");
-    add_member(&mut document, brace, EntityType::Solid3D(binary_box()));
+    add_member(&mut document, brace, EntityType::Solid3D(Box::new(binary_box())));
     let axis = Line::from_points(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0));
     add_member(&mut document, brace, EntityType::Line(axis));
     let start = Point::at(Vector3::ZERO);
@@ -186,7 +186,7 @@ fn exploding_a_nested_block_twice_gives_its_solid_back() {
     add_member(&mut document, brace, EntityType::Point(end));
     let scaffold = add_block(&mut document, "SCAFFOLD");
     let nested = Insert::new("BRACE", Vector3::ZERO);
-    add_member(&mut document, scaffold, EntityType::Insert(nested));
+    add_member(&mut document, scaffold, EntityType::Insert(Box::new(nested)));
 
     let first = explode_in_model_space(&mut document, reference("SCAFFOLD"));
     assert_eq!(kinds(&first), ["INSERT"]);
@@ -204,7 +204,7 @@ fn exploding_a_nested_block_twice_gives_its_solid_back() {
 fn erasing_an_exploded_solid_history_keeps_the_block_definition_history() {
     let mut document = CadDocument::new();
     let block = add_block(&mut document, "BOX");
-    let member = add_member(&mut document, block, EntityType::Solid3D(binary_box()));
+    let member = add_member(&mut document, block, EntityType::Solid3D(Box::new(binary_box())));
     let step = SolidHistoryOperation::Box(Box::new(SolidHistoryBox {
         base: SolidHistoryNodeBase::new(1),
         length: 10.0,

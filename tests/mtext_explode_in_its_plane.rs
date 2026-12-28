@@ -61,7 +61,7 @@ fn paragraphs(at: Vector3, direction: Vector3, normal: Vector3) -> Vec<MText> {
 }
 
 fn texts(parts: &[EntityType]) -> Vec<&Text> {
-    parts.iter().filter_map(|part| if let EntityType::Text(text) = part { Some(text) } else { None }).collect()
+    parts.iter().filter_map(|part| if let EntityType::Text(text) = part { Some(text.as_ref()) } else { None }).collect()
 }
 
 /// Whether two points or directions are the same.

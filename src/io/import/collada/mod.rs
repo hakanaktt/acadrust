@@ -147,7 +147,7 @@ impl ColladaImporter {
                     mesh.common.color = layer_color;
                 }
 
-                doc.add_entity(EntityType::Mesh(mesh))?;
+                doc.add_entity(EntityType::Mesh(Box::new(mesh)))?;
             }
         }
 

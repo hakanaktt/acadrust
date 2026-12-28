@@ -10,7 +10,7 @@ use acadrust::{CadDocument, DxfReader, DxfWriter};
 
 fn roundtrip_dxf(spline: Spline) -> Spline {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Spline(spline)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
     let dxf_bytes = DxfWriter::new(&doc).write_to_vec().expect("write DXF");
     let read = DxfReader::from_reader(Cursor::new(dxf_bytes))
         .expect("open DXF")
@@ -19,7 +19,7 @@ fn roundtrip_dxf(spline: Spline) -> Spline {
     let spline = read
         .entities()
         .find_map(|entity| match entity {
-            EntityType::Spline(s) => Some(s.clone()),
+            EntityType::Spline(s) => Some(s.as_ref().clone()),
             _ => None,
         })
         .expect("SPLINE missing after DXF roundtrip");

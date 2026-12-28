@@ -24,7 +24,7 @@ fn region_profile(size: f64) -> EmbeddedEntity {
 fn through_dxf(operation: SolidHistoryOperation) -> SolidHistoryOperation {
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
     let entity = document
-        .add_entity(EntityType::Solid3D(Solid3D::new()))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
         .unwrap();
     document.create_solid_history(entity, operation).unwrap();
     let bytes = DxfWriter::new(&document).write_to_vec().unwrap();

@@ -164,7 +164,7 @@ fn read_back(
     let mut document = CadDocument::with_version(version);
     let entity = match kind {
         Kind::Line => EntityType::Line(Line::from_points(START, END)),
-        Kind::Text => EntityType::Text(Text::with_value(VALUE, START)),
+        Kind::Text => EntityType::Text(Box::new(Text::with_value(VALUE, START))),
     };
     let handle = document.add_entity(entity).unwrap();
     let refs = Refs {

@@ -156,7 +156,7 @@ fn text_kind(x: f64, y: f64, rotation: f64) -> ObjectContextKind {
 fn text(x: f64, y: f64) -> EntityType {
     let mut text = Text::with_value("HHHH", Vector3::new(x, y, 0.0));
     text.height = 2.0;
-    EntityType::Text(text)
+    EntityType::Text(Box::new(text))
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn centred_text_is_centred_on_its_representations_alignment_point() {
         insertion: Vector2::new(-0.4, y),
         alignment: Vector2::new(x, y),
     };
-    let owner = sheet.annotative(EntityType::Text(centred), vec![(s500, at(100.0, 100.0)), (s2000, at(400.0, 300.0))]);
+    let owner = sheet.annotative(EntityType::Text(Box::new(centred)), vec![(s500, at(100.0, 100.0)), (s2000, at(400.0, 300.0))]);
     let (low, high) = extent(&sheet.show_at(s2000), owner);
     assert!(((low.x + high.x) * 0.5 - 400.0).abs() < 4.0, "{low:?} {high:?}");
     assert!((low.y - 300.0).abs() < 2.0, "{low:?} {high:?}");
@@ -445,7 +445,7 @@ fn a_leader_draws_the_vertices_and_arrow_of_the_viewports_scale() {
             endpoint_projection: Vector3::ZERO,
         })
     };
-    let owner = sheet.annotative(EntityType::Leader(leader), vec![(s500, at(150.0)), (s2000, at(400.0))]);
+    let owner = sheet.annotative(EntityType::Leader(Box::new(leader)), vec![(s500, at(150.0)), (s2000, at(400.0))]);
     let near = sheet.show_at(s500);
     let (low, high) = extent(&near, owner);
     assert!((high.x - 150.0).abs() < 0.5, "{low:?} {high:?}");
@@ -470,7 +470,7 @@ fn a_tolerance_is_placed_for_the_viewports_scale() {
         location: Vector3::new(x, 100.0, 0.0),
         horizontal_direction: Vector3::UNIT_X,
     };
-    let owner = sheet.annotative(EntityType::Tolerance(frame), vec![(s500, at(100.0)), (s2000, at(500.0))]);
+    let owner = sheet.annotative(EntityType::Tolerance(Box::new(frame)), vec![(s500, at(100.0)), (s2000, at(500.0))]);
     let (low, high) = extent(&sheet.show_at(s500), owner);
     assert!((low.x - 100.0).abs() < 2.0, "{low:?} {high:?}");
     let (low, high) = extent(&sheet.show_at(s2000), owner);
@@ -570,7 +570,7 @@ fn a_leaders_dimscale_override_does_not_size_its_arrow() {
         insertion_offset: Vector3::ZERO,
         endpoint_projection: Vector3::ZERO,
     });
-    let owner = sheet.annotative(EntityType::Leader(leader), vec![(s500, context)]);
+    let owner = sheet.annotative(EntityType::Leader(Box::new(leader)), vec![(s500, context)]);
     let (low, high) = extent(&sheet.show_at(s500), owner);
     let height = high.y - low.y;
     assert!(height > 0.9 && height < 1.4, "arrow 4 x 0.5: {low:?} {high:?}");
@@ -597,7 +597,7 @@ fn a_leader_too_short_for_its_arrow_at_the_viewports_scale_is_drawn_without_one(
             endpoint_projection: Vector3::ZERO,
         })
     };
-    let owner = sheet.annotative(EntityType::Leader(leader), vec![(s500, context()), (s2000, context())]);
+    let owner = sheet.annotative(EntityType::Leader(Box::new(leader)), vec![(s500, context()), (s2000, context())]);
     let (low, high) = extent(&sheet.show_at(s500), owner);
     assert!(high.y - low.y > 0.3, "with its arrow: {low:?} {high:?}");
     let (low, high) = extent(&sheet.show_at(s2000), owner);
@@ -616,7 +616,7 @@ fn a_label_inside_a_reference_is_drawn_where_its_scale_puts_it() {
     label.common_mut().owner_handle = block;
     let label = sheet.annotative(label, vec![(s500, text_kind(100.0, 100.0, 0.0)), (s2000, text_kind(9000.0, 9000.0, 0.0))]);
     let insert = crate::entities::Insert::new("XR", Vector3::ZERO);
-    sheet.doc.add_entity(EntityType::Insert(insert)).unwrap();
+    sheet.doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     // The window is on the 1:2000 copy; the stored one is far outside it.
     let viewport = sheet.viewport;
     let Some(EntityType::Viewport(v)) = sheet.doc.get_entity_mut(viewport) else {
@@ -641,7 +641,7 @@ fn text_matching_the_layout_stays_level_in_a_reference_placed_turned() {
     label.common_mut().extended_data.add_record(orientation);
     let label = sheet.annotative(label, vec![(s500, text_kind(100.0, 100.0, 0.0))]);
     let insert = crate::entities::Insert::new("XR", Vector3::ZERO).with_rotation(0.7);
-    sheet.doc.add_entity(EntityType::Insert(insert)).unwrap();
+    sheet.doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let (low, high) = extent(&sheet.show_at(s500), label);
     assert!(high.y - low.y < 2.6, "level: {low:?} {high:?}");
 }

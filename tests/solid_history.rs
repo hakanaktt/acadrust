@@ -29,7 +29,7 @@ fn fillet_step() -> SolidHistoryOperation {
 fn appended_history_is_returned_root_to_active() {
     let mut document = CadDocument::new();
     let entity = document
-        .add_entity(EntityType::Solid3D(Solid3D::new()))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
         .unwrap();
     document.create_solid_history(entity, box_step(1)).unwrap();
     document
@@ -61,7 +61,7 @@ fn appended_history_is_returned_root_to_active() {
 fn updating_a_step_preserves_its_graph_identity() {
     let mut document = CadDocument::new();
     let entity = document
-        .add_entity(EntityType::Solid3D(Solid3D::new()))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
         .unwrap();
     document.create_solid_history(entity, box_step(1)).unwrap();
     document
@@ -124,7 +124,7 @@ fn binary_brep_history_survives_r2018_dwg_roundtrip() {
     }));
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
     let entity = document
-        .add_entity(EntityType::Solid3D(Solid3D::new()))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
         .unwrap();
     document.create_solid_history(entity, operation).unwrap();
 
@@ -143,10 +143,10 @@ fn binary_brep_history_survives_r2018_dwg_roundtrip() {
 fn a_boolean_keeps_both_solids_histories_through_dwg() {
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
     let base = document
-        .add_entity(EntityType::Solid3D(Solid3D::new()))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
         .unwrap();
     let tool = document
-        .add_entity(EntityType::Solid3D(Solid3D::new()))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
         .unwrap();
     document.create_solid_history(base, box_step(1)).unwrap();
     document.append_solid_history(base, fillet_step()).unwrap();

@@ -34,7 +34,7 @@ fn ends(bytes: &[u8]) -> Vec<(Handle, Handle)> {
 fn an_unrelated_line_keeps_a_3d_polylines_sequence_handle() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let line = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::new(1., 2., 3.)]);
-    let owner = doc.add_entity(EntityType::Polyline3D(line)).unwrap();
+    let owner = doc.add_entity(EntityType::Polyline3D(Box::new(line))).unwrap();
     let before = DwgWriter::write_to_vec(&doc).unwrap();
     let original = ends(&before);
     assert_eq!(original.len(), 1);
@@ -52,9 +52,9 @@ fn a_collision_is_resolved_on_the_output_copy() {
     let marker = doc.allocate_handle();
     line.seqend_handle = Some(marker);
     let first = doc
-        .add_entity(EntityType::Polyline3D(line.clone()))
+        .add_entity(EntityType::Polyline3D(Box::new(line.clone())))
         .unwrap();
-    let second = doc.add_entity(EntityType::Polyline3D(line)).unwrap();
+    let second = doc.add_entity(EntityType::Polyline3D(Box::new(line))).unwrap();
     let result = ends(&DwgWriter::write_to_vec(&doc).unwrap());
     assert_eq!(result.len(), 2);
     assert_eq!(result[0], (first, marker));
@@ -71,7 +71,7 @@ fn dxf_keeps_the_explicit_marker() {
     let mut line = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::new(1., 2., 3.)]);
     let marker = doc.allocate_handle();
     line.seqend_handle = Some(marker);
-    let owner = doc.add_entity(EntityType::Polyline3D(line)).unwrap();
+    let owner = doc.add_entity(EntityType::Polyline3D(Box::new(line))).unwrap();
     let bytes = acadrust::DxfWriter::new(&doc).write_to_vec().unwrap();
     let back = acadrust::DxfReader::from_reader(Cursor::new(bytes))
         .unwrap()

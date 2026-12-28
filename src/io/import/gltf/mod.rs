@@ -323,7 +323,7 @@ fn append_gltf_mesh(
         let mut mesh_entity = mesh;
         mesh_entity.common.layer = layer;
         mesh_entity.common.color = color;
-        doc.add_entity(EntityType::Mesh(mesh_entity))?;
+        doc.add_entity(EntityType::Mesh(Box::new(mesh_entity)))?;
     }
     Ok(())
 }

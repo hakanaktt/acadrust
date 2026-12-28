@@ -4016,12 +4016,12 @@ mod dwg_reader_tests {
         let sab = centred_sab();
         let mut document = crate::document::CadDocument::new();
         let solid = document
-            .add_entity(EntityType::Solid3D(Solid3D::new()))
+            .add_entity(EntityType::Solid3D(Box::new(Solid3D::new())))
             .unwrap();
         let region = document
-            .add_entity(EntityType::Region(Region::new()))
+            .add_entity(EntityType::Region(Box::new(Region::new())))
             .unwrap();
-        let body = document.add_entity(EntityType::Body(Body::new())).unwrap();
+        let body = document.add_entity(EntityType::Body(Box::new(Body::new()))).unwrap();
         let handles = [solid, region, body];
         let blobs = handles.iter().map(|h| (h.value(), sab.clone())).collect();
         assert_eq!(
@@ -4087,7 +4087,7 @@ mod dwg_reader_tests {
         let mut document = crate::document::CadDocument::new();
         let mut solid = Solid3D::new();
         solid.point_of_reference = Vector3::new(1.0, 2.0, 3.0);
-        let handle = document.add_entity(EntityType::Solid3D(solid)).unwrap();
+        let handle = document.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
         let blobs = vec![(handle.value(), centred_sab())];
         assert_eq!(
             super::attach_acds_record_blobs(&mut document, blobs, true),

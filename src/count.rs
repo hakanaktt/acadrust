@@ -263,7 +263,7 @@ fn nested_matches(
     // A table's drawing (its `*T` block) counts like a reference's; a
     // dimension's does not.
     let placed = match e {
-        EntityType::Insert(ins) => Some(ins.clone()),
+        EntityType::Insert(ins) => Some(ins.as_ref().clone()),
         EntityType::Table(t) => {
             // DWG tables may name their block only by its record.
             let name = t

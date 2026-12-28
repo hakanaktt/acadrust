@@ -88,7 +88,7 @@ fn drawing_view(view_rep: bool) -> (CadDocument, Handle, Handle, Handle) {
     border.max = [60.0, 60.0];
     border.center = [50.0, 50.0];
     border.active_viewport = active;
-    doc.add_entity_to_layout(EntityType::ViewBorder(border), "Layout1").unwrap();
+    doc.add_entity_to_layout(EntityType::ViewBorder(Box::new(border)), "Layout1").unwrap();
 
     doc.block_records.add(BlockRecord::new("VIEW")).unwrap();
     let projected = line(&mut doc, (99.0, 0.0), (101.0, 0.0));
@@ -100,7 +100,7 @@ fn drawing_view(view_rep: bool) -> (CadDocument, Handle, Handle, Handle) {
     if view_rep {
         insert.view_rep_handle = Some(active);
     }
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     (doc, source, insert, active)
 }
 

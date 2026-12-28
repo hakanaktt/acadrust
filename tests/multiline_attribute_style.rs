@@ -22,13 +22,13 @@ fn multiline_attribute_and_definition_styles_survive_a_dwg_roundtrip() {
     att.embedded_mtext = Some(Box::new(mtext.clone()));
     let mut insert = Insert::new("*Model_Space", Vector3::ZERO);
     insert.attributes.push(att);
-    let insert_handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert_handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let mut def = AttributeDefinition::simple("TITLE");
     def.text_style = "OuterStyle".into();
     def.is_multiline = true;
     def.embedded_mtext = Some(Box::new(mtext));
     let definition = doc
-        .add_entity(EntityType::AttributeDefinition(def))
+        .add_entity(EntityType::AttributeDefinition(Box::new(def)))
         .unwrap();
 
     let bytes = DwgWriter::write_to_vec(&doc).unwrap();
@@ -58,13 +58,13 @@ fn empty_multiline_values_override_stale_single_line_text() {
     att.embedded_mtext = Some(Box::new(MText::with_value("", Vector3::ZERO)));
     let mut insert = Insert::new("*Model_Space", Vector3::ZERO);
     insert.attributes.push(att);
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let mut def = AttributeDefinition::simple("EMPTY");
     def.default_value = "stale default".into();
     def.is_multiline = true;
     def.embedded_mtext = Some(Box::new(MText::with_value("", Vector3::ZERO)));
     let definition = doc
-        .add_entity(EntityType::AttributeDefinition(def))
+        .add_entity(EntityType::AttributeDefinition(Box::new(def)))
         .unwrap();
     let loaded = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
         .read()
@@ -85,7 +85,7 @@ fn legacy_multiline_tag_comes_from_the_roundtrip_record() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1021);
     let handle = doc
         .add_entity(EntityType::AttributeDefinition(
-            AttributeDefinition::simple("NOTE_001"),
+            Box::new(AttributeDefinition::simple("NOTE_001")),
         ))
         .unwrap();
     doc.ensure_xrecord(handle, "ACAD_MLATT");
@@ -128,7 +128,7 @@ fn an_explicitly_empty_single_line_field_is_distinct_from_an_absent_one() {
         att.single_line_value = stored;
         insert.attributes.push(att);
     }
-    let owner = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let owner = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let bytes = DwgWriter::write_to_vec(&doc).unwrap();
     let loaded = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
     let Some(EntityType::Insert(i)) = loaded.get_entity(owner) else {

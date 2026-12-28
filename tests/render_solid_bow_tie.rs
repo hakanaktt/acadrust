@@ -11,7 +11,7 @@ use acadrust::CadDocument;
 fn filled(corners: [(f64, f64); 4], at: (f64, f64)) -> (f64, bool) {
     let [a, b, c, d] = corners.map(|(x, y)| Vector3::new(x, y, 0.0));
     let mut doc = CadDocument::new();
-    doc.add_entity(EntityType::Solid(Solid::new(a, b, c, d))).unwrap();
+    doc.add_entity(EntityType::Solid(Box::new(Solid::new(a, b, c, d)))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     let side = |p: Vector3, q: Vector3| (q.x - p.x) * (at.1 - p.y) - (q.y - p.y) * (at.0 - p.x);
     scene

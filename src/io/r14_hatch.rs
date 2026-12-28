@@ -378,7 +378,7 @@ mod tests {
         let mut tag = ExtendedDataRecord::new("AcDbBlockRepETag");
         tag.values = vec![XDataValue::Integer16(1), XDataValue::Integer32(324)];
         insert.common.extended_data.add_record(tag);
-        let handle = document.add_entity(EntityType::Insert(insert)).expect("insert");
+        let handle = document.add_entity(EntityType::Insert(Box::new(insert))).expect("insert");
 
         convert_r14_hatches(&mut document);
 

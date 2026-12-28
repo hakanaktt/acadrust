@@ -57,7 +57,7 @@ fn block(doc: &mut CadDocument, name: &str, base: Vector3, entities: Vec<EntityT
     doc.block_records.add(record).unwrap();
     let mut marker = Block::new(name, base);
     (marker.common.handle, marker.common.owner_handle) = (begin, owner);
-    doc.add_entity(EntityType::Block(marker)).unwrap();
+    doc.add_entity(EntityType::Block(Box::new(marker))).unwrap();
     for mut entity in entities {
         entity.common_mut().owner_handle = owner;
         doc.add_entity(entity).unwrap();
@@ -83,12 +83,12 @@ fn balloon(doc: &mut CadDocument) -> Handle {
     let mut above = definition("UPP", "up", Vector3::new(0.0, 4.0, 0.0));
     above.rotation = 0.3;
     let circle = EntityType::Circle(Circle::from_coords(0.0, 0.0, 0.0, 3.0));
-    let values = [number, hidden, constant, above].map(EntityType::AttributeDefinition);
+    let values = [number, hidden, constant, above].map(|a| EntityType::AttributeDefinition(Box::new(a)));
     block(doc, "BALLOON", BASE, std::iter::once(circle).chain(values).collect())
 }
 
 fn definitions(doc: &CadDocument) -> Vec<AttributeDefinition> {
-    let of = |e: &EntityType| if let EntityType::AttributeDefinition(a) = e { Some(a.clone()) } else { None };
+    let of = |e: &EntityType| if let EntityType::AttributeDefinition(a) = e { Some(a.as_ref().clone()) } else { None };
     doc.entities().filter_map(of).collect()
 }
 
@@ -142,7 +142,7 @@ fn model(doc: &CadDocument) -> Vec<EntityType> {
 }
 
 fn inserts(parts: &[EntityType]) -> Vec<&Insert> {
-    parts.iter().filter_map(|part| if let EntityType::Insert(i) = part { Some(i) } else { None }).collect()
+    parts.iter().filter_map(|part| if let EntityType::Insert(i) = part { Some(i.as_ref()) } else { None }).collect()
 }
 
 /// Both ends of the lines, the leader's first.

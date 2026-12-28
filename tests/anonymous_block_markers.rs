@@ -135,7 +135,7 @@ fn drawing(version: DxfVersion) -> CadDocument {
             dimension.base.block_name = name.to_string();
             EntityType::Dimension(Box::new(Dimension::Aligned(dimension)))
         } else {
-            EntityType::Insert(Insert::new(*name, Vector3::ZERO))
+            EntityType::Insert(Box::new(Insert::new(*name, Vector3::ZERO)))
         };
         doc.add_entity(reference).unwrap();
     }
