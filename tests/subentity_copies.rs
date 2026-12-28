@@ -241,3 +241,22 @@ fn free_handles_are_kept() {
     let saved: Vec<Handle> = parts_at(&save(&doc), line).iter().map(|p| p.0).collect();
     assert_eq!(saved[..2], handles[..]);
 }
+
+/// An R12 drawing has no objects: the reader adds the default ones, which must not take
+/// the handle of an attribute the file holds.
+#[test]
+fn an_added_object_leaves_an_attribute_its_handle() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let taken = *doc.objects.keys().min_by_key(|h| h.value()).unwrap();
+    let mut insert =
+        acadrust::entities::Insert::new("*Model_Space", acadrust::types::Vector3::ZERO);
+    let mut attribute = acadrust::entities::AttributeEntity::new("TAG".into(), "value".into());
+    attribute.common.handle = taken;
+    insert.attributes.push(attribute);
+    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let count = doc.objects.len();
+    doc.resolve_references();
+    assert!(!doc.objects.contains_key(&taken), "the object gives way");
+    assert_eq!(doc.objects.len(), count);
+    assert_eq!(parts_at(&doc, insert)[0].0, taken);
+}
