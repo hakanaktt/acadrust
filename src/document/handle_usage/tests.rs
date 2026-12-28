@@ -470,7 +470,7 @@ fn virtual_block_alias_accepts_only_matching_kind_and_owner() {
         let mut e = if wrong {
             EntityType::Line(Line::new())
         } else {
-            EntityType::Block(Block::new("*Model_Space", crate::types::Vector3::ZERO))
+            EntityType::Block(Box::new(Block::new("*Model_Space", crate::types::Vector3::ZERO)))
         };
         e.common_mut().handle = marker;
         e.common_mut().owner_handle = br;

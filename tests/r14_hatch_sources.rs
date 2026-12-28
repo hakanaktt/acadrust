@@ -49,7 +49,7 @@ fn source(valid: bool, null: bool) -> (CadDocument, Handle, Handle) {
         n(0),
     ];
     ins.common.extended_data.upsert_record(record);
-    let h = d.add_entity(EntityType::Insert(ins)).unwrap();
+    let h = d.add_entity(EntityType::Insert(Box::new(ins))).unwrap();
     (cycle(&d), h, boundary)
 }
 fn cycle(d: &CadDocument) -> CadDocument {

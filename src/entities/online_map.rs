@@ -317,7 +317,7 @@ mod tests {
             tail: Vec::new(),
             online_map: Some(Box::new(map)),
         }));
-        doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
         doc
     }
 

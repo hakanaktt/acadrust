@@ -28,7 +28,7 @@ fn tag_block(doc: &mut CadDocument) -> Handle {
     doc.block_records.add(record).unwrap();
     let mut shown = AttributeDefinition::new("PARTS:MATERIAL".into(), "Material".into(), "--".into());
     shown.common.owner_handle = block;
-    doc.add_entity(EntityType::AttributeDefinition(shown)).unwrap();
+    doc.add_entity(EntityType::AttributeDefinition(Box::new(shown))).unwrap();
     block
 }
 

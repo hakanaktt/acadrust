@@ -117,7 +117,7 @@ fn a_listed_attribute_stays_listed_through_dxf() {
     let attribute = doc.allocate_handle();
     attrib.common.handle = attribute;
     insert.attributes.push(attrib);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     add_record(&mut doc, &[attribute]);
     let back = listed(&through_dxf(&doc)).expect("the recompose record is kept");
     assert_eq!(back, vec![attribute]);

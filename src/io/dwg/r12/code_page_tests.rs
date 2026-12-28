@@ -140,10 +140,10 @@ fn unsupported_r12_code_page_override_is_rejected() {
 fn r12_override_does_not_change_modern_dwg_decoding() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1015);
     doc.header.code_page = "ANSI_1252".into();
-    doc.add_entity(EntityType::Text(crate::Text::with_value(
+    doc.add_entity(EntityType::Text(Box::new(crate::Text::with_value(
         "\u{00e4}\u{00f6}",
         crate::Vector3::ZERO,
-    )))
+    ))))
     .unwrap();
     let bytes = DwgWriter::write_to_vec(&doc).unwrap();
     let restored = DwgReader::from_stream(Cursor::new(bytes))

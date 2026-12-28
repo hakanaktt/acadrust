@@ -266,7 +266,7 @@ fn arrow_part(
             insert.common = inherit_common(common);
             insert.rotation = away.y.atan2(away.x);
             insert.normal = normal;
-            Some(EntityType::Insert(insert))
+            Some(EntityType::Insert(Box::new(insert)))
         }
     }
 }

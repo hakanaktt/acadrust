@@ -15,17 +15,17 @@ pub(super) fn explode_mesh(mesh: &Mesh) -> Vec<EntityType> {
             |idx: usize| -> Vector3 { mesh.vertices.get(idx).copied().unwrap_or(Vector3::ZERO) };
 
         if n == 3 {
-            result.push(EntityType::Face3D(Face3D::triangle(
+            result.push(EntityType::Face3D(Box::new(Face3D::triangle(
                 get(v[0]),
                 get(v[1]),
                 get(v[2]),
-            )));
+            ))));
         } else {
             // For quads and n-gons, fan-triangulate from vertex 0.
             for i in 1..n - 1 {
                 let mut face3d = Face3D::triangle(get(v[0]), get(v[i]), get(v[i + 1]));
                 face3d.common = inherit_common(common);
-                result.push(EntityType::Face3D(face3d));
+                result.push(EntityType::Face3D(Box::new(face3d)));
             }
             continue;
         }
@@ -57,7 +57,7 @@ pub(super) fn explode_mesh_native(mesh: &Mesh) -> Vec<EntityType> {
             Face3D::new(points[0], points[1], points[2], points[3])
         };
         output.common = inherit_common(&mesh.common);
-        result.push(EntityType::Face3D(output));
+        result.push(EntityType::Face3D(Box::new(output)));
     }
     result
 }
@@ -103,7 +103,7 @@ pub(super) fn explode_polyface_mesh(mesh: &PolyfaceMesh) -> Vec<EntityType> {
         }
 
         face3d.common = inherit_common(common);
-        result.push(EntityType::Face3D(face3d));
+        result.push(EntityType::Face3D(Box::new(face3d)));
     }
 
     result
@@ -150,7 +150,7 @@ pub(super) fn explode_polyface_mesh_native(mesh: &PolyfaceMesh) -> Vec<EntityTyp
                 if let Some(color) = face.color {
                     output.common.color = color;
                 }
-                result.push(EntityType::Face3D(output));
+                result.push(EntityType::Face3D(Box::new(output)));
             }
             [a, b, c, d] => {
                 let mut output = Face3D::new(*a, *b, *c, *d);
@@ -162,7 +162,7 @@ pub(super) fn explode_polyface_mesh_native(mesh: &PolyfaceMesh) -> Vec<EntityTyp
                 if let Some(color) = face.color {
                     output.common.color = color;
                 }
-                result.push(EntityType::Face3D(output));
+                result.push(EntityType::Face3D(Box::new(output)));
             }
             _ => {}
         }
@@ -186,7 +186,7 @@ pub(super) fn explode_polygon_mesh(mesh: &PolygonMeshEntity) -> Vec<EntityType> 
         for j in 0..n - 1 {
             let mut face = Face3D::new(get(i, j), get(i, j + 1), get(i + 1, j + 1), get(i + 1, j));
             face.common = inherit_common(common);
-            result.push(EntityType::Face3D(face));
+            result.push(EntityType::Face3D(Box::new(face)));
         }
     }
 
@@ -217,7 +217,7 @@ pub(super) fn explode_polygon_mesh_native(mesh: &PolygonMeshEntity) -> Vec<Entit
         for j in 0..n_cells {
             let mut face = Face3D::new(get(i, j), get(i, j + 1), get(i + 1, j + 1), get(i + 1, j));
             face.common = inherit_common(&mesh.common);
-            result.push(EntityType::Face3D(face));
+            result.push(EntityType::Face3D(Box::new(face)));
         }
     }
     result

@@ -60,7 +60,7 @@ pub(crate) fn explode_leader_hooked(leader: &Leader, hook_size: f64) -> Vec<Enti
             let mut spline = Spline::from_control_points((path.len().min(4) - 1) as i32, path);
             spline.common = inherit_common(&leader.common);
             spline.normal = leader.normal;
-            result.push(EntityType::Spline(spline));
+            result.push(EntityType::Spline(Box::new(spline)));
         }
         _ => {
             let mut polyline = LwPolyline::new();
@@ -184,7 +184,7 @@ pub(super) fn closed_filled_arrowhead(
     let mut solid = Solid::triangle(tip, left, right).with_normal(normal);
     solid.common = inherit_common(common);
 
-    Some((EntityType::Solid(solid), base))
+    Some((EntityType::Solid(Box::new(solid)), base))
 }
 
 /// The name of the block with a handle. Only a drawing can tell.
@@ -213,7 +213,7 @@ fn block_arrowhead(
         .with_normal(normal);
     insert.common = inherit_common(common);
 
-    Some((EntityType::Insert(insert), if runs_through { tip } else { base }))
+    Some((EntityType::Insert(Box::new(insert)), if runs_through { tip } else { base }))
 }
 
 /// Where a landing ends: from the connection point, along the root's
@@ -354,7 +354,7 @@ pub(super) fn explode_leader_line(
     if line.path_type == MultiLeaderPathType::Spline && path.len() >= 3 {
         let mut spline = Spline::from_control_points((path.len().min(4) - 1) as i32, path);
         spline.common = inherit_common(&common);
-        result.push(EntityType::Spline(spline));
+        result.push(EntityType::Spline(Box::new(spline)));
     } else {
         for (segment_index, pair) in path.windows(2).enumerate() {
             let breaks = leader_line_breaks(line, segment_index);

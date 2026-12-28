@@ -11,28 +11,28 @@ fn test_atomic_entities_return_empty() {
     let point = EntityType::Point(Point::new());
     assert!(point.flatten().is_empty());
 
-    let text = EntityType::Text(Text::new());
+    let text = EntityType::Text(Box::new(Text::new()));
     assert!(text.flatten().is_empty());
 }
 
 #[test]
 fn test_native_standalone_refusal_rules() {
     assert!(EntityType::Circle(Circle::new()).explode().is_empty());
-    assert!(EntityType::Ellipse(Ellipse::new()).explode().is_empty());
-    assert!(EntityType::Spline(Spline::new()).explode().is_empty());
-    assert!(EntityType::Solid(Solid::new(
+    assert!(EntityType::Ellipse(Box::new(Ellipse::new())).explode().is_empty());
+    assert!(EntityType::Spline(Box::new(Spline::new())).explode().is_empty());
+    assert!(EntityType::Solid(Box::new(Solid::new(
         Vector3::ZERO,
         Vector3::UNIT_X,
         Vector3::UNIT_Y,
         Vector3::UNIT_Y,
-    ))
+    )))
     .explode()
     .is_empty());
-    assert!(EntityType::Face3D(Face3D::triangle(
+    assert!(EntityType::Face3D(Box::new(Face3D::triangle(
         Vector3::ZERO,
         Vector3::UNIT_X,
         Vector3::UNIT_Y,
-    ))
+    )))
     .explode()
     .is_empty());
     let parts = EntityType::Helix(Box::default()).explode();
@@ -115,8 +115,8 @@ fn test_explode_planar_lines_convert_ocs_to_wcs() {
     let solid = Solid::triangle(start, end, Vector3::new(7.0, 8.0, 3.0)).with_normal(normal);
     for entity in [
         EntityType::LwPolyline(lightweight),
-        EntityType::Polyline2D(heavy),
-        EntityType::Solid(solid),
+        EntityType::Polyline2D(Box::new(heavy)),
+        EntityType::Solid(Box::new(solid)),
     ] {
         let parts = entity.flatten();
         let EntityType::Line(line) = &parts[0] else {
@@ -136,7 +136,7 @@ fn test_explode_polyline2d_sits_at_its_elevation() {
     heavy.thickness = -4.0;
     heavy.add_vertex(Vertex2D::new(Vector3::new(0.0, 0.0, 0.0)));
     heavy.add_vertex(Vertex2D::new(Vector3::new(10.0, 0.0, 0.0)));
-    let parts = EntityType::Polyline2D(heavy).explode();
+    let parts = EntityType::Polyline2D(Box::new(heavy)).explode();
     let [EntityType::Line(line)] = &parts[..] else {
         panic!("expected one line, got {parts:?}");
     };
@@ -185,7 +185,7 @@ fn test_explode_solid_quad() {
     let third = Vector3::new(0.0, 10.0, 0.0);
     let fourth = Vector3::new(10.0, 10.0, 0.0);
     let solid = Solid::new(first, second, third, fourth);
-    let entity = EntityType::Solid(solid);
+    let entity = EntityType::Solid(Box::new(solid));
     let parts = entity.flatten();
     let expected = [
         (first, second),
@@ -209,7 +209,7 @@ fn test_explode_solid_triangle() {
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(5.0, 10.0, 0.0),
     );
-    let entity = EntityType::Solid(solid);
+    let entity = EntityType::Solid(Box::new(solid));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 3); // 3 edge lines
 }
@@ -222,7 +222,7 @@ fn test_explode_face3d() {
         Vector3::new(10.0, 10.0, 0.0),
         Vector3::new(0.0, 10.0, 0.0),
     );
-    let entity = EntityType::Face3D(face);
+    let entity = EntityType::Face3D(Box::new(face));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 4); // All edges visible
 }
@@ -238,7 +238,7 @@ fn test_explode_face3d_invisible_edges() {
     face.invisible_edges.set_first_invisible(true);
     face.invisible_edges.set_third_invisible(true);
 
-    let entity = EntityType::Face3D(face);
+    let entity = EntityType::Face3D(Box::new(face));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 2); // Only 2 visible edges
 }
@@ -263,7 +263,7 @@ fn test_explode_leader() {
     leader.vertices.push(Vector3::new(10.0, 10.0, 0.0));
     leader.vertices.push(Vector3::new(20.0, 10.0, 0.0));
 
-    let entity = EntityType::Leader(leader);
+    let entity = EntityType::Leader(Box::new(leader));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 2);
     assert!(matches!(&parts[0], EntityType::Line(_)));
@@ -272,7 +272,7 @@ fn test_explode_leader() {
 #[test]
 fn test_explode_standard_mline_emits_style_elements() {
     let mline = MLine::from_points(&[Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0)]);
-    let parts = EntityType::MLine(mline).explode();
+    let parts = EntityType::MLine(Box::new(mline)).explode();
     assert_eq!(parts.len(), 2);
     let ys: Vec<f64> = parts
         .iter()
@@ -318,7 +318,7 @@ fn solids(parts: &[EntityType]) -> Vec<&Solid> {
     parts
         .iter()
         .filter_map(|part| match part {
-            EntityType::Solid(solid) => Some(solid),
+            EntityType::Solid(solid) => Some(solid.as_ref()),
             _ => None,
         })
         .collect()
@@ -636,7 +636,7 @@ fn test_explode_mesh_triangles() {
         ],
         &[(0, 1, 2)],
     );
-    let entity = EntityType::Mesh(mesh);
+    let entity = EntityType::Mesh(Box::new(mesh));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 1);
     assert!(matches!(&parts[0], EntityType::Face3D(_)));
@@ -645,7 +645,7 @@ fn test_explode_mesh_triangles() {
 #[test]
 fn test_explode_ellipse() {
     let ellipse = Ellipse::from_center_axes(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0), 0.5);
-    let entity = EntityType::Ellipse(ellipse);
+    let entity = EntityType::Ellipse(Box::new(ellipse));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 1);
     assert!(matches!(&parts[0], EntityType::Spline(_)));
@@ -677,7 +677,7 @@ fn test_explode_spline() {
         Vector3::new(10.0, 0.0, 0.0),
     ];
     let spline = Spline::from_control_points(3, pts);
-    let entity = EntityType::Spline(spline);
+    let entity = EntityType::Spline(Box::new(spline));
     let parts = entity.flatten();
     // one clamped cubic span sampled with 16 segments
     assert_eq!(parts.len(), 16);
@@ -725,7 +725,7 @@ fn test_explode_dimension() {
 fn test_explode_region_preserves_acis_analytic_edges() {
     let sat = acis::primitives::build_cylinder([0.0, 0.0, 0.0], 2.0, 3.0);
     let region = Region::from_sat(&sat.to_sat_string());
-    let parts = EntityType::Region(region).explode();
+    let parts = EntityType::Region(Box::new(region)).explode();
     let circles: Vec<_> = parts
         .iter()
         .filter_map(|part| match part {
@@ -942,7 +942,7 @@ fn test_explode_polyface_mesh() {
     mesh.add_vertex(PolyfaceVertex::new(Vector3::new(5.0, 10.0, 0.0)));
     mesh.add_face(PolyfaceFace::triangle(1, 2, 3));
 
-    let entity = EntityType::PolyfaceMesh(mesh);
+    let entity = EntityType::PolyfaceMesh(Box::new(mesh));
     let parts = entity.flatten();
     assert_eq!(parts.len(), 1);
     assert!(matches!(&parts[0], EntityType::Face3D(_)));
@@ -955,7 +955,7 @@ fn test_explode_polyface_low_vertex_faces() {
     mesh.add_vertex(PolyfaceVertex::new(Vector3::UNIT_X));
     mesh.add_face(PolyfaceFace::triangle(1, 0, 0));
     mesh.add_face(PolyfaceFace::triangle(1, 2, 0));
-    let parts = EntityType::PolyfaceMesh(mesh).explode();
+    let parts = EntityType::PolyfaceMesh(Box::new(mesh)).explode();
     assert!(matches!(parts[0], EntityType::Point(_)));
     assert!(matches!(parts[1], EntityType::Line(_)));
 }
@@ -964,7 +964,7 @@ fn test_explode_polyface_low_vertex_faces() {
 fn test_explode_box_solid_into_planar_regions() {
     let sat = acis::primitives::build_box([0.0, 0.0, 0.0], 10.0, 10.0, 10.0);
     let solid = Solid3D::from_sat(&sat.to_sat_string());
-    let parts = EntityType::Solid3D(solid).explode();
+    let parts = EntityType::Solid3D(Box::new(solid)).explode();
     assert_eq!(parts.len(), 6);
     assert!(parts
         .iter()
@@ -975,7 +975,7 @@ fn test_explode_box_solid_into_planar_regions() {
 fn test_explode_curved_cylinder_into_surface_and_planar_regions() {
     let sat = acis::primitives::build_cylinder([0.0, 0.0, 0.0], 2.0, 3.0);
     let solid = Solid3D::from_sat(&sat.to_sat_string());
-    let parts = EntityType::Solid3D(solid).explode();
+    let parts = EntityType::Solid3D(Box::new(solid)).explode();
     assert_eq!(
         parts
             .iter()

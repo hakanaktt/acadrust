@@ -56,7 +56,7 @@ fn definition(alignment: HorizontalAlignment, second: Vector3) -> CadDocument {
     attdef.insertion_point = PLACE;
     attdef.horizontal_alignment = alignment;
     attdef.alignment_point = second;
-    doc.add_entity(EntityType::AttributeDefinition(attdef))
+    doc.add_entity(EntityType::AttributeDefinition(Box::new(attdef)))
         .unwrap();
     doc
 }
@@ -84,7 +84,7 @@ fn an_unjustified_attribute_has_no_second_point() {
     attribute.insertion_point = PLACE;
     let mut insert = Insert::new("Nut", PLACE);
     insert.attributes.push(attribute);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
     let attribute = record(&bytes, "ATTRIB");
     assert_eq!(values(&attribute, "30"), [5.0]);

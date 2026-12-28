@@ -82,7 +82,7 @@ fn binary_dxf_preserves_fit_parameterization_and_endpoint_derivatives() {
     for parameterization in [0, 1, 2, 15] {
         let expected = fit_spline(parameterization);
         let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-        doc.add_entity(EntityType::Spline(expected.clone()))
+        doc.add_entity(EntityType::Spline(Box::new(expected.clone())))
             .unwrap();
         let read = read_dxf(DxfWriter::new_binary(&doc).write_to_vec().unwrap());
         let s = first_spline(&read);
@@ -116,7 +116,7 @@ fn dxf_writer_uses_typed_parameterization_instead_of_stale_raw_flags() {
         s.dxf_flags = 16384 | 256 | 512; // unrelated high bit plus stale Custom/frame
         s.cv_frame_visible = false;
         let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-        doc.add_entity(EntityType::Spline(s)).unwrap();
+        doc.add_entity(EntityType::Spline(Box::new(s))).unwrap();
         let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
         assert_eq!(written_flags(&bytes, "SPLINE"), 16384 | flags);
     }
@@ -128,7 +128,7 @@ fn constructed_fit_only_spline_writes_fit_method_and_frame_flags() {
     s.dwg_flags1 = 0; // constructed from fit points rather than read from DWG
     s.cv_frame_visible = true;
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Spline(s)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(s))).unwrap();
     let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
     assert_eq!(written_flags(&bytes, "SPLINE"), 1664);
     let read = read_dxf(bytes);
@@ -147,7 +147,7 @@ fn chord_flag_does_not_turn_a_control_spline_into_fit_method() {
     );
     s.dxf_flags = 32;
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Spline(s)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(s))).unwrap();
     let read = read_dxf(DxfWriter::new(&doc).write_to_vec().unwrap());
     assert_eq!(first_spline(&read).dwg_flags1 & 1, 0);
 }
@@ -160,7 +160,7 @@ fn uniform_and_centripetal_fit_splines_survive_dwg_dxf_dwg() {
         for target in [DxfVersion::AC1015, DxfVersion::AC1027, DxfVersion::AC1032] {
             let expected = fit_spline(parameterization);
             let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-            doc.add_entity(EntityType::Spline(expected.clone()))
+            doc.add_entity(EntityType::Spline(Box::new(expected.clone())))
                 .unwrap();
             let mut dwg =
                 DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
@@ -240,7 +240,7 @@ fn control_point_spline_from_dwg_writes_no_parameterization_bits() {
     spline.flags.periodic = true;
     spline.knot_parameterization = 15;
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Spline(spline)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
     let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
     assert_eq!(written_flags(&bytes, "SPLINE"), 3);
 }

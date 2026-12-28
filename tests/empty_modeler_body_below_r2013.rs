@@ -34,9 +34,9 @@ const INLINE: [DxfVersion; 5] = [
 fn document(version: DxfVersion) -> (CadDocument, Vec<Handle>) {
     let mut document = CadDocument::with_version(version);
     let mut entities = vec![
-        EntityType::Solid3D(Solid3D::new()),
-        EntityType::Region(Region::new()),
-        EntityType::Body(Body::new()),
+        EntityType::Solid3D(Box::new(Solid3D::new())),
+        EntityType::Region(Box::new(Region::new())),
+        EntityType::Body(Box::new(Body::new())),
     ];
     if version >= DxfVersion::AC1021 {
         entities.push(EntityType::Surface(Box::new(Surface::new(

@@ -144,7 +144,7 @@ impl StlImporter {
                 let mut mesh_entity = mesh;
                 mesh_entity.common.layer = layer;
                 mesh_entity.common.color = color;
-                doc.add_entity(EntityType::Mesh(mesh_entity))?;
+                doc.add_entity(EntityType::Mesh(Box::new(mesh_entity)))?;
             }
         } else {
             // Single mesh, single layer
@@ -166,7 +166,7 @@ impl StlImporter {
                 return Ok(doc);
             }
             mesh.common.layer = layer;
-            doc.add_entity(EntityType::Mesh(mesh))?;
+            doc.add_entity(EntityType::Mesh(Box::new(mesh)))?;
         }
 
         Ok(doc)

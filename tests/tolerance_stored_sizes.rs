@@ -18,7 +18,7 @@ use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
 fn tolerance_of(doc: &CadDocument) -> Tolerance {
     doc.entities()
         .find_map(|entity| match entity {
-            EntityType::Tolerance(tolerance) => Some(tolerance.clone()),
+            EntityType::Tolerance(tolerance) => Some(tolerance.as_ref().clone()),
             _ => None,
         })
         .expect("the tolerance")
@@ -29,7 +29,7 @@ fn document(version: DxfVersion, height: f64, gap: f64) -> CadDocument {
     let mut tolerance = Tolerance::with_text(Vector3::new(1.0, 2.0, 0.0), "{\\Fgdt;j}%%v0.5%%vA");
     tolerance.text_height = height;
     tolerance.dimension_gap = gap;
-    doc.add_entity(EntityType::Tolerance(tolerance)).unwrap();
+    doc.add_entity(EntityType::Tolerance(Box::new(tolerance))).unwrap();
     doc
 }
 

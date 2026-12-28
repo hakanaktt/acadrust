@@ -1053,7 +1053,7 @@ fn find_entity(doc: &CadDocument, h: Handle) -> Option<std::borrow::Cow<'_, Enti
             .attributes
             .iter()
             .find(|a| a.common.handle == h)
-            .map(|a| Cow::Owned(EntityType::AttributeEntity(a.clone()))),
+            .map(|a| Cow::Owned(EntityType::AttributeEntity(Box::new(a.clone())))),
         _ => None,
     })
 }
@@ -3382,7 +3382,7 @@ impl CadDocument {
                 .chain(
                     fills
                         .iter()
-                        .filter_map(|f| key(&EntityType::Solid(f.clone()))),
+                        .filter_map(|f| key(&EntityType::Solid(Box::new(f.clone())))),
                 )
                 .collect();
             now.sort();
@@ -3467,7 +3467,7 @@ impl CadDocument {
         // Cell backgrounds first, under the texts and the grid.
         for mut f in fills {
             f.common.owner_handle = owner;
-            self.push_entity(EntityType::Solid(f));
+            self.push_entity(EntityType::Solid(Box::new(f)));
         }
         for (cell, mut m) in texts {
             m.common.owner_handle = owner;

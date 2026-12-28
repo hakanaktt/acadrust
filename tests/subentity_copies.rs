@@ -237,7 +237,7 @@ fn free_handles_are_kept() {
         vertex.handle = *handle;
         line.vertices.push(vertex);
     }
-    let line = doc.add_entity(EntityType::Polyline3D(line)).unwrap();
+    let line = doc.add_entity(EntityType::Polyline3D(Box::new(line))).unwrap();
     let saved: Vec<Handle> = parts_at(&save(&doc), line).iter().map(|p| p.0).collect();
     assert_eq!(saved[..2], handles[..]);
 }
@@ -253,7 +253,7 @@ fn an_added_object_leaves_an_attribute_its_handle() {
     let mut attribute = acadrust::entities::AttributeEntity::new("TAG".into(), "value".into());
     attribute.common.handle = taken;
     insert.attributes.push(attribute);
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let count = doc.objects.len();
     doc.resolve_references();
     assert!(!doc.objects.contains_key(&taken), "the object gives way");

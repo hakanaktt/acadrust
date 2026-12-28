@@ -33,7 +33,7 @@ fn inserted_vertex_polyline(version: DxfVersion) -> CadDocument {
     // Keep later allocations away from the preassigned vertex handles.
     document.header.handle_seed = 0x20_000;
     document
-        .add_entity(EntityType::Polyline3D(polyline))
+        .add_entity(EntityType::Polyline3D(Box::new(polyline)))
         .expect("add polyline");
     document
 }

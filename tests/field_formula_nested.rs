@@ -181,7 +181,7 @@ fn attribute_text_string_feeds_a_formula() {
     let attribute_handle = attribute.common.handle;
     let mut insert = Insert::new("LEVEL", Vector3::ZERO);
     insert.attributes.push(attribute);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let text = "\\AcObjProp Object(%<\\_ObjIdx 0>%).TextString";
     assert_eq!(

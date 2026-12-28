@@ -156,13 +156,13 @@ fn arrow_solid(
 ) -> EntityType {
     let direction = (toward - tip).normalize();
     if direction.length_squared() <= 1e-20 || size <= 0.0 {
-        return EntityType::Solid(Solid::triangle(tip, tip, tip));
+        return EntityType::Solid(Box::new(Solid::triangle(tip, tip, tip)));
     }
     let side = normal.normalize().cross(&direction).normalize() * half_width;
     let base = tip + direction * size;
     let mut solid = Solid::triangle(tip, base + side, base - side);
     solid.common = inherit_common(common);
-    EntityType::Solid(solid)
+    EntityType::Solid(Box::new(solid))
 }
 
 fn dimension_arrow(
@@ -510,7 +510,7 @@ fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         // Reverse the geometric endpoints for CCW ELLIPSE.
                         (-ea_edge.end_angle, -ea_edge.start_angle)
                     };
-                    result.push(EntityType::Ellipse(Ellipse {
+                    result.push(EntityType::Ellipse(Box::new(Ellipse {
                         common: inherit_common(common),
                         center: Vector3::new(ea_edge.center.x, ea_edge.center.y, elevation),
                         major_axis: Vector3::new(
@@ -522,7 +522,7 @@ fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         start_parameter,
                         end_parameter,
                         normal,
-                    }));
+                    })));
                 }
                 BoundaryEdge::Spline(sp_edge) => {
                     let control_points: Vec<Vector3> = sp_edge
@@ -537,7 +537,7 @@ fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         spline.flags.rational = sp_edge.rational;
                         spline.flags.periodic = sp_edge.periodic;
                         spline.knots = sp_edge.knots.clone();
-                        result.push(EntityType::Spline(spline));
+                        result.push(EntityType::Spline(Box::new(spline)));
                     }
                 }
                 BoundaryEdge::Polyline(pl_edge) => {
@@ -585,7 +585,7 @@ impl EntityType {
             EntityType::Helix(helix) => {
                 let mut spline = helix.spline.clone();
                 spline.common = inherit_common(&helix.common);
-                vec![EntityType::Spline(spline)]
+                vec![EntityType::Spline(Box::new(spline))]
             }
             EntityType::MText(e) => explode_mtext(e),
             EntityType::LwPolyline(e) => explode_lwpolyline(e),

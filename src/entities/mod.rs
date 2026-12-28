@@ -796,22 +796,27 @@ pub enum EntityType {
     /// Arc entity
     Arc(Arc),
     /// Ellipse entity
-    Ellipse(Ellipse),
+    #[dispatch(deref)]
+    Ellipse(Box<Ellipse>),
     /// 3D Polyline entity
     Polyline(Polyline),
     /// 2D Polyline entity (heavy polyline)
-    Polyline2D(Polyline2D),
+    #[dispatch(deref)]
+    Polyline2D(Box<Polyline2D>),
     /// 3D Polyline entity (new style)
-    Polyline3D(Polyline3D),
+    #[dispatch(deref)]
+    Polyline3D(Box<Polyline3D>),
     /// Lightweight polyline entity
     LwPolyline(LwPolyline),
     /// Text entity
-    Text(Text),
+    #[dispatch(deref)]
+    Text(Box<Text>),
     /// Multi-line text entity
     #[dispatch(deref)]
     MText(Box<MText>),
     /// Spline entity
-    Spline(Spline),
+    #[dispatch(deref)]
+    Spline(Box<Spline>),
     /// Helix entity (spline-derived 3D spiral)
     #[dispatch(deref)]
     Helix(Box<Helix>),
@@ -822,13 +827,17 @@ pub enum EntityType {
     #[dispatch(deref)]
     Hatch(Box<Hatch>),
     /// Solid entity
-    Solid(Solid),
+    #[dispatch(deref)]
+    Solid(Box<Solid>),
     /// 3D Face entity
-    Face3D(Face3D),
+    #[dispatch(deref)]
+    Face3D(Box<Face3D>),
     /// Insert entity (block reference)
-    Insert(Insert),
+    #[dispatch(deref)]
+    Insert(Box<Insert>),
     /// Block entity (block definition start)
-    Block(Block),
+    #[dispatch(deref)]
+    Block(Box<Block>),
     /// BlockEnd entity (block definition end)
     BlockEnd(BlockEnd),
     /// Ray entity (semi-infinite line)
@@ -839,26 +848,35 @@ pub enum EntityType {
     #[dispatch(deref)]
     Viewport(Box<Viewport>),
     /// Attribute definition entity
-    AttributeDefinition(AttributeDefinition),
+    #[dispatch(deref)]
+    AttributeDefinition(Box<AttributeDefinition>),
     /// Attribute entity (block attribute instance)
-    AttributeEntity(AttributeEntity),
+    #[dispatch(deref)]
+    AttributeEntity(Box<AttributeEntity>),
     /// Leader entity
-    Leader(Leader),
+    #[dispatch(deref)]
+    Leader(Box<Leader>),
     /// MultiLeader entity
     #[dispatch(deref)]
     MultiLeader(Box<MultiLeader>),
     /// MLine (multiline) entity
-    MLine(MLine),
+    #[dispatch(deref)]
+    MLine(Box<MLine>),
     /// Mesh entity
-    Mesh(Mesh),
+    #[dispatch(deref)]
+    Mesh(Box<Mesh>),
     /// RasterImage entity
-    RasterImage(RasterImage),
+    #[dispatch(deref)]
+    RasterImage(Box<RasterImage>),
     /// Solid3D entity
-    Solid3D(Solid3D),
+    #[dispatch(deref)]
+    Solid3D(Box<Solid3D>),
     /// Region entity
-    Region(Region),
+    #[dispatch(deref)]
+    Region(Box<Region>),
     /// Body entity
-    Body(Body),
+    #[dispatch(deref)]
+    Body(Box<Body>),
     /// Surface entity (ACAD_SURFACE family: lofted/swept/extruded/etc.)
     #[dispatch(deref)]
     Surface(Box<Surface>),
@@ -866,15 +884,20 @@ pub enum EntityType {
     #[dispatch(deref)]
     Table(Box<Table>),
     /// Tolerance entity (geometric tolerancing)
-    Tolerance(Tolerance),
+    #[dispatch(deref)]
+    Tolerance(Box<Tolerance>),
     /// PolyfaceMesh entity
-    PolyfaceMesh(PolyfaceMesh),
+    #[dispatch(deref)]
+    PolyfaceMesh(Box<PolyfaceMesh>),
     /// Wipeout entity
-    Wipeout(Wipeout),
+    #[dispatch(deref)]
+    Wipeout(Box<Wipeout>),
     /// Shape entity
-    Shape(Shape),
+    #[dispatch(deref)]
+    Shape(Box<Shape>),
     /// Underlay entity (PDF, DWF, DGN)
-    Underlay(Underlay),
+    #[dispatch(deref)]
+    Underlay(Box<Underlay>),
     /// End-of-sequence marker
     Seqend(Seqend),
     /// OLE2 embedded object
@@ -885,13 +908,16 @@ pub enum EntityType {
     /// Light entity (point / spot / distant light source)
     #[dispatch(deref)]
     Light(Box<Light>),
-    SectionSymbol(SectionSymbol),
-    ViewBorder(ViewBorder),
+    #[dispatch(deref)]
+    SectionSymbol(Box<SectionSymbol>),
+    #[dispatch(deref)]
+    ViewBorder(Box<ViewBorder>),
     /// Structured class-based and legacy entities.
     #[dispatch(deref)]
     Extended(Box<ExtendedEntity>),
     /// Unknown / unsupported entity type (common fields only)
-    Unknown(UnknownEntity),
+    #[dispatch(deref)]
+    Unknown(Box<UnknownEntity>),
 }
 
 impl EntityType {
@@ -978,7 +1004,7 @@ mod storage_data_tests {
         source.common.graphic_data = Some(vec![1, 2, 3]);
         source.raw_dwg_data = Some(vec![4, 5, 6]);
         source.raw_dxf_codes = Some(vec![(100, "payload".into())]);
-        let source = EntityType::Unknown(source);
+        let source = EntityType::Unknown(Box::new(source));
 
         let mut edited = source.clone();
         if let EntityType::Unknown(value) = &mut edited {

@@ -118,7 +118,7 @@ fn dwg_keeps_text_styles_that_differ_only_by_dotless_i() {
         text.value = style.to_string();
         text.insertion_point = Vector3::new(0.0, y, 0.0);
         text.style = style.to_string();
-        doc.add_entity(EntityType::Text(text)).unwrap();
+        doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     }
 
     let read = dwg_roundtrip(&doc);

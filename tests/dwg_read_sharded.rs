@@ -30,7 +30,7 @@ fn drawing(entities: u32) -> CadDocument {
                 for y in 0..4 {
                     polyline.add_vertex(Vector3::new(x, f64::from(y), 0.0));
                 }
-                EntityType::Polyline3D(polyline)
+                EntityType::Polyline3D(Box::new(polyline))
             }
             _ => {
                 let mut insert = Insert::new("TAG", Vector3::new(x, 5.0, 0.0));
@@ -38,7 +38,7 @@ fn drawing(entities: u32) -> CadDocument {
                     AttributeEntity::new("A".into(), format!("a{i}")),
                     AttributeEntity::new("B".into(), format!("b{i}")),
                 ];
-                EntityType::Insert(insert)
+                EntityType::Insert(Box::new(insert))
             }
         };
         document.add_entity(entity).unwrap();

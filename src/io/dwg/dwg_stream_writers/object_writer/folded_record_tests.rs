@@ -38,7 +38,7 @@ fn fixture_2d(insert: bool) -> (CadDocument, Handle, Handle) {
         let mut symbol = Insert::new("Symbol", Vector3::ZERO);
         symbol.seqend_handle = Some(end);
         symbol.attributes.push(AttributeEntity::simple("ID", "A"));
-        doc.add_entity(EntityType::Insert(symbol)).unwrap()
+        doc.add_entity(EntityType::Insert(Box::new(symbol))).unwrap()
     } else {
         let mut path = Polyline2D::new();
         let mut first = Vertex2D::new(Vector3::ZERO);
@@ -46,7 +46,7 @@ fn fixture_2d(insert: bool) -> (CadDocument, Handle, Handle) {
         path.add_vertex(first);
         path.add_vertex(Vertex2D::new(Vector3::new(1., 2., 0.)));
         path.seqend_handle = Some(end);
-        doc.add_entity(EntityType::Polyline2D(path)).unwrap()
+        doc.add_entity(EntityType::Polyline2D(Box::new(path))).unwrap()
     };
     let (mut bytes, mut offsets) = records(&doc);
     let mut child = DwgObjectWriter::new(&doc).unwrap();
@@ -95,7 +95,7 @@ fn fixture_3d() -> (CadDocument, Handle, Handle) {
     let mut path = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::UNIT_X]);
     path.vertices[0].handle = vertex;
     path.seqend_handle = Some(end);
-    let owner = doc.add_entity(EntityType::Polyline3D(path)).unwrap();
+    let owner = doc.add_entity(EntityType::Polyline3D(Box::new(path))).unwrap();
     let (mut bytes, mut offsets) = records(&doc);
     let mut child = DwgObjectWriter::new(&doc).unwrap();
     let mut header = EntityCommon::new();
@@ -133,11 +133,11 @@ fn parent_color_edit_propagates_to_children_that_merely_repeated_the_parent() {
     poly2d.common.color = Color::Index(1);
     poly2d.add_vertex(Vertex2D::new(Vector3::ZERO));
     poly2d.add_vertex(Vertex2D::new(Vector3::UNIT_X));
-    let id_2d = doc.add_entity(EntityType::Polyline2D(poly2d)).unwrap();
+    let id_2d = doc.add_entity(EntityType::Polyline2D(Box::new(poly2d))).unwrap();
 
     let mut poly3d = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::UNIT_Y]);
     poly3d.common.color = Color::Index(1);
-    let id_3d = doc.add_entity(EntityType::Polyline3D(poly3d)).unwrap();
+    let id_3d = doc.add_entity(EntityType::Polyline3D(Box::new(poly3d))).unwrap();
 
     let bytes = DwgWriter::write_to_vec(&doc).unwrap();
     let mut read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
@@ -235,7 +235,7 @@ fn reused_child_handles_do_not_transfer_overrides_between_owners() {
     other.add_vertex(Vertex2D::new(Vector3::new(3., 4., 0.)));
     other.vertices[0].handle = vertex;
     other.seqend_handle = Some(end);
-    let new_owner = doc.add_entity(EntityType::Polyline2D(other)).unwrap();
+    let new_owner = doc.add_entity(EntityType::Polyline2D(Box::new(other))).unwrap();
 
     let v_header = read_header(&doc, vertex);
     assert_eq!(

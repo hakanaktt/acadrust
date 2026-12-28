@@ -19,7 +19,7 @@ fn dwg_polyline3d_vertices_keep_their_layer_in_dxf() {
         Vector3::new(20.0, 10.0, 10.0),
     ]);
     poly.common.layer = "P3D".to_string();
-    doc.add_entity(EntityType::Polyline3D(poly)).unwrap();
+    doc.add_entity(EntityType::Polyline3D(Box::new(poly))).unwrap();
 
     let bytes = DwgWriter::write_to_vec(&doc).expect("dwg write");
     let read = DwgReader::from_stream(Cursor::new(bytes))

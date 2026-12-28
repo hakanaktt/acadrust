@@ -40,7 +40,7 @@ fn leader_of(document: &CadDocument) -> &Leader {
 fn round_trip(version: DxfVersion, leader: Leader) -> Leader {
     let mut document = CadDocument::with_version(version);
     document
-        .add_entity(EntityType::Leader(leader))
+        .add_entity(EntityType::Leader(Box::new(leader)))
         .expect("add leader");
     let bytes = DwgWriter::write_to_vec(&document).expect("write dwg");
     let loaded = DwgReader::from_stream(Cursor::new(bytes))
