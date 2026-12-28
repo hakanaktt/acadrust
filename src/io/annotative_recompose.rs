@@ -538,9 +538,7 @@ fn context_kind(
         },
         EntityType::MText(mtext) => ObjectContextKind::MText(MTextContext {
             attachment: mtext.attachment_point as i32,
-            x_axis_dir: mtext.dwg_x_direction.unwrap_or_else(|| {
-                Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0)
-            }),
+            x_axis_dir: mtext.x_direction(),
             insertion: mtext.insertion_point,
             rect_width: mtext.rectangle_width,
             rect_height: mtext.rectangle_height.unwrap_or(0.0),

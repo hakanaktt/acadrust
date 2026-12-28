@@ -5981,6 +5981,42 @@ fn mtext_background_mask_and_frame_are_drawn() {
     assert_eq!(framed.strokes.len(), plain.strokes.len() + 1);
 }
 
+/// The strokes of a paragraph are those of the level one carried to its plane, with its slanted run and its frame.
+#[test]
+fn an_mtext_is_drawn_in_the_plane_it_stands_in() {
+    let front = Vector3::new(0.0, -1.0, 0.0);
+    let paragraph = |at: Vector3, direction: Vector3, normal: Vector3| {
+        let mut text = MText::with_value("AB {\\Q15;C}\\PDE", at);
+        text.height = 2.0;
+        text.background_fill_flags = 16;
+        text.normal = normal;
+        text.dwg_x_direction = Some(direction);
+        text.rotation = if direction.z == 1.0 { 0.0 } else { direction.y.atan2(direction.x) };
+        text
+    };
+    let strokes = |text: MText| label_strokes(EntityType::MText(Box::new(text)));
+    let level = strokes(paragraph(Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Z));
+    let carried = |at: Vector3, direction: Vector3, normal: Vector3| -> Vec<Vec<Vector3>> {
+        let up = normal.cross(&direction);
+        let place = |p: &Vector3| at + direction * p.x + up * p.y;
+        level.iter().map(|stroke| stroke.iter().map(place).collect()).collect()
+    };
+    let at = Vector3::new(10.0, 20.0, 30.0);
+    for (name, direction, normal) in [
+        ("on a front wall", Vector3::UNIT_X, front),
+        ("up a front wall", Vector3::UNIT_Z, front),
+        ("climbing a front wall", Vector3::new(0.8, 0.0, 0.6), front),
+        ("on a side wall", Vector3::UNIT_Y, Vector3::UNIT_X),
+        ("seen from below", Vector3::UNIT_X, -Vector3::UNIT_Z),
+    ] {
+        assert_same_strokes(name, &strokes(paragraph(at, direction, normal)), &carried(at, direction, normal));
+    }
+    // An angle set after reading: the direction that came from the file no longer holds.
+    let mut turned = paragraph(at, Vector3::UNIT_X, Vector3::UNIT_Z);
+    turned.rotation = FRAC_PI_2;
+    assert_same_strokes("turned", &strokes(turned), &carried(at, Vector3::UNIT_Y, Vector3::UNIT_Z));
+}
+
 #[test]
 fn hatch_over_the_pattern_line_cap_is_a_light_fill() {
     let mut doc = doc();

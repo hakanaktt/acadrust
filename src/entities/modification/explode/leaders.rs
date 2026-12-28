@@ -133,8 +133,25 @@ pub(crate) fn leader_line_path(root: &LeaderRoot, line: &LeaderLine) -> Vec<Vect
     path
 }
 
+/// The normal of the plane a multileader stands in: that of its content or, without one, of its leaders.
+fn plane_normal(ml: &MultiLeader) -> Vector3 {
+    let context = &ml.context;
+    // An empty text can keep a normal that means nothing.
+    let content = if context.has_text_contents && !context.text_string.is_empty() {
+        context.text_normal
+    } else if context.has_block_contents {
+        context.block_content_normal
+    } else {
+        Vector3::ZERO
+    };
+    let leaders = context.base_direction.cross(&context.base_vertical);
+    let mut normals = [content, leaders].into_iter().filter(|normal| normal.length() > 1e-10);
+    normals.next().map_or(Vector3::UNIT_Z, |normal| normal.normalize())
+}
+
 /// The default `_ClosedFilled` arrowhead at the start of `path`, pointing
 /// away from the second vertex, and the point where the shaft now starts.
+/// It lies in the plane with this normal.
 ///
 /// No arrowhead when the size is not positive or when the first segment is
 /// shorter than the arrow itself, which is also what keeps the shaft from
@@ -143,6 +160,7 @@ pub(super) fn closed_filled_arrowhead(
     path: &[Vector3],
     size: f64,
     common: &EntityCommon,
+    normal: Vector3,
 ) -> Option<(EntityType, Vector3)> {
     let (tip, next) = (*path.first()?, *path.get(1)?);
     let first_segment = tip - next;
@@ -153,9 +171,12 @@ pub(super) fn closed_filled_arrowhead(
     }
 
     let direction = first_segment * (1.0 / length);
-    let normal = Vector3::new(-direction.y, direction.x, 0.0) * (size * CLOSED_FILLED_HALF_WIDTH);
+    let side = normal.cross(&direction) * (size * CLOSED_FILLED_HALF_WIDTH);
     let base = tip - direction * size;
-    let mut solid = Solid::triangle(tip, base + normal, base - normal);
+    // A SOLID keeps its corners in the object coordinates of its plane.
+    let to_object = Matrix3::arbitrary_axis(normal).transpose();
+    let [tip, left, right] = [tip, base + side, base - side].map(|corner| to_object * corner);
+    let mut solid = Solid::triangle(tip, left, right).with_normal(normal);
     solid.common = inherit_common(common);
 
     Some((EntityType::Solid(solid), base))
@@ -281,7 +302,7 @@ pub(super) fn explode_leader_line(
     let arrowhead = if names_arrow_block(line_arrowhead_handle(ml, line)) {
         None
     } else {
-        closed_filled_arrowhead(&path, line_arrowhead_size(ml, line), &common)
+        closed_filled_arrowhead(&path, line_arrowhead_size(ml, line), &common, plane_normal(ml))
     };
 
     if let Some((solid, base)) = arrowhead {
@@ -326,21 +347,21 @@ pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
             common.color_name = None;
             common.color_book_handle = None;
         }
-        let text = MText {
+        let mut text = MText {
             common,
             value: ml.context.text_string.clone(),
             insertion_point: ml.context.text_location,
             height: ml.context.text_height,
             rectangle_width: ml.context.text_width,
             rectangle_height: None,
-            rotation: text_rotation(ml),
             style: "Standard".to_string(),
             attachment_point: text_hangs_from(ml),
             drawing_direction: DrawingDirection::LeftToRight,
             line_spacing_factor: ml.context.line_spacing_factor,
-            normal: ml.context.text_normal,
+            normal: plane_normal(ml),
             ..MText::new()
         };
+        text.set_x_direction(text_direction(ml));
         result.push(EntityType::MText(Box::new(text)));
     }
 
@@ -366,17 +387,17 @@ fn text_hangs_from(ml: &MultiLeader) -> AttachmentPoint {
     }
 }
 
-/// The angle of a multileader's text. A drawing keeps it as a direction, and
+/// The way a multileader's text runs. A drawing keeps it as a direction, and
 /// the rotation beside it can stay zero for a leader placed in a turned view.
-/// A direction left at +X says nothing, so the rotation is used then.
-fn text_rotation(ml: &MultiLeader) -> f64 {
+/// A direction left at +X says nothing, so the rotation, an angle in the plane
+/// of the text, is used then.
+fn text_direction(ml: &MultiLeader) -> Vector3 {
     let along = ml.context.text_direction;
-    let turned = along.y.abs() > 1e-9 || along.x < -1e-9;
-    if turned && ml.context.text_normal.z > 0.99 {
-        along.y.atan2(along.x)
-    } else {
-        ml.context.text_rotation
+    if along.y.abs() > 1e-9 || along.z.abs() > 1e-9 || along.x < -1e-9 {
+        return along;
     }
+    let angle = ml.context.text_rotation;
+    Matrix3::arbitrary_axis(plane_normal(ml)) * Vector3::new(angle.cos(), angle.sin(), 0.0)
 }
 
 pub(super) fn explode_multileader_native(ml: &MultiLeader) -> Vec<EntityType> {
@@ -392,6 +413,7 @@ pub(super) fn explode_multileader_native(ml: &MultiLeader) -> Vec<EntityType> {
             EntityType::Solid(solid) => {
                 let mut polyline = LwPolyline::new();
                 polyline.common = solid.common.clone();
+                (polyline.normal, polyline.elevation) = (solid.normal, solid.first_corner.z);
                 polyline.add_point(Vector2::new(solid.first_corner.x, solid.first_corner.y));
                 polyline.add_point(Vector2::new(solid.second_corner.x, solid.second_corner.y));
                 polyline.add_point(Vector2::new(solid.third_corner.x, solid.third_corner.y));
