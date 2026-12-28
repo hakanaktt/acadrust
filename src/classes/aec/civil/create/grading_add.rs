@@ -244,6 +244,22 @@ pub struct KeptRecord {
     record: GradeToDistance,
     entities: Vec<EntityType>,
     copy: (Handle, ObjectType),
+    /// Where its block listed each of its entities: the handle listed
+    /// before it.
+    listed: Vec<(Handle, Option<Handle>)>,
+    /// Its criteria copy's place in its criteria.
+    slot: CopySlot,
+}
+
+/// A criteria copy's id and name, and where its criteria listed them and
+/// its reference.
+#[derive(Debug, Clone, PartialEq)]
+struct CopySlot {
+    id: i32,
+    name: String,
+    first_at: usize,
+    ref_at: usize,
+    string_at: usize,
 }
 
 /// Whether `a` and `b` write the same grading: alike but for who writes it
@@ -336,7 +352,8 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
         k.lines.len() == new.new_edges().len() && all.len() == n && all.iter().all(free)
     });
     // The record as it was taken back, when written again from the same.
-    let as_was = kept.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy && same_record(&r.record, g)).cloned());
+    let taken = kept.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy).cloned());
+    let as_was = taken.clone().filter(|r| same_record(&r.record, g));
     let (copy, lines, grading) = match kept {
         Some(k) => (k.copy, k.lines.clone(), k.grading),
         None => {
@@ -387,7 +404,7 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     let strings = c.decode().strings;
     let bits = s.write(&new, g);
     // The criteria copy and its criteria.
-    write_copy(doc, &source, &body, copy, g)?;
+    write_copy(doc, &source, &body, copy, g, taken.as_ref().map(|t| &t.slot))?;
     // The feature lines and the grading.
     let layer_handle = doc.layers.get(&g.layer).map(|l| l.handle).ok_or_else(|| invalid("the layer does not exist"))?;
     let space = doc.header.model_space_block_handle;
@@ -432,6 +449,23 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
             }
         }
         doc.objects.insert(as_was.copy.0, as_was.copy.1);
+    }
+    // Written again under its handles: its entities go back where its
+    // block listed them, so the drawing order stays.
+    if let Some(taken) = taken {
+        if let Some(r) = doc.block_records.iter_mut().find(|r| r.handle == space) {
+            for (h, before) in taken.listed {
+                let Some(from) = r.entity_handles.iter().position(|x| *x == h) else { continue };
+                r.entity_handles.remove(from);
+                // First in the listing, after the one before it, or (that
+                // one gone) where it was.
+                let to = match before {
+                    None => 0,
+                    Some(b) => r.entity_handles.iter().position(|x| *x == b).map_or(from, |i| i + 1),
+                };
+                r.entity_handles.insert(to, h);
+            }
+        }
     }
     Ok(grading)
 }
@@ -1022,20 +1056,30 @@ pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle
     let copy_id = CriteriaBody::parse(d, s0, e0).ok_or_else(|| invalid("the criteria copy does not read"))?.head;
     let (d, s0, e0) = fields_of(&source).ok_or_else(|| invalid("the criteria does not read"))?;
     let mut body = CriteriaBody::parse(d, s0, e0).ok_or_else(|| invalid("the criteria does not read"))?;
+    let first_at = body.first.iter().position(|v| *v == copy_id).unwrap_or(0);
     body.first.retain(|v| *v != copy_id);
     let mut source_refs = refs_of(&source).ok_or_else(|| invalid("the criteria's references do not read"))?;
+    let ref_at = source_refs.iter().position(|r| r.1 == copy.value()).unwrap_or(0);
     source_refs.retain(|r| r.1 != copy.value());
     let mut strings = source.decode().strings;
     let name = copied.decode().strings.first().cloned().unwrap_or_default();
+    let string_at = strings.iter().skip(2).position(|t| *t == name).map_or(2, |i| i + 2);
     if let Some(i) = strings.iter().skip(2).position(|t| *t == name) {
         strings.remove(i + 2);
     }
+    let slot = CopySlot { id: copy_id, name, first_at, ref_at, string_at };
     // The changes: the grading and its membership first (refused whole),
     // then the rest.
+    let owner = doc.get_entity(grading).map(|e| e.common().owner_handle);
+    let listing: Vec<Handle> = doc.block_records.iter().find(|r| Some(r.handle) == owner).map(|r| r.entity_handles.clone()).unwrap_or_default();
+    // In the listing's order, so each goes back after the one before it.
+    let listed = listing.iter().enumerate().filter(|(_, h)| lines.contains(h) || **h == grading).map(|(i, h)| (*h, i.checked_sub(1).map(|j| listing[j]))).collect();
     let kept = KeptRecord {
         record: g.clone(),
         entities: lines.iter().chain([&grading]).filter_map(|h| doc.get_entity(*h).cloned()).collect(),
         copy: (copy, doc.objects.get(&copy).cloned().ok_or_else(|| invalid("the keys' criteria copy is gone"))?),
+        listed,
+        slot,
     };
     super::grading_edit::remove_grading(doc, grading)?;
     doc.civil_kept_records.retain(|r| r.copy.0 != copy);
@@ -1099,7 +1143,9 @@ fn sibling_refs(doc: &CadDocument, site: Handle) -> (Handle, Handle) {
 }
 
 /// The criteria copy at `copy` and the criteria's record listing it.
-fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, body: &CriteriaBody, copy: Handle, g: &GradeToDistance) -> Result<(), DxfError> {
+/// One written again under its handle (`slot`) keeps its id, name and
+/// places.
+fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, body: &CriteriaBody, copy: Handle, g: &GradeToDistance, slot: Option<&CopySlot>) -> Result<(), DxfError> {
     // The copy's id: a derived id no criteria uses yet.
     let mut top = 0_i32;
     let mut names = 0_u64;
@@ -1121,8 +1167,10 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
             }
         }
     }
-    let id = (top + 1) | i32::MIN;
-    let name = (names + 1).to_string();
+    let (id, name) = match slot {
+        Some(s) => (s.id, s.name.clone()),
+        None => ((top + 1) | i32::MIN, (names + 1).to_string()),
+    };
     let stamp = ((g.now + 11_644_473_600.0) * 1.0e7).round() as u64;
     let mut keys = Vec::new();
     let values = g.target.values();
@@ -1162,14 +1210,14 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::ToolsetObject, bod
     for (ks, x) in values {
         b.set_value_keys(ks, x);
     }
-    b.first.insert(0, id);
+    b.first.insert(slot.map_or(0, |s| s.first_at.min(b.first.len())), id);
     let mut refs = refs_of(source).ok_or_else(|| invalid("the criteria's references do not read"))?;
-    refs.insert(0, soft_owner(copy.value()));
+    refs.insert(slot.map_or(0, |s| s.ref_at.min(refs.len())), soft_owner(copy.value()));
     let mut strings = source.decode().strings;
     if strings.len() < 2 {
         return Err(invalid("the criteria's names do not read"));
     }
-    strings.insert(2, name);
+    strings.insert(slot.map_or(2, |s| s.string_at.clamp(2, strings.len())), name);
     rewrite_object(doc, source.handle, |w| b.write(w), Body { refs, strings })
 }
 
