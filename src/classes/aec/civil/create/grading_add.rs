@@ -3493,8 +3493,9 @@ pub fn remove_grading_infill(doc: &mut CadDocument, grading: Handle) -> Result<(
     let fe = words[6];
     let face = *super::grading_entity::grading_faces(doc, grading).and_then(|f| f.first().copied()).as_ref().ok_or_else(|| invalid("the infill names no face"))?;
     s.elements.retain(|e| e.id != ge && e.id != fe);
-    // The last two given back: the next infill takes the same ids.
-    if s.next_element == ge.max(fe) + 1 {
+    // The last two given back: the next infill takes the same ids. Not when
+    // another element's id lies between them.
+    if ge.abs_diff(fe) == 1 && s.next_element == ge.max(fe) + 1 {
         s.next_element = ge.min(fe);
     }
     let bucket = hash_bucket(s.elements.len());
