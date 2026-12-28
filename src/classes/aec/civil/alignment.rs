@@ -4785,7 +4785,7 @@ fn arc_to_direction(p: Vector2, u: Vector2, end: Vector2, d: Vector2) -> Option<
     }
     let sign = offset.signum();
     let radius = offset / (sign * den);
-    if !(radius > 0.0) {
+    if radius.is_nan() || radius <= 0.0 {
         return None;
     }
     let center = end + left(d) * (sign * radius);
@@ -4910,7 +4910,7 @@ fn reverse_from_circle(
     let (c1, k1, end_angle) = arc_circle(arc.0, arc.1, arc.2)?;
     let parts = |r: f64| [(k1, 0.0, spiral_out), (0.0, -k1.signum() / r, spiral_in)];
     let lay = |angle: f64, r: f64| -> Option<(State, Vec<Vector2>, State)> {
-        if !(r > 0.0) {
+        if r.is_nan() || r <= 0.0 {
             return None;
         }
         let from = on_circle(c1, k1, angle);

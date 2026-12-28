@@ -374,7 +374,7 @@ pub(crate) fn facing_votes(triangles: &[Vector3]) -> (usize, usize) {
         },
     );
     let diagonal = (high - low).length();
-    if !(diagonal > 0.0) {
+    if diagonal.is_nan() || diagonal <= 0.0 {
         return (0, 0);
     }
     let mut largest = (0..count)
@@ -1779,7 +1779,7 @@ fn split_seamed_loop(
     let low = heights.iter().copied().fold(f64::INFINITY, f64::min);
     let high = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let span = high - low;
-    if !(span > 1e-8) {
+    if span.is_nan() || span <= 1e-8 {
         return None;
     }
     let eps = span * 1e-6;
@@ -3938,7 +3938,7 @@ fn spline_parameter_of(
 ) -> Option<(f64, f64)> {
     let low = *knots.get(degree)?;
     let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
-    if !(high - low > 1e-12) || control.is_empty() {
+    if (high - low).partial_cmp(&1e-12) != Some(std::cmp::Ordering::Greater) || control.is_empty() {
         return None;
     }
     let distance = |parameter: f64| (de_boor(degree, knots, control, parameter) - point).length();

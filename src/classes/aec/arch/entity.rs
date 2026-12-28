@@ -443,8 +443,8 @@ pub fn set_profile_bounds(
 ) -> Result<(), ArchEditError> {
     if !point_is_finite(min)
         || !point_is_finite(max)
-        || !(max.x > min.x)
-        || !(max.y > min.y)
+        || max.x <= min.x
+        || max.y <= min.y
         || min.z.abs() > 1e-12
         || max.z.abs() > 1e-12
     {

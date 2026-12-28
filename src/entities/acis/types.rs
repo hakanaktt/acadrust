@@ -1528,7 +1528,7 @@ impl<'a> SatIntCurve<'a> {
         let segs = segs.max(1);
         let (lo, hi) = (knots[degree], knots[knots.len() - degree - 1]);
         let (a, b) = (t0.min(t1).max(lo), t0.max(t1).min(hi));
-        if !(b > a) {
+        if b.partial_cmp(&a) != Some(std::cmp::Ordering::Greater) {
             return Vec::new();
         }
         (0..=segs)

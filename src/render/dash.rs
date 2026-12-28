@@ -89,7 +89,7 @@ pub(crate) fn fit_stretch(length: f64, elements: &[f64]) -> Option<f64> {
 /// be drawn (no element, a period or stretch that is not positive, or more
 /// repeats than the compiler would fit) gives one dash over the whole stroke.
 pub fn pattern_runs(length: f64, elements: &[f64], stretch: f64, phase: f64) -> Vec<Run> {
-    if !(length > 1e-9) {
+    if length.is_nan() || length <= 1e-9 {
         return Vec::new();
     }
     let period: f64 = elements.iter().map(|element| element.abs()).sum();
@@ -99,8 +99,10 @@ pub fn pattern_runs(length: f64, elements: &[f64], stretch: f64, phase: f64) -> 
         end: length,
     }];
     if elements.is_empty()
-        || !(period > 1e-12)
-        || !(stretch > 0.0)
+        || period.is_nan()
+        || period <= 1e-12
+        || stretch.is_nan()
+        || stretch <= 0.0
         || !scaled.is_finite()
         || !phase.is_finite()
         || length / scaled > MAX_PATTERN_REPEATS + 2.0

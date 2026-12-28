@@ -1143,7 +1143,7 @@ pub(super) fn triangulation_within(vertices: &[Vector3], triangles: &[[usize; 3]
         let (a, b, c) = (at(*a), at(*b), at(*c));
         let longest = [(a, b), (b, c), (c, a)].iter().map(|(p, q)| (q.x - p.x).powi(2) + (q.y - p.y).powi(2)).fold(0.0, f64::max);
         let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if !(area > 1e-12 * longest) {
+        if area.partial_cmp(&(1e-12 * longest)) != Some(std::cmp::Ordering::Greater) {
             return Err(invalid("a triangle is clockwise or degenerate in plan"));
         }
     }
