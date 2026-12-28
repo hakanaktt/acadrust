@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **A MULTILEADER keeps its blocks in a DXF R12 and when it is exploded** - a balloon with its number, and an arrowhead that is a block, were lost in a DXF R12. `explode_entity` took the balloon apart, without its number and turned twice as far; it leaves a reference to the block now. The renderer draws the balloon too. The line of a leader without a landing ended short of its content (#1966).
 - **An MTEXT and a MULTILEADER explode in the plane they stand in** - outside the XY plane the TEXTs came out in another place and direction, also in a DXF R12, and the arrowhead lay across the leader. A run slanted with `\Q` was turned instead of slanted (#1962).
 - **An MTEXT that runs straight up or down keeps its direction** - with neither X nor Y, it was lost from a DXF, from multiline attributes and from a DWG after a turn, and the text came back lying along X. Before R2018 a multiline attribute also lost its plane, and in a DXF R2018 other programs opened a text with columns level. A `rotation` set after reading now reaches a DXF too (#1960).
 - **Civil: `adopt_proxies` takes civil records back from proxies** - a DXF, and a DWG saved by a program without the civil classes, hold them as `ACAD_PROXY_OBJECT` and `ACAD_PROXY_ENTITY`, so nothing civil could be read from such a drawing or added to it.
