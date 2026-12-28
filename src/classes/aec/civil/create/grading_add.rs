@@ -249,6 +249,10 @@ pub struct KeptRecord {
     listed: Vec<(Handle, Option<Handle>)>,
     /// Its criteria copy's place in its criteria.
     slot: CopySlot,
+    /// The records its taking back rewrote (its site's container, its
+    /// criteria, the face it held): each as it was and as it was left.
+    objects: Vec<(Handle, ObjectType, ObjectType)>,
+    held: Option<(Handle, EntityType, EntityType)>,
 }
 
 /// A criteria copy's id and name, and where its criteria listed them and
@@ -306,6 +310,19 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
         .filter(|r| same_record(&r.record, g))
         .map(|r| GradeToDistance { user: g.user.clone(), now: g.now, utc_offset: g.utc_offset, product: g.product.clone(), ..r.record.clone() });
     let g = same.as_ref().unwrap_or(g);
+    // Written back as it was onto the records as its taking back left them
+    // (nothing changed them since), those records go back as they were:
+    // their own digits and stamps.
+    let restore: Vec<(Handle, Result<ObjectType, EntityType>)> = match (same.is_some(), handles.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy))) {
+        (true, Some(r)) => r
+            .objects
+            .iter()
+            .filter(|(h, _, after)| doc.objects.get(h) == Some(after))
+            .map(|(h, was, _)| (*h, Ok(was.clone())))
+            .chain(r.held.iter().filter(|(h, _, after)| doc.get_entity(*h) == Some(after)).map(|(h, was, _)| (*h, Err(was.clone()))))
+            .collect(),
+        _ => Vec::new(),
+    };
     // The footprint and its site.
     let (container, edge) = match doc.get_entity(g.feature_line) {
         Some(EntityType::Extended(x)) => match &x.data {
@@ -456,6 +473,18 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
             }
         }
         doc.objects.insert(as_was.copy.0, as_was.copy.1);
+    }
+    for (h, was) in restore {
+        match was {
+            Ok(o) => {
+                doc.objects.insert(h, o);
+            }
+            Err(e) => {
+                if let Some(at) = doc.get_entity_mut(h) {
+                    *at = e;
+                }
+            }
+        }
     }
     // Written again under its handles: its entities go back where its
     // block listed them, so the drawing order stays.
@@ -1087,7 +1116,11 @@ pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle
         copy: (copy, doc.objects.get(&copy).cloned().ok_or_else(|| invalid("the keys' criteria copy is gone"))?),
         listed,
         slot,
+        objects: Vec::new(),
+        held: None,
     };
+    let objects_was: Vec<(Handle, ObjectType)> = [container, source.handle].into_iter().filter_map(|h| doc.objects.get(&h).map(|o| (h, o.clone()))).collect();
+    let held_was = held.and_then(|h| doc.get_entity(h).map(|e| (h, e.clone())));
     super::grading_edit::remove_grading(doc, grading)?;
     doc.civil_kept_records.retain(|r| r.copy.0 != copy);
     doc.civil_kept_records.push(kept);
@@ -1114,6 +1147,12 @@ pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle
             false => None,
         };
         super::grading_entity::refit_face_grading(doc, held, Some(inside), restored, shape.as_ref())?;
+    }
+    let objects: Vec<_> = objects_was.into_iter().filter_map(|(h, was)| doc.objects.get(&h).map(|now| (h, was, now.clone()))).collect();
+    let held = held_was.and_then(|(h, was)| doc.get_entity(h).map(|now| (h, was, now.clone())));
+    if let Some(r) = doc.civil_kept_records.iter_mut().find(|r| r.copy.0 == copy) {
+        r.objects = objects;
+        r.held = held;
     }
     Ok(GradingHandles { copy, lines, grading })
 }
