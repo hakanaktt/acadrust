@@ -282,8 +282,9 @@ pub(crate) use dimension_block::{dimension_block_entities, DimensionArrow};
 pub(crate) use dimensions::dimension_scale;
 pub(crate) use dimensions::explode_dimension_with_style;
 #[cfg(feature = "render-compile")]
-pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_handle, line_arrowhead_size};
+pub(crate) use leaders::leader_common;
 pub(crate) use leaders::{explode_leader_hooked, leader_hook_size};
+pub(crate) use leaders::{explode_multileader, explode_multileader_native, plane_normal};
 use dimensions::*;
 #[cfg(feature = "render-compile")]
 pub(crate) use text::mtext_tab_starts;
@@ -593,7 +594,7 @@ impl EntityType {
             EntityType::Polyline3D(e) => explode_polyline3d_new(e),
             EntityType::Dimension(e) => explode_dimension(e),
             EntityType::Leader(e) => explode_leader(e),
-            EntityType::MultiLeader(e) => explode_multileader_native(e),
+            EntityType::MultiLeader(e) => explode_multileader_native(e, &|_| None),
             EntityType::MLine(e) => explode_mline(e),
             EntityType::Table(e) => explode_table(e),
             EntityType::Wipeout(e) => explode_wipeout(e),
@@ -654,7 +655,7 @@ impl EntityType {
             EntityType::MText(e) => explode_mtext(e),
             EntityType::Dimension(e) => explode_dimension(e),
             EntityType::Leader(e) => flatten_leader(e),
-            EntityType::MultiLeader(e) => explode_multileader(e),
+            EntityType::MultiLeader(e) => explode_multileader(e, &|_| None),
             EntityType::MLine(e) => explode_mline(e),
             EntityType::Hatch(e) => explode_hatch(e),
             EntityType::Mesh(e) => explode_mesh(e),

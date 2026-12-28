@@ -86,15 +86,10 @@ pub(super) fn flatten_leader(leader: &Leader) -> Vec<EntityType> {
 /// a unit-long triangle whose base spans `[-1/6, 1/6]`.
 const CLOSED_FILLED_HALF_WIDTH: f64 = 1.0 / 6.0;
 
-/// Whether an arrowhead handle names a real block. A null handle is how a
-/// file says "no block": the default `_ClosedFilled` arrowhead.
-pub(super) fn names_arrow_block(handle: Option<Handle>) -> bool {
-    handle.is_some_and(|handle| handle != Handle::NULL)
-}
-
 /// The arrowhead block a leader line uses: its own when it overrides the
-/// entity's, the entity's otherwise.
-pub(crate) fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Option<Handle> {
+/// entity's, the entity's otherwise. A null handle is how a file says "no
+/// block": the default `_ClosedFilled` arrowhead.
+fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Option<Handle> {
     if line
         .override_flags
         .contains(LeaderLinePropertyOverrideFlags::ARROWHEAD)
@@ -106,7 +101,7 @@ pub(crate) fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Opti
 }
 
 /// The arrowhead size a leader line uses, already scaled by the annotation.
-pub(crate) fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
+fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
     if line
         .override_flags
         .contains(LeaderLinePropertyOverrideFlags::ARROWHEAD_SIZE)
@@ -120,21 +115,26 @@ pub(crate) fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
 /// A leader line's full path: its own vertices, arrow tip first, then the
 /// root's connection point, where the landing starts. ACAD stores that last
 /// point on the root only, so a straight leader is a single-vertex line.
-pub(crate) fn leader_line_path(root: &LeaderRoot, line: &LeaderLine) -> Vec<Vector3> {
+/// Without a landing the line goes on to where that would end, at the content.
+fn leader_line_path(ml: &MultiLeader, root: &LeaderRoot, line: &LeaderLine) -> Vec<Vector3> {
     let mut path = line.points.clone();
+    let end = match ml.enable_dogleg {
+        true => root.connection_point,
+        false => landing_end(root).unwrap_or(root.connection_point),
+    };
 
     if path
         .last()
-        .is_some_and(|last| last.distance(&root.connection_point) > f64::EPSILON)
+        .is_some_and(|last| last.distance(&end) > f64::EPSILON)
     {
-        path.push(root.connection_point);
+        path.push(end);
     }
 
     path
 }
 
 /// The normal of the plane a multileader stands in: that of its content or, without one, of its leaders.
-fn plane_normal(ml: &MultiLeader) -> Vector3 {
+pub(crate) fn plane_normal(ml: &MultiLeader) -> Vector3 {
     let context = &ml.context;
     // An empty text can keep a normal that means nothing.
     let content = if context.has_text_contents && !context.text_string.is_empty() {
@@ -149,19 +149,13 @@ fn plane_normal(ml: &MultiLeader) -> Vector3 {
     normals.next().map_or(Vector3::UNIT_Z, |normal| normal.normalize())
 }
 
-/// The default `_ClosedFilled` arrowhead at the start of `path`, pointing
-/// away from the second vertex, and the point where the shaft now starts.
-/// It lies in the plane with this normal.
+/// Where an arrowhead stands at the start of `path`: its point, the way it
+/// points, away from the second vertex, and its base, one size back.
 ///
 /// No arrowhead when the size is not positive or when the first segment is
 /// shorter than the arrow itself, which is also what keeps the shaft from
 /// being trimmed past its own end.
-pub(super) fn closed_filled_arrowhead(
-    path: &[Vector3],
-    size: f64,
-    common: &EntityCommon,
-    normal: Vector3,
-) -> Option<(EntityType, Vector3)> {
+fn arrowhead_place(path: &[Vector3], size: f64) -> Option<(Vector3, Vector3, Vector3)> {
     let (tip, next) = (*path.first()?, *path.get(1)?);
     let first_segment = tip - next;
     let length = first_segment.length();
@@ -171,8 +165,19 @@ pub(super) fn closed_filled_arrowhead(
     }
 
     let direction = first_segment * (1.0 / length);
+    Some((tip, direction, tip - direction * size))
+}
+
+/// The default `_ClosedFilled` arrowhead at the start of `path`, and the
+/// point where the shaft now starts. It lies in the plane with this normal.
+pub(super) fn closed_filled_arrowhead(
+    path: &[Vector3],
+    size: f64,
+    common: &EntityCommon,
+    normal: Vector3,
+) -> Option<(EntityType, Vector3)> {
+    let (tip, direction, base) = arrowhead_place(path, size)?;
     let side = normal.cross(&direction) * (size * CLOSED_FILLED_HALF_WIDTH);
-    let base = tip - direction * size;
     // A SOLID keeps its corners in the object coordinates of its plane.
     let to_object = Matrix3::arbitrary_axis(normal).transpose();
     let [tip, left, right] = [tip, base + side, base - side].map(|corner| to_object * corner);
@@ -182,17 +187,51 @@ pub(super) fn closed_filled_arrowhead(
     Some((EntityType::Solid(solid), base))
 }
 
-/// The landing: from the connection point, along the root's direction, for
-/// the landing distance. Nothing when the dogleg is disabled, has no length,
-/// or has no direction.
-pub(super) fn landing_line(ml: &MultiLeader, root: &LeaderRoot) -> Option<EntityType> {
+/// The name of the block with a handle. Only a drawing can tell.
+pub(crate) type BlockName<'a> = &'a dyn Fn(Handle) -> Option<String>;
+
+/// The arrow blocks a leader line runs through, to their point. It starts at
+/// the base of any other.
+const RUN_THROUGH: [&str; 6] = ["_ArchTick", "_DotSmall", "_Integral", "_None", "_Oblique", "_Small"];
+
+/// The block with this name as an arrowhead at the start of `path`, and the
+/// point where the shaft now starts.
+fn block_arrowhead(
+    path: &[Vector3],
+    size: f64,
+    common: &EntityCommon,
+    normal: Vector3,
+    name: String,
+) -> Option<(EntityType, Vector3)> {
+    let (tip, direction, base) = arrowhead_place(path, size)?;
+    let runs_through = RUN_THROUGH.iter().any(|arrow| arrow.eq_ignore_ascii_case(&name));
+    let to_object = Matrix3::arbitrary_axis(normal).transpose();
+    let along = to_object * direction;
+    let mut insert = Insert::new(name, to_object * tip)
+        .with_uniform_scale(size)
+        .with_rotation(along.y.atan2(along.x))
+        .with_normal(normal);
+    insert.common = inherit_common(common);
+
+    Some((EntityType::Insert(insert), if runs_through { tip } else { base }))
+}
+
+/// Where a landing ends: from the connection point, along the root's
+/// direction, for the landing distance. Nothing when it has no length or no
+/// direction.
+fn landing_end(root: &LeaderRoot) -> Option<Vector3> {
     let direction_length = root.direction.length();
 
-    if !ml.enable_dogleg || root.landing_distance <= 0.0 || direction_length <= f64::EPSILON {
+    if root.landing_distance <= 0.0 || direction_length <= f64::EPSILON {
         return None;
     }
 
-    let end = root.connection_point + root.direction * (root.landing_distance / direction_length);
+    Some(root.connection_point + root.direction * (root.landing_distance / direction_length))
+}
+
+/// The landing. Nothing when the dogleg is disabled.
+pub(super) fn landing_line(ml: &MultiLeader, root: &LeaderRoot) -> Option<EntityType> {
+    let end = landing_end(root).filter(|_| ml.enable_dogleg)?;
 
     Some(line_entity(
         root.connection_point,
@@ -289,25 +328,27 @@ pub(crate) fn leader_common(ml: &MultiLeader, line: Option<&LeaderLine>) -> Enti
     common
 }
 
-/// Explode one leader line: its arrowhead (default arrowhead only: a custom
-/// block is left to the caller, which knows the document) and its segments.
+/// Explode one leader line: its arrowhead (one that is a block only where
+/// `block_name` knows it) and its segments.
 pub(super) fn explode_leader_line(
     ml: &MultiLeader,
     root: &LeaderRoot,
     line: &LeaderLine,
+    block_name: BlockName<'_>,
     result: &mut Vec<EntityType>,
 ) {
     let common = leader_common(ml, Some(line));
-    let mut path = leader_line_path(root, line);
-    let arrowhead = if names_arrow_block(line_arrowhead_handle(ml, line)) {
-        None
-    } else {
-        closed_filled_arrowhead(&path, line_arrowhead_size(ml, line), &common, plane_normal(ml))
+    let mut path = leader_line_path(ml, root, line);
+    let (size, normal) = (line_arrowhead_size(ml, line), plane_normal(ml));
+    let arrowhead = match line_arrowhead_handle(ml, line).filter(|handle| !handle.is_null()) {
+        Some(handle) => block_name(handle)
+            .and_then(|name| block_arrowhead(&path, size, &common, normal, name)),
+        None => closed_filled_arrowhead(&path, size, &common, normal),
     };
 
-    if let Some((solid, base)) = arrowhead {
-        result.push(solid);
-        path[0] = base;
+    if let Some((arrowhead, start)) = arrowhead {
+        result.push(arrowhead);
+        path[0] = start;
     }
 
     if line.path_type == MultiLeaderPathType::Spline && path.len() >= 3 {
@@ -322,7 +363,7 @@ pub(super) fn explode_leader_line(
     }
 }
 
-pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
+pub(crate) fn explode_multileader(ml: &MultiLeader, block_name: BlockName<'_>) -> Vec<EntityType> {
     // Decompose MultiLeader the way ACAD's EXPLODE does: per leader line,
     // the arrowhead and the segments down to the root's connection point;
     // per root, the landing; then the text.
@@ -331,7 +372,7 @@ pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
     if ml.path_type != MultiLeaderPathType::Invisible {
         for root in &ml.context.leader_roots {
             for line in &root.lines {
-                explode_leader_line(ml, root, line, &mut result);
+                explode_leader_line(ml, root, line, block_name, &mut result);
             }
 
             result.extend(landing_line(ml, root));
@@ -400,7 +441,10 @@ fn text_direction(ml: &MultiLeader) -> Vector3 {
     Matrix3::arbitrary_axis(plane_normal(ml)) * Vector3::new(angle.cos(), angle.sin(), 0.0)
 }
 
-pub(super) fn explode_multileader_native(ml: &MultiLeader) -> Vec<EntityType> {
+pub(crate) fn explode_multileader_native(
+    ml: &MultiLeader,
+    block_name: BlockName<'_>,
+) -> Vec<EntityType> {
     let landing_points: Vec<Vector3> = ml
         .context
         .leader_roots
@@ -408,7 +452,7 @@ pub(super) fn explode_multileader_native(ml: &MultiLeader) -> Vec<EntityType> {
         .map(|root| root.connection_point)
         .collect();
     let mut result = Vec::new();
-    for part in explode_multileader(ml) {
+    for part in explode_multileader(ml, block_name) {
         match part {
             EntityType::Solid(solid) => {
                 let mut polyline = LwPolyline::new();

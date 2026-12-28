@@ -1055,6 +1055,12 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                 };
                 self.write_entity(&EntityType::Line(line), paper, depth)?;
             }
+            // its blocks are written as references, which the drawing has to resolve
+            EntityType::MultiLeader(leader) => {
+                for part in self.doc.flatten_multileader_with_context(leader) {
+                    self.write_entity(&part, paper, depth + 1)?;
+                }
+            }
             // structural records are produced by this writer itself
             EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => {}
             _ => return self.write_exploded(e, paper, depth),

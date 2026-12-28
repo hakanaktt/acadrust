@@ -4169,6 +4169,12 @@ impl CadDocument {
             if !owner.is_null() && part.common().owner_handle.is_null() {
                 part.common_mut().owner_handle = owner;
             }
+            if let EntityType::Insert(insert) = part {
+                for attribute in &mut insert.attributes {
+                    attribute.common.handle = self.allocate_handle();
+                    attribute.common.owner_handle = h;
+                }
+            }
         }
         parts
     }
