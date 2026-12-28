@@ -8364,8 +8364,10 @@ impl<'a> SectionReader<'a> {
             self.reader.push_back(mode_pair);
             return Ok(None);
         }
-        let mut value = MaterialTexture::default();
-        value.mode = mode_pair.as_i16().unwrap_or_default();
+        let mut value = MaterialTexture {
+            mode: mode_pair.as_i16().unwrap_or_default(),
+            ..MaterialTexture::default()
+        };
         match value.mode {
             0 => {
                 value.color1 = self.read_material_dxf_texture_color(278, 460, 95)?;
@@ -16065,11 +16067,13 @@ impl<'a> SectionReader<'a> {
             }
             DimensionType::Angular => {
                 // 13-14 and 10-15 define the lines; 16 locates the arc.
-                let mut dim = DimensionAngular2Ln::default();
-                dim.first_point = pt1;
-                dim.second_point = pt2;
-                dim.angle_vertex = pt3;
-                dim.dimension_arc = _pt4;
+                let mut dim = DimensionAngular2Ln {
+                    first_point: pt1,
+                    second_point: pt2,
+                    angle_vertex: pt3,
+                    dimension_arc: _pt4,
+                    ..DimensionAngular2Ln::default()
+                };
                 dim.base.common.layer = layer;
                 dim.base.common.color = color;
                 dim.base.common.line_weight = line_weight;
@@ -16083,10 +16087,12 @@ impl<'a> SectionReader<'a> {
             DimensionType::Angular3Point => {
                 // 13=first, 14=second, 15=angle_vertex; the arc location is the
                 // base definition point (code 10).
-                let mut dim = DimensionAngular3Pt::default();
-                dim.first_point = pt1;
-                dim.second_point = pt2;
-                dim.angle_vertex = pt3;
+                let mut dim = DimensionAngular3Pt {
+                    first_point: pt1,
+                    second_point: pt2,
+                    angle_vertex: pt3,
+                    ..DimensionAngular3Pt::default()
+                };
                 if let Some(arc) = definition_point.get_point() {
                     dim.definition_point = arc;
                 }

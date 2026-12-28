@@ -120,8 +120,10 @@ fn fixture(entities: &[u8], blocks: &[u8], extras: &[u8], has_part: bool) -> Vec
         table_bytes.extend_from_slice(&rows);
         table_bytes.extend(TABLE_BEGIN[index].iter().map(|byte| !byte));
     }
-    let mut variables = HeaderVariables::default();
-    variables.handle_seed = 0x1000;
+    let variables = HeaderVariables {
+        handle_seed: 0x1000,
+        ..HeaderVariables::default()
+    };
     let references = HeaderReferences {
         ucs_index: -1,
         paper_ucs_index: -1,

@@ -138,9 +138,11 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
         target_curves: TargetCurveStations::None,
         target_curve_mid_ordinate: 0.1,
     };
-    let mut along_targets = RegionFrequency::default();
-    along_targets.target_curves = TargetCurveStations::ByCurvature;
-    along_targets.along_target_curves = 7.0;
+    let along_targets = RegionFrequency {
+        target_curves: TargetCurveStations::ByCurvature,
+        along_target_curves: 7.0,
+        ..RegionFrequency::default()
+    };
 
     // The writer sorts the added stations and the surface codes and
     // closes the boundary polygon; the wanted definition below does the

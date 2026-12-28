@@ -670,8 +670,10 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
         view.perspective = true;
         let vh = view.handle;
         s.doc.views.add(view).unwrap();
-        let mut common = EntityCommon::default();
-        common.layer = layer;
+        let common = EntityCommon {
+            layer,
+            ..EntityCommon::default()
+        };
         s.doc
             .add_entity(EntityType::Extended(Box::new(ExtendedEntity {
                 common,

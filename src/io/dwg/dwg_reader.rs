@@ -3934,8 +3934,10 @@ mod field_xdata_tests {
             apps.push(handle.value());
         }
         let handle = doc.allocate_handle();
-        let mut field = Field::default();
-        field.handle = handle;
+        let mut field = Field {
+            handle,
+            ..Field::default()
+        };
         let mut class = crate::classes::DxfClass::new("FIELD", "AcDbField");
         class.proxy_flags = crate::classes::ProxyFlags(1152);
         doc.classes.add_or_update(class);

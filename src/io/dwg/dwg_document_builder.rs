@@ -4940,11 +4940,13 @@ impl DwgDocumentBuilder {
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
                     );
-                    let mut e = Table::default();
-                    e.common = entity_common;
-                    e.insertion_point = data.insert.insert_point;
-                    e.normal = data.insert.normal;
-                    e.horizontal_direction = data.horizontal_direction;
+                    let mut e = Table {
+                        common: entity_common,
+                        insertion_point: data.insert.insert_point,
+                        normal: data.insert.normal,
+                        horizontal_direction: data.horizontal_direction,
+                        ..Table::default()
+                    };
                     if data.insert.block_handle != 0 {
                         e.block_record_handle = Some(Handle::from(data.insert.block_handle));
                         // The file names the block by handle alone. A handle
