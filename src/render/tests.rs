@@ -6017,6 +6017,29 @@ fn an_mtext_is_drawn_in_the_plane_it_stands_in() {
     assert_same_strokes("turned", &strokes(turned), &carried(at, Vector3::UNIT_Y, Vector3::UNIT_Z));
 }
 
+/// A leader whose content is a block draws the block, with the values it holds for it.
+#[test]
+fn a_leader_draws_the_block_it_shows() {
+    use crate::entities::{BlockAttribute, MultiLeader};
+    let mut doc = doc();
+    let block = add_block_line(&mut doc, "BALLOON", Line::from_coords(0.0, 0.0, 0.0, 6.0, 0.0, 0.0));
+    let mut number = AttributeDefinition::new("NUM".into(), String::new(), "7".into());
+    (number.height, number.common.owner_handle) = (2.0, block);
+    let number = doc.add_entity(EntityType::AttributeDefinition(number)).unwrap();
+    let mut leader = MultiLeader::new();
+    let at = Vector3::new(30.0, 10.0, 0.0);
+    leader.set_block_content(block, at);
+    let mut value = BlockAttribute::new("12");
+    value.attribute_definition_handle = Some(number);
+    leader.block_attributes.push(value);
+    doc.add_entity(EntityType::MultiLeader(Box::new(leader))).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let drawn = |stroke: &[Vector3]| scene.strokes.iter().any(|other| same_stroke(&other.points, stroke));
+    assert!(drawn(&[at, at + Vector3::new(6.0, 0.0, 0.0)]), "the line of the block");
+    let text = label_strokes(EntityType::Text(Text::with_value("12", at).with_height(2.0)));
+    assert!(!text.is_empty() && text.iter().all(|stroke| drawn(stroke)), "the number");
+}
+
 #[test]
 fn hatch_over_the_pattern_line_cap_is_a_light_fill() {
     let mut doc = doc();

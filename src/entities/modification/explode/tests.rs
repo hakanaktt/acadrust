@@ -471,8 +471,9 @@ fn test_explode_multileader_without_dogleg_has_no_landing() {
 
     let lines = line_ends(&EntityType::MultiLeader(Box::new(ml)).flatten());
 
+    // The leader line runs on to where the landing would end, at the content.
     assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0].1, Vector3::new(10.0, 10.0, 0.0));
+    assert_eq!(lines[0].1, Vector3::new(15.0, 10.0, 0.0));
 }
 
 #[test]
