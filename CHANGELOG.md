@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG/DXF: rebuilding annotative objects leaves no data of what it removes** - the extended data of the scale layers stayed in `object_xdata` under handles the drawing no longer has, and the next save dropped it (#1988).
 - **DWG: the extended data of mesh vertices and faces is decoded** - it stayed as raw bytes, so a save across the text encodings (before R2007 and from R2007 on) lost it (#1895).
 - **An object added on reading leaves an attribute, a vertex or a face its handle** - an R12 drawing gets the default dictionaries when it is read, and one of them could take the handle of an attribute; a later save then lost one of the two (#1895).
 - **A copy added to its own drawing keeps its vertices, faces and attributes** - with the handles of the source's records still on them, one of the two was lost from the saved DWG, and a DXF held the handles twice (#1895).
