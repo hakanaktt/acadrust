@@ -173,7 +173,9 @@ impl DwgFileHeaderWriterAC18 {
             .collect();
         let remainder = data.len() % decomp_size;
         let offset = n_full_pages * decomp_size;
-        if remainder > 0 && !is_all_zeros(&data[offset..]) {
+        // A last page of zeros can be left out, but not the only one: other
+        // readers take a section without pages as missing.
+        if remainder > 0 && (page_inputs.is_empty() || !is_all_zeros(&data[offset..])) {
             page_inputs.push((offset, remainder, &data[offset..]));
         }
 

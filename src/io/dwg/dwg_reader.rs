@@ -1661,18 +1661,10 @@ impl<R: Read + Seek> DwgReader<R> {
                 Err(error) => return Err(error),
             }
         }
-        let empty_sparse_dependencies = info.is_ac18_format
-            && info.section_descriptors.iter().any(|s| {
-                s.name == "AcDb:FileDepList"
-                    && s.compressed_size == 8
-                    && s.page_count == 0
-                    && s.pages.is_empty()
-            });
-        if !empty_sparse_dependencies
-            && info
-                .section_descriptors
-                .iter()
-                .any(|s| s.name == "AcDb:FileDepList")
+        if info
+            .section_descriptors
+            .iter()
+            .any(|s| s.name == "AcDb:FileDepList")
         {
             // The section map marks this section 2 ("unknown") where other
             // sections hold 0; without a password its pages are plain.
@@ -3500,7 +3492,12 @@ impl<R: Read + Seek> DwgReader<R> {
         let page_capacity = page_count
             .saturating_mul(max_page_size)
             .max(furthest_page_end);
-        if total_size > page_capacity {
+        // Some programs store no page at all for these two when they are empty:
+        // 4 and 8 bytes of zeros.
+        let is_empty_without_pages = section.page_count == 0
+            && total_size <= 8
+            && matches!(section_name, "AcDb:Template" | "AcDb:FileDepList");
+        if total_size > page_capacity && !is_empty_without_pages {
             // Some AC1032 writers include a small amount of section padding in the
             // declared size, beyond the sum of the parsed page capacities. Keep the
             // bounded allocation and zero-filled tail, while rejecting a declaration
