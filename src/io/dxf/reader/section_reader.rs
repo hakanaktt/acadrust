@@ -17975,6 +17975,9 @@ impl<'a> SectionReader<'a> {
         let mut ucs_x_axis = PointReader::new();
         let mut ucs_y_axis = PointReader::new();
         let mut status_field: Option<i16> = None;
+        // Group 69 = 0: AutoCAD writes it, with 68 = 0, for a layout that was
+        // never displayed.
+        let mut never_displayed = false;
         let mut has_flags = false;
 
         while let Some(pair) = self.reader.read_pair()? {
@@ -18023,6 +18026,7 @@ impl<'a> SectionReader<'a> {
                 69 => {
                     if let Some(v) = pair.as_i16() {
                         vp.id = v;
+                        never_displayed = v == 0;
                     }
                 }
                 12 => {
@@ -18234,11 +18238,12 @@ impl<'a> SectionReader<'a> {
         // Group 68 is only the display state: ZWCAD and AutoCAD write 0 (or
         // omit it) for the viewports of every layout that isn't current, and
         // keep 0x8000 set there. With group 90 present the viewport is off by
-        // its 0x20000 bit, or by 68 = 0 with 0x8000 clear; group 68 alone
-        // decides only without group 90.
+        // its 0x20000 bit, or by 68 = 0 with 0x8000 clear, unless its layout
+        // has no display state yet (69 = 0); group 68 alone decides only
+        // without group 90.
         if !vp.status.is_off {
             if has_flags {
-                vp.status.is_on = vp.status.is_on || status_field != Some(0);
+                vp.status.is_on = vp.status.is_on || status_field != Some(0) || never_displayed;
             } else if let Some(status) = status_field {
                 vp.status.is_on = status != 0;
             }
