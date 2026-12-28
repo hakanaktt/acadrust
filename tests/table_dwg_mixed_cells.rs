@@ -12,7 +12,7 @@
 
 use std::io::Cursor;
 
-use acadrust::entities::table::TableCellContentType;
+use acadrust::entities::table::{CellType, CellValue, CellValueType, TableCellContentType};
 use acadrust::entities::{CellContent, EntityType, Table, TableCell};
 use acadrust::objects::ObjectType;
 use acadrust::tables::BlockRecord;
@@ -268,5 +268,262 @@ fn ordinary_cells_and_layout_follow_the_table_entity() {
         )?;
         let t = table(&read);
         same((t.columns[1].width, t.rows[0].height), (width, height))
+    });
+}
+
+fn add_block(doc: &mut CadDocument, name: &str) -> acadrust::types::Handle {
+    let mut block = BlockRecord::new(name);
+    block.handle = doc.allocate_handle();
+    block.block_entity_handle = doc.allocate_handle();
+    block.block_end_handle = doc.allocate_handle();
+    let handle = block.handle;
+    doc.block_records.add(block).unwrap();
+    handle
+}
+
+/// The items that are not the empty value R2007 adds to a block cell.
+fn real_items(doc: &CadDocument, column: usize) -> Vec<Item> {
+    items(doc, column)
+        .into_iter()
+        .filter(|i| i.1.is_some() || !i.2.is_empty())
+        .collect()
+}
+
+fn stand_in() -> Vec<Item> {
+    vec![(
+        TableCellContentType::Block,
+        Some("*U90".into()),
+        String::new(),
+    )]
+}
+
+/// Two different symbols and a label come back in the record's order.
+#[test]
+fn distinct_items_keep_their_order() {
+    each_version(|v| {
+        let mut doc = with_content_record(v);
+        let door = add_block(&mut doc, "door");
+        let symbol = content_record(&mut doc).rows[0].cells[0].contents[0]
+            .block_handle
+            .unwrap();
+        content_record(&mut doc).rows[0].cells[0].contents = vec![
+            CellContent::block(door),
+            CellContent::block(symbol),
+            CellContent::text("FD60"),
+        ];
+        let want = vec![
+            (
+                TableCellContentType::Block,
+                Some("door".into()),
+                String::new(),
+            ),
+            (
+                TableCellContentType::Block,
+                Some("symbol".into()),
+                String::new(),
+            ),
+            (TableCellContentType::Value, None, "FD60".into()),
+        ];
+        same(items(&through_dwg(&doc), 0), want)
+    });
+}
+
+/// Control: a cell with one dynamic block also shows an anonymous block, but
+/// its record lists one item, so it stays as the entity has it.
+#[test]
+fn a_cell_with_one_dynamic_block_stays_as_it_is() {
+    each_version(|v| {
+        let mut doc = with_content_record(v);
+        let dynamic = add_block(&mut doc, "*U91");
+        let handle = table(&doc).common.handle;
+        if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+            t.rows[0].cells[3] = TableCell::block(dynamic);
+        }
+        same(
+            real_items(&through_dwg(&doc), 3),
+            vec![(
+                TableCellContentType::Block,
+                Some("*U91".into()),
+                String::new(),
+            )],
+        )
+    });
+}
+
+/// Control: with no content record the stand-in stays.
+#[test]
+fn a_missing_content_record_leaves_the_cells_alone() {
+    each_version(|v| {
+        let mut doc = with_content_record(v);
+        let dictionary = table(&doc).common.xdictionary_handle.unwrap();
+        if let Some(ObjectType::Dictionary(entries)) = doc.objects.get_mut(&dictionary) {
+            entries.remove("ACAD_XREC_ROUNDTRIP");
+        }
+        let read = through_dwg(&doc);
+        // The file that is read has no record either.
+        let dictionary = table(&read).common.xdictionary_handle;
+        let linked = dictionary.and_then(|d| match read.objects.get(&d) {
+            Some(ObjectType::Dictionary(entries)) => entries.get("ACAD_XREC_ROUNDTRIP"),
+            _ => None,
+        });
+        same(linked, None)?;
+        same(real_items(&read, 0), stand_in())
+    });
+}
+
+/// Row count, column count and the cell count of each row.
+fn shape(t: &Table) -> (usize, usize, Vec<usize>) {
+    (
+        t.rows.len(),
+        t.columns.len(),
+        t.rows.iter().map(|r| r.cells.len()).collect(),
+    )
+}
+
+/// Control: a record with another row count, column count or cell count in a
+/// row is not used.
+#[test]
+fn a_content_record_of_another_size_leaves_the_cells_alone() {
+    type Change = fn(&mut Table);
+    let changes: [(&str, Change); 3] = [
+        ("an extra row", |t| t.rows.push(t.rows[0].clone())),
+        ("an extra column", |t| t.columns.push(t.columns[0].clone())),
+        ("a short row", |t| {
+            t.rows[0].cells.pop();
+        }),
+    ];
+    each_version(|v| {
+        for (name, change) in &changes {
+            let mut doc = with_content_record(v);
+            change(content_record(&mut doc));
+            let want = shape(content_record(&mut doc));
+            let mut read = through_dwg(&doc);
+            // The file that is read has the changed record.
+            same(shape(content_record(&mut read)), want)
+                .and_then(|()| same(real_items(&read, 0), stand_in()))
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+        Ok(())
+    });
+}
+
+/// Control: the restored cell takes its items from the record, and keeps the
+/// entity's own cell settings where the record disagrees. From R2010 the
+/// entity cell has settings of its own, so it gets values that are not the
+/// defaults there.
+#[test]
+fn a_restored_cell_keeps_the_entity_cell_settings() {
+    each_version(|v| {
+        let mut doc = with_content_record(v);
+        let handle = table(&doc).common.handle;
+        if v >= DxfVersion::AC1024 {
+            if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+                let cell = &mut t.rows[0].cells[0];
+                // Any values that round-trip will do; 2 need not name a real cell style.
+                (cell.tooltip, cell.custom_data, cell.style_id) = ("own tip".into(), 11, 2);
+            }
+        }
+        let settings = |cell: &TableCell| (cell.tooltip.clone(), cell.custom_data, cell.style_id);
+        let own = settings(&table(&doc).rows[0].cells[0]);
+        let stale = ("stale record".to_string(), own.1 + 7, own.2 + 3);
+        let record = &mut content_record(&mut doc).rows[0].cells[0];
+        (record.tooltip, record.custom_data, record.style_id) = stale.clone();
+        let mut read = through_dwg(&doc);
+        // The disagreement is in the file that is read.
+        same(settings(&content_record(&mut read).rows[0].cells[0]), stale)?;
+        same(items(&read, 0), expected())?;
+        same(settings(&table(&read).rows[0].cells[0]), own)
+    });
+}
+
+/// Control: saved again and reopened, the file still holds every item of the
+/// cell in its content record, R2007 included. Below R2010 the entity then
+/// holds what acadrust's writer puts there (see the second-save test above).
+#[test]
+fn a_second_save_keeps_the_items_in_the_file() {
+    each_version(|v| {
+        let mut read = through_dwg(&through_dwg(&with_content_record(v)));
+        let cell = content_record(&mut read).rows[0].cells[0].clone();
+        same(items_of(&read, &cell), expected())
+    });
+}
+
+/// A record that starts with the label keeps that order, and the cell stays a
+/// block cell, as the DWG reader types a cell with a block in it.
+#[test]
+fn a_label_first_cell_keeps_its_order_and_type() {
+    each_version(|v| {
+        let mut doc = with_content_record(v);
+        content_record(&mut doc).rows[0].cells[0]
+            .contents
+            .rotate_left(2);
+        let read = through_dwg(&doc);
+        let mut want = expected();
+        want.rotate_left(2);
+        same(items(&read, 0), want)?;
+        same(table(&read).rows[0].cells[0].cell_type, CellType::Block)
+    });
+}
+
+/// Control: a number beside the anonymous block is an item of the cell, not
+/// the empty value R2007 adds, so the cell stays as the entity has it. R2007
+/// and later: before R2007 a block cell has no value slot, so the number is
+/// not in the file.
+#[test]
+fn a_number_beside_an_anonymous_block_stays() {
+    each_version(|v| {
+        if v < DxfVersion::AC1021 {
+            return Ok(());
+        }
+        let mut doc = with_content_record(v);
+        let handle = table(&doc).common.handle;
+        if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+            let mut number = CellContent::text("");
+            number.value = CellValue::number(5.0);
+            // Unformatted: no text to show, only the number.
+            number.value.formatted_value.clear();
+            t.rows[0].cells[0].contents.push(number);
+        }
+        let read = through_dwg(&doc);
+        let numbers: Vec<f64> = table(&read).rows[0].cells[0]
+            .contents
+            .iter()
+            .filter(|c| c.value.value_type == CellValueType::Double)
+            .map(|c| c.value.numeric_value)
+            .collect();
+        same(numbers, vec![5.0])?;
+        same(real_items(&read, 0), stand_in())
+    });
+}
+
+/// AutoCAD's R2007 files put an empty text value beside the stand-in (acadrust's
+/// writer an untyped one); that is not an item of the cell either. R2007 and
+/// later, where a block cell has a value slot.
+#[test]
+fn an_empty_text_beside_the_stand_in_is_not_an_item() {
+    each_version(|v| {
+        if v < DxfVersion::AC1021 {
+            return Ok(());
+        }
+        let mut doc = with_content_record(v);
+        let handle = table(&doc).common.handle;
+        if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+            t.rows[0].cells[0].contents.push(CellContent::text(""));
+        }
+        same(items(&through_dwg(&doc), 0), expected())
+    });
+}
+
+/// A record that lists only labels makes the restored cell a text cell.
+#[test]
+fn a_cell_of_labels_only_becomes_a_text_cell() {
+    each_version(|v| {
+        let mut doc = with_content_record(v);
+        content_record(&mut doc).rows[0].cells[0].contents =
+            vec![CellContent::text("FD60"), CellContent::text("FD90")];
+        let read = through_dwg(&doc);
+        let texts: Vec<String> = items(&read, 0).into_iter().map(|i| i.2).collect();
+        same(texts, vec!["FD60".to_string(), "FD90".to_string()])?;
+        same(table(&read).rows[0].cells[0].cell_type, CellType::Text)
     });
 }

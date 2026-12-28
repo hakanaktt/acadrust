@@ -1994,6 +1994,8 @@ impl<R: Read + Seek> DwgReader<R> {
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
+        // A cell with several items shows only a stand-in block in the entity.
+        crate::objects::restore_dwg_mixed_cells(&mut document);
         document.source_hatch_links = document
             .entities()
             .filter_map(|e| {

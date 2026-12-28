@@ -7,8 +7,8 @@
 
 use crate::document::CadDocument;
 use crate::entities::table::{
-    BreakFlowDirection, BreakOptionFlags, CellStylePropertyFlags as P, CellType, Table,
-    TableCellContentType,
+    BreakFlowDirection, BreakOptionFlags, CellStylePropertyFlags as P, CellType, CellValueType,
+    Table, TableCellContentType,
 };
 use crate::entities::{EntityType, TableBreakData, TableBreakRange};
 use crate::io::read::{push_read_diagnostic, ReadDiagnostic, ReadStage};
@@ -475,14 +475,7 @@ pub(crate) fn restore_table_entity_roundtrip(
             table.break_ranges = breaks.ranges;
         }
         if let Some(content) = content {
-            if content.columns.len() == table.columns.len()
-                && content.rows.len() == table.rows.len()
-                && content
-                    .rows
-                    .iter()
-                    .zip(&table.rows)
-                    .all(|(source, target)| source.cells.len() == target.cells.len())
-            {
+            if same_shape(table, &content) {
                 merge_contents(table, &content);
             } else {
                 diagnose(
@@ -506,6 +499,83 @@ pub(crate) fn restore_table_entity_roundtrip(
                     "TABLEGEOMETRY dimensions do not match ACAD_TABLE",
                 );
             }
+        }
+    }
+}
+
+/// Whether `content` has the table's rows, columns and cells of each row.
+fn same_shape(table: &Table, content: &Table) -> bool {
+    content.columns.len() == table.columns.len()
+        && content.rows.len() == table.rows.len()
+        && content
+            .rows
+            .iter()
+            .zip(&table.rows)
+            .all(|(source, target)| source.cells.len() == target.cells.len())
+}
+
+/// A DWG table entity shows a cell with several items as one anonymous
+/// stand-in block; the items are in the table's TABLECONTENT record. Put them
+/// back in those cells only, and leave the rest of the entity as it is.
+pub(crate) fn restore_dwg_mixed_cells(document: &mut CadDocument) {
+    for handle in table_handles(document) {
+        let Some(ObjectType::TableContent(content)) =
+            roundtrip_entry(document, handle, 360).and_then(|target| document.objects.get(&target))
+        else {
+            continue;
+        };
+        let Some(EntityType::Table(table)) = document.get_entity(handle) else {
+            continue;
+        };
+        if !same_shape(table, content) {
+            continue;
+        }
+        let anonymous = |block: Handle| {
+            document
+                .block_records
+                .iter()
+                .any(|record| record.handle == block && record.is_anonymous())
+        };
+        let mut restored = Vec::new();
+        for (r, (row, source_row)) in table.rows.iter().zip(&content.rows).enumerate() {
+            for (c, (cell, source)) in row.cells.iter().zip(&source_row.cells).enumerate() {
+                let mut blocks = cell.contents.iter().filter_map(|item| item.block_handle);
+                // R2007 adds an empty text beside the stand-in; any other item,
+                // a number included, belongs to the cell.
+                let stand_in_only = cell.contents.iter().all(|item| {
+                    item.block_handle.is_some()
+                        || (item.content_type == TableCellContentType::Value
+                            && item.field_handle.is_none()
+                            && matches!(
+                                item.value.value_type,
+                                CellValueType::Unknown | CellValueType::String
+                            )
+                            && item.value.display().is_empty())
+                });
+                if source.contents.len() > 1
+                    && stand_in_only
+                    && blocks.next().is_some_and(anonymous)
+                    && blocks.next().is_none()
+                {
+                    restored.push((r, c, source.contents.clone()));
+                }
+            }
+        }
+        let Some(EntityType::Table(table)) = document.get_entity_mut(handle) else {
+            continue;
+        };
+        for (r, c, contents) in restored {
+            let cell = &mut table.rows[r].cells[c];
+            // As the DWG reader types a cell: a block item makes a block cell.
+            cell.cell_type = if contents
+                .iter()
+                .any(|item| item.content_type == TableCellContentType::Block)
+            {
+                CellType::Block
+            } else {
+                CellType::Text
+            };
+            cell.contents = contents;
         }
     }
 }
