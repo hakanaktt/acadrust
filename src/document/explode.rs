@@ -8,124 +8,84 @@
 use std::collections::HashMap;
 
 use super::{clear_subentity_links, CadDocument};
+use crate::entities::modification::explode as ex;
 use crate::entities::{
-    Block, BlockEnd, EntityCommon, EntityType, Insert, Line, MLine, MultiLeader,
+    Block, BlockEnd, Entity, EntityCommon, EntityType, Insert, LeaderContentType, Line, MLine,
+    MultiLeader,
 };
 use crate::tables::BlockRecord;
-use crate::types::{Handle, Transform, Vector3};
+use crate::types::{Handle, Matrix3, Transform, Vector3};
 
 impl CadDocument {
-    /// Expand MULTILEADER block content after resolving the referenced block.
-    /// Text and leader geometry are produced by the detached entity path;
-    /// block content needs the document's block table and base point.
+    /// The pieces of a MULTILEADER as `explode` leaves them, with its blocks: a
+    /// reference for each arrowhead that is one, and for its block content.
     pub(crate) fn explode_multileader_with_context(&self, leader: &MultiLeader) -> Vec<EntityType> {
-        let mut parts = EntityType::MultiLeader(Box::new(leader.clone())).explode();
-        for root in &leader.context.leader_roots {
-            for line in &root.lines {
-                let arrow_handle = if line
-                    .override_flags
-                    .contains(crate::entities::LeaderLinePropertyOverrideFlags::ARROWHEAD)
-                {
-                    line.arrowhead_handle
-                } else {
-                    leader.arrowhead_handle
-                };
-                let Some(arrow_handle) = arrow_handle.filter(|handle| !handle.is_null()) else {
-                    continue;
-                };
-                let Some(tip) = line.points.first().copied() else {
-                    continue;
-                };
-                let Some(next) = line.points.get(1).copied() else {
-                    continue;
-                };
-                let Some(record) = self
-                    .block_records
-                    .iter()
-                    .find(|record| record.handle == arrow_handle)
-                    .cloned()
-                else {
-                    continue;
-                };
-                let base = self
-                    .get_entity(record.block_entity_handle)
-                    .and_then(|entity| match entity {
-                        EntityType::Block(block) => Some(block.base_point),
-                        _ => None,
-                    })
-                    .unwrap_or(record.base_point);
-                let source: Vec<EntityType> = record
-                    .entity_handles
-                    .iter()
-                    .filter_map(|handle| self.get_entity(*handle).cloned())
-                    .map(|mut entity| {
-                        entity
-                            .as_entity_mut()
-                            .apply_transform(&Transform::from_translation(base * -1.0));
-                        entity
-                    })
-                    .collect();
-                let size = if line
-                    .override_flags
-                    .contains(crate::entities::LeaderLinePropertyOverrideFlags::ARROWHEAD_SIZE)
-                {
-                    line.arrowhead_size
-                } else {
-                    leader.context.arrowhead_size
-                };
-                let direction = next - tip;
-                let mut insert = Insert::new(record.name, tip)
-                    .with_uniform_scale(size.max(0.0))
-                    .with_rotation(direction.y.atan2(direction.x));
-                insert.common = leader.common.clone();
-                parts.extend(insert.explode_with_transform(&source, &insert.get_transform(), true));
-            }
-        }
-        if leader.content_type != crate::entities::LeaderContentType::Block {
-            return parts;
-        }
-        let Some(block_handle) = leader
-            .block_content_handle
-            .or(leader.context.block_content_handle)
-        else {
-            return parts;
-        };
-        let Some(record) = self
-            .block_records
-            .iter()
-            .find(|record| record.handle == block_handle)
-            .cloned()
-        else {
-            return parts;
-        };
-        let base = self
-            .get_entity(record.block_entity_handle)
-            .and_then(|entity| match entity {
-                EntityType::Block(block) => Some(block.base_point),
-                _ => None,
-            })
-            .unwrap_or(record.base_point);
-        let source: Vec<EntityType> = record
-            .entity_handles
-            .iter()
-            .filter_map(|handle| self.get_entity(*handle).cloned())
-            .map(|mut entity| {
-                entity
-                    .as_entity_mut()
-                    .apply_transform(&Transform::from_translation(base * -1.0));
-                entity
-            })
-            .collect();
-        let mut insert = Insert::new(record.name, leader.context.block_content_location)
-            .with_scale(
-                leader.context.block_content_scale.x * leader.scale_factor,
-                leader.context.block_content_scale.y * leader.scale_factor,
-                leader.context.block_content_scale.z * leader.scale_factor,
-            )
-            .with_rotation(leader.context.block_rotation + leader.block_rotation);
-        insert.normal = leader.context.block_content_normal;
-        parts.extend(insert.explode_with_transform(&source, &insert.get_transform(), true));
+        let mut parts = ex::explode_multileader_native(leader, &|block| self.block_name(block));
+        parts.extend(self.multileader_block(leader).map(EntityType::Insert));
         parts
+    }
+
+    /// [`Self::explode_multileader_with_context`] with the pieces of `flatten`.
+    pub(crate) fn flatten_multileader_with_context(&self, leader: &MultiLeader) -> Vec<EntityType> {
+        let mut parts = ex::explode_multileader(leader, &|block| self.block_name(block));
+        parts.extend(self.multileader_block(leader).map(EntityType::Insert));
+        parts
+    }
+
+    fn block_name(&self, handle: Handle) -> Option<String> {
+        let record = self.block_records.iter().find(|record| record.handle == handle)?;
+        Some(record.name.clone())
+    }
+
+    /// The block a MULTILEADER shows, as a reference to it: at the place, the
+    /// scale and the angle its context keeps, with a value for each definition
+    /// of the block that is not constant.
+    fn multileader_block(&self, leader: &MultiLeader) -> Option<Insert> {
+        if leader.content_type != LeaderContentType::Block {
+            return None;
+        }
+        let context = &leader.context;
+        let handle = leader.block_content_handle.or(context.block_content_handle)?;
+        let record = self.block_records.iter().find(|record| record.handle == handle)?;
+        let normal = ex::plane_normal(leader);
+        let at = Matrix3::arbitrary_axis(normal).transpose() * context.block_content_location;
+        let scale = context.block_content_scale;
+        let mut insert = Insert::new(record.name.clone(), at)
+            .with_scale(scale.x, scale.y, scale.z)
+            .with_rotation(context.block_rotation)
+            .with_normal(normal);
+        insert.common = ex::inherit_common(&leader.common);
+        if leader.block_content_color != crate::types::Color::ByBlock {
+            insert.common.color = leader.block_content_color;
+            insert.common.color_name = None;
+            insert.common.color_book_handle = None;
+        }
+        let base = match self.get_entity(record.block_entity_handle) {
+            Some(EntityType::Block(block)) => block.base_point,
+            _ => record.base_point,
+        };
+        let place = Transform::from_translation(-base).then(&insert.get_transform());
+        let members = record.entity_handles.iter().filter_map(|member| self.get_entity(*member));
+        let definitions = members.filter_map(|member| match member {
+            EntityType::AttributeDefinition(definition) => Some(definition),
+            _ => None,
+        });
+        for (index, definition) in definitions.enumerate() {
+            if definition.flags.constant {
+                continue;
+            }
+            let value = leader.block_attributes.iter().find(|value| {
+                match value.attribute_definition_handle.filter(|handle| !handle.is_null()) {
+                    Some(handle) => handle == definition.common.handle,
+                    None => value.index as usize == index + 1,
+                }
+            });
+            let value = value.map(|value| value.text.clone());
+            let mut attribute = crate::entities::AttributeEntity::from_definition(definition, value);
+            attribute.apply_transform(&place);
+            insert.attributes.push(attribute);
+        }
+        Some(insert)
     }
 
     /// Explode an MLINE after resolving its MLINESTYLE object from the
