@@ -20,6 +20,8 @@
 //! - `annotative-mixed-2007.dwg`: an ANSI31 hatch, a solid hatch, a text and a
 //!   linear dimension at 1:20 (default), 1:50 and 1:100, with four viewports at
 //!   1:20, 1:50 turned 6.5° with its own UCS, 1:100, and 1:10.
+//! - `annotative-mixed-2010.dwg`: the same drawing saved as 2010, which stores
+//!   the text itself.
 
 use acadrust::entities::EntityType;
 use acadrust::objects::{ObjectContextKind, ObjectType, XRecordValue};
@@ -649,15 +651,49 @@ fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
     }
 }
 
-#[test]
-fn decomposed_text_uses_paper_height_when_default_scale_is_not_one() {
-    let doc = fixture("annotative-mixed-2007.dwg");
-    let EntityType::Text(text) = entity(&doc, 0x2EE) else {
-        panic!("missing recomposed TEXT");
+/// The height of the text at 1:20 (default), 1:50 and 1:100, 50 at 1:20.
+fn mixed_text_height(doc: &CadDocument) -> f64 {
+    let object = entity(doc, 0x2EE);
+    assert_eq!(scales(doc, object).len(), 3);
+    let EntityType::Text(text) = object else {
+        panic!("2EE is not a TEXT");
     };
-    assert_eq!(scales(&doc, entity(&doc, 0x2EE)).len(), 3);
-    // The three model representations measure 50/20, 125/50 and 250/100.
-    assert_eq!(text.height, 2.5);
+    text.height
+}
+
+#[test]
+fn a_rebuilt_text_has_the_height_of_the_native_one() {
+    assert_eq!(mixed_text_height(&fixture("annotative-mixed-2010.dwg")), 50.0);
+    assert_eq!(mixed_text_height(&fixture("annotative-mixed-2007.dwg")), 50.0);
+}
+
+#[test]
+fn a_rebuilt_text_keeps_its_height_in_a_newer_save() {
+    let mut doc = fixture("annotative-mixed-2007.dwg");
+    doc.version = DxfVersion::AC1032;
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let doc = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    assert_eq!(mixed_text_height(&doc), 50.0);
+}
+
+#[cfg(feature = "render-compile")]
+#[test]
+fn a_rebuilt_text_is_drawn_as_high_as_the_native_one() {
+    let drawn = |name: &str| {
+        let scene = acadrust::render::compile(&fixture(name), &Default::default());
+        let ys = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == Handle::new(0x2EE))
+            .flat_map(|stroke| stroke.points.iter().map(|point| point.y));
+        let (low, high) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), y| {
+            (low.min(y), high.max(y))
+        });
+        high - low
+    };
+    let native = drawn("annotative-mixed-2010.dwg");
+    assert!(native > 50.0, "{native}");
+    assert!((drawn("annotative-mixed-2007.dwg") - native).abs() < 1e-6);
 }
 
 #[test]
