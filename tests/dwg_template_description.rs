@@ -56,5 +56,6 @@ fn an_empty_section_stored_without_a_page_is_read() {
     }
     assert_eq!(reader.get_section_buffer("AcDb:Template", &info).unwrap(), [0; 4]);
     assert_eq!(reader.get_section_buffer("AcDb:FileDepList", &info).unwrap(), [0; 8]);
-    assert!(reader.get_section_buffer("AcDb:Header", &info).is_err());
+    let refused = reader.get_section_buffer("AcDb:Header", &info).unwrap_err();
+    assert!(refused.to_string().contains("0 page(s)"), "{refused}");
 }
