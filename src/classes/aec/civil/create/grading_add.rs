@@ -248,13 +248,19 @@ pub struct KeptRecord {
 
 /// Whether `a` and `b` write the same grading: alike but for who writes it
 /// and when, their points within a thousandth (a record made elsewhere
-/// solves its daylight to a few millionths).
+/// solves its daylight to a few millionths), a closed daylight's start
+/// given again at its end or not.
 fn same_record(a: &GradeToDistance, b: &GradeToDistance) -> bool {
     let near = |p: &[f64; 3], q: &[f64; 3]| p.iter().zip(q).all(|(x, y)| (x - y).abs() <= 1e-3);
     let plain = |g: &GradeToDistance| GradeToDistance { daylight: Vec::new(), anchor: [0.0; 3], second_anchor: None, user: String::new(), now: 0.0, utc_offset: 0, product: String::new(), ..g.clone() };
+    let open = |d: &[[f64; 3]]| match d {
+        [first, .., last] if near(first, last) => d.len() - 1,
+        _ => d.len(),
+    };
+    let (n, m) = (open(&a.daylight), open(&b.daylight));
     plain(a) == plain(b)
-        && a.daylight.len() == b.daylight.len()
-        && a.daylight.iter().zip(&b.daylight).all(|(p, q)| near(p, q))
+        && n == m
+        && a.daylight[..n].iter().zip(&b.daylight[..m]).all(|(p, q)| near(p, q))
         && near(&a.anchor, &b.anchor)
         && match (&a.second_anchor, &b.second_anchor) {
             (Some(p), Some(q)) => near(p, q),
