@@ -3514,12 +3514,13 @@ pub fn remove_grading_infill(doc: &mut CadDocument, grading: Handle) -> Result<(
 pub fn infill_group(doc: &CadDocument, grading: Handle) -> Option<Handle> {
     let run = super::grading_entity::grading_run(doc, grading)?;
     (run[0] == 2 && run[1] == run[2]).then_some(())?;
-    doc.objects.iter().find_map(|(h, o)| match o {
-        ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE" => super::site::site_gradings(doc, *h).into_iter().find(|x| x.grading == grading && x.daylight_edge == 0 && x.footprint_edge == 0).and_then(|_| {
-            doc.objects.iter().find(|(_, g)| matches!(g, ObjectType::Civil(b) if b.dxf_name == "AECC_GRADING_GROUP" && b.typed_handles().iter().any(|r| r.0 == grading.value()))).map(|(g, _)| *g)
-        }),
-        _ => None,
-    })
+    let filled = doc.objects.iter().any(|(h, o)| {
+        matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")
+            && super::site::site_gradings(doc, *h).iter().any(|x| x.grading == grading && x.daylight_edge == 0 && x.footprint_edge == 0)
+    });
+    filled.then_some(())?;
+    let lists_it = |o: &ObjectType| matches!(o, ObjectType::Civil(b) if b.dxf_name == "AECC_GRADING_GROUP" && b.typed_handles().iter().any(|r| r.0 == grading.value()));
+    doc.objects.iter().find(|(_, o)| lists_it(o)).map(|(h, _)| *h)
 }
 
 /// The style an infill grading takes (its group block's).
@@ -3788,7 +3789,8 @@ fn ear_clip(ring: &[P3]) -> Option<Vec<[P3; 3]>> {
     if cross(v[0], v[1], v[2]) > 1e-9 {
         out.push([v[0], v[1], v[2]]);
     }
-    Some(out)
+    // A sliver leaves nothing to fill.
+    (!out.is_empty()).then_some(out)
 }
 
 /// An infill's solid: one lump and shell whose faces are the triangles,
@@ -3946,5 +3948,36 @@ mod tests {
             c.write(&n, &g);
             assert_eq!(graph_refs(&c.elements[0].bits), Some(expected));
         }
+    }
+
+    /// An infill's triangles cover the face, a loose line's ends among
+    /// their corners, and its solid closes round them: each inner edge has
+    /// two coedges that name each other, each outer one a lone coedge.
+    #[test]
+    fn an_infill_covers_its_face_and_shares_its_inner_edges() {
+        let p = |x: f64, y: f64| [x, y, 10.0 + x / 10.0];
+        // A square with a line into it from its lower left corner.
+        let ring = vec![p(0.0, 0.0), p(4.0, 4.0), p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+        assert!((ring_area(&ring) - 100.0).abs() < 1e-9);
+        assert!(in_ring(&ring, [9.0, 5.0]) && !in_ring(&ring, [11.0, 5.0]));
+        let line = [p(0.0, 0.0), p(4.0, 4.0)];
+        let mut triangles = ear_clip(&ring).expect("it cuts");
+        delaunay_flips(&mut triangles, &[line]);
+        let area: f64 = triangles.iter().map(|t| ring_area(t)).sum();
+        assert!((area - 100.0).abs() < 1e-9, "{area}");
+        assert!(triangles.iter().all(|t| ring_area(t) > 0.0));
+        let sides: Vec<[P3; 2]> = triangles.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect();
+        assert!(sides.contains(&line), "the line stays a side");
+        let shared = sides.iter().filter(|s| sides.contains(&[s[1], s[0]])).count();
+        assert_eq!((triangles.len(), sides.len() - shared), (4, 4));
+
+        let g = GradeInfill { group: Handle::NULL, style: Handle::NULL, pick: [9.0, 5.0], now: 1.7e9, utc_offset: 0, product: "acadrust".into() };
+        let solid = crate::entities::acis::asm_sab::AsmSabReader::read(&infill_solid(&triangles, &g)).expect("it reads back");
+        let count = |f: fn(&AsmClass) -> bool| solid.entities.iter().filter(|e| f(&e.class)).count();
+        assert_eq!(count(|c| matches!(c, AsmClass::Face { .. })), 4);
+        assert_eq!(count(|c| matches!(c, AsmClass::Coedge { .. })), 12);
+        assert_eq!(count(|c| matches!(c, AsmClass::Coedge { partner, .. } if *partner >= 0)), shared);
+        // Nothing to fill in a sliver.
+        assert!(ear_clip(&[p(0.0, 0.0), p(1.0, 0.0), p(2.0, 0.0)]).is_none());
     }
 }
