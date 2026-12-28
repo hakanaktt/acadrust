@@ -154,6 +154,7 @@ pub(super) fn write_site_node(doc: &mut CadDocument, node: Handle, owner: Handle
 // ponytail: the 121 zero bits and the cache run are written as the
 // application writes them for an empty site (WT01, kavsak); name their
 // fields once a writer needs them.
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn write_site(doc: &mut CadDocument, common: EntityCommon, tag: u32, name: &str, description: &str, layer: u64, node: Handle, container: Handle, style: u64) -> Result<Handle, DxfError> {
     let byte = |w: &mut crate::io::dwg::dwg_stream_writers::DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     let refs = vec![
@@ -4022,6 +4023,7 @@ fn write_lot_line(
 const PARCEL_GRAPHIC_KIND: u32 = 3;
 const PARCEL_GRAPHIC_WORD: &str = "AeccDbFace (AeccLand130)";
 
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn write_parcel(doc: &mut CadDocument, common: EntityCommon, site: Handle, number: i32, face: i32, outline: &[Vec<Vector3>], label: Vector2, style: u64, label_style: u64) -> Result<Handle, DxfError> {
     write_parcel_over(doc, common, site, number, &[face], outline, label, 0.0, style, label_style)
 }

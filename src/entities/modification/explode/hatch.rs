@@ -274,6 +274,7 @@ fn emit_line(result: &mut Vec<EntityType>, a: Vector2, b: Vector2, hatch: &Hatch
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the output list, one pattern line's span and dash lengths, and the hatch the dashes inherit from")]
 fn emit_dashes(
     result: &mut Vec<EntityType>,
     origin: Vector2,
@@ -655,6 +656,7 @@ fn intersect_line_segment(p: Vector2, d: Vector2, e: &LineEdge, out: &mut Vec<f6
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the ray and the arc it intersects, plus the output list")]
 fn intersect_circle_arc(
     p: Vector2,
     d: Vector2,

@@ -7164,6 +7164,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
     fn write_proxy_body_dxf(
         &mut self,
         proxy_id: i32,
@@ -10014,6 +10015,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    #[expect(clippy::too_many_arguments, reason = "one group code per field of the map it writes; the codes differ for each map")]
     fn write_material_dxf_map(
         &mut self,
         value: &MaterialMap,

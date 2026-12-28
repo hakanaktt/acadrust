@@ -436,6 +436,7 @@ fn path_of(elements: &[AlignmentElement]) -> Vec<PathPoint> {
 /// An offset profile's companion has no path (`BL 1, BL 0, BL 0` for the
 /// nodes, segment flags 48, faces `BL 2, BL 0, BL 0`) and refers to the
 /// profile and one empty soft pointer (OP01, OB01).
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the companion record it writes")]
 fn write_companion(doc: &mut CadDocument, handle: Handle, owner: Handle, tag: u32, alignment: Handle, path: &[PathPoint], name: &str, offset: bool) -> Result<(), DxfError> {
     let n = path.len();
     let first = if n == 0 { 0 } else if offset { 2 * n as i32 + 1 } else { 1 };
@@ -3652,6 +3653,7 @@ fn rewrite_adding(doc: &mut CadDocument, alignment: Handle, w: Written, before: 
 /// [`rewrite_adding`] with the alignment's full new timing (the update
 /// writers merge the tables themselves: an equation inserted before
 /// later ones changes the stations back they store).
+#[expect(clippy::too_many_arguments, reason = "one argument per part of the alignment record it rewrites, like `rewrite_adding`")]
 fn rewrite_with_timing(doc: &mut CadDocument, alignment: Handle, w: Written, before: &[ProfileRef], profiles: &[ProfileRef], views: Option<&[u64]>, groups: &[u64], extra: &[AlignmentAnchor], timing: Timing) -> Result<(), DxfError> {
     let bits_of = |doc: &CadDocument| -> Option<Vec<u8>> {
         match doc.get_entity(alignment)? {

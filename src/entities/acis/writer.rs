@@ -818,6 +818,7 @@ impl SatDocument {
     ///
     /// The v700 edge format:
     /// `edge $attr -1 $-1 $start_v start_param $end_v end_param $coedge $curve sense @7 unknown`
+    #[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
     pub fn add_edge(
         &mut self,
         start_vertex: SatPointer,

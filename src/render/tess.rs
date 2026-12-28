@@ -3305,6 +3305,7 @@ fn facet_trimmed_spline(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes: the surface, the parameter point, its domain and the face's sense and placement")]
 fn spline_normal_at(
     patch: &SatBSplineSurface,
     u: f64,

@@ -4629,6 +4629,7 @@ impl DwgDocumentBuilder {
     }
 
     /// Process a single object record in Pass 2.
+    #[expect(clippy::too_many_arguments, reason = "the record being decoded and each part of the pass-2 state it reads or updates")]
     fn process_pass2_record(
         &self,
         handle: u64,

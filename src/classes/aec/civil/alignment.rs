@@ -2641,6 +2641,7 @@ fn close(points: &mut Vec<Vector2>, pending: &mut Option<PendingLine>, end: Vect
 /// sweep solves where its arc's circle passes through `end`; the smallest
 /// sweep in `(0, TAU)` is the design's (the live oracle's recorded
 /// junction is the short way round). `None` when no sweep reaches.
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 pub(super) fn reverse_curve_leave(
     center: Vector2,
     radius: f64,
@@ -2928,6 +2929,7 @@ fn arc_leaving_line(p: Vector2, u: Vector2, radius: f64, end: Vector2, after_p: 
 /// travelled `ccw`, arriving along it. Of the arcs that do, the one whose
 /// ends lie nearest `near_line` and `near_circle`. Returns where it leaves
 /// the line, where it meets the circle, and its curvature.
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes: the line, the circle, the fillet radius and the two nearest-end hints")]
 fn fillet_line_circle(
     p: Vector2,
     u: Vector2,
@@ -3129,6 +3131,7 @@ fn spiral_line_spiral(from: State, to: State) -> Option<(Vec<Vector2>, State)> {
 
 /// Spiral-curve-spiral fitted between the pending line (or the solved end)
 /// and the next element's line.
+#[expect(clippy::too_many_arguments, reason = "the solver's walk state (points, pending line, solved end, next element) and the spiral-curve-spiral's own parameters")]
 fn fitted_curve(
     points: &mut Vec<Vector2>,
     pending: &mut Option<PendingLine>,

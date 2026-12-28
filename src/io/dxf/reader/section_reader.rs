@@ -19676,6 +19676,7 @@ impl<'a> SectionReader<'a> {
         Ok(Some(mline))
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the vertex being finished and each part of the MLINE reader's per-vertex state")]
     fn finalize_mline_vertex(
         &self,
         vertices: &mut Vec<MLineVertex>,

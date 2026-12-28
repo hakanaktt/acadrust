@@ -3369,6 +3369,7 @@ impl Solid {
 
     /// An outside corner's cone lump: about the corner `at`, the daylight's
     /// arc from `q1` to `q2` sweeping `sweep` counter-clockwise.
+    #[expect(clippy::too_many_arguments, reason = "the lump ids and the corner geometry of the cone lump it writes")]
     fn cone(&mut self, lump: i32, next_lump: i32, at: P3, q1: P3, q2: P3, sweep: f64, up: f64) {
         let centre = [at[0], at[1], q1[2]];
         let major = sub(q2, centre);

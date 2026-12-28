@@ -76,6 +76,7 @@ fn is_section_view(doc: &CadDocument, view: Handle) -> bool {
 /// reader's own byte form (a length other than
 /// `run_bits.div_ceil(8)` bytes, or padding bits in the last byte — a
 /// run the reader would read back as different bytes).
+#[expect(clippy::too_many_arguments, reason = "the checks two label classes share, each passing the parts of its own record")]
 fn qualify(
     doc: &CadDocument,
     view: Handle,

@@ -414,6 +414,7 @@ fn arc_points_stepped(
     points
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 fn arc_points_xy(
     center: Vector2,
     radius_x: f64,

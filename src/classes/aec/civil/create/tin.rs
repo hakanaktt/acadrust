@@ -759,6 +759,7 @@ pub fn add_tin_surface_boundary(doc: &mut CadDocument, surface: Handle, boundary
 ///
 /// Refused under the conditions of [`add_tin_surface_boundary`], and when
 /// `name` is empty or an option is not finite and non-negative.
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_tin_surface_breakline(doc: &mut CadDocument, surface: Handle, kind: TinBreaklineType, lines: &[Handle], mid_ordinate: f64, maximum_distance: f64, weeding_distance: f64, weeding_angle: f64, name: &str) -> Result<(), DxfError> {
     if lines.is_empty() {
         return Err(invalid("a breakline needs a line, polyline or feature line to run along"));

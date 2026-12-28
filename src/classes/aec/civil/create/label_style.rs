@@ -1322,6 +1322,7 @@ fn template_components(t: &NewTemplate, unitless: bool, for_default: bool, base:
 /// its component records (the template's, the text ones carrying
 /// `style.components`' values), as [`add_new_label_style`] does; the
 /// collection's listing is the caller's [`add_node_child`].
+#[expect(clippy::too_many_arguments, reason = "the shared body of the two label-style writers, which pass the template, the record's fields and their flags through")]
 fn write_style_records(doc: &mut CadDocument, t: &NewTemplate, collection: Handle, id: i32, strings: Vec<String>, style: &LabelStyle, defaults: &[LabelTextComponent], unitless: bool, for_default: bool, by_block: u64) -> Result<Handle, DxfError> {
     let base = |style: u64| -> Vec<u64> {
         let mut v = vec![0; crate::classes::aec::civil::label_style::BASE_REFS];
