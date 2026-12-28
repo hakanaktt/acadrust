@@ -598,10 +598,10 @@ fn test_explode_mtext_uses_tilted_normal_axes() {
         })
         .collect();
     assert_eq!(texts.len(), 2);
-    assert!(texts
-        .iter()
-        .all(|text| text.insertion_point.y.abs() < 1e-12));
-    assert!(texts[1].insertion_point.z > texts[0].insertion_point.z);
+    // A TEXT keeps its place in the object coordinates of its plane.
+    let place = |text: &Text| Matrix3::arbitrary_axis(text.normal) * text.insertion_point;
+    assert!(texts.iter().all(|text| place(text).y.abs() < 1e-12));
+    assert!(place(texts[1]).z > place(texts[0]).z);
     assert_eq!(texts[0].normal, Vector3::new(0.0, 1.0, 0.0));
 }
 

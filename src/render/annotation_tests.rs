@@ -306,6 +306,35 @@ fn mtext_heights_written_into_the_text_scale_with_it() {
     assert!(high.y - low.y > 9.5, "3 becomes 12: {low:?} {high:?}");
 }
 
+/// A paragraph that runs straight up a wall has no angle seen from above. From there only the height of its letters is
+/// seen, not the length of its line.
+#[test]
+fn mtext_runs_up_a_wall_at_every_scale() {
+    let mut sheet = sheet();
+    let (s500, s2000) = (sheet.s500, sheet.s2000);
+    let mut mtext = MText::with_value("HHHH", Vector3::new(100.0, 100.0, 0.0));
+    mtext.height = 2.0;
+    mtext.normal = -Vector3::UNIT_Y;
+    mtext.dwg_x_direction = Some(Vector3::UNIT_Z);
+    let at = ObjectContextKind::MText(MTextContext {
+        attachment: 1,
+        x_axis_dir: Vector3::UNIT_Z,
+        insertion: Vector3::new(100.0, 100.0, 0.0),
+        rect_width: 0.0,
+        rect_height: 0.0,
+        extents_width: 0.0,
+        extents_height: 0.0,
+        column_type: 0,
+        columns: None,
+    });
+    let owner = sheet.annotative(EntityType::MText(Box::new(mtext)), vec![(s500, at.clone()), (s2000, at)]);
+    for (scale, height) in [(s500, 2.0), (s2000, 8.0)] {
+        let (low, high) = extent(&sheet.show_at(scale), owner);
+        assert!((high.x - low.x - height).abs() < 0.5, "{height} tall: {low:?} {high:?}");
+        assert!(high.y - low.y < 1e-9, "in its wall: {low:?} {high:?}");
+    }
+}
+
 fn dimension_block(doc: &mut CadDocument, name: &str, x: f64) -> Handle {
     let mut record = BlockRecord::new(name);
     let handle = doc.allocate_handle();

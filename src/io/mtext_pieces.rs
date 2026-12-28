@@ -28,7 +28,7 @@ use crate::document::CadDocument;
 use crate::entities::{DrawingDirection, EntityType, MText};
 use crate::io::dwg::dwg_reader::{field_text, mtext_roundtrip_checksum, restored_text};
 use crate::objects::{Field, ObjectType, XRecordValue};
-use crate::types::{Handle, Vector3};
+use crate::types::Handle;
 use crate::xdata::{ExtendedData, XDataValue};
 
 const COLUMNS: &str = "ACAD_MTEXT_COLUMNS";
@@ -190,10 +190,7 @@ fn place_columns(text: &mut MText) {
     let step = columns.width + columns.gutter;
     text.rectangle_width = columns.width + others * step;
 
-    let x_axis = text
-        .dwg_x_direction
-        .unwrap_or_else(|| Vector3::new(text.rotation.cos(), text.rotation.sin(), 0.0))
-        .normalize();
+    let x_axis = text.x_direction().normalize();
     let attachment = text.attachment_point as i32 - 1;
     // The columns go along the text; those of a text written from top to
     // bottom, down.

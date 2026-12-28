@@ -3024,8 +3024,11 @@ impl Compiler<'_> {
         true
     }
 
+    /// Sets the runs `explode` makes of an MTEXT one after another, as they measure. They come with their places in the
+    /// object coordinates of its plane and leave with those in the drawing, which a label is drawn from.
     fn layout_mtext_parts(&mut self, mtext: &crate::entities::MText, parts: &mut [EntityType]) {
         let (x_axis, y_axis) = mtext_text_axes(mtext);
+        let to_drawing = Matrix3::arbitrary_axis(mtext.normal);
 
         // A run after a tab keeps its stop (or goes past it, when the
         // measured text before it is longer than laid out).
@@ -3037,14 +3040,14 @@ impl Compiler<'_> {
             let EntityType::Text(text) = part else {
                 continue;
             };
-            let relative = text.insertion_point - mtext.insertion_point;
-            let y = relative.dot(&y_axis);
+            let place = to_drawing * text.insertion_point;
+            let y = (place - mtext.insertion_point).dot(&y_axis);
             if row_y.is_none_or(|previous| (previous - y).abs() > 1e-7) {
                 row_y = Some(y);
-                row_start = text.insertion_point;
+                row_start = place;
                 advance = 0.0;
             } else if tabs.get(index).copied().unwrap_or(false) {
-                advance = f64::max(advance, (text.insertion_point - row_start).dot(&x_axis));
+                advance = f64::max(advance, (place - row_start).dot(&x_axis));
             }
             text.insertion_point = row_start + x_axis * advance;
             if text.alignment_point.is_some() {
@@ -8142,8 +8145,7 @@ fn mtext_text_axes(mtext: &crate::entities::MText) -> (Vector3, Vector3) {
     } else {
         Vector3::UNIT_Z
     };
-    let fallback = Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0);
-    let raw_x = mtext.dwg_x_direction.unwrap_or(fallback);
+    let raw_x = mtext.x_direction();
     let projected = raw_x - normal * raw_x.dot(&normal);
     let x_axis = if projected.length_squared() > 1e-20 {
         projected.normalize()
