@@ -68,7 +68,7 @@ use super::super::alignment::KeyValue;
 use super::super::bits::Bits;
 use super::super::topology::{element, face_graph_size};
 use super::grading_edit::{qualified_criteria, CriteriaBody};
-use super::grading_entity::{face_skeleton, write_grading, GradingSkeleton};
+use super::grading_entity::{face_skeleton, write_grading, write_grading_refs, GradingSkeleton};
 use super::site::write_feature_line;
 use super::support::*;
 use crate::entities::acis::asm_sab::{AsmClass, AsmEntity, AsmHeader, AsmModel, AsmSabWriter};
@@ -3352,6 +3352,519 @@ fn byte(o: &mut Vec<bool>, b: u8) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Infills
+// ---------------------------------------------------------------------------
+
+/// An infill: a graph face of a group's site filled, at its nodes'
+/// elevations, under one style (see [`add_grading_infill`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GradeInfill {
+    /// The grading group (`AECC_GRADING_GROUP`).
+    pub group: Handle,
+    /// The grading style (`AECC_GRADING_STYLE`).
+    pub style: Handle,
+    /// A point in the face, in plan.
+    pub pick: [f64; 2],
+    /// The time and writer the face's solid records (as
+    /// [`GradeToDistance`]'s).
+    pub now: f64,
+    pub utc_offset: i32,
+    pub product: String,
+}
+
+/// Fills the graph face of `g.group`'s site round `g.pick`: the face's
+/// grading (the record a face of a site keeps, its graph face's second
+/// reference) becomes the group's infill. Measured (an infill of a pad's
+/// inside face whose edge a feature line runs into):
+///
+/// - The container: a group element (kind 2, word 0x300, its seventh word
+///   the face element) and a face element (kind 1, word 0x300, last word
+///   1) whose solid is the face cut in triangles between its nodes (a line
+///   into the face among them), its tail the group element's; no keys,
+///   nodes, edges or graph faces change.
+/// - The references: the group's block (two nulls, the style, a null, the
+///   group, the grading) and four nulls the face element's; the graph
+///   face goes on naming the grading.
+/// - The grading keeps its anchor and its face's section; its run names
+///   the group element (2, element, element); the group lists it last.
+///
+/// The face's triangles are its plan's Delaunay cut with its edges kept
+/// (the application's on i1 and five variants of the feature line inside
+/// a pad: across the pad, into it from an edge or a corner, along it, and
+/// lying loose inside it).
+///
+/// Refused, nothing changed: a face with an arc, already graded or filled,
+/// or that keeps no grading of its own.
+pub fn add_grading_infill(doc: &mut CadDocument, g: &GradeInfill) -> Result<Handle, DxfError> {
+    if object(doc, g.style).is_none_or(|o| o.dxf_name != "AECC_GRADING_STYLE") {
+        return Err(invalid("the style is not a grading style"));
+    }
+    let (container, c, mut s) = group_container(doc, g.group)?;
+    let site = c.owner;
+    let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
+    // The face round the pick: the smallest ring holding it.
+    let mut best: Option<(f64, usize, (Vec<P3>, Vec<[P3; 2]>))> = None;
+    for (k, f) in s.faces.iter().enumerate().skip(1) {
+        let Some(ring) = face_ring(&s, f.id) else { continue };
+        let area = ring_area(&ring.0);
+        if area > 0.0 && in_ring(&ring.0, g.pick) && best.as_ref().is_none_or(|b| area < b.0) {
+            best = Some((area, k, ring));
+        }
+    }
+    let (_, k, (ring, segments)) = best.ok_or_else(|| invalid("no face of straight segments holds the point"))?;
+    let face = s.faces[k].id;
+    let mut triangles = ear_clip(&ring).ok_or_else(|| invalid("the face does not cut in triangles"))?;
+    delaunay_flips(&mut triangles, &segments);
+    let slot = refs.len().checked_sub(2 * (s.faces.len() - k) - 1).ok_or_else(|| invalid("the container's references are fewer than its lists take"))?;
+    let grading = match Handle::new(refs[slot].1) {
+        Handle::NULL => lone_holder(doc, site, &refs).ok_or_else(|| invalid("the face keeps no grading"))?,
+        h => h,
+    };
+    if super::grading_entity::grading_faces(doc, grading).as_deref() != Some(&[face as i16][..]) {
+        return Err(invalid("the face's grading is not the face's own"));
+    }
+    if super::site::site_gradings(doc, container).iter().any(|x| x.grading == grading) {
+        return Err(invalid("the face is graded or filled already"));
+    }
+    let anchor = super::grading_entity::grading_anchor(doc, grading).ok_or_else(|| invalid("the face's grading keeps no anchor"))?;
+    // The elements and their references.
+    let before = Orders::of(&s);
+    let (ge, fe) = (s.next_element, s.next_element + 1);
+    s.next_element += 2;
+    let mut group_bits = Vec::new();
+    head(&mut group_bits, ge, 2, 0x300, [0, 0, 0, 0, 4, 0, fe]);
+    let mut face_bits = Vec::new();
+    head(&mut face_bits, fe, 1, 0x300, [0, 0, 0, 0, 0, 0, 1]);
+    face_bits.extend([false, false]);
+    bs(&mut face_bits, 2);
+    for byte in infill_solid(&triangles, g) {
+        for i in (0..8).rev() {
+            face_bits.push(byte >> i & 1 == 1);
+        }
+    }
+    // The element's own graph, empty (the gate's first two bits are the
+    // stream's end word's last, see `Inner::bits_with`), then the group
+    // element.
+    let mut tail = Vec::new();
+    bl(&mut tail, GATE);
+    face_bits.extend(&tail[2..]);
+    for v in [1, 0, 0, 1, 0, 2, 0, 0, ge, 0, 0] {
+        bl(&mut face_bits, v);
+    }
+    bd(&mut face_bits, 0.0);
+    bd(&mut face_bits, 0.0);
+    insert_hashed(&mut s.elements, vec![Element { id: ge, kind: 2, bits: group_bits }, Element { id: fe, kind: 1, bits: face_bits }], |e| e.id, true)?;
+    let soft = |h: u64| Ref(DwgReferenceType::SoftPointer, h);
+    let hard = |h: u64| Ref(DwgReferenceType::HardPointer, h);
+    let mut refs = with_element_refs(&refs, &before, &s, &[(ge, vec![soft(0), soft(0), hard(g.style.value()), hard(0), hard(g.group.value()), hard(grading.value())]), (fe, vec![soft(0); 4])])?;
+    let slot = refs.len() - 2 * (s.faces.len() - k) + 1;
+    refs[slot] = soft(grading.value());
+    // The grading: the face's section, the run the group element's.
+    let (parcel, label_style) = grading_refs(doc, grading)?;
+    let Some(EntityType::Extended(x)) = doc.get_entity(grading) else { return Err(invalid("the face's grading is missing")) };
+    let common = x.common.clone();
+    let trailing = !matches!(&x.data, ExtendedEntityData::Civil(a) if a.typed_handles().len() == 5);
+    let skeleton = GradingSkeleton { section_counters: vec![face as i16], run: [2, ge as i16, ge as i16], ..face_skeleton() };
+    let bits = s.emit();
+    let strings = c.decode().strings;
+    write_grading_refs(doc, common, parcel, label_style, &skeleton, anchor, trailing)?;
+    add_group_member(doc, g.group, grading)?;
+    rewrite_object(doc, container, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    let back = super::site::site_gradings(doc, container);
+    if !back.iter().any(|x| x.grading == grading && x.cut_style == g.style && x.daylight_edge == 0 && x.footprint_edge == 0) {
+        return Err(invalid("the container does not read back with the infill"));
+    }
+    Ok(grading)
+}
+
+/// Takes back infill `grading` (see [`add_grading_infill`]): its elements
+/// and their references leave the container and the group lets it go; it
+/// stays its face's grading. Refused, nothing changed, for any other
+/// grading.
+pub fn remove_grading_infill(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfError> {
+    let group = infill_group(doc, grading).ok_or_else(|| invalid("the grading is not an infill"))?;
+    let (container, c, mut s) = group_container(doc, group)?;
+    let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
+    let before = Orders::of(&s);
+    let blocks = element_slices(&refs, &before).ok_or_else(|| invalid("the container's element references do not follow its list"))?;
+    let ge = blocks.iter().find(|(id, r)| r.len() == 6 && r[5].1 == grading.value() && s.elements.iter().any(|e| e.id == *id && e.kind == 2)).map(|x| x.0).ok_or_else(|| invalid("the container holds no group element of the infill"))?;
+    let words = s.elements.iter().find(|e| e.id == ge).and_then(|e| head_words(&e.bits)).ok_or_else(|| invalid("the infill's group element does not read"))?;
+    let fe = words[6];
+    let face = *super::grading_entity::grading_faces(doc, grading).and_then(|f| f.first().copied()).as_ref().ok_or_else(|| invalid("the infill names no face"))?;
+    s.elements.retain(|e| e.id != ge && e.id != fe);
+    let bucket = hash_bucket(s.elements.len());
+    s.elements.sort_by_key(|e| bucket(e.id));
+    let refs = with_element_refs(&refs, &before, &s, &[])?;
+    let (parcel, label_style) = grading_refs(doc, grading)?;
+    let anchor = super::grading_entity::grading_anchor(doc, grading).ok_or_else(|| invalid("the infill keeps no anchor"))?;
+    let Some(EntityType::Extended(x)) = doc.get_entity(grading) else { return Err(invalid("the infill is missing")) };
+    let common = x.common.clone();
+    let trailing = !matches!(&x.data, ExtendedEntityData::Civil(a) if a.typed_handles().len() == 5);
+    let bits = s.emit();
+    let strings = c.decode().strings;
+    super::grading_edit::remove_grading(doc, grading)?;
+    write_grading_refs(doc, common, parcel, label_style, &GradingSkeleton { section_counters: vec![face], ..face_skeleton() }, anchor, trailing)?;
+    rewrite_object(doc, container, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+/// The group an infill grading fills a face for: a grading of its site
+/// that names no edge and whose run names a group element (2, e, e).
+pub fn infill_group(doc: &CadDocument, grading: Handle) -> Option<Handle> {
+    let run = super::grading_entity::grading_run(doc, grading)?;
+    (run[0] == 2 && run[1] == run[2]).then_some(())?;
+    let filled = doc.objects.iter().any(|(h, o)| {
+        matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")
+            && super::site::site_gradings(doc, *h).iter().any(|x| x.grading == grading && x.daylight_edge == 0 && x.footprint_edge == 0)
+    });
+    filled.then_some(())?;
+    let lists_it = |o: &ObjectType| matches!(o, ObjectType::Civil(b) if b.dxf_name == "AECC_GRADING_GROUP" && b.typed_handles().iter().any(|r| r.0 == grading.value()));
+    doc.objects.iter().find(|(_, o)| lists_it(o)).map(|(h, _)| *h)
+}
+
+/// The style an infill grading takes (its group block's).
+pub fn infill_style(doc: &CadDocument, grading: Handle) -> Option<Handle> {
+    let group = infill_group(doc, grading)?;
+    let (container, _, _) = group_container(doc, group).ok()?;
+    super::site::site_gradings(doc, container).into_iter().find(|x| x.grading == grading).map(|x| x.cut_style)
+}
+
+/// The site container of `group`'s site, read.
+fn group_container(doc: &CadDocument, group: Handle) -> Result<(Handle, crate::classes::ToolsetObject, Container), DxfError> {
+    let g = object(doc, group).filter(|o| o.dxf_name == "AECC_GRADING_GROUP").ok_or_else(|| invalid("the group is not a grading group"))?;
+    let site = g.typed_handles().first().map(|r| Handle::new(r.0)).ok_or_else(|| invalid("the group names no site"))?;
+    let mut found = doc.objects.iter().filter_map(|(h, o)| match o {
+        ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE" && a.owner == site => Some((*h, a.clone())),
+        _ => None,
+    });
+    let (h, c) = found.next().ok_or_else(|| invalid("the group's site keeps no container"))?;
+    if found.next().is_some() {
+        return Err(invalid("the group's site keeps two containers"));
+    }
+    let (data, start, end) = fields_of(&c).ok_or_else(|| invalid("the container's record is not one this crate reads"))?;
+    let s = Container::parse(data, start, end).ok_or_else(|| invalid("the container's lists do not read"))?;
+    Ok((h, c, s))
+}
+
+/// A grading record's site and label style references.
+fn grading_refs(doc: &CadDocument, grading: Handle) -> Result<(Handle, Handle), DxfError> {
+    match doc.get_entity(grading) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" => {
+                let r = a.typed_handles();
+                Ok((Handle::new(r.get(1).map_or(0, |r| r.0)), Handle::new(r.get(4).map_or(0, |r| r.0))))
+            }
+            _ => Err(invalid("not a grading")),
+        },
+        _ => Err(invalid("not a grading")),
+    }
+}
+
+/// Each element's references, by id, in the order `o` lists them.
+fn element_slices(refs: &[Ref], o: &Orders) -> Option<Vec<(i32, Vec<Ref>)>> {
+    let count = |l: &[(i32, usize)]| l.iter().map(|x| x.1).sum::<usize>();
+    let mut at = count(&o.keys);
+    let end = refs.len().checked_sub(count(&o.edges) + count(&o.faces))?;
+    let mut out = Vec::new();
+    for (id, n) in &o.elements {
+        out.push((*id, refs.get(at..at + n)?.to_vec()));
+        at += n;
+    }
+    (at == end).then_some(out)
+}
+
+/// The container's references with its elements' in the order `s` now
+/// lists them: the old ones' moved from the order `before` gave, `new`
+/// ones' as given.
+fn with_element_refs(refs: &[Ref], before: &Orders, s: &Container, new: &[(i32, Vec<Ref>)]) -> Result<Vec<Ref>, DxfError> {
+    if s.elements.iter().any(|e| element_refs(e).is_none()) {
+        return Err(invalid("the container keeps an element whose references are not measured"));
+    }
+    let slices = element_slices(refs, before).ok_or_else(|| invalid("the container's element references do not follow its list"))?;
+    let keys_end = before.keys.iter().map(|x| x.1).sum::<usize>();
+    let elements_end = keys_end + slices.iter().map(|x| x.1.len()).sum::<usize>();
+    let mut out = refs[..keys_end].to_vec();
+    for e in &s.elements {
+        let r = new.iter().chain(slices.iter()).find(|x| x.0 == e.id).ok_or_else(|| invalid("an element's references are missing"))?;
+        out.extend(r.1.iter().copied());
+    }
+    out.extend_from_slice(&refs[elements_end..]);
+    Ok(out)
+}
+
+/// The seven words of an element's head (see [`head`]).
+fn head_words(bits: &[bool]) -> Option<[i32; 7]> {
+    let data: Vec<u8> = bits.chunks(8).map(|c| c.iter().enumerate().fold(0, |v, (i, b)| v | u8::from(*b) << (7 - i))).collect();
+    let mut b = Bits::new(&data, 0, bits.len());
+    for _ in 0..4 {
+        b.bit_long()?;
+    }
+    b.bit_double()?;
+    let mut w = [0; 7];
+    for x in &mut w {
+        *x = b.bit_long()?;
+    }
+    Some(w)
+}
+
+/// The ring round graph face `face` with the face on its left (each side
+/// of an edge's segments has its face, the left first): its nodes' points,
+/// a line into the face run out and back, and each other ring of the face
+/// (a line inside it touching no edge, an island) joined to it by a
+/// line there and back to its nearest point in sight. `None` for a face
+/// with an arc or whose sides do not close.
+// ponytail: arcs are refused (their solid is not measured).
+fn face_ring(s: &Container, face: i32) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
+    let mut sides: Vec<(i32, i32)> = Vec::new();
+    for e in &s.edges {
+        // A closed edge's last point runs to its first.
+        let wrap = (e.flags & 1 != 0).then(|| e.vertices.last().zip(e.vertices.first())).flatten();
+        for w in e.vertices.windows(2).map(|w| (&w[0], &w[1])).chain(wrap) {
+            let on = [w.0.left == face, w.0.right == face];
+            if on.iter().any(|x| *x) && w.0.bulge.is_some_and(|b| b != 0.0) {
+                return None;
+            }
+            for side in [on[0].then_some((w.0.node, w.1.node)), on[1].then_some((w.1.node, w.0.node))].into_iter().flatten() {
+                if side.0 != side.1 && !sides.contains(&side) {
+                    sides.push(side);
+                }
+            }
+        }
+    }
+    let point = |id: i32| s.nodes.iter().find(|n| n.id == id).map(|n| [n.x, n.y, n.z]);
+    let angle = |a: i32, b: i32| -> Option<f64> {
+        let (p, q) = (point(a)?, point(b)?);
+        Some((q[1] - p[1]).atan2(q[0] - p[0]))
+    };
+    // Each side's next: the side out of its end nearest clockwise from
+    // the way back; the rings are the runs round.
+    let mut next = Vec::with_capacity(sides.len());
+    for &(u, v) in &sides {
+        let back = angle(v, u)?;
+        let mut best: Option<(f64, usize)> = None;
+        for (j, side) in sides.iter().enumerate().filter(|x| x.1 .0 == v) {
+            let mut turn = (back - angle(side.0, side.1)?).rem_euclid(std::f64::consts::TAU);
+            if turn < 1e-12 {
+                turn = std::f64::consts::TAU;
+            }
+            if best.is_none_or(|b| turn < b.0) {
+                best = Some((turn, j));
+            }
+        }
+        next.push(best?.1);
+    }
+    let mut used = vec![false; sides.len()];
+    let mut rings: Vec<Vec<P3>> = Vec::new();
+    for first in 0..sides.len() {
+        let mut ring = Vec::new();
+        let mut k = first;
+        while !used[k] {
+            used[k] = true;
+            ring.push(point(sides[k].0)?);
+            k = next[k];
+        }
+        if k != first && !ring.is_empty() {
+            return None;
+        }
+        if !ring.is_empty() {
+            rings.push(ring);
+        }
+    }
+    let outer = (0..rings.len()).max_by(|i, j| ring_area(&rings[*i]).total_cmp(&ring_area(&rings[*j])))?;
+    let mut ring = rings.swap_remove(outer);
+    if ring_area(&ring) <= 0.0 {
+        return None;
+    }
+    // The others, joined where nothing crosses the joining line.
+    let crosses = |p: P3, q: P3, all: &[Vec<P3>]| {
+        let side = |a: P3, b: P3, c: P3| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let same = |a: P3, b: P3| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+        all.iter().any(|r| (0..r.len()).any(|i| {
+            let (a, b) = (r[i], r[(i + 1) % r.len()]);
+            !(same(a, p) || same(a, q) || same(b, p) || same(b, q)) && side(p, q, a) * side(p, q, b) < 0.0 && side(a, b, p) * side(a, b, q) < 0.0
+        }))
+    };
+    while !rings.is_empty() {
+        let all: Vec<Vec<P3>> = std::iter::once(ring.clone()).chain(rings.iter().cloned()).collect();
+        let mut best: Option<(f64, usize, usize, usize)> = None;
+        for (r, inner) in rings.iter().enumerate() {
+            for (j, q) in inner.iter().enumerate() {
+                for (i, p) in ring.iter().enumerate() {
+                    let d = dist(*p, *q);
+                    if best.is_none_or(|b| d < b.0) && !crosses(*p, *q, &all) {
+                        best = Some((d, r, i, j));
+                    }
+                }
+            }
+        }
+        let (_, r, i, j) = best?;
+        let inner = rings.swap_remove(r);
+        let mut joined: Vec<P3> = ring[..=i].to_vec();
+        joined.extend(inner[j..].iter().chain(&inner[..=j]).copied());
+        joined.extend(ring[i..].iter().copied());
+        ring = joined;
+    }
+    let segments = sides.iter().map(|(u, v)| Some([point(*u)?, point(*v)?])).collect::<Option<Vec<_>>>()?;
+    Some((ring, segments))
+}
+
+/// Triangles flipped about their shared sides until none has the far
+/// corner of its neighbour inside its circle (the plan's Delaunay cut),
+/// the face's own `segments` kept.
+// ponytail: a corner on a circle (a tie) keeps the cut ear clipping gave;
+// the application's choice there follows its insertion order.
+fn delaunay_flips(tris: &mut [[P3; 3]], segments: &[[P3; 2]]) {
+    let same = |a: P3, b: P3| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+    let fixed = |a: P3, b: P3| segments.iter().any(|s| same(s[0], a) && same(s[1], b) || same(s[0], b) && same(s[1], a));
+    let cross = |a: P3, b: P3, c: P3| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let in_circle = |a: P3, b: P3, c: P3, d: P3| {
+        let m = |p: P3| [p[0] - d[0], p[1] - d[1], (p[0] - d[0]).powi(2) + (p[1] - d[1]).powi(2)];
+        let (a, b, c) = (m(a), m(b), m(c));
+        a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+    };
+    for _ in 0..10 * tris.len() * tris.len() {
+        let mut flip = None;
+        'find: for i in 0..tris.len() {
+            for k in 0..3 {
+                let (a, b, c) = (tris[i][k], tris[i][(k + 1) % 3], tris[i][(k + 2) % 3]);
+                if fixed(a, b) {
+                    continue;
+                }
+                for j in (0..tris.len()).filter(|j| *j != i) {
+                    let Some(m) = (0..3).find(|m| same(tris[j][*m], b) && same(tris[j][(m + 1) % 3], a)) else { continue };
+                    let d = tris[j][(m + 2) % 3];
+                    let scale = [a, b, c].iter().map(|p| dist(*p, d)).fold(1.0, f64::max).powi(4);
+                    if in_circle(a, b, c, d) > 1e-9 * scale && cross(c, a, d) > 1e-9 && cross(d, b, c) > 1e-9 {
+                        flip = Some((i, j, [c, a, d], [d, b, c]));
+                        break 'find;
+                    }
+                }
+            }
+        }
+        let Some((i, j, x, y)) = flip else { return };
+        tris[i] = x;
+        tris[j] = y;
+    }
+}
+
+/// The signed area of a ring in plan (positive counter-clockwise).
+fn ring_area(ring: &[P3]) -> f64 {
+    let n = ring.len();
+    (0..n).map(|i| ring[i][0] * ring[(i + 1) % n][1] - ring[(i + 1) % n][0] * ring[i][1]).sum::<f64>() / 2.0
+}
+
+/// Whether point `p` is inside the ring (a line run out and back counts
+/// twice and cancels).
+fn in_ring(ring: &[P3], p: [f64; 2]) -> bool {
+    let n = ring.len();
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A counter-clockwise ring cut in triangles (ears clipped in turn: a
+/// corner that turns left with no other point of the ring in it or on
+/// it), each counter-clockwise; `None` when no corner clips.
+// ponytail: O(n³); faces keep tens of nodes.
+fn ear_clip(ring: &[P3]) -> Option<Vec<[P3; 3]>> {
+    let cross = |a: P3, b: P3, c: P3| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let same = |a: P3, b: P3| (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9;
+    let mut v = ring.to_vec();
+    let mut out = Vec::new();
+    while v.len() > 3 {
+        let n = v.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (v[(i + n - 1) % n], v[i], v[(i + 1) % n]);
+            cross(a, b, c) > 1e-9 && v.iter().all(|&p| same(p, a) || same(p, b) || same(p, c) || cross(a, b, p) < 0.0 || cross(b, c, p) < 0.0 || cross(c, a, p) < 0.0)
+        })?;
+        out.push([v[(ear + n - 1) % n], v[ear], v[(ear + 1) % n]]);
+        v.remove(ear);
+    }
+    if cross(v[0], v[1], v[2]) > 1e-9 {
+        out.push([v[0], v[1], v[2]]);
+    }
+    // A sliver leaves nothing to fill.
+    (!out.is_empty()).then_some(out)
+}
+
+/// An infill's solid: one lump and shell whose faces are the triangles,
+/// each plane and counter-clockwise, sharing their edges (two coedges, one
+/// each way, partners) and corners (as the application writes the face).
+fn infill_solid(triangles: &[[P3; 3]], g: &GradeInfill) -> Vec<u8> {
+    let mut s = Solid(vec![AsmClass::AsmHeader { version: "231.0.0.65535".into() }, AsmClass::Body { head: -1, first_lump: 2, tail: [-1, -1] }]);
+    let (lump, shell) = (s.reserve(), s.reserve());
+    let faces: Vec<i32> = triangles.iter().map(|_| s.reserve()).collect();
+    s.set(lump, AsmClass::Lump { head: -1, next_lump: -1, shell, body: 1 });
+    s.set(shell, AsmClass::Shell { head: [-1, -1, -1], first_face: faces[0], mid: -1, lump });
+    let mut vertices: Vec<(P3, i32)> = Vec::new();
+    // Each edge by its corners' vertices: the edge and its first coedge.
+    let mut edges: Vec<((i32, i32), i32, i32)> = Vec::new();
+    let cross = |p: P3, q: P3| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    for (i, t) in triangles.iter().enumerate() {
+        let normal = unit(cross(sub(t[1], t[0]), sub(t[2], t[1])));
+        let origin = [0, 1, 2].map(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.0);
+        let surface = s.add(AsmClass::PlaneSurface { head: -1, origin, normal, u_direction: unit([normal[2], 0.0, -normal[0]]), unknown: [false; 5] });
+        let lp = s.reserve();
+        s.set(faces[i], AsmClass::Face { prev: -1, next: faces.get(i + 1).copied().unwrap_or(-1), first_loop: lp, shell, mid: -1, surface, sense: false, side: false, third_sense: None });
+        let corner: Vec<i32> = t.iter().map(|p| match vertices.iter().find(|v| v.0 == *p) {
+            Some(v) => v.1,
+            None => {
+                let v = s.reserve();
+                vertices.push((*p, v));
+                v
+            }
+        }).collect();
+        let mut ring_edges = [0; 3];
+        let mut senses = [false; 3];
+        let mut fresh = [false; 3];
+        for k in 0..3 {
+            let (a, b) = (corner[k], corner[(k + 1) % 3]);
+            match edges.iter().find(|e| e.0 == (b, a)) {
+                Some(e) => (ring_edges[k], senses[k]) = (e.1, true),
+                None => (ring_edges[k], fresh[k]) = (s.reserve(), true),
+            }
+        }
+        let co = s.ring((lp, faces[i]), &ring_edges, &senses);
+        for k in 0..3 {
+            let (a, b) = (corner[k], corner[(k + 1) % 3]);
+            if fresh[k] {
+                let (p, q) = (t[k], t[(k + 1) % 3]);
+                let length = dist(p, q);
+                s.edge(ring_edges[k], a, 0.0, b, length, co[k], AsmClass::StraightCurve { head: -1, origin: p, direction: unit(sub(q, p)), parameter_range: Some((0.0, length)) });
+                edges.push(((a, b), ring_edges[k], co[k]));
+                for (v, end, at) in [(a, false, p), (b, true, q)] {
+                    if matches!(s.0[v as usize], AsmClass::Point { .. }) {
+                        s.vertex(v, ring_edges[k], end, at);
+                    }
+                }
+            } else if let Some(&(_, _, other)) = edges.iter().find(|e| e.0 == (b, a)) {
+                for (x, y) in [(co[k], other), (other, co[k])] {
+                    if let AsmClass::Coedge { partner, .. } = &mut s.0[x as usize] {
+                        *partner = y;
+                    }
+                }
+            }
+        }
+    }
+    let m = AsmModel {
+        header: AsmHeader {
+            product_id: g.product.clone(),
+            product_version: "ASM 231.0.0.65535 NT".into(),
+            timestamp: c_locale_time(g.now + f64::from(g.utc_offset)),
+            tolerances: [1.0, 1e-06, 1e-10],
+            ..AsmHeader::default()
+        },
+        entities: s.ordered().into_iter().map(|class| AsmEntity { attribute: -1, class }).collect(),
+    };
+    AsmSabWriter::write(&m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3435,5 +3948,36 @@ mod tests {
             c.write(&n, &g);
             assert_eq!(graph_refs(&c.elements[0].bits), Some(expected));
         }
+    }
+
+    /// An infill's triangles cover the face, a loose line's ends among
+    /// their corners, and its solid closes round them: each inner edge has
+    /// two coedges that name each other, each outer one a lone coedge.
+    #[test]
+    fn an_infill_covers_its_face_and_shares_its_inner_edges() {
+        let p = |x: f64, y: f64| [x, y, 10.0 + x / 10.0];
+        // A square with a line into it from its lower left corner.
+        let ring = vec![p(0.0, 0.0), p(4.0, 4.0), p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+        assert!((ring_area(&ring) - 100.0).abs() < 1e-9);
+        assert!(in_ring(&ring, [9.0, 5.0]) && !in_ring(&ring, [11.0, 5.0]));
+        let line = [p(0.0, 0.0), p(4.0, 4.0)];
+        let mut triangles = ear_clip(&ring).expect("it cuts");
+        delaunay_flips(&mut triangles, &[line]);
+        let area: f64 = triangles.iter().map(|t| ring_area(t)).sum();
+        assert!((area - 100.0).abs() < 1e-9, "{area}");
+        assert!(triangles.iter().all(|t| ring_area(t) > 0.0));
+        let sides: Vec<[P3; 2]> = triangles.iter().flat_map(|t| [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]]).collect();
+        assert!(sides.contains(&line), "the line stays a side");
+        let shared = sides.iter().filter(|s| sides.contains(&[s[1], s[0]])).count();
+        assert_eq!((triangles.len(), sides.len() - shared), (4, 4));
+
+        let g = GradeInfill { group: Handle::NULL, style: Handle::NULL, pick: [9.0, 5.0], now: 1.7e9, utc_offset: 0, product: "acadrust".into() };
+        let solid = crate::entities::acis::asm_sab::AsmSabReader::read(&infill_solid(&triangles, &g)).expect("it reads back");
+        let count = |f: fn(&AsmClass) -> bool| solid.entities.iter().filter(|e| f(&e.class)).count();
+        assert_eq!(count(|c| matches!(c, AsmClass::Face { .. })), 4);
+        assert_eq!(count(|c| matches!(c, AsmClass::Coedge { .. })), 12);
+        assert_eq!(count(|c| matches!(c, AsmClass::Coedge { partner, .. } if *partner >= 0)), shared);
+        // Nothing to fill in a sliver.
+        assert!(ear_clip(&[p(0.0, 0.0), p(1.0, 0.0), p(2.0, 0.0)]).is_none());
     }
 }
