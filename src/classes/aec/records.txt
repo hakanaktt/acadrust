@@ -472,7 +472,7 @@ AecIndexSpecifier < AecImpObj = v
 AecIndexSpecifierBoundaryEdge 96 < AecIndexSpecifier = v S
 AecInstanceBasedValue < AecImpObj = v base:D operand:D operator:S of_wall_width:B
 AecLayerKeyDefinition 99 < AecImpObj = v T T T T T ?v>=40{ K }{ S } L B a:L [a T ] ?V>=70{ L }
-AecMvBlockAttribute 109 < AecImpObj = v T H ?v>=40{ K }{ S } H C C P P P D D D D D T H B B T B S S D S H
+AecMvBlockAttribute 109 < AecImpObj = v prompt:T layer:H ?v>=40{ color:K }{ color:S } linetype:H horizontal:C vertical:C insertion:P alignment:P normal:P D D D height:D width_factor:D text:T style:H B B tag:T B S S D S H
 AecMvBlockDispRepDef 110 < AecImpObj = v representation:H views:&AecImpArray
 AecMvBlockViewDefinition 111 < AecImpObj = v block:H directions:S
 AecMvBlockViewInstance 112 < AecImpObj = v block:H offset:P attributes:&AecImpArray
