@@ -236,6 +236,32 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     add_grading_to_distance_as(doc, g, None)
 }
 
+/// A grading record as it was taken back (see
+/// [`remove_grading_to_distance_keeping`]): its record, its feature lines
+/// and grading, and its criteria copy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeptRecord {
+    record: GradeToDistance,
+    entities: Vec<EntityType>,
+    copy: (Handle, ObjectType),
+}
+
+/// Whether `a` and `b` write the same grading: alike but for who writes it
+/// and when, their points within a thousandth (a record made elsewhere
+/// solves its daylight to a few millionths).
+fn same_record(a: &GradeToDistance, b: &GradeToDistance) -> bool {
+    let near = |p: &[f64; 3], q: &[f64; 3]| p.iter().zip(q).all(|(x, y)| (x - y).abs() <= 1e-3);
+    let plain = |g: &GradeToDistance| GradeToDistance { daylight: Vec::new(), anchor: [0.0; 3], second_anchor: None, user: String::new(), now: 0.0, utc_offset: 0, product: String::new(), ..g.clone() };
+    plain(a) == plain(b)
+        && a.daylight.len() == b.daylight.len()
+        && a.daylight.iter().zip(&b.daylight).all(|(p, q)| near(p, q))
+        && near(&a.anchor, &b.anchor)
+        && match (&a.second_anchor, &b.second_anchor) {
+            (Some(p), Some(q)) => near(p, q),
+            (p, q) => p.is_none() && q.is_none(),
+        }
+}
+
 /// The handles a grading to distance takes of its own: its criteria copy,
 /// its new feature lines (the daylight's, then the start's and end's
 /// projections) and the grading.
@@ -303,6 +329,8 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
         all.dedup();
         k.lines.len() == new.new_edges().len() && all.len() == n && all.iter().all(free)
     });
+    // The record as it was taken back, when written again from the same.
+    let as_was = kept.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy && same_record(&r.record, g)).cloned());
     let (copy, lines, grading) = match kept {
         Some(k) => (k.copy, k.lines.clone(), k.grading),
         None => {
@@ -391,6 +419,14 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
         return Err(invalid("the graded container does not read back with the new grading"));
     }
     doc.civil_session_graded.extend(new.new_edges().into_iter().map(|e| (container.value(), e)));
+    if let Some(as_was) = as_was {
+        for e in as_was.entities {
+            if let Some(at) = doc.get_entity_mut(e.common().handle) {
+                *at = e;
+            }
+        }
+        doc.objects.insert(as_was.copy.0, as_was.copy.1);
+    }
     Ok(grading)
 }
 
@@ -990,7 +1026,14 @@ pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle
     }
     // The changes: the grading and its membership first (refused whole),
     // then the rest.
+    let kept = KeptRecord {
+        record: g.clone(),
+        entities: lines.iter().chain([&grading]).filter_map(|h| doc.get_entity(*h).cloned()).collect(),
+        copy: (copy, doc.objects.get(&copy).cloned().ok_or_else(|| invalid("the keys' criteria copy is gone"))?),
+    };
     super::grading_edit::remove_grading(doc, grading)?;
+    doc.civil_kept_records.retain(|r| r.copy.0 != copy);
+    doc.civil_kept_records.push(kept);
     for h in &lines {
         doc.remove_entity(*h);
     }

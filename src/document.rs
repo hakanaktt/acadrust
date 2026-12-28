@@ -1688,6 +1688,12 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) civil_session_crossed: HashSet<(u64, i32)>,
 
+    /// The grading records taken back in this session, as they were: one
+    /// written again from the same record is put back so.
+    #[cfg(feature = "civil")]
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_kept_records: Vec<crate::classes::aec::civil::create::KeptRecord>,
+
     /// Section-view style (`AcDbSectionViewStyle`) display fields, decoded from
     /// the DWG for rendering section marks (arrow size, label height, …). A file
     /// normally has one; the first decoded is kept. `None` for new/DXF documents
@@ -1886,6 +1892,8 @@ impl CadDocument {
             civil_session_edges: HashSet::new(),
             civil_session_graded: HashSet::new(),
             civil_session_crossed: HashSet::new(),
+            #[cfg(feature = "civil")]
+            civil_kept_records: Vec::new(),
             section_view_style: None,
             view_rep_refs: HashMap::new(),
             section_view_reps: Vec::new(),
