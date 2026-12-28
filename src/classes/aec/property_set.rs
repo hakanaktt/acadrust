@@ -424,7 +424,7 @@ pub fn set_property_set_objects(document: &mut CadDocument, sets: &[(Handle, Han
 // Records
 // ---------------------------------------------------------------------------
 
-fn invalid(message: impl Into<String>) -> DxfError {
+pub(super) fn invalid(message: impl Into<String>) -> DxfError {
     DxfError::Parse(message.into())
 }
 
@@ -432,7 +432,7 @@ fn unreadable() -> DxfError {
     invalid("the property set record cannot be read")
 }
 
-fn toolset(object: &ObjectType) -> Option<&ToolsetObject> {
+pub(super) fn toolset(object: &ObjectType) -> Option<&ToolsetObject> {
     object.toolset_record().map(|(_, record)| record)
 }
 
@@ -497,20 +497,20 @@ fn edit_items(body: &mut AecRecord, edit: impl FnOnce(&mut Vec<AecRecord>)) -> R
     if body.set("properties", array(items)) { Ok(()) } else { Err(unreadable()) }
 }
 
-fn named(name: &str, value: AecValue) -> AecField {
+pub(super) fn named(name: &str, value: AecValue) -> AecField {
     AecField { name: name.to_string(), value }
 }
 
-fn unnamed(value: AecValue) -> AecField {
+pub(super) fn unnamed(value: AecValue) -> AecField {
     named("", value)
 }
 
-fn version() -> AecField {
+pub(super) fn version() -> AecField {
     unnamed(AecValue::Version(SCHEMA))
 }
 
 /// An owned object with the fields every one starts with.
-fn base(class: &str, number: i16, name: &str) -> AecRecord {
+pub(super) fn base(class: &str, number: i16, name: &str) -> AecRecord {
     let class_tag = if number == 0 { AecClassTag::Implied } else { AecClassTag::Number(number) };
     let fields = vec![version(), named("name", AecValue::Text(name.to_string()))];
     AecRecord { class_name: class.to_string(), class_tag, fields }
@@ -518,19 +518,19 @@ fn base(class: &str, number: i16, name: &str) -> AecRecord {
 
 /// The level of a record that a dictionary lists: no alternate name, no
 /// classifications.
-fn dictionary_level() -> [AecField; 4] {
+pub(super) fn dictionary_level() -> [AecField; 4] {
     let description = named("description", AecValue::Text(String::new()));
     [version(), description, unnamed(AecValue::Optional(None)), unnamed(AecValue::Byte(0))]
 }
 
 /// The database object around a class body.
-fn wrapper(class: &str, body: AecRecord) -> AecRecord {
+pub(super) fn wrapper(class: &str, body: AecRecord) -> AecRecord {
     let body = unnamed(AecValue::Optional(Some(Box::new(body))));
     let fields = vec![version(), body, unnamed(AecValue::Optional(None)), version(), version()];
     AecRecord { class_name: class.to_string(), class_tag: AecClassTag::Implied, fields }
 }
 
-fn array(items: Vec<AecRecord>) -> AecValue {
+pub(super) fn array(items: Vec<AecRecord>) -> AecValue {
     let mut array = base("AecImpArray", 0, "");
     array.fields.extend([version(), unnamed(AecValue::Long(items.len() as i32))]);
     array.fields.extend(items.into_iter().map(|item| named("item", AecValue::Optional(Some(Box::new(item))))));
@@ -617,18 +617,18 @@ fn standard_format(document: &mut CadDocument) -> Result<Handle, DxfError> {
 // Dictionaries
 // ---------------------------------------------------------------------------
 
-fn dictionary(document: &CadDocument, handle: Handle) -> Option<&Dictionary> {
+pub(super) fn dictionary(document: &CadDocument, handle: Handle) -> Option<&Dictionary> {
     match document.objects.get(&handle)? {
         ObjectType::Dictionary(dictionary) => Some(dictionary),
         _ => None,
     }
 }
 
-fn entry(dictionary: &Dictionary, name: &str) -> Option<Handle> {
+pub(super) fn entry(dictionary: &Dictionary, name: &str) -> Option<Handle> {
     dictionary.entries.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, handle)| *handle)
 }
 
-fn named_dictionary<'a>(document: &'a CadDocument, name: &str) -> Option<&'a Dictionary> {
+pub(super) fn named_dictionary<'a>(document: &'a CadDocument, name: &str) -> Option<&'a Dictionary> {
     dictionary(document, entry(dictionary(document, document.header.named_objects_dict_handle)?, name)?)
 }
 
@@ -650,7 +650,7 @@ fn add_dictionary(document: &mut CadDocument, owner: Handle, hard_owner: bool) -
     handle
 }
 
-fn ensure_named_dictionary(document: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
+pub(super) fn ensure_named_dictionary(document: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
     let root = document.header.named_objects_dict_handle;
     let known = dictionary(document, root).ok_or_else(|| invalid("the drawing has no named objects dictionary"))?;
     if let Some(handle) = entry(known, name) {
@@ -661,7 +661,7 @@ fn ensure_named_dictionary(document: &mut CadDocument, name: &str) -> Result<Han
     Ok(handle)
 }
 
-fn list(document: &mut CadDocument, owner: Handle, name: &str, handle: Handle) {
+pub(super) fn list(document: &mut CadDocument, owner: Handle, name: &str, handle: Handle) {
     if let Some(ObjectType::Dictionary(owner)) = document.objects.get_mut(&owner) {
         owner.add_entry(name, handle);
     }

@@ -3,8 +3,9 @@
 //! [`ToolsetEntity`] and [`ToolsetObject`] keep each record as stored, with
 //! the polylines and preview of its proxy graphics. This module provides the
 //! shared AEC envelope decoder ([`DecodedAec`]), complete field reader/writer
-//! ([`record`]), property sets ([`property_set`]), multi-view blocks
-//! ([`mvblock`]), and anchor lookup ([`entities_anchored_to`]).
+//! ([`record`]), property sets ([`property_set`]) and the tags that show their
+//! values ([`property_tag`]), multi-view blocks ([`mvblock`]), and anchor
+//! lookup ([`entities_anchored_to`]).
 //!
 //! Vertical toolset extensions live in submodules behind their own features:
 //! `arch` (`feature = "arch"`) and `civil` (`feature = "civil"`).
@@ -20,6 +21,7 @@ pub(crate) mod decode;
 mod host;
 pub mod mvblock;
 pub mod property_set;
+pub mod property_tag;
 pub mod record;
 
 pub use decode::{AecLocalBox, AecPlacement, DecodedAec};
@@ -30,7 +32,7 @@ pub use mvblock::{
     MV_BLOCK_DEF_SCHEMA, MV_BLOCK_REF_SCHEMA,
 };
 pub use record::{
-    add_native_objects, convert_native_records, set_native_record, set_native_records, AecRecord,
+    add_native_entities, add_native_objects, convert_native_records, set_native_record, set_native_records, AecRecord,
     AecValue, NewObject,
 };
 pub use crate::classes::toolset::{

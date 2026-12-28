@@ -41,7 +41,7 @@ use std::sync::LazyLock;
 use super::decode::{open_entity, open_entity_encoded, open_object, open_object_encoded};
 use super::{ToolsetEntity, ToolsetObject};
 use crate::classes::{DxfClass, ProxyFlags, Toolset};
-use crate::entities::EntityType;
+use crate::entities::{EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
@@ -457,7 +457,8 @@ fn convert_colors(record: &mut AecRecord, stored: Option<DxfVersion>, version: D
 /// An object to add: the DXF name of its class, its owner and its class body.
 pub struct NewObject {
     pub dxf_name: &'static str,
-    /// The owner and only reactor. The caller lists the object there.
+    /// The owner. The caller lists the object there: a dictionary is the only
+    /// reactor of the objects it lists, other owners are none.
     pub owner: Handle,
     pub record: AecRecord,
 }
@@ -466,11 +467,11 @@ const BASE_APPLICATION: &str = "AecBase80|Product Desc: Autodesk Architectural D
 
 /// The class number of an object class of the base application, registered as
 /// that application does when the drawing does not know the class yet.
-fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str) -> Result<i16, DxfError> {
+fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str, entity: bool) -> Result<i16, DxfError> {
     if !document.classes.contains(name) {
-        let mut class = DxfClass::new(name, cpp);
+        let mut class = if entity { DxfClass::new_entity(name, cpp) } else { DxfClass::new(name, cpp) };
         class.application_name = BASE_APPLICATION.into();
-        class.proxy_flags = ProxyFlags(129);
+        class.proxy_flags = ProxyFlags(if entity { 893 } else { 129 });
         class.dwg_version = 23;
         class.maintenance_version = 3;
         document.classes.add_or_update(class);
@@ -493,7 +494,7 @@ pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Resu
     }
     let mut places = Vec::with_capacity(new.len());
     for object in new {
-        let type_code = register_base_class(document, object.dxf_name, &object.record.class_name)?;
+        let type_code = register_base_class(document, object.dxf_name, &object.record.class_name, false)?;
         places.push((type_code, document.allocate_handle()));
     }
     let text = encoding(&document.header.code_page);
@@ -501,10 +502,13 @@ pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Resu
     let mut writer = DwgObjectWriter::new(document)?;
     let mut added = Vec::with_capacity(new.len());
     for (NewObject { dxf_name, owner, record }, (type_code, handle)) in new.iter().zip(places) {
-        let (raw, bits) = writer.new_aec_object(type_code, handle, *owner, encode(record, version, text)?);
         let mut object = ToolsetObject::new(*dxf_name, handle, *owner);
         object.cpp_class_name = record.class_name.clone();
-        object.reactors.push(*owner);
+        if matches!(document.objects.get(owner), Some(ObjectType::Dictionary(_))) {
+            object.reactors.push(*owner);
+        }
+        let body = encode(record, version, text)?;
+        let (raw, bits) = writer.new_aec_object(type_code, handle, *owner, &object.reactors, body);
         object.raw_dwg_data = Some(raw);
         object.raw_dwg_handle_bits = bits;
         object.raw_dwg_version = Some(version);
@@ -529,6 +533,50 @@ pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Resu
     });
     document.objects.extend(wrapped);
     Ok(handles)
+}
+
+/// Adds entities of AEC classes, each with its DXF name and class body, and
+/// returns their handles: all of them, or none when one does not follow the
+/// layout of its class. One without a handle gets one; one without an owner
+/// goes into model space.
+///
+/// For drawings from AC1024 on.
+pub fn add_native_entities(
+    document: &mut CadDocument,
+    new: Vec<(&'static str, EntityCommon, AecRecord)>,
+) -> Result<Vec<Handle>, DxfError> {
+    let version = document.version;
+    if version < DxfVersion::AC1024 {
+        return Err(invalid("an entity of this class needs a drawing of version AC1024 or later"));
+    }
+    let mut placed = Vec::with_capacity(new.len());
+    for (dxf_name, mut common, record) in new {
+        let type_code = register_base_class(document, dxf_name, &record.class_name, true)?;
+        if common.handle.is_null() {
+            common.handle = document.allocate_handle();
+        }
+        if common.owner_handle.is_null() {
+            common.owner_handle = document.header.model_space_block_handle;
+        }
+        placed.push((type_code, dxf_name, common, record));
+    }
+    let text = encoding(&document.header.code_page);
+    let mut writer = DwgObjectWriter::new(document)?;
+    let mut added = Vec::with_capacity(placed.len());
+    for (type_code, dxf_name, common, record) in placed {
+        let (raw, bits) = writer.new_aec_entity(type_code, &common, encode(&record, version, text)?);
+        let mut data = ToolsetEntity::from_parts(dxf_name, record.class_name.clone(), None);
+        data.dwg_type_code = type_code;
+        data = with_entity_body(&data, version, raw, bits);
+        if data.native_record()? != record {
+            return Err(invalid("the written record does not read back the same"));
+        }
+        #[cfg(feature = "arch")]
+        data.decode_fields();
+        added.push(EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Aec(data) })));
+    }
+    drop(writer);
+    added.into_iter().map(|entity| document.add_entity(entity)).collect()
 }
 
 fn checked_body(

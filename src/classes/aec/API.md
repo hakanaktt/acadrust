@@ -136,6 +136,15 @@ Reads and writes `AEC_PROPERTY_SET_DEF` definitions (under
 - **Define / edit definitions**: `add_property_set_definition`, `add_properties`, `remove_property`, `apply_definition_to`
 - **Attach / edit instances**: `attach_property_sets`, `detach_property_set`, `set_property_values`, `set_property_set_objects`
 
+### Property tags (`classes::aec::property_tag`)
+
+A tag is an `AEC_MVBLOCK_REF` anchored to an object, whose attributes named
+`SET:PROPERTY` show values of that object's property sets. For AC1024+:
+
+- **Read**: `property_tags`
+- **Edit**: `set_property_tag_texts`
+- **Create**: `add_property_tags` (makes the multi-view block definition and the display representation when missing)
+
 ### Multi-view blocks (`classes::aec::mvblock`)
 
 Reads and rebuilds multi-view block definitions (`AEC_MVBLOCK_DEF`,
@@ -313,7 +322,7 @@ support:
 - Envelope decoding (`decode()`)
 - Field-level reading/writing via `classes::aec::record` for the MEP display
   and properties classes listed in `records.txt`
-- Property sets (`classes::aec::property_set`)
+- Property sets (`classes::aec::property_set`) and their tags (`classes::aec::property_tag`)
 - Anchor lookup and erase cascade (`entities_anchored_to`)
 - Same-version DWG preservation and DXF proxy round-trip
 
