@@ -30,6 +30,7 @@ use acadrust::xdata::XDataValue;
 use acadrust::{
     CadDocument, DwgReadOptions, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter,
 };
+use std::collections::HashSet;
 use std::io::Cursor;
 
 const DIR: &str = "tests/fixtures/issue1583";
@@ -343,6 +344,39 @@ fn no_copy_or_scale_layer_is_left() {
             !listed.contains(&Handle::new(handle)),
             "{name} {handle:X} is no longer waiting to be rebuilt"
         );
+    }
+}
+
+/// Extended data is looked up by handle: what is left under the handle of a removed layer,
+/// block or object is written nowhere (#1988).
+#[test]
+fn no_extended_data_of_a_removed_record_is_left() {
+    for doc in [
+        fixture("annotative_2007.dwg"),
+        fixture("annotative-mixed-2007.dwg"),
+        read_dxf("annotative_2007.dxf"),
+    ] {
+        let removed = doc.recomposed_layer_handles();
+        assert!(!removed.is_empty(), "the drawing had scale layers");
+        for handle in removed {
+            assert!(!doc.object_xdata.contains_key(handle), "extended data of the layer {handle}");
+        }
+        let mut held: HashSet<Handle> = doc.objects.keys().copied().collect();
+        held.extend(doc.entities().map(|e| e.common().handle));
+        macro_rules! table {
+            ($($table:ident)*) => {$(
+                held.insert(doc.$table.handle());
+                held.extend(doc.$table.iter().map(|e| e.handle));
+            )*};
+        }
+        table!(layers line_types text_styles dim_styles app_ids views vports ucss vx_table);
+        held.insert(doc.block_records.handle());
+        for block in doc.block_records.iter() {
+            held.extend([block.handle, block.block_entity_handle, block.block_end_handle]);
+        }
+        let mut dead: Vec<_> = doc.object_xdata.keys().filter(|h| !held.contains(h)).collect();
+        dead.sort_unstable();
+        assert!(dead.is_empty(), "extended data of nothing: {dead:?}");
     }
 }
 

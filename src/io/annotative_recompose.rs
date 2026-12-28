@@ -370,7 +370,11 @@ fn recompose(
     }
     document.remove_entities(gone.iter().copied());
     if let Some((block_name, _)) = &block {
-        document.block_records.remove(block_name);
+        if let Some(record) = document.block_records.remove(block_name) {
+            for handle in [record.handle, record.block_entity_handle, record.block_end_handle] {
+                forget(document, handle);
+            }
+        }
     }
     let mut spare = copies
         .iter()
@@ -467,6 +471,7 @@ fn annotation_scales(
     };
     for leaf in old {
         document.objects.remove(&leaf);
+        forget(document, leaf);
     }
     scales
 }
@@ -736,6 +741,15 @@ fn redirect_reactors(document: &mut CadDocument, gone: &HashSet<Handle>, handle:
     }
 }
 
+/// Drop what the document keeps by handle for a record that was removed: no
+/// writer reaches it any more, and a new record can get the handle.
+fn forget(document: &mut CadDocument, handle: Handle) {
+    document.object_xdata.remove(&handle);
+    document.eed_by_handle.remove(&handle);
+    document.xdic_by_handle.remove(&handle);
+    document.reactors_by_handle.remove(&handle);
+}
+
 /// Take the rebuilt objects off the recompose record; drop the record when
 /// it lists nothing else.
 fn unlist(document: &mut CadDocument, record: Handle, rebuilt: &HashSet<Handle>) {
@@ -755,6 +769,7 @@ fn unlist(document: &mut CadDocument, record: Handle, rebuilt: &HashSet<Handle>)
     };
     if empty {
         document.objects.remove(&record);
+        forget(document, record);
         if let Some(root) = document.named_objects_dictionary_mut() {
             root.remove(RECOMPOSE_KEY);
         }
@@ -795,9 +810,11 @@ fn drop_unused_layers(document: &mut CadDocument, layers: &HashSet<Handle>) {
         .collect();
     for object in owned {
         document.objects.remove(&object);
+        forget(document, object);
     }
     for name in &names {
         if let Some(layer) = document.layers.remove(name) {
+            forget(document, layer.handle);
             document.recomposed_layers.0.push(layer.handle);
         }
     }
