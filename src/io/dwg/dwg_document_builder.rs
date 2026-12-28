@@ -913,8 +913,7 @@ fn mtext_from_data(data: entities::MTextData, common: EntityCommon, maps: &Handl
         5 => DrawingDirection::ByStyle,
         _ => DrawingDirection::LeftToRight,
     };
-    e.rotation = data.x_direction.y.atan2(data.x_direction.x);
-    e.dwg_x_direction = Some(data.x_direction);
+    e.set_x_direction(data.x_direction);
     e.line_spacing_factor = data.linespacing_factor;
     e.line_spacing_style = LineSpacingStyle::from(data.linespacing_style);
     e.background_fill_flags = data.background_flags;

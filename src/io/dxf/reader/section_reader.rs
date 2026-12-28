@@ -1590,6 +1590,18 @@ pub struct SectionRecoveryError {
     pub context: DxfStreamContext,
 }
 
+/// Where an MTEXT runs: along groups 11, 21, 31 or, without them, at the angle group 50 gives in its plane. A direction
+/// of no length is none.
+fn set_mtext_direction(mtext: &mut MText, direction: Option<Vector3>, angle: Option<f64>) {
+    let at_angle = |angle: f64| {
+        Matrix3::arbitrary_axis(mtext.normal) * Vector3::new(angle.cos(), angle.sin(), 0.0)
+    };
+    let direction = direction.or_else(|| angle.map(at_angle));
+    if let Some(direction) = direction.filter(|d| *d != Vector3::ZERO) {
+        mtext.set_x_direction(direction);
+    }
+}
+
 impl<'a> SectionReader<'a> {
     /// Create a new section reader
     pub fn new(reader: &'a mut Box<dyn DxfStreamReader>) -> Self {
@@ -11887,18 +11899,7 @@ impl<'a> SectionReader<'a> {
         if let Some(n) = normal.get_point() {
             mtext.normal = n;
         }
-        // An explicit X-axis direction defines the rotation (as in MTEXT).
-        if let Some(xd) = x_direction.get_point() {
-            if xd.x != 0.0 || xd.y != 0.0 {
-                mtext.rotation = xd.y.atan2(xd.x);
-                mtext.dwg_x_direction = Some(xd);
-            }
-        } else if let Some(rotation) = rotation_from_code50 {
-            let direction = Matrix3::arbitrary_axis(mtext.normal)
-                * Vector3::new(rotation.cos(), rotation.sin(), 0.0);
-            mtext.rotation = direction.y.atan2(direction.x);
-            mtext.dwg_x_direction = Some(direction);
-        }
+        set_mtext_direction(&mut mtext, x_direction.get_point(), rotation_from_code50);
         Ok(mtext)
     }
 
@@ -14037,19 +14038,7 @@ impl<'a> SectionReader<'a> {
         if let Some(n) = normal.get_point() {
             mtext.normal = n;
         }
-        // When an explicit X-axis direction is given it defines the rotation
-        // (DXF prefers 11/21/31 over the rotation angle in code 50).
-        if let Some(xd) = x_direction.get_point() {
-            if xd.x != 0.0 || xd.y != 0.0 {
-                mtext.rotation = xd.y.atan2(xd.x);
-                mtext.dwg_x_direction = Some(xd);
-            }
-        } else if let Some(rotation) = rotation_from_code50 {
-            let direction = Matrix3::arbitrary_axis(mtext.normal)
-                * Vector3::new(rotation.cos(), rotation.sin(), 0.0);
-            mtext.rotation = direction.y.atan2(direction.x);
-            mtext.dwg_x_direction = Some(direction);
-        }
+        set_mtext_direction(&mut mtext, x_direction.get_point(), rotation_from_code50);
 
         // R2007 to R2013 keep the column layout in ACAD extended data.
         if mtext.column_data.column_type == 0 {

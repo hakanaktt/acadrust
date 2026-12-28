@@ -107,11 +107,8 @@ pub(crate) fn mirror_mtext_with_options(
     if !valid_transform(transform) {
         return;
     }
-    let old_x = Matrix3::arbitrary_axis(e.normal).transpose() * transform::mtext_x_direction(e);
+    let old_x = Matrix3::arbitrary_axis(e.normal).transpose() * e.x_direction();
     transform::transform_mtext(e, transform);
-    if let Some(direction) = e.dwg_x_direction {
-        e.rotation = direction.y.atan2(direction.x);
-    }
     if transform::is_reflecting(transform) {
         if options.mirror_text {
             // MTEXT has no generation flags; the oriented normal carries
@@ -124,8 +121,7 @@ pub(crate) fn mirror_mtext_with_options(
             if reverse_x {
                 direction = -direction;
             }
-            e.dwg_x_direction = Some(direction);
-            e.rotation = direction.y.atan2(direction.x);
+            e.set_x_direction(direction);
             let attachment = e.attachment_point as i32 - 1;
             let (row, column) = (attachment / 3, attachment % 3);
             let (row, column) = if reverse_x {
