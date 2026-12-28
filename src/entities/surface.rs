@@ -246,7 +246,7 @@ impl Surface {
         document: &crate::document::CadDocument,
     ) -> Option<SurfaceRoundTrip> {
         use crate::objects::{ObjectType, XRecordValue};
-        let dictionary = match document.objects.get(&self.common.xdictionary_handle?)? {
+        let dictionary = match document.objects.get(&self.common.xdictionary_handle()?)? {
             ObjectType::Dictionary(dictionary) => dictionary,
             _ => return None,
         };

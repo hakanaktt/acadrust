@@ -226,17 +226,17 @@ fn split_attrib(doc: &mut CadDocument, a: &AttributeEntity) -> Vec<AttributeEnti
         out.push(line);
     }
     let others: Vec<Handle> = out[1..].iter().map(|line| line.common.handle).collect();
-    out[0].common.xdictionary_handle = Some(add_records(
+    out[0].common.extras_mut().xdictionary_handle = Some(add_records(
         doc,
         a.common.handle,
         &others,
         2,
         &l,
-        a.common.xdictionary_handle,
+        a.common.xdictionary_handle(),
     ));
-    let main = out[0].common.xdictionary_handle;
+    let main = out[0].common.xdictionary_handle();
     for (n, line) in out.iter_mut().enumerate().skip(1) {
-        line.common.xdictionary_handle = Some(
+        line.common.extras_mut().xdictionary_handle = Some(
             take_line_dictionary(doc, main, n, line.common.handle)
                 .unwrap_or_else(|| new_dictionary(doc, line.common.handle)),
         );
@@ -272,17 +272,17 @@ fn split_attdef(doc: &mut CadDocument, a: &AttributeDefinition) -> Vec<Attribute
         out.push(line);
     }
     let others: Vec<Handle> = out[1..].iter().map(|line| line.common.handle).collect();
-    out[0].common.xdictionary_handle = Some(add_records(
+    out[0].common.extras_mut().xdictionary_handle = Some(add_records(
         doc,
         a.common.handle,
         &others,
         4,
         &l,
-        a.common.xdictionary_handle,
+        a.common.xdictionary_handle(),
     ));
-    let main = out[0].common.xdictionary_handle;
+    let main = out[0].common.xdictionary_handle();
     for (n, line) in out.iter_mut().enumerate().skip(1) {
-        line.common.xdictionary_handle = Some(
+        line.common.extras_mut().xdictionary_handle = Some(
             take_line_dictionary(doc, main, n, line.common.handle)
                 .unwrap_or_else(|| new_dictionary(doc, line.common.handle)),
         );
@@ -468,7 +468,7 @@ pub(crate) fn drop_line_dictionaries(document: &mut Cow<'_, CadDocument>) {
     doc.remove_fields(&doomed);
     let emptied = |common: &EntityCommon| {
         common
-            .xdictionary_handle
+            .xdictionary_handle()
             .is_some_and(|h| empty.contains(&h))
     };
     let holding: Vec<Handle> = doc
@@ -485,12 +485,12 @@ pub(crate) fn drop_line_dictionaries(document: &mut Cow<'_, CadDocument>) {
         };
         if let EntityType::Insert(i) = entity {
             for a in i.attributes.iter_mut().filter(|a| emptied(&a.common)) {
-                a.common.xdictionary_handle = None;
+                a.common.extras_mut().xdictionary_handle = None;
                 a.common.raw_record = None;
             }
             i.common.raw_record = None;
         } else {
-            entity.common_mut().xdictionary_handle = None;
+            entity.common_mut().extras_mut().xdictionary_handle = None;
             entity.common_mut().raw_record = None;
         }
     }
@@ -682,7 +682,7 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
     for e in doc.entities() {
         match e {
             EntityType::AttributeDefinition(a) => {
-                if let Some(found) = take_record(doc, a.common.xdictionary_handle) {
+                if let Some(found) = take_record(doc, a.common.xdictionary_handle()) {
                     attdefs.push((a.common.handle, found));
                 }
             }
@@ -692,7 +692,7 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
                     .iter()
                     .enumerate()
                     .filter_map(|(n, a)| {
-                        take_record(doc, a.common.xdictionary_handle).map(|f| (n, f))
+                        take_record(doc, a.common.xdictionary_handle()).map(|f| (n, f))
                     })
                     .collect();
                 if !found.is_empty() {
@@ -730,10 +730,10 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
             .iter()
             .map(|h| {
                 let e = doc.get_entity(*h)?;
-                e.common().xdictionary_handle
+                e.common().xdictionary_handle()
             })
             .collect();
-        let main = doc.get_entity(handle).and_then(|e| e.common().xdictionary_handle);
+        let main = doc.get_entity(handle).and_then(|e| e.common().xdictionary_handle());
         let (stashed, empty) = match main {
             Some(main) => stash_line_dictionaries(doc, main, &dictionaries),
             None => (false, dictionaries.iter().flatten().copied().collect()),
@@ -772,7 +772,7 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
             a.line_count = a.default_value.matches("\\P").count() as i16 + 1;
             a.embedded_mtext = Some(Box::new(record.mtext));
             if keep.is_none() {
-                a.common.xdictionary_handle = None;
+                a.common.extras_mut().xdictionary_handle = None;
             }
         }
     }
@@ -821,10 +821,10 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
                         .attributes
                         .iter()
                         .find(|o| o.common.handle == *h)
-                        .and_then(|o| o.common.xdictionary_handle)
+                        .and_then(|o| o.common.xdictionary_handle())
                 })
                 .collect();
-            let main = insert.attributes[n].common.xdictionary_handle;
+            let main = insert.attributes[n].common.xdictionary_handle();
             if let Some(main) = main {
                 if lines.iter().flatten().any(|d| busy.contains(d)) {
                     drop.retain(|h| *h != main);
@@ -859,7 +859,7 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
             a.line_count = a.value.matches("\\P").count() as i16 + 1;
             a.embedded_mtext = Some(Box::new(record.mtext));
             if keep.is_none() {
-                a.common.xdictionary_handle = None;
+                a.common.extras_mut().xdictionary_handle = None;
             }
         }
         insert

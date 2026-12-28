@@ -23,7 +23,7 @@ use crate::types::{Handle, Matrix3, Vector2, Vector3};
 /// [`CadDocument::name_linetypes`](crate::CadDocument::name_linetypes) does
 /// for the caller that has it.
 pub(crate) fn in_linetype(common: &mut EntityCommon, handle: Handle) {
-    common.linetype_handle = Some(handle);
+    common.extras_mut().linetype_handle = Some(handle);
     common.linetype.clear();
 }
 
@@ -39,21 +39,25 @@ pub(crate) fn inherit_common(source: &EntityCommon) -> EntityCommon {
         linetype: source.linetype.clone(),
         linetype_scale: source.linetype_scale,
         transparency: source.transparency,
-        color_name: source.color_name.clone(),
-        color_book_handle: source.color_book_handle,
-        linetype_handle: source.linetype_handle,
-        full_visual_style_handle: source.full_visual_style_handle,
-        face_visual_style_handle: source.face_visual_style_handle,
-        edge_visual_style_handle: source.edge_visual_style_handle,
-        material_flags: source.material_flags,
-        material_handle: source.material_handle,
-        shadow_flags: source.shadow_flags,
-        plotstyle_flags: source.plotstyle_flags,
-        plotstyle_handle: source.plotstyle_handle,
-        entity_mode: source.entity_mode,
         invisible: source.invisible,
         owner_handle: source.owner_handle,
-        ..EntityCommon::new()
+        entity_mode: source.entity_mode,
+        extras: EntityExtras {
+            color_name: source.color_name().map(str::to_string),
+            color_book_handle: source.color_book_handle(),
+            linetype_handle: source.linetype_handle(),
+            full_visual_style_handle: source.full_visual_style_handle(),
+            face_visual_style_handle: source.face_visual_style_handle(),
+            edge_visual_style_handle: source.edge_visual_style_handle(),
+            material_flags: source.material_flags(),
+            material_handle: source.material_handle(),
+            shadow_flags: source.shadow_flags(),
+            plotstyle_flags: source.plotstyle_flags(),
+            plotstyle_handle: source.plotstyle_handle(),
+            ..EntityExtras::default()
+        }
+        .into_option(),
+        raw_record: None,
     }
 }
 

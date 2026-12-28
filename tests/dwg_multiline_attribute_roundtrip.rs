@@ -116,7 +116,7 @@ fn data_lines(version: DxfVersion) -> CadDocument {
     doc.objects.insert(mlatt.handle, ObjectType::XRecord(mlatt));
     for (top, h) in dictionaries.into_iter().zip(&handles) {
         if let Some(e) = doc.get_entity_mut(*h) {
-            e.common_mut().xdictionary_handle = Some(top.handle);
+            e.common_mut().extras_mut().xdictionary_handle = Some(top.handle);
         }
         doc.objects.insert(top.handle, ObjectType::Dictionary(top));
     }
@@ -129,7 +129,7 @@ fn line_data(doc: &CadDocument) -> Vec<String> {
     let mut out = Vec::new();
     for e in doc.entities() {
         if let EntityType::AttributeDefinition(d) = e {
-            let mut todo: Vec<_> = d.common.xdictionary_handle.into_iter().collect();
+            let mut todo: Vec<_> = d.common.xdictionary_handle().into_iter().collect();
             let mut seen = std::collections::HashSet::new();
             while let Some(h) = todo.pop() {
                 if !seen.insert(h) {
@@ -265,7 +265,7 @@ fn a_save_as_r2018_leaves_no_empty_dictionary_and_no_listed_field_behind() {
     doc.objects.insert(field, ObjectType::Field(Box::new(Field { handle: field, owner: line, ..Field::default() })));
     doc.objects.insert(list, ObjectType::FieldList(FieldList { handle: list, fields: vec![field], ..FieldList::default() }));
     if let Some(EntityType::Insert(i)) = doc.get_entity_mut(insert) {
-        i.attributes[0].common.xdictionary_handle = Some(main);
+        i.attributes[0].common.extras_mut().xdictionary_handle = Some(main);
     }
 
     let back = round_trip(&doc);
@@ -273,7 +273,7 @@ fn a_save_as_r2018_leaves_no_empty_dictionary_and_no_listed_field_behind() {
         assert!(!back.objects.contains_key(&h), "{h} is still there");
     }
     match back.get_entity(insert) {
-        Some(EntityType::Insert(i)) => assert_eq!(i.attributes[0].common.xdictionary_handle, None),
+        Some(EntityType::Insert(i)) => assert_eq!(i.attributes[0].common.xdictionary_handle(), None),
         _ => panic!("INSERT lost"),
     }
     let listed = back.objects.values().any(|o| matches!(o, ObjectType::FieldList(l) if l.fields.contains(&field)));

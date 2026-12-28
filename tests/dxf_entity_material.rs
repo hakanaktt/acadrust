@@ -81,8 +81,8 @@ fn kinds() -> Vec<(&'static str, EntityType)> {
 /// Adds `entity` to `doc` with `material` as its own material.
 fn add_with_material(doc: &mut CadDocument, mut entity: EntityType, material: Handle) -> Handle {
     let common = entity.common_mut();
-    common.material_flags = 3;
-    common.material_handle = Some(material);
+    common.extras_mut().material_flags = 3;
+    common.extras_mut().material_handle = Some(material);
     doc.add_entity(entity).expect("the entity is added")
 }
 
@@ -159,7 +159,7 @@ fn pool_of(doc: &CadDocument) -> Handle {
 
 fn material_of(doc: &CadDocument, entity: Handle) -> (u8, Option<Handle>) {
     let common = doc.get_entity(entity).expect("the entity is read").common();
-    (common.material_flags, common.material_handle)
+    (common.material_flags(), common.material_handle())
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn a_dimension_keeps_its_material_beside_a_linetype_override() {
         overrides.add_value(XDataValue::Integer16(347));
         overrides.add_value(XDataValue::Handle(linetype));
         overrides.add_value(XDataValue::ControlString("}".into()));
-        dimension.base.common.extended_data.add_record(overrides);
+        dimension.base.common.extras_mut().extended_data.add_record(overrides);
         let dimension = add_with_material(
             &mut doc,
             EntityType::Dimension(Box::new(Dimension::Linear(dimension))),
@@ -276,7 +276,7 @@ fn a_dimension_keeps_its_material_beside_a_linetype_override() {
             .dim_styles
             .get("Standard")
             .expect("the Standard dimension style")
-            .with_overrides(&entity.common().extended_data)
+            .with_overrides(&entity.common().extended_data())
             .expect("the overrides of the dimension");
         assert_eq!(
             style.dimltex2_handle, linetype,

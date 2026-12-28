@@ -774,7 +774,7 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
                 let mut placeholder = Table::default();
                 placeholder.common.handle = content;
                 placeholder.common.owner_handle = record;
-                placeholder.common.reactors = vec![record];
+                placeholder.common.extras_mut().reactors = vec![record];
                 document
                     .objects
                     .insert(content, ObjectType::TableContent(Box::new(placeholder)));
@@ -797,8 +797,8 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
             }
             written.common.handle = object.common.handle;
             written.common.owner_handle = object.common.owner_handle;
-            written.common.reactors = object.common.reactors.clone();
-            written.common.xdictionary_handle = object.common.xdictionary_handle;
+            written.common.extras_mut().reactors = object.common.reactors().to_vec();
+            written.common.extras_mut().xdictionary_handle = object.common.xdictionary_handle();
             **object = *written;
         }
         copy_foreign_fields(document, content, |field| {

@@ -2540,7 +2540,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         if !block_record.description.is_empty() {
             self.writer.write_string(4, &block_record.description)?;
         }
-        self.write_xdata(&common.extended_data)?;
+        self.write_xdata(&common.extended_data())?;
 
         // Write entities inside block definition:
         // - Model space entities go to ENTITIES section (not here)
@@ -2659,7 +2659,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 ..
             }) = lofted
             {
-                let mut data = entity.common().extended_data.clone();
+                let mut data = entity.common().extended_data().clone();
                 data.remove_record("CADCODEC_LOFT_REFERENCES");
                 if !cross_sections.is_empty() || !guide_curves.is_empty() || path_curve.is_some() {
                     // Database references are separate from native embedded
@@ -2688,7 +2688,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 _ => None,
             } {
                 // One ACAD record per entity: join the columns to the one it has.
-                let mut records = entity.common().extended_data.records().to_vec();
+                let mut records = entity.common().extended_data().records().to_vec();
                 match records.iter_mut().find(|r| r.application_name == "ACAD") {
                     Some(acad) => acad.values.extend(record.values),
                     None => records.push(record),
@@ -2699,7 +2699,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
                 self.write_xdata(&data)?;
             } else {
-                let data = &entity.common().extended_data;
+                let data = &entity.common().extended_data();
                 match entity {
                     EntityType::Light(_) => self.write_marked_xdata(data, DxfVersion::AC1024)?,
                     EntityType::Surface(surface)
@@ -2779,7 +2779,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         let Some(class) = e.stored_class.as_deref() else {
             return Ok(());
         };
-        if e.common.graphic_data.as_deref().is_none_or(|g| g.is_empty()) {
+        if e.common.graphic_data().is_none_or(|g| g.is_empty()) {
             return Ok(());
         }
         let mut unknown = UnknownEntity::new(class.dxf_name.clone());
@@ -2812,7 +2812,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             // application is absent, and its class-body streams, from which
             // the application rebuilds the entity. An entity with neither is
             // omitted; see `dxf_skips_aec_entity`.
-            let graphics = e.common.graphic_data.as_deref().unwrap_or_default();
+            let graphics = e.common.graphic_data().unwrap_or_default();
             if graphics.is_empty() && self.toolset_references_missing(e.common.handle, data) {
                 return Ok(());
             }
@@ -2829,7 +2829,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_entity_type("ACAD_PROXY_ENTITY")?;
                 // Proxy graphics belong to AcDbProxyEntity, not AcDbEntity.
                 let mut common = e.common.clone();
-                let graphics = common.graphic_data.take().unwrap_or_default();
+                let graphics = common.take_graphic_data().unwrap_or_default();
                 self.write_common_entity_data(&common, owner)?;
                 self.writer.write_subclass("AcDbProxyEntity")?;
                 let payload = crate::objects::semantic_property::encode_registered_class_envelope(
@@ -2858,7 +2858,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             // entity preamble; writing them in AcDbEntity as well makes
             // ACAD reject the entity.
             let mut common = e.common.clone();
-            let preamble_graphics = common.graphic_data.take().unwrap_or_default();
+            let preamble_graphics = common.take_graphic_data().unwrap_or_default();
             self.write_common_entity_data(&common, owner)?;
             self.writer.write_subclass("AcDbProxyEntity")?;
             let graphics = data.graphics.data();
@@ -4287,7 +4287,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_handle(330, owner)?;
 
         // Write xdictionary group
-        if let Some(xdict) = common.xdictionary_handle {
+        if let Some(xdict) = common.xdictionary_handle() {
             if xdict != Handle::NULL
                 && (self.valid_handles.is_empty() || self.valid_handles.contains(&xdict))
             {
@@ -4298,13 +4298,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // Write reactor group (filter out reactors pointing to non-existent objects)
-        if !common.reactors.is_empty() {
+        if !common.reactors().is_empty() {
             let valid_reactors: Cow<'_, [Handle]> = if self.valid_handles.is_empty() {
-                Cow::Borrowed(&common.reactors)
+                Cow::Borrowed(&common.reactors())
             } else {
                 Cow::Owned(
                     common
-                        .reactors
+                        .reactors()
                         .iter()
                         .copied()
                         .filter(|r| self.valid_handles.contains(r))
@@ -4329,7 +4329,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         self.writer.write_string(8, &common.layer)?;
 
-        if let Some(graphics) = common.graphic_data.as_deref() {
+        if let Some(graphics) = common.graphic_data().as_deref() {
             if self.dxf_version >= DxfVersion::AC1024 {
                 self.writer.write_i64(160, graphics.len() as i64)?;
             } else {
@@ -4349,9 +4349,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // the linetype as AutoCAD writes it. ByLayer has no group; ByBlock names the
         // `ByBlock` MATERIAL object (a DWG has a flag for it instead of a handle).
         if self.dxf_version >= DxfVersion::AC1021 {
-            let handle = match common.material_flags {
+            let handle = match common.material_flags() {
                 0b01 => self.byblock_material,
-                0b11 => common.material_handle,
+                0b11 => common.material_handle(),
                 _ => None,
             };
             if let Some(handle) = handle.filter(|h| {
@@ -4360,8 +4360,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_handle(347, handle)?;
             }
             // Shadow display: 0 (casts and receives) has no group.
-            if common.shadow_flags != 0 {
-                self.writer.write_byte(284, common.shadow_flags)?;
+            if common.shadow_flags() != 0 {
+                self.writer.write_byte(284, common.shadow_flags())?;
             }
         }
 
@@ -4375,7 +4375,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             if let Some(tc) = common.color.to_true_color_value() {
                 self.writer.write_i32(420, tc)?;
             }
-            if let Some(name) = &common.color_name {
+            if let Some(name) = &common.color_name() {
                 self.writer.write_string(430, name)?;
             }
         }
@@ -4392,11 +4392,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // Named plot style (R2000+, `$PSTYLEMODE 0`): the placeholder the entity points at,
         // as the LAYER writer does. ByLayer/ByBlock have no handle.
-        if self.dxf_version >= DxfVersion::AC1015 && matches!(common.plotstyle_flags, 1 | 2) {
-            self.writer.write_i16(380, i16::from(common.plotstyle_flags))?;
+        if self.dxf_version >= DxfVersion::AC1015 && matches!(common.plotstyle_flags(), 1 | 2) {
+            self.writer.write_i16(380, i16::from(common.plotstyle_flags()))?;
         }
-        if self.dxf_version >= DxfVersion::AC1015 && common.plotstyle_flags == 0b11 {
-            if let Some(handle) = common.plotstyle_handle.filter(|h| {
+        if self.dxf_version >= DxfVersion::AC1015 && common.plotstyle_flags() == 0b11 {
+            if let Some(handle) = common.plotstyle_handle().filter(|h| {
                 !h.is_null() && (self.valid_handles.is_empty() || self.valid_handles.contains(h))
             }) {
                 self.writer.write_handle(390, handle)?;
@@ -4416,9 +4416,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         if self.dxf_version >= DxfVersion::AC1024 {
             for handle in [
-                common.full_visual_style_handle,
-                common.face_visual_style_handle,
-                common.edge_visual_style_handle,
+                common.full_visual_style_handle(),
+                common.face_visual_style_handle(),
+                common.edge_visual_style_handle(),
             ]
             .into_iter()
             .flatten()
@@ -4459,7 +4459,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
             Ok(())
         } else {
-            let graphics = entity.common.graphic_data.as_deref().unwrap_or_default();
+            let graphics = entity.common.graphic_data().unwrap_or_default();
             let has_graphics = !graphics.is_empty();
             let mut data = ProxyEntityData {
                 proxy_id: 498,
@@ -4497,7 +4497,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
             self.writer.write_entity_type("ACAD_PROXY_ENTITY")?;
             let mut common = entity.common.clone();
-            common.graphic_data = None;
+            common.extras_mut().graphic_data = None;
             self.write_common_entity_data(&common, owner)?;
             self.writer.write_subclass("AcDbProxyEntity")?;
             self.write_proxy_body_dxf(
@@ -4512,7 +4512,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             )?;
             // Unknown entities bypass the shared XDATA wrapper because their
             // saved DXF groups may already contain it. This new proxy does not.
-            self.write_xdata(&entity.common.extended_data)
+            self.write_xdata(&entity.common.extended_data())
         }
     }
 
@@ -4694,7 +4694,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_i16(70, flags)?;
 
         // XDATA precedes the child VERTEX/SEQEND records.
-        self.write_xdata(&polyline.common.extended_data)?;
+        self.write_xdata(&polyline.common.extended_data())?;
 
         // VERTEX and SEQEND are owned by the polyline entity
         let polyline_handle = polyline.common.handle;
@@ -4769,7 +4769,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_normal(polyline.normal)?;
 
         // XDATA precedes the child VERTEX/SEQEND records.
-        self.write_xdata(&polyline.common.extended_data)?;
+        self.write_xdata(&polyline.common.extended_data())?;
 
         // VERTEX and SEQEND are owned by the polyline entity
         let polyline_handle = polyline.common.handle;
@@ -4889,7 +4889,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // XDATA precedes the child records in the legacy form; LWPOLYLINE has
         // no child records, so it goes at the end of the entity's own codes.
-        self.write_xdata(&polyline.common.extended_data)?;
+        self.write_xdata(&polyline.common.extended_data())?;
         Ok(())
     }
 
@@ -5069,7 +5069,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn mtext_column_xdata(&self, mtext: &MText) -> Option<ExtendedDataRecord> {
         if self.dxf_version < DxfVersion::AC1021
             || self.dxf_version >= DxfVersion::AC1032
-            || MTextColumnData::in_acad_xdata(&mtext.common.extended_data)
+            || MTextColumnData::in_acad_xdata(&mtext.common.extended_data())
         {
             return None;
         }
@@ -5859,7 +5859,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // XDATA precedes the child ATTRIB/SEQEND records.
-        self.write_xdata(&insert.common.extended_data)?;
+        self.write_xdata(&insert.common.extended_data())?;
 
         // Write the sequence even if only its terminator remains
         if insert.has_attribute_sequence() {
@@ -5959,7 +5959,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // XDATA precedes the child VERTEX/SEQEND records.
-        self.write_xdata(&polyline.common.extended_data)?;
+        self.write_xdata(&polyline.common.extended_data())?;
 
         // Write vertices with proper subclass markers
         let polyline_handle = polyline.handle();
@@ -6450,7 +6450,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // XDATA precedes the parent INSERT's child SEQEND record.
-        self.write_xdata(&attrib.common.extended_data)?;
+        self.write_xdata(&attrib.common.extended_data())?;
 
         Ok(())
     }
@@ -6466,7 +6466,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         {
             Some(style) => {
                 let style = style
-                    .with_overrides(&leader.common.extended_data)
+                    .with_overrides(&leader.common.extended_data())
                     .unwrap_or_else(|| style.clone());
                 let scale = if style.dimscale.is_finite() && style.dimscale != 0.0 {
                     style.dimscale.abs()
@@ -10666,7 +10666,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             };
             let handle = entity.common.handle;
             if data.raw_dxf_codes.is_some()
-                || entity.common.graphic_data.as_deref().is_some_and(|g| !g.is_empty())
+                || entity.common.graphic_data().as_deref().is_some_and(|g| !g.is_empty())
                 || !set.contains(&handle)
             {
                 continue;
@@ -12402,14 +12402,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_string(0, if template { "TABLETEMPLATE" } else { "TABLECONTENT" })?;
         self.writer.write_handle(5, table.common.handle)?;
-        if !table.common.reactors.is_empty() {
+        if !table.common.reactors().is_empty() {
             self.writer.write_string(102, "{ACAD_REACTORS")?;
-            for reactor in &table.common.reactors {
+            for reactor in table.common.reactors() {
                 self.writer.write_handle(330, *reactor)?;
             }
             self.writer.write_string(102, "}")?;
         }
-        if let Some(xdictionary) = table.common.xdictionary_handle {
+        if let Some(xdictionary) = table.common.xdictionary_handle() {
             self.writer.write_string(102, "{ACAD_XDICTIONARY")?;
             self.writer.write_handle(360, xdictionary)?;
             self.writer.write_string(102, "}")?;
@@ -13048,7 +13048,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_i16(72, mesh.face_count() as i16)?;
 
         // XDATA precedes the child VERTEX/SEQEND records.
-        self.write_xdata(&mesh.common.extended_data)?;
+        self.write_xdata(&mesh.common.extended_data())?;
 
         // Write vertices with proper subclass markers
         for vertex in mesh.vertices.iter() {
@@ -13374,7 +13374,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // XDATA precedes the child VERTEX/SEQEND records.
-        self.write_xdata(&mesh.common.extended_data)?;
+        self.write_xdata(&mesh.common.extended_data())?;
 
         // VERTEX and SEQEND are owned by the mesh entity
         let mesh_handle = mesh.common.handle;
@@ -13396,7 +13396,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             if vertex.flags != 0 {
                 self.writer.write_i16(70, vertex.flags)?;
             }
-            self.write_xdata(&common.extended_data)?;
+            self.write_xdata(&common.extended_data())?;
         }
 
         // Write SEQEND
@@ -13723,7 +13723,7 @@ fn aec_written_as_proxy(entity: &EntityType) -> bool {
     };
     data.raw_dxf_codes.is_none()
         && e.common
-            .graphic_data
+            .graphic_data()
             .as_deref()
             .is_some_and(|graphics| !graphics.is_empty())
 }

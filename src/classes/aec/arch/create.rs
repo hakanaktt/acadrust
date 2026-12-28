@@ -3,7 +3,8 @@
 use super::{ToolsetEntity, ArchKind, ToolsetObject};
 use crate::classes::{DxfClass, ProxyFlags};
 use crate::entities::{
-    EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData, ProxyGraphicRecord, ProxyGraphics,
+    EntityCommon, EntityExtras, EntityType, ExtendedEntity, ExtendedEntityData, ProxyGraphicRecord,
+    ProxyGraphics,
 };
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -351,7 +352,11 @@ fn construct(
         owner_handle: document.header.model_space_block_handle,
         layer,
         layer_handle: Some(layer_handle),
-        graphic_data,
+        extras: EntityExtras {
+            graphic_data,
+            ..EntityExtras::default()
+        }
+        .into_option(),
         ..EntityCommon::default()
     };
     let mut writer = DwgObjectWriter::new(&document)?;
@@ -365,7 +370,7 @@ fn construct(
         }
         entity_tail(w, kind);
     });
-    let mut data = ToolsetEntity::from_parts(name, cpp, common.graphic_data.as_deref());
+    let mut data = ToolsetEntity::from_parts(name, cpp, common.graphic_data());
     data.dwg_type_code = type_code;
     data.dwg_handle_bits = handle_bits;
     data.dwg_source_version = Some(DxfVersion::AC1032);

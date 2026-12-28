@@ -40,7 +40,7 @@ fn check_names(dwg: bool) {
     let mut line = Line::new();
     let mut data = ExtendedDataRecord::new(marker);
     data.add_value(XDataValue::String("keep".into()));
-    line.common.extended_data.upsert_record(data);
+    line.common.extras_mut().extended_data.upsert_record(data);
     doc.add_entity(EntityType::Line(line)).unwrap();
 
     for _ in 0..2 {

@@ -1208,13 +1208,13 @@ fn object_property(doc: &CadDocument, e: &EntityType, prop: &str) -> Option<Prop
                 ((a as f64) * 100.0 / 255.0).round().to_string()
             }
         }),
-        "PlotStyleName" => PropVal::Text(match (c.plotstyle_flags, c.plotstyle_handle) {
+        "PlotStyleName" => PropVal::Text(match (c.plotstyle_flags(), c.plotstyle_handle()) {
             (1, _) => "ByBlock".into(),
             (3, Some(h)) => named_object_name(doc, h)?,
             _ if doc.header.plotstyle_mode => "ByColor".into(),
             _ => "ByLayer".into(),
         }),
-        "Material" => PropVal::Text(match (c.material_flags, c.material_handle) {
+        "Material" => PropVal::Text(match (c.material_flags(), c.material_handle()) {
             (1, _) => "ByBlock".into(),
             (3, Some(h)) => named_object_name(doc, h)?,
             _ => "ByLayer".into(),
@@ -2875,7 +2875,7 @@ impl CadDocument {
         }
 
         // ACAD_XDICTIONARY of the host (reuse an existing one).
-        let existing = self.text_host(host, |common, _, _| common.xdictionary_handle)?;
+        let existing = self.text_host(host, |common, _, _| common.xdictionary_handle())?;
         let xdict = match existing {
             Some(h) if matches!(self.objects.get(&h), Some(ObjectType::Dictionary(_))) => h,
             _ => {
@@ -2951,7 +2951,7 @@ impl CadDocument {
         self.register_fields(all);
 
         self.text_host(host, |common, text, _| {
-            common.xdictionary_handle = Some(xdict);
+            common.extras_mut().xdictionary_handle = Some(xdict);
             *text = display;
         })?;
         Some(container)
@@ -3318,7 +3318,7 @@ impl CadDocument {
                     m.attachment_point as i32,
                     m.common.color,
                     m.style,
-                    if m.common.xdictionary_handle.is_some() {
+                    if m.common.xdictionary_handle().is_some() {
                         ""
                     } else {
                         m.value.as_str()
@@ -3370,7 +3370,7 @@ impl CadDocument {
                 .map(|(cell, m)| {
                     let mut m = m.clone();
                     if field_cells.contains(cell) {
-                        m.common.xdictionary_handle = Some(Handle::NULL);
+                        m.common.extras_mut().xdictionary_handle = Some(Handle::NULL);
                     }
                     key(&EntityType::MText(Box::new(m))).unwrap_or_default()
                 })
@@ -3472,7 +3472,7 @@ impl CadDocument {
         for (cell, mut m) in texts {
             m.common.owner_handle = owner;
             if let Some((xdict, value)) = carried.get(&cell) {
-                m.common.xdictionary_handle = Some(*xdict);
+                m.common.extras_mut().xdictionary_handle = Some(*xdict);
                 m.value = value.clone();
             }
             if let Ok(h) = self.add_entity(EntityType::MText(Box::new(m))) {
@@ -3699,7 +3699,7 @@ impl CadDocument {
     }
 
     pub fn remove_text_field(&mut self, host: Handle) -> bool {
-        let Some(Some(xdict)) = self.text_host(host, |common, _, _| common.xdictionary_handle)
+        let Some(Some(xdict)) = self.text_host(host, |common, _, _| common.xdictionary_handle())
         else {
             return false;
         };
@@ -3735,7 +3735,7 @@ impl CadDocument {
         };
         if now_empty {
             self.objects.remove(&xdict);
-            self.text_host(host, |common, _, _| common.xdictionary_handle = None);
+            self.text_host(host, |common, _, _| common.extras_mut().xdictionary_handle = None);
         }
         true
     }

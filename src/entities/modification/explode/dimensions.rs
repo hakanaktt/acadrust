@@ -283,7 +283,7 @@ pub(crate) fn explode_dimension_measured(
     let overridden = style
         .cloned()
         .unwrap_or_else(DimStyle::standard)
-        .with_overrides(&common.extended_data);
+        .with_overrides(&common.extended_data());
     let style = overridden.as_ref().or(style);
 
     // DIMCLRE, DIMCLRD and DIMCLRT, and DIMLWE and DIMLWD; ByBlock is the
@@ -311,8 +311,8 @@ pub(crate) fn explode_dimension_measured(
         }
         if let Some(color) = color {
             own.color = color;
-            own.color_name = None;
-            own.color_book_handle = None;
+            own.extras_mut().color_name = None;
+            own.extras_mut().color_book_handle = None;
         }
         if let Some(weight) = weight {
             own.line_weight = weight;
@@ -644,8 +644,8 @@ pub(crate) fn explode_dimension_measured(
         if let Some(color) = text_colour {
             let part = text.common_mut();
             part.color = color;
-            part.color_name = None;
-            part.color_book_handle = None;
+            part.extras_mut().color_name = None;
+            part.extras_mut().color_book_handle = None;
         }
         if let (EntityType::MText(m), Some(rotation)) = (&mut text, text_rotation) {
             m.rotation = rotation;

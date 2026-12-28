@@ -132,7 +132,7 @@ pub fn set_continuous_wall(
         };
         set_wall(
             data,
-            &mut extended.common.graphic_data,
+            &mut extended.common.extras_mut().graphic_data,
             points[index],
             points[index + 1],
             width,

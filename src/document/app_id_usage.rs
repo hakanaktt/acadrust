@@ -51,24 +51,24 @@ impl CadDocument {
     /// mesh vertices included: what the writers put on the entities they write.
     fn each_entity_xdata(&self, note: &mut impl FnMut(&ExtendedData)) {
         for entity in &self.entities {
-            note(&entity.common().extended_data);
+            note(&entity.common().extended_data());
             match entity.as_ref() {
                 EntityType::Insert(insert) => insert
                     .attributes
                     .iter()
-                    .for_each(|a| note(&a.common.extended_data)),
+                    .for_each(|a| note(&a.common.extended_data())),
                 EntityType::PolyfaceMesh(mesh) => {
                     mesh.vertices
                         .iter()
-                        .for_each(|v| note(&v.common.extended_data));
+                        .for_each(|v| note(&v.common.extended_data()));
                     mesh.faces
                         .iter()
-                        .for_each(|f| note(&f.common.extended_data));
+                        .for_each(|f| note(&f.common.extended_data()));
                 }
                 EntityType::PolygonMesh(mesh) => mesh
                     .vertices
                     .iter()
-                    .for_each(|v| note(&v.common.extended_data)),
+                    .for_each(|v| note(&v.common.extended_data())),
                 _ => {}
             }
         }
@@ -232,6 +232,7 @@ mod tests {
         let raw = doc.app_ids.get("RAW").unwrap().handle;
         let mut line = Line::default();
         line.common
+            .extras_mut()
             .extended_data
             .add_record(ExtendedDataRecord::new("used"));
         doc.add_entity(EntityType::Line(line)).unwrap();

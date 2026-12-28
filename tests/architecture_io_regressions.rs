@@ -358,7 +358,7 @@ fn dxf_export_writes_arch_proxy_graphics_as_a_proxy_entity() {
     let EntityType::Extended(entity) = doc.get_entity_mut(wall).unwrap() else {
         panic!()
     };
-    entity.common.graphic_data = Some(vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    entity.common.extras_mut().graphic_data = Some(vec![1, 2, 3, 4, 5, 6, 7, 8]);
     let writer = DxfWriter::new(&doc);
     assert!(writer.omitted_aec_records().is_empty());
     let bytes = writer.write_to_vec().unwrap();
@@ -430,7 +430,7 @@ fn dxf_export_drops_xdata_handles_that_point_at_omitted_arch_objects() {
     record
         .values
         .push(acadrust::xdata::XDataValue::Handle(layer));
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     doc.add_entity(EntityType::Line(line)).unwrap();
     let text = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
     let lines: Vec<_> = text.lines().map(str::trim).collect();

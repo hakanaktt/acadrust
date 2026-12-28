@@ -634,7 +634,7 @@ pub(super) fn named_dictionary<'a>(document: &'a CadDocument, name: &str) -> Opt
 
 fn sets_dictionary(document: &CadDocument, object: Handle) -> Option<Handle> {
     let extension = match document.get_entity(object) {
-        Some(entity) => entity.common().xdictionary_handle,
+        Some(entity) => entity.common().xdictionary_handle(),
         None => document.extension_dictionary_handle(object),
     };
     entry(dictionary(document, extension?)?, SETS).filter(|handle| dictionary(document, *handle).is_some())

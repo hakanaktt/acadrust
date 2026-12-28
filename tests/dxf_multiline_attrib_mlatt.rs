@@ -131,7 +131,7 @@ fn compare(version: DxfVersion) {
         "{version:?} ATTDEF insertion"
     );
     assert_eq!(
-        b.common.xdictionary_handle, None,
+        b.common.xdictionary_handle(), None,
         "{version:?} ATTDEF xdictionary"
     );
 
@@ -155,7 +155,7 @@ fn compare(version: DxfVersion) {
         "{version:?} ATTRIB insertion"
     );
     assert_eq!(
-        b.common.xdictionary_handle, None,
+        b.common.xdictionary_handle(), None,
         "{version:?} ATTRIB xdictionary"
     );
 }

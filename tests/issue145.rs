@@ -66,12 +66,12 @@ fn graphics_only_unknown_entities_survive_ascii_and_binary_dxf() {
         app.handle = doc.allocate_handle();
         doc.app_ids.add(app).unwrap();
         let mut custom = UnknownEntity::new("MYVENDOR_ENTITY");
-        custom.common.graphic_data = Some(graphics());
+        custom.common.extras_mut().graphic_data = Some(graphics());
         custom.common.color = Color::from_rgb(12, 34, 56);
         custom.common.linetype_scale = 2.5;
         let mut xdata = ExtendedDataRecord::new("VENDOR_DATA");
         xdata.values.push(XDataValue::String("preserved".into()));
-        custom.common.extended_data.add_record(xdata);
+        custom.common.extras_mut().extended_data.add_record(xdata);
         assert_eq!(custom.common.proxy_graphics().unwrap().records.len(), 1);
         let handle = doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
         for binary in [false, true] {
@@ -125,7 +125,7 @@ fn graphics_only_unknown_entities_survive_ascii_and_binary_dxf() {
             assert_eq!(common.color, Color::from_rgb(12, 34, 56));
             assert_eq!(common.linetype_scale, 2.5);
             assert!(common
-                .extended_data
+                .extended_data()
                 .records()
                 .iter()
                 .any(|record| record.application_name == "VENDOR_DATA"
@@ -206,7 +206,7 @@ fn opaque_drawing(
     let mut custom = UnknownEntity::new("MYVENDOR_ENTITY");
     custom.common.handle = handle;
     custom.common.owner_handle = doc.header.model_space_block_handle;
-    custom.common.graphic_data = with_graphics.then(graphics);
+    custom.common.extras_mut().graphic_data = with_graphics.then(graphics);
     custom.dwg_type_code = class_id;
     custom.raw_dwg_data = Some(raw);
     custom.dwg_handle_bits = handle_bits;
@@ -276,7 +276,7 @@ fn unknown_dwg_class_payload_text_and_references_survive_dxf_conversion() {
 fn unusable_opaque_data_keeps_graphics_without_fabricating_a_payload() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let mut custom = UnknownEntity::new("BROKEN_VENDOR");
-    custom.common.graphic_data = Some(graphics());
+    custom.common.extras_mut().graphic_data = Some(graphics());
     custom.raw_dwg_data = Some(vec![0xff]);
     custom.dwg_source_version = Some(DxfVersion::AC1032);
     let handle = doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();

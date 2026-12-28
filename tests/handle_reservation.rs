@@ -129,14 +129,14 @@ fn every_common_raw_carrier_refuses_without_discard() {
                     version,
                 }))
             }
-            1 => c.graphic_data = Some(vec![]),
+            1 => c.extras_mut().graphic_data = Some(vec![]),
             2 => {
-                c.r12_metadata = Some(R12EntityMetadata {
+                c.extras_mut().r12_metadata = Some(R12EntityMetadata {
                     viewport: None,
                     child_viewports: vec![],
                 })
             }
-            3 => c.has_ds_data = true,
+            3 => c.extras_mut().has_ds_data = true,
             _ => panic!("no case {case}"),
         }
         assert_public_coverage_refusal(d);

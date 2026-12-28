@@ -34,7 +34,7 @@ fn dimension(overrides: &[(i16, XDataValue)]) -> EntityType {
             r.add_value(value.clone());
         }
         r.add_value(XDataValue::ControlString("}".into()));
-        d.base.common.extended_data.upsert_record(r);
+        d.base.common.extras_mut().extended_data.upsert_record(r);
     }
     EntityType::Dimension(Box::new(Dimension::Linear(d)))
 }

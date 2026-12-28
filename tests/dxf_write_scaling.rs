@@ -39,7 +39,7 @@ fn drawing(n: usize) -> CadDocument {
         dictionary.hard_owner = true;
         let handle = dictionary.handle;
         doc.objects.insert(handle, ObjectType::Dictionary(dictionary));
-        doc.get_entity_mut(line).unwrap().common_mut().xdictionary_handle = Some(handle);
+        doc.get_entity_mut(line).unwrap().common_mut().extras_mut().xdictionary_handle = Some(handle);
     }
     doc
 }

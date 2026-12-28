@@ -324,7 +324,7 @@ fn field_cell_text_survives_a_block_redraw_after_a_row_is_added() {
         .entity_handles
         .iter()
         .filter_map(|h| match doc.get_entity(*h) {
-            Some(EntityType::MText(m)) => m.common.xdictionary_handle,
+            Some(EntityType::MText(m)) => m.common.xdictionary_handle(),
             _ => None,
         })
         .collect();

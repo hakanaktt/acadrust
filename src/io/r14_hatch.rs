@@ -50,7 +50,7 @@ pub(crate) fn convert_r14_hatches(document: &mut CadDocument) {
         .filter_map(|entity| match entity {
             EntityType::Insert(insert)
                 if insert.block_name.starts_with('*')
-                    && insert.common.extended_data.get_record("ACAD").is_some_and(|record| {
+                    && insert.common.extended_data().get_record("ACAD").is_some_and(|record| {
                         record
                             .values
                             .iter()
@@ -103,7 +103,7 @@ pub(crate) fn convert_r14_hatches(document: &mut CadDocument) {
 
 /// The HATCH an R14 hatch INSERT stands for, in world placement.
 fn hatch_of(document: &CadDocument, insert: &Insert, dropped_apps: &[u64]) -> Option<Hatch> {
-    let record = insert.common.extended_data.get_record("ACAD")?;
+    let record = insert.common.extended_data().get_record("ACAD")?;
     let start = record
         .values
         .iter()
@@ -128,10 +128,11 @@ fn hatch_of(document: &CadDocument, insert: &Insert, dropped_apps: &[u64]) -> Op
     hatch.common = insert.common.clone();
     hatch.common.raw_record = None;
     for name in DROPPED_APPS {
-        hatch.common.extended_data.remove_record(name);
+        hatch.common.extras_mut().extended_data.remove_record(name);
     }
     hatch
         .common
+        .extras_mut()
         .extended_data
         .raw_dwg_eed
         .retain(|(app, _)| !dropped_apps.contains(app));
@@ -373,11 +374,11 @@ mod tests {
             r(0.0000000958860207),
             XDataValue::ControlString("}".into()),
         ];
-        insert.common.extended_data.add_record(acad);
+        insert.common.extras_mut().extended_data.add_record(acad);
         // A mirrored one also tags the block it drew.
         let mut tag = ExtendedDataRecord::new("AcDbBlockRepETag");
         tag.values = vec![XDataValue::Integer16(1), XDataValue::Integer32(324)];
-        insert.common.extended_data.add_record(tag);
+        insert.common.extras_mut().extended_data.add_record(tag);
         let handle = document.add_entity(EntityType::Insert(Box::new(insert))).expect("insert");
 
         convert_r14_hatches(&mut document);
@@ -398,8 +399,8 @@ mod tests {
         assert!(close(line.base_point.x, 36144.85583110281) && close(line.base_point.y, 14.29414981930313));
         assert!(close(line.offset.x, -4.216506632395166) && close(line.offset.y, 4.216506632395162));
         assert!(close(hatch.seed_points[0].x, 36144.85583110281));
-        assert!(hatch.common.extended_data.get_record("ACAD").is_none());
-        assert!(hatch.common.extended_data.get_record("AcDbBlockRepETag").is_none());
+        assert!(hatch.common.extended_data().get_record("ACAD").is_none());
+        assert!(hatch.common.extended_data().get_record("AcDbBlockRepETag").is_none());
         assert!(document.block_records.get("*X309").is_none(), "the block goes");
     }
 }

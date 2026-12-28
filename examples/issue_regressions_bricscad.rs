@@ -33,7 +33,7 @@ fn modern_document(version: DxfVersion) -> CadDocument {
     document.add_entity(EntityType::Line(line)).unwrap();
     let mut color_line = Line::from_points(Vector3::UNIT_Y, Vector3::new(10.0, 1.0, 0.0));
     color_line.common.color = Color::from_rgb(13, 24, 35);
-    color_line.common.color_name = Some("MYBOOK$MYCOLOR".to_string());
+    color_line.common.extras_mut().color_name = Some("MYBOOK$MYCOLOR".to_string());
     document.add_entity(EntityType::Line(color_line)).unwrap();
 
     let mut solid = Solid3D::from_sab(SabWriter::write(&build_box(

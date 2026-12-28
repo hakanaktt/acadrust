@@ -40,56 +40,40 @@ fn common(c: &EntityCommon, u: &mut HandleUsage) -> Result<()> {
         color: _,
         line_weight: _,
         linetype: _,
-        linetype_handle: _,
         linetype_scale: _,
         transparency: _,
-        color_name: _,
         invisible: _,
-        extended_data: _,
-        graphic_data: _,
-        reactors: _,
-        xdictionary_handle: _,
         owner_handle: _,
-        color_book_handle: _,
-        full_visual_style_handle: _,
-        face_visual_style_handle: _,
-        edge_visual_style_handle: _,
-        material_flags: _,
-        material_handle: _,
-        shadow_flags: _,
-        plotstyle_flags: _,
-        plotstyle_handle: _,
         entity_mode: _,
-        r12_metadata: _,
-        has_ds_data: _,
+        extras: _,
         raw_record: _,
     } = c;
 
     if c.raw_record.is_some() {
         return Err(u.unsupported("common.raw_record"));
     }
-    if c.graphic_data.is_some() {
+    if c.graphic_data().is_some() {
         return Err(u.unsupported("common.graphic_data"));
     }
-    if c.r12_metadata.is_some() {
+    if c.r12_metadata().is_some() {
         return Err(u.unsupported("common.r12_metadata"));
     }
-    if c.has_ds_data {
+    if c.has_ds_data() {
         return Err(u.unsupported("common.has_ds_data"));
     }
 
     u.optional(c.layer_handle);
-    u.optional(c.linetype_handle);
-    u.refs(&c.reactors);
-    u.optional(c.xdictionary_handle);
+    u.optional(c.linetype_handle());
+    u.refs(&c.reactors());
+    u.optional(c.xdictionary_handle());
     u.protect(c.owner_handle);
-    u.optional(c.color_book_handle);
-    u.optional(c.full_visual_style_handle);
-    u.optional(c.face_visual_style_handle);
-    u.optional(c.edge_visual_style_handle);
-    u.optional(c.material_handle);
-    u.optional(c.plotstyle_handle);
-    xdata(&c.extended_data, u)
+    u.optional(c.color_book_handle());
+    u.optional(c.full_visual_style_handle());
+    u.optional(c.face_visual_style_handle());
+    u.optional(c.edge_visual_style_handle());
+    u.optional(c.material_handle());
+    u.optional(c.plotstyle_handle());
+    xdata(&c.extended_data(), u)
 }
 fn subentity(data: Option<&SubentityData>, u: &mut HandleUsage) -> Result<()> {
     if let Some(SubentityData {
@@ -970,21 +954,21 @@ mod slot_tests {
         }
         {
             let mut c = EntityCommon::default();
-            c.linetype_handle = Some(Handle::new(HIGH));
+            c.extras_mut().linetype_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "linetype_handle");
         }
         {
             let mut c = EntityCommon::default();
-            c.reactors = vec![Handle::new(HIGH)];
+            c.extras_mut().reactors = vec![Handle::new(HIGH)];
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "reactors");
         }
         {
             let mut c = EntityCommon::default();
-            c.xdictionary_handle = Some(Handle::new(HIGH));
+            c.extras_mut().xdictionary_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "xdictionary_handle");
@@ -998,42 +982,42 @@ mod slot_tests {
         }
         {
             let mut c = EntityCommon::default();
-            c.color_book_handle = Some(Handle::new(HIGH));
+            c.extras_mut().color_book_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "color_book_handle");
         }
         {
             let mut c = EntityCommon::default();
-            c.full_visual_style_handle = Some(Handle::new(HIGH));
+            c.extras_mut().full_visual_style_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "full_visual_style_handle");
         }
         {
             let mut c = EntityCommon::default();
-            c.face_visual_style_handle = Some(Handle::new(HIGH));
+            c.extras_mut().face_visual_style_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "face_visual_style_handle");
         }
         {
             let mut c = EntityCommon::default();
-            c.edge_visual_style_handle = Some(Handle::new(HIGH));
+            c.extras_mut().edge_visual_style_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "edge_visual_style_handle");
         }
         {
             let mut c = EntityCommon::default();
-            c.material_handle = Some(Handle::new(HIGH));
+            c.extras_mut().material_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "material_handle");
         }
         {
             let mut c = EntityCommon::default();
-            c.plotstyle_handle = Some(Handle::new(HIGH));
+            c.extras_mut().plotstyle_handle = Some(Handle::new(HIGH));
             let mut u = HandleUsage::new();
             common(&c, &mut u).unwrap();
             assert_eq!(u.max, HIGH, "plotstyle_handle");

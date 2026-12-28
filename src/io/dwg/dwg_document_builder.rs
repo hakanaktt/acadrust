@@ -470,17 +470,12 @@ enum PendingVertexCommon {
 }
 
 fn split_subentity_common(common: EntityCommon) -> (String, Option<Box<SubentityData>>) {
-    let EntityCommon {
-        layer,
-        extended_data,
-        reactors,
-        xdictionary_handle,
-        ..
-    } = common;
+    let EntityCommon { layer, extras, .. } = common;
+    let extras = extras.map(|extras| *extras).unwrap_or_default();
     let data = SubentityData {
-        extended_data,
-        reactors,
-        xdictionary_handle,
+        extended_data: extras.extended_data,
+        reactors: extras.reactors,
+        xdictionary_handle: extras.xdictionary_handle,
     };
     (layer, (!data.is_empty()).then(|| Box::new(data)))
 }
@@ -517,9 +512,13 @@ impl PendingVertexCommon {
                     invisible: appearance.invisible,
                     line_weight: appearance.line_weight,
                     linetype_scale: appearance.linetype_scale,
-                    extended_data,
-                    reactors,
-                    xdictionary_handle,
+                    extras: EntityExtras {
+                        extended_data,
+                        reactors,
+                        xdictionary_handle,
+                        ..EntityExtras::default()
+                    }
+                    .into_option(),
                     ..EntityCommon::new()
                 }
             }
@@ -3788,18 +3787,18 @@ impl DwgDocumentBuilder {
                     }
                 };
                 for_each_mut(&mut document.entities, |entity| {
-                    let records = decoded(&entity.common().extended_data);
+                    let records = decoded(&entity.common().extended_data());
                     if !records.is_empty() {
-                        attach(&mut std::sync::Arc::make_mut(entity).common_mut().extended_data, records);
+                        attach(&mut std::sync::Arc::make_mut(entity).common_mut().extras_mut().extended_data, records);
                     }
                     // An INSERT holds its attributes itself, a mesh its vertices and faces:
                     // they are not among the entities.
                     if crate::document::part_commons(entity)
-                        .any(|part| !part.extended_data.raw_dwg_eed.is_empty())
+                        .any(|part| !part.extended_data().raw_dwg_eed.is_empty())
                     {
                         crate::document::for_each_part_common(std::sync::Arc::make_mut(entity), &mut |part| {
-                            let records = decoded(&part.extended_data);
-                            attach(&mut part.extended_data, records);
+                            let records = decoded(&part.extended_data());
+                            attach(&mut part.extras_mut().extended_data, records);
                         });
                     }
                     // Nor are the VERTEX and SEQEND records an entity holds itself.
@@ -3834,7 +3833,7 @@ impl DwgDocumentBuilder {
                     // R2007 to R2013 keep MTEXT columns in ACAD extended data.
                     let columns = match entity.as_ref() {
                         EntityType::MText(m) if m.column_data.column_type == 0 => {
-                            MTextColumnData::from_acad_xdata(&m.common.extended_data)
+                            MTextColumnData::from_acad_xdata(&m.common.extended_data())
                         }
                         _ => None,
                     };
@@ -4796,7 +4795,7 @@ impl DwgDocumentBuilder {
                             reader,
                             self.obj_reader.version(),
                             self.obj_reader.dxf_version(),
-                            entity_common.graphic_data.clone().unwrap_or_default(),
+                            entity_common.graphic_data().unwrap_or_default().to_vec(),
                             entity_common.handle.value(),
                         ),
                         #[expect(clippy::unreachable, reason = "the outer arm matched only these object types")]
@@ -5907,7 +5906,7 @@ impl DwgDocumentBuilder {
                     entities::read_seqend(reader);
                     let appearance = PendingChildAppearance::from_common(&entity_common);
                     let handle = entity_common.handle;
-                    let linetype_handle = entity_common.linetype_handle;
+                    let linetype_handle = entity_common.linetype_handle();
                     let mut common = entity_common;
                     let linetype = std::mem::take(&mut common.linetype);
                     let (_, data) = split_subentity_common(common);
@@ -6092,7 +6091,7 @@ impl DwgDocumentBuilder {
                         reader,
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
-                        entity_common.has_ds_data,
+                        entity_common.has_ds_data(),
                     );
                     let mut e = Solid3D::new();
                     e.common = entity_common;
@@ -6142,7 +6141,7 @@ impl DwgDocumentBuilder {
                         reader,
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
-                        entity_common.has_ds_data,
+                        entity_common.has_ds_data(),
                     );
                     let mut e = Region::new();
                     e.common = entity_common;
@@ -6183,7 +6182,7 @@ impl DwgDocumentBuilder {
                         reader,
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
-                        entity_common.has_ds_data,
+                        entity_common.has_ds_data(),
                     );
                     let mut e = Body::new();
                     e.common = entity_common;
@@ -6220,7 +6219,7 @@ impl DwgDocumentBuilder {
                     // Some native R2007 BODY records end after common handles
                     // and contain only byte padding, with no history slot.
                     if self.obj_reader.version().r2007_plus()
-                        && !e.common.has_ds_data
+                        && !e.common.has_ds_data()
                         && reader.handle_remaining_bits() >= 8
                     {
                         let h = reader.read_handle();
@@ -6247,7 +6246,7 @@ impl DwgDocumentBuilder {
                         reader,
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
-                        entity_common.has_ds_data,
+                        entity_common.has_ds_data(),
                         kind,
                     );
                     let mut e = Surface::new(kind);
@@ -6466,7 +6465,7 @@ impl DwgDocumentBuilder {
                                 let mut data = crate::classes::ToolsetEntity::from_parts(
                                     name,
                                     cpp,
-                                    entity_common.graphic_data.as_deref(),
+                                    entity_common.graphic_data().as_deref(),
                                 );
                                 data.dwg_type_code = type_code;
                                 data.dwg_handle_bits = reader.get_handle_bits();
@@ -7377,13 +7376,13 @@ impl DwgDocumentBuilder {
                     );
                     obj.common.handle = Handle::from(handle);
                     obj.common.owner_handle = owner_handle;
-                    obj.common.reactors = non_entity_data
+                    obj.common.extras_mut().reactors = non_entity_data
                         .reactors
                         .iter()
                         .copied()
                         .map(Handle::from)
                         .collect();
-                    obj.common.xdictionary_handle = non_entity_data
+                    obj.common.extras_mut().xdictionary_handle = non_entity_data
                         .xdictionary_handle
                         .map(Handle::from);
                     obj.name = name;
@@ -9719,14 +9718,18 @@ fn map_entity_common(
     common.layer_handle = (data.layer_handle != 0).then(|| Handle::from(data.layer_handle));
     // Line weight (raw DWG index byte → LineWeight)
     common.line_weight = LineWeight::from_dwg_index(data.line_weight);
-    // Reactors
-    common.reactors = data.reactors.iter().map(|&h| Handle::from(h)).collect();
-    // XDictionary handle
-    common.xdictionary_handle = data.xdictionary_handle.map(Handle::from);
-    common.color_book_handle = data.color_book_handle.map(Handle::from);
-    common.full_visual_style_handle = data.full_visual_style_handle.map(Handle::from);
-    common.face_visual_style_handle = data.face_visual_style_handle.map(Handle::from);
-    common.edge_visual_style_handle = data.edge_visual_style_handle.map(Handle::from);
+    // The rarely-set fields: one block, allocated only when one of them is set.
+    let mut extras = EntityExtras {
+        // Reactors
+        reactors: data.reactors.iter().map(|&h| Handle::from(h)).collect(),
+        // XDictionary handle
+        xdictionary_handle: data.xdictionary_handle.map(Handle::from),
+        color_book_handle: data.color_book_handle.map(Handle::from),
+        full_visual_style_handle: data.full_visual_style_handle.map(Handle::from),
+        face_visual_style_handle: data.face_visual_style_handle.map(Handle::from),
+        edge_visual_style_handle: data.edge_visual_style_handle.map(Handle::from),
+        ..EntityExtras::default()
+    };
     // Linetype (from flags + optional handle)
     // EntityCommon uses empty string for "ByLayer" convention
     common.linetype = match data.linetype_flags {
@@ -9740,22 +9743,22 @@ fn map_entity_common(
             .unwrap_or_default(),
         _ => String::new(),
     };
-    common.linetype_handle =
-        (data.linetype_handle != 0).then(|| Handle::from(data.linetype_handle));
+    extras.linetype_handle = (data.linetype_handle != 0).then(|| Handle::from(data.linetype_handle));
     // EED raw bytes for DWG round-trip
-    common.extended_data.raw_dwg_eed = data.common.eed_raw.clone();
+    extras.extended_data.raw_dwg_eed = data.common.eed_raw.clone();
     // Graphic data for DWG round-trip
-    common.graphic_data = data.graphic_data.clone();
+    extras.graphic_data = data.graphic_data.clone();
     // DWG round-trip: preserve entity_mode, material/plotstyle/shadow flags
     common.entity_mode = Some(data.entity_mode);
-    common.material_flags = data.material_flags;
-    common.material_handle = data.material_handle.map(Handle::from);
-    common.shadow_flags = data.shadow_flags;
-    common.plotstyle_flags = data.plotstyle_flags;
-    common.plotstyle_handle = data.plotstyle_handle.map(Handle::from);
+    extras.material_flags = data.material_flags;
+    extras.material_handle = data.material_handle.map(Handle::from);
+    extras.shadow_flags = data.shadow_flags;
+    extras.plotstyle_flags = data.plotstyle_flags;
+    extras.plotstyle_handle = data.plotstyle_handle.map(Handle::from);
     // R2013+: geometry-in-AcDs flag, needed to pair AcDs SAB blobs with the
     // right modeler entity in object-stream order.
-    common.has_ds_data = data.has_ds_data;
+    extras.has_ds_data = data.has_ds_data;
+    common.extras = extras.into_option();
     common
 }
 

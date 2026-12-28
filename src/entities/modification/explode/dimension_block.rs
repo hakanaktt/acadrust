@@ -32,12 +32,12 @@ pub(crate) fn dimension_block_entities(
     let mut dim = dim.clone();
     let common = &mut dim.base_mut().common;
     common.color = Color::ByBlock;
-    common.color_name = None;
-    common.color_book_handle = None;
+    common.extras_mut().color_name = None;
+    common.extras_mut().color_book_handle = None;
     common.line_weight = LineWeight::ByBlock;
     common.transparency = Transparency::ByBlock;
     common.linetype = String::new();
-    common.linetype_handle = None;
+    common.extras_mut().linetype_handle = None;
     let flat = dim.base().normal.distance(&Vector3::UNIT_Z) <= 1.0e-9;
     let ticks = arrows.iter().any(|a| matches!(a, DimensionArrow::Tick(_)));
     let mut parts = match &dim {

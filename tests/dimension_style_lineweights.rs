@@ -40,7 +40,7 @@ fn explode(
             record.add_value(XDataValue::Integer16(*value));
         }
         record.add_value(XDataValue::ControlString("}".into()));
-        base.common.extended_data.add_record(record);
+        base.common.extras_mut().extended_data.add_record(record);
     }
     doc.explode_entity(&EntityType::Dimension(Box::new(dimension)))
 }

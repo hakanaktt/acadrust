@@ -50,7 +50,7 @@ fn masonry_shell_walls_round_trip_after_move() {
         assert!(data.profiles[0].len() >= 2);
         if moved.is_none() {
             let before = data.profiles[0][0];
-            data.translate(&mut entity.common.graphic_data, delta).unwrap();
+            data.translate(&mut entity.common.extras_mut().graphic_data, delta).unwrap();
             moved = Some((entity.common.handle, before + delta, data.profiles[0][0]));
         }
     }
@@ -97,10 +97,10 @@ fn masonry_shell_wall_rejects_preview_only_reshape() {
             continue;
         };
         let before = data.clone();
-        let graphics_before = entity.common.graphic_data.clone();
-        assert!(reshape_rectangle(data, &mut entity.common.graphic_data, start, end, 8.0).is_err());
+        let graphics_before = entity.common.graphic_data().map(<[u8]>::to_vec);
+        assert!(reshape_rectangle(data, &mut entity.common.extras_mut().graphic_data, start, end, 8.0).is_err());
         assert_eq!(*data, before);
-        assert_eq!(entity.common.graphic_data, graphics_before);
+        assert_eq!(entity.common.graphic_data().map(<[u8]>::to_vec), graphics_before);
         checked = true;
         break;
     }

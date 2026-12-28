@@ -81,7 +81,7 @@ fn explode(doc: &mut CadDocument, overrides: &[(i16, Handle)]) -> Vec<EntityType
     d.base.definition_point = d.definition_point;
     d.base.style_name = "T".into();
     if !overrides.is_empty() {
-        d.base.common.extended_data.add_record(dstyle(overrides));
+        d.base.common.extras_mut().extended_data.add_record(dstyle(overrides));
     }
     doc.explode_entity(&EntityType::Dimension(Box::new(Dimension::Linear(d))))
 }

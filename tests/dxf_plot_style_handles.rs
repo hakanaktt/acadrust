@@ -180,12 +180,12 @@ fn assert_review_everywhere(doc: &CadDocument, stage: &str) {
         .find(|e| matches!(e, EntityType::Line(_)))
         .unwrap_or_else(|| panic!("{stage}: the LINE"));
     assert_eq!(
-        line.common().plotstyle_flags,
+        line.common().plotstyle_flags(),
         0b11,
         "{stage}: the LINE must carry a plot style handle"
     );
     assert_eq!(
-        line.common().plotstyle_handle,
+        line.common().plotstyle_handle(),
         Some(REVIEW),
         "{stage}: the LINE's plot style (390) must be the Review placeholder"
     );

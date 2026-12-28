@@ -524,7 +524,7 @@ impl Entity for ExtendedEntity {
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(data) => {
                 #[expect(clippy::let_underscore_must_use, reason = "an arch entity it cannot move stays unchanged, as `translate` documents")]
-                let _: Result<(), crate::classes::aec::arch::ArchEditError> = data.translate(&mut self.common.graphic_data, offset);
+                let _: Result<(), crate::classes::aec::arch::ArchEditError> = data.translate(&mut self.common.extras_mut().graphic_data, offset);
             }
             _ => {}
         }
@@ -621,7 +621,7 @@ impl Entity for ExtendedEntity {
             #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(data) => {
                 #[expect(clippy::let_underscore_must_use, reason = "an arch entity it cannot transform stays unchanged, as `transform_points` documents")]
-                let _: Result<(), crate::classes::aec::arch::ArchEditError> = data.transform_points(&mut self.common.graphic_data, |point| {
+                let _: Result<(), crate::classes::aec::arch::ArchEditError> = data.transform_points(&mut self.common.extras_mut().graphic_data, |point| {
                     transform.apply(point)
                 });
                 return;

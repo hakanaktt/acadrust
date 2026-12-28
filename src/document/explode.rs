@@ -58,8 +58,8 @@ impl CadDocument {
         insert.common = ex::inherit_common(&leader.common);
         if leader.block_content_color != crate::types::Color::ByBlock {
             insert.common.color = leader.block_content_color;
-            insert.common.color_name = None;
-            insert.common.color_book_handle = None;
+            insert.common.extras_mut().color_name = None;
+            insert.common.extras_mut().color_book_handle = None;
         }
         let base = match self.get_entity(record.block_entity_handle) {
             Some(EntityType::Block(block)) => block.base_point,
@@ -458,8 +458,8 @@ impl CadDocument {
         }
         if common.color == crate::types::Color::ByBlock {
             common.color = parent.common.color;
-            common.color_name = parent.common.color_name.clone();
-            common.color_book_handle = parent.common.color_book_handle;
+            common.extras_mut().color_name = parent.common.color_name().map(str::to_string);
+            common.extras_mut().color_book_handle = parent.common.color_book_handle();
         }
         self.make_anonymous_fallback(geometry, &common)
     }
@@ -500,11 +500,11 @@ impl CadDocument {
             let cloned_dictionary = !old.is_null() && self.clone_extension_graph(old, fresh);
             entity.common_mut().handle = fresh;
             entity.common_mut().raw_record = None;
-            entity.common_mut().reactors.clear();
+            entity.common_mut().extras_mut().reactors.clear();
             if cloned_dictionary {
-                entity.common_mut().xdictionary_handle = self.extension_dictionary_handle(fresh);
+                entity.common_mut().extras_mut().xdictionary_handle = self.extension_dictionary_handle(fresh);
             } else {
-                entity.common_mut().xdictionary_handle = None;
+                entity.common_mut().extras_mut().xdictionary_handle = None;
             }
             entity.common_mut().owner_handle = record_handle;
             self.add_entity(entity).ok()?;
@@ -530,14 +530,14 @@ impl CadDocument {
             let fresh = self.allocate_handle();
             let cloned_dictionary = !old.is_null() && self.clone_extension_graph(old, fresh);
             if cloned_dictionary {
-                part.common_mut().xdictionary_handle = self.extension_dictionary_handle(fresh);
+                part.common_mut().extras_mut().xdictionary_handle = self.extension_dictionary_handle(fresh);
             }
             part.common_mut().handle = fresh;
             part.common_mut().owner_handle = owner;
             part.common_mut().raw_record = None;
-            part.common_mut().reactors.clear();
+            part.common_mut().extras_mut().reactors.clear();
             if !cloned_dictionary {
-                part.common_mut().xdictionary_handle = None;
+                part.common_mut().extras_mut().xdictionary_handle = None;
             }
             Insert::detach_exploded_history(part);
 
@@ -548,15 +548,15 @@ impl CadDocument {
                     let cloned_dictionary = !old_attribute.is_null()
                         && self.clone_extension_graph(old_attribute, fresh_attribute);
                     if cloned_dictionary {
-                        attribute.common.xdictionary_handle =
+                        attribute.common.extras_mut().xdictionary_handle =
                             self.extension_dictionary_handle(fresh_attribute);
                     }
                     attribute.common.handle = fresh_attribute;
                     attribute.common.owner_handle = fresh;
                     attribute.common.raw_record = None;
-                    attribute.common.reactors.clear();
+                    attribute.common.extras_mut().reactors.clear();
                     if !cloned_dictionary {
-                        attribute.common.xdictionary_handle = None;
+                        attribute.common.extras_mut().xdictionary_handle = None;
                     }
                 }
                 nested.view_rep_handle = None;
@@ -846,7 +846,7 @@ mod tests {
             EntityType::Line(value) => value,
             _ => panic!("expected line"),
         };
-        let cloned_dict = line.common.xdictionary_handle.expect("cloned dictionary");
+        let cloned_dict = line.common.xdictionary_handle().expect("cloned dictionary");
         assert_ne!(cloned_dict, source_dict);
         assert!(matches!(
             document.objects.get(&cloned_dict),

@@ -15,7 +15,7 @@ fn multiline_attribute_and_definition_styles_survive_a_dwg_roundtrip() {
     let mut mtext = MText::with_value("First\\PSecond", Vector3::ZERO);
     mtext.style = "EmbeddedStyle".into();
     mtext.common.color = Color::from_rgb(20, 40, 60);
-    mtext.common.shadow_flags = 3;
+    mtext.common.extras_mut().shadow_flags = 3;
     let mut att = AttributeEntity::simple("TITLE", "First");
     att.text_style = "OuterStyle".into();
     att.is_multiline = true;

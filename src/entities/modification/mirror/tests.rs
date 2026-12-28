@@ -595,12 +595,12 @@ mod hatch_regressions {
     fn mirrhatch_off_preserves_pattern_and_origin_while_moving_boundaries() {
         let mut hatch = patterned_hatch();
         let pattern = hatch.pattern.clone();
-        let xdata = hatch.common.extended_data.clone();
+        let xdata = hatch.common.extended_data().clone();
         mirror_hatch(&mut hatch, &Transform::from_mirror_x());
         assert_eq!(hatch.pattern, pattern);
         assert_eq!(hatch.pattern_angle, 0.2);
         assert_eq!(hatch.gradient_color.angle, 0.3);
-        assert_eq!(hatch.common.extended_data, xdata);
+        assert_eq!(*hatch.common.extended_data(), xdata);
         let BoundaryEdge::Line(edge) = &hatch.paths[0].edges[0] else {
             panic!("Expected line edge");
         };

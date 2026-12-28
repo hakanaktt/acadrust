@@ -35,7 +35,7 @@ fn add_arch(doc: &mut CadDocument, source: CadDocument) -> Handle {
     let common = entity.common_mut();
     common.handle = Handle::NULL;
     common.owner_handle = Handle::NULL;
-    common.xdictionary_handle = None;
+    common.extras_mut().xdictionary_handle = None;
     doc.add_entity(entity).expect("add arch entity")
 }
 

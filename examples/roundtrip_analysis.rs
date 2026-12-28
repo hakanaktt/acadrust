@@ -70,8 +70,8 @@ fn entity_type_counts(doc: &CadDocument) -> BTreeMap<String, usize> {
 fn normalize_common(common: &mut acadrust::entities::EntityCommon) {
     common.handle = Handle::NULL;
     common.owner_handle = Handle::NULL;
-    common.reactors.clear();
-    common.xdictionary_handle = None;
+    common.extras_mut().reactors.clear();
+    common.extras_mut().xdictionary_handle = None;
 }
 
 fn normalize_entity(entity: &mut EntityType) {

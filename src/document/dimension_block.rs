@@ -49,7 +49,7 @@ impl CadDocument {
     pub(crate) fn name_linetypes(&self, parts: &mut [EntityType]) {
         for part in parts {
             let common = part.common_mut();
-            let Some(handle) = common.linetype_handle.filter(|_| common.linetype.is_empty())
+            let Some(handle) = common.linetype_handle().filter(|_| common.linetype.is_empty())
             else {
                 continue;
             };
@@ -59,7 +59,7 @@ impl CadDocument {
                 .find(|linetype| linetype.handle == handle)
             {
                 Some(linetype) => common.linetype.clone_from(&linetype.name),
-                None => common.linetype_handle = None,
+                None => common.extras_mut().linetype_handle = None,
             }
         }
     }
@@ -84,7 +84,7 @@ impl CadDocument {
             .and_then(|k| self.dim_styles.get(&format!("{}${k}", base.style_name)))
             .or_else(|| self.dim_styles.get(&base.style_name))
             .ok_or("the dimension's style is not in the drawing")?;
-        let mut style = self.dim_style_in_effect(style, &base.common.extended_data);
+        let mut style = self.dim_style_in_effect(style, &base.common.extended_data());
         let fixed = self
             .text_styles
             .get(&style.dimtxsty)
@@ -387,11 +387,12 @@ impl CadDocument {
         }
         for handle in released {
             if let Some(other) = self.get_entity_mut(handle) {
-                other.common_mut().reactors.retain(|r| *r != association);
+                other.common_mut().extras_mut().reactors.retain(|r| *r != association);
             }
         }
         if let Some(target) = self.get_entity_mut(entity) {
-            let reactors = &mut target.common_mut().reactors;
+            let common = target.common_mut();
+            let reactors = &mut common.extras_mut().reactors;
             if !reactors.contains(&association) {
                 reactors.push(association);
             }

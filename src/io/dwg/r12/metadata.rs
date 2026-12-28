@@ -77,14 +77,14 @@ pub(super) fn restore(
         };
         let child_viewports: Vec<_> = children.iter().map(|child| child.native_viewport).collect();
         if record.native_viewport.is_some() || child_viewports.iter().any(Option::is_some) {
-            entity.common_mut().r12_metadata = Some(R12EntityMetadata {
+            entity.common_mut().extras_mut().r12_metadata = Some(R12EntityMetadata {
                 viewport: record.native_viewport,
                 child_viewports,
             });
         }
         if let EntityType::Insert(insert) = entity {
             for (attribute, child) in insert.attributes.iter_mut().zip(children.iter()) {
-                attribute.common.r12_metadata = viewport_metadata(child);
+                attribute.common.extras_mut().r12_metadata = viewport_metadata(child);
             }
         }
         if let EntityType::Shape(shape) = entity {
@@ -218,7 +218,7 @@ pub(super) fn prepare(
         let Some(entity_common) = common.get(&handle) else {
             continue;
         };
-        let metadata = entity_common.r12_metadata.as_ref();
+        let metadata = entity_common.r12_metadata();
         records[index].native_viewport = metadata.and_then(|metadata| metadata.viewport);
         if records[index].kind == "SHAPE" {
             let shape = shapes
@@ -249,7 +249,7 @@ pub(super) fn prepare(
                 if records[child_index].kind == "ATTRIB" {
                     records[child_index].native_viewport = attribute
                         .common
-                        .r12_metadata
+                        .r12_metadata()
                         .as_ref()
                         .and_then(|metadata| metadata.viewport);
                 }

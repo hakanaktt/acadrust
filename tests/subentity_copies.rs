@@ -39,7 +39,7 @@ fn parts(entity: &EntityType) -> Vec<Part> {
         })
     };
     let common = |c: &acadrust::entities::EntityCommon| {
-        (c.handle, text(&c.extended_data), c.xdictionary_handle, c.reactors.clone())
+        (c.handle, text(c.extended_data()), c.xdictionary_handle(), c.reactors().to_vec())
     };
     let compact = |handle, data: &Option<Box<acadrust::entities::SubentityData>>| {
         data.as_ref().map_or((handle, None, None, Vec::new()), |d| {

@@ -59,7 +59,7 @@ pub(crate) fn store(document: &mut CadDocument) {
     for (owner, previous, history) in references {
         let mut dictionary = writable_dictionary(document, owner, previous);
         if let Some(entity) = document.get_entity_mut(owner) {
-            entity.common_mut().xdictionary_handle = Some(dictionary.handle);
+            entity.common_mut().extras_mut().xdictionary_handle = Some(dictionary.handle);
         }
         document.xdic_by_handle.insert(owner, dictionary.handle);
         if let Some(history) = history {

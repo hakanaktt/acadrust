@@ -614,9 +614,9 @@ impl CadDocument {
                     AuditSeverity::Error,
                     AuditLocation::Reference {
                         owner: common.handle,
-                        target: common.linetype_handle.unwrap_or(Handle::NULL),
+                        target: common.linetype_handle().unwrap_or(Handle::NULL),
                     },
-                    common.linetype_handle,
+                    common.linetype_handle(),
                     "entity linetype name does not resolve to a linetype table record",
                     false,
                 );
@@ -674,7 +674,7 @@ impl CadDocument {
                 }
             }
             if let Some(target) = common
-                .xdictionary_handle
+                .xdictionary_handle()
                 .filter(|handle| !known_reference(&known, *handle))
             {
                 report.issue(
@@ -689,7 +689,7 @@ impl CadDocument {
                     false,
                 );
             }
-            for target in &common.reactors {
+            for target in common.reactors() {
                 if !known_reference(&known, *target) {
                     report.issue(
                         AuditIssueCode::DanglingReference,
@@ -862,7 +862,7 @@ impl CadDocument {
             raw(&data.raw_dwg_eed)
                 || data.records().iter().any(|record| record.application_name.trim().is_empty())
         };
-        self.entities().any(|entity| data(&entity.common().extended_data))
+        self.entities().any(|entity| data(&entity.common().extended_data()))
             || self.object_xdata.values().any(data)
             || self.eed_by_handle.values().any(|blocks| raw(blocks))
             || self.objects.values().any(|object| {
@@ -1141,7 +1141,7 @@ impl CadDocument {
             let handle = entity.common().handle;
             report.scanned_records += 1;
             report.scanned_entities += 1;
-            for record in entity.common().extended_data.records() {
+            for record in entity.common().extended_data().records() {
                 xdata_lists(handle, record, &mut report);
             }
         }
@@ -1390,6 +1390,7 @@ mod tests {
             .get_entity_mut(line)
             .expect("line")
             .common_mut()
+            .extras_mut()
             .extended_data
             .raw_dwg_eed
             .push((handle.value(), vec![0]));

@@ -51,8 +51,7 @@ fn multiline_definition_protects_embedded_handles_without_changing_content() {
         .as_mut()
         .unwrap()
         .common
-        .reactors
-        .push(Handle::new(high));
+        .extras_mut().reactors.push(Handle::new(high));
     let handle = document
         .add_entity(EntityType::AttributeDefinition(Box::new(value)))
         .unwrap();
@@ -81,7 +80,7 @@ fn standalone_and_inline_multiline_attributes_protect_their_embedded_carriers() 
             .as_mut()
             .unwrap()
             .common
-            .xdictionary_handle = Some(Handle::new(high));
+            .extras_mut().xdictionary_handle = Some(Handle::new(high));
         if inline {
             let mut insert = Insert::new("B", Vector3::ZERO);
             insert.attributes.push(value);
@@ -109,7 +108,7 @@ fn raw_or_field_backings_inside_multiline_text_still_refuse_atomically() {
         let mut document = CadDocument::new();
         let mut value = definition();
         match case {
-            0 => value.embedded_mtext.as_mut().unwrap().common.graphic_data = Some(vec![]),
+            0 => value.embedded_mtext.as_mut().unwrap().common.extras_mut().graphic_data = Some(vec![]),
             1 => value.embedded_mtext.as_mut().unwrap().value = "%<field>".into(),
             2 => value.single_line_value = Some("%<field>".into()),
             3 => value.default_value = "%<field>".into(),

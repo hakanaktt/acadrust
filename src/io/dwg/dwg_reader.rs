@@ -2037,7 +2037,7 @@ impl<R: Read + Seek> DwgReader<R> {
                 for handle in hatch.paths.iter().flat_map(|p| &p.boundary_handles) {
                     let boundary = document.get_entity(*handle)?;
                     any = true;
-                    if !boundary.common().reactors.contains(&id) {
+                    if !boundary.common().reactors().contains(&id) {
                         missing.insert(*handle);
                     }
                 }
@@ -4424,7 +4424,7 @@ pub(crate) fn recover_roundtrip_gradients(document: &mut crate::document::CadDoc
         if h.gradient_color.enabled || !h.is_solid {
             continue;
         }
-        let eed = &h.common.extended_data;
+        let eed = &h.common.extended_data();
         // EED app names vary in case across versions (R14 upper-cases them:
         // GRADIENTCOLOR1ACI vs R2000's GradientColor1ACI), so match loosely.
         let aci = |app: &str| -> Option<u8> {
@@ -4455,7 +4455,7 @@ pub(crate) fn recover_roundtrip_gradients(document: &mut crate::document::CadDoc
         // (hatch xdict → "ACAD_XREC_ROUNDTRIP" → XRecord raw_data).
         let mut name = String::new();
         let mut has_roundtrip = false;
-        if let Some(xd) = h.common.xdictionary_handle {
+        if let Some(xd) = h.common.xdictionary_handle() {
             if let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) {
                 // R14 mis-sizes dictionary key strings, leaving trailing
                 // garbage bytes ("ACAD_XREC_ROUNDTRIP\x03q0…"), so match by
@@ -4595,7 +4595,7 @@ pub(crate) fn restored_text(
 ) -> Option<String> {
     use crate::objects::{ObjectType, XRecordValue};
 
-    let xd = m.common.xdictionary_handle?;
+    let xd = m.common.xdictionary_handle()?;
     let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { return None };
     let rt = d.get("ACAD_MTEXT_2008_RT")?;
     let Some(ObjectType::XRecord(xr)) = document.objects.get(&rt) else { return None };
@@ -4697,7 +4697,7 @@ pub(crate) fn recover_mtext_bg_roundtrip(document: &mut crate::document::CadDocu
         }
         let Some(rec) = m
             .common
-            .extended_data
+            .extended_data()
             .records()
             .iter()
             .find(|r| r.application_name.eq_ignore_ascii_case("ACAD"))
@@ -4911,11 +4911,11 @@ mod roundtrip_gradient_tests {
         dictionary.entries.push(("ACAD_XREC_ROUNDTRIé".to_owned(), document.allocate_handle()));
         document.objects.insert(xdictionary, ObjectType::Dictionary(dictionary));
         let mut hatch = Hatch::solid();
-        hatch.common.xdictionary_handle = Some(xdictionary);
+        hatch.common.extras_mut().xdictionary_handle = Some(xdictionary);
         for (app, aci) in [("GradientColor1ACI", 1), ("GradientColor2ACI", 5)] {
             let mut record = ExtendedDataRecord::new(app);
             record.add_value(XDataValue::Integer16(aci));
-            hatch.common.extended_data.add_record(record);
+            hatch.common.extras_mut().extended_data.add_record(record);
         }
         let handle = document.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
 
@@ -4952,7 +4952,7 @@ mod mtext_2008_roundtrip_tests {
         document.objects.insert(record, ObjectType::XRecord(xrecord));
         let mut mtext = MText::new();
         mtext.value = legacy.to_owned();
-        mtext.common.xdictionary_handle = Some(xdictionary);
+        mtext.common.extras_mut().xdictionary_handle = Some(xdictionary);
         let handle = document.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
 
         apply_mtext_2008_roundtrip(&mut document);

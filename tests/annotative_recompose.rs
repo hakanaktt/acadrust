@@ -97,7 +97,7 @@ fn contexts<'a>(
     };
     let Some(collection) = entity
         .common()
-        .xdictionary_handle
+        .xdictionary_handle()
         .and_then(dictionary)
         .and_then(|xdict| xdict.get("AcDbContextDataManager"))
         .and_then(dictionary)
@@ -143,7 +143,7 @@ fn is_annotative(entity: &EntityType) -> bool {
     }
     entity
         .common()
-        .extended_data
+        .extended_data()
         .get_record("AcadAnnotative")
         .is_some_and(|record| {
             matches!(
@@ -156,7 +156,7 @@ fn is_annotative(entity: &EntityType) -> bool {
 fn has_annotative_xdata(entity: &EntityType) -> bool {
     entity
         .common()
-        .extended_data
+        .extended_data()
         .get_record("AcadAnnotative")
         .is_some()
 }
@@ -167,7 +167,7 @@ fn decomposition_inserts(doc: &CadDocument) -> Vec<String> {
         .filter(|entity| {
             MARKERS
                 .iter()
-                .any(|marker| entity.common().extended_data.get_record(marker).is_some())
+                .any(|marker| entity.common().extended_data().get_record(marker).is_some())
         })
         .map(|entity| format!("{:X}", entity.common().handle.value()))
         .collect()
@@ -633,7 +633,7 @@ fn an_in_place_dimension_keeps_its_own_dstyle_overrides() {
         assert_eq!(dim.common().layer, "DIM");
         assert_eq!(scales(drawing, dim), [("1:20".to_owned(), true)]);
         assert_eq!(
-            dim.common().extended_data.get_record("ACAD").map(|r| r.values.as_slice()),
+            dim.common().extended_data().get_record("ACAD").map(|r| r.values.as_slice()),
             Some(expected.as_slice())
         );
     }
@@ -644,7 +644,7 @@ fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
     let doc = fixture("annotative-mixed-2007.dwg");
     let dim = entity(&doc, 0x2F3);
     assert_eq!(scales(&doc, dim).len(), 3);
-    if let Some(acad) = dim.common().extended_data.get_record("ACAD") {
+    if let Some(acad) = dim.common().extended_data().get_record("ACAD") {
         assert!(!acad.values.windows(2).any(|pair| {
             matches!(pair, [XDataValue::Integer16(40), XDataValue::Real(v)] if *v == 20.0)
         }));

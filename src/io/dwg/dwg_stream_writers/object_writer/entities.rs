@@ -234,7 +234,7 @@ impl<'a> DwgObjectWriter<'a> {
                 // EED naming an application this drawing has no APPID for
                 // (carried in from another drawing) is dropped on the normal
                 // path; the verbatim record would keep it.
-                && entity.common().extended_data.raw_dwg_eed.iter().all(|(app, _)| {
+                && entity.common().extended_data().raw_dwg_eed.iter().all(|(app, _)| {
                     self.document.app_ids.iter().any(|a| a.handle.value() == *app)
                 });
             if ok {
@@ -341,21 +341,21 @@ impl<'a> DwgObjectWriter<'a> {
             c.invisible,
             c.linetype_scale,
             &c.linetype,
-            &c.linetype_handle,
-            &c.extended_data,
-            &c.reactors,
-            &c.xdictionary_handle,
-            c.graphic_data.as_deref(),
+            &c.linetype_handle(),
+            &c.extended_data(),
+            &c.reactors(),
+            &c.xdictionary_handle(),
+            c.graphic_data().as_deref(),
             c.entity_mode,
-            c.material_flags,
-            &c.material_handle,
-            c.shadow_flags,
-            c.plotstyle_flags,
-            &c.plotstyle_handle,
-            &c.color_book_handle,
-            &c.full_visual_style_handle,
-            &c.face_visual_style_handle,
-            &c.edge_visual_style_handle,
+            c.material_flags(),
+            &c.material_handle(),
+            c.shadow_flags(),
+            c.plotstyle_flags(),
+            &c.plotstyle_handle(),
+            &c.color_book_handle(),
+            &c.full_visual_style_handle(),
+            &c.face_visual_style_handle(),
+            &c.edge_visual_style_handle(),
         );
     }
 
@@ -428,7 +428,7 @@ impl<'a> DwgObjectWriter<'a> {
 
         if let ExtendedEntityData::Proxy(data) = &e.data {
             let mut proxy_common = e.common.clone();
-            proxy_common.graphic_data = Some(data.graphics.data());
+            proxy_common.extras_mut().graphic_data = Some(data.graphics.data());
             self.entity_preamble(type_code, &proxy_common);
         } else {
             self.entity_preamble(type_code, &e.common);
@@ -1036,17 +1036,18 @@ impl<'a> DwgObjectWriter<'a> {
         // from AutoCAD already holds that block and keeps it as it is.
         let column_xdata = (self.version.r2007_plus()
             && !self.version.r2018_plus(self.dxf_version)
-            && !MTextColumnData::in_acad_xdata(&e.common.extended_data))
+            && !MTextColumnData::in_acad_xdata(&e.common.extended_data()))
         .then(|| e.column_data.to_acad_xdata())
         .flatten();
         if let Some(columns) = column_xdata {
             let mut common = e.common.clone();
             let mut record = common
+                .extras_mut()
                 .extended_data
                 .remove_record("ACAD")
                 .unwrap_or_else(|| crate::xdata::ExtendedDataRecord::new("ACAD"));
             record.values.extend(columns.values);
-            common.extended_data.add_record(record);
+            common.extras_mut().extended_data.add_record(record);
             self.entity_preamble(common::OBJ_MTEXT, &common);
         } else {
             self.entity_preamble(common::OBJ_MTEXT, &e.common);
@@ -1432,7 +1433,7 @@ impl<'a> DwgObjectWriter<'a> {
 
             for (i, (att, &ah)) in e.attributes.iter().zip(attrib_handles.iter()).enumerate() {
                 // Record owner override for extension dictionary
-                if let Some(xdic) = &att.common.xdictionary_handle {
+                if let Some(xdic) = &att.common.xdictionary_handle() {
                     if !xdic.is_null() {
                         self.owner_overrides.insert(*xdic, ah);
                     }
@@ -1499,21 +1500,21 @@ impl<'a> DwgObjectWriter<'a> {
             att.common.invisible,
             att.common.linetype_scale,
             &att.common.linetype,
-            &att.common.linetype_handle,
-            &att.common.extended_data,
-            &att.common.reactors,
-            &att.common.xdictionary_handle,
-            att.common.graphic_data.as_deref(),
+            &att.common.linetype_handle(),
+            &att.common.extended_data(),
+            &att.common.reactors(),
+            &att.common.xdictionary_handle(),
+            att.common.graphic_data().as_deref(),
             att.common.entity_mode,
-            att.common.material_flags,
-            &att.common.material_handle,
-            att.common.shadow_flags,
-            att.common.plotstyle_flags,
-            &att.common.plotstyle_handle,
-            &att.common.color_book_handle,
-            &att.common.full_visual_style_handle,
-            &att.common.face_visual_style_handle,
-            &att.common.edge_visual_style_handle,
+            att.common.material_flags(),
+            &att.common.material_handle(),
+            att.common.shadow_flags(),
+            att.common.plotstyle_flags(),
+            &att.common.plotstyle_handle(),
+            &att.common.color_book_handle(),
+            &att.common.full_visual_style_handle(),
+            &att.common.face_visual_style_handle(),
+            &att.common.edge_visual_style_handle(),
         );
         self.write_text_entity_data(
             att.insertion_point,
@@ -2009,7 +2010,7 @@ impl<'a> DwgObjectWriter<'a> {
             .or_else(|| styles.get(&e.dimension_style_name))
             .map(|style| {
                 style
-                    .with_overrides(&e.common.extended_data)
+                    .with_overrides(&e.common.extended_data())
                     .unwrap_or_else(|| style.clone())
             });
         let positive = |value: f64| value.is_finite() && value > 0.0;
@@ -2426,10 +2427,12 @@ impl<'a> DwgObjectWriter<'a> {
         if self.version.r13_14_only() {
             let mut common = e.common.clone();
             common
+                .extras_mut()
                 .extended_data
                 .upsert_record(crate::io::dwg::legacy_viewport::record(e, self.document));
             if let Some(app) = self.document.app_ids.get("ACAD") {
                 common
+                    .extras_mut()
                     .extended_data
                     .raw_dwg_eed
                     .retain(|(handle, _)| *handle != app.handle.value());
@@ -2896,7 +2899,7 @@ impl<'a> DwgObjectWriter<'a> {
             false,
             1.0,
             &parent.linetype,
-            &parent.linetype_handle,
+            &parent.linetype_handle(),
             &data.extended_data,
             &data.reactors,
             &data.xdictionary_handle,
@@ -3067,7 +3070,7 @@ impl<'a> DwgObjectWriter<'a> {
             false,
             1.0,
             &parent.linetype,
-            &parent.linetype_handle,
+            &parent.linetype_handle(),
             &data.extended_data,
             &data.reactors,
             &data.xdictionary_handle,
@@ -3312,9 +3315,9 @@ impl<'a> DwgObjectWriter<'a> {
             // AUDIT requires a vertex to carry its mesh's linetype; keep one
             // the vertex stores explicitly.
             let unset = vc.linetype.is_empty() || vc.linetype.eq_ignore_ascii_case("ByLayer");
-            if unset && vc.linetype_handle.is_none() {
+            if unset && vc.linetype_handle().is_none() {
                 vc.linetype = e.common.linetype.clone();
-                vc.linetype_handle = e.common.linetype_handle;
+                vc.extras_mut().linetype_handle = e.common.linetype_handle();
             }
             self.entity_preamble(common::OBJ_VERTEX_MESH, &vc);
             self.writer.write_byte(v.flags as u8);
@@ -4942,7 +4945,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(mtext.common.linetype_scale);
         self.writer.write_2bits(0);
         self.writer.write_2bits(0);
-        self.writer.write_byte(mtext.common.shadow_flags);
+        self.writer.write_byte(mtext.common.shadow_flags());
         self.writer.write_2bits(0);
         self.writer.write_bit(false);
         self.writer.write_bit(false);

@@ -90,7 +90,7 @@ fn r13_and_r14_get_the_sizes_of_the_style_when_none_are_stored() {
                 record.add_value(XDataValue::Integer16(140));
                 record.add_value(XDataValue::Real(4.0));
                 record.add_value(XDataValue::ControlString("}".to_string()));
-                tolerance.common.extended_data.add_record(record);
+                tolerance.common.extras_mut().extended_data.add_record(record);
             }
         }
         let read = tolerance_of(&through_dwg(&doc));
@@ -100,7 +100,7 @@ fn r13_and_r14_get_the_sizes_of_the_style_when_none_are_stored() {
         // A style the drawing does not have: the defaults of AutoCAD.
         for entity in doc.entities_mut() {
             if let EntityType::Tolerance(tolerance) = entity {
-                tolerance.common.extended_data = ExtendedData::new();
+                tolerance.common.extras_mut().extended_data = ExtendedData::new();
                 tolerance.dimension_style_name = "Gone".to_string();
             }
         }

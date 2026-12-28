@@ -17,7 +17,7 @@ fn line_with(records: &[(&str, &[&str])]) -> EntityType {
                 other => XDataValue::String(other.to_string()),
             });
         }
-        line.common.extended_data.add_record(record);
+        line.common.extras_mut().extended_data.add_record(record);
     }
     EntityType::Line(line)
 }

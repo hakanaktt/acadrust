@@ -1185,7 +1185,7 @@ pub(crate) fn prepare_table_style_templates(
         };
         if let Some(ObjectType::TableTemplate(table)) = document.objects.get_mut(&template) {
             table.common.owner_handle = owner;
-            table.common.reactors = vec![owner];
+            table.common.extras_mut().reactors = vec![owner];
         }
     }
 }

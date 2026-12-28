@@ -36,7 +36,7 @@ fn set_wall_rewrites_start_direction_and_size() {
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
             continue;
         };
-        built = set_wall(data, &mut entity.common.graphic_data, start, end, 8.0, 96.0).is_ok();
+        built = set_wall(data, &mut entity.common.extras_mut().graphic_data, start, end, 8.0, 96.0).is_ok();
         let profile = data.profiles.first().cloned().unwrap_or_default();
         assert!(
             profile
@@ -104,15 +104,15 @@ fn unsupported_sample_translations_leave_native_data_unchanged() {
             if data.dxf_name != class_name {
                 continue;
             }
-            let before = (data.clone(), entity.common.graphic_data.clone());
+            let before = (data.clone(), entity.common.graphic_data().map(<[u8]>::to_vec));
             assert!(
-                data.translate(&mut entity.common.graphic_data, delta)
+                data.translate(&mut entity.common.extras_mut().graphic_data, delta)
                     .is_err(),
                 "{class_name} unexpectedly accepted a proxy-only translation"
             );
             assert_eq!(
-                (&*data, &entity.common.graphic_data),
-                (&before.0, &before.1)
+                (&*data, entity.common.graphic_data().map(<[u8]>::to_vec)),
+                (&before.0, before.1.clone())
             );
             found = true;
             break;
@@ -143,11 +143,11 @@ fn unsupported_space_bounds_leave_native_data_unchanged() {
         if data.dxf_name != "AEC_SPACE" {
             continue;
         }
-        let before = (data.clone(), entity.common.graphic_data.clone());
-        assert!(set_profile_bounds(data, &mut entity.common.graphic_data, min, max).is_err());
+        let before = (data.clone(), entity.common.graphic_data().map(<[u8]>::to_vec));
+        assert!(set_profile_bounds(data, &mut entity.common.extras_mut().graphic_data, min, max).is_err());
         assert_eq!(
-            (&*data, &entity.common.graphic_data),
-            (&before.0, &before.1)
+            (&*data, entity.common.graphic_data().map(<[u8]>::to_vec)),
+            (&before.0, before.1.clone())
         );
         found = true;
         break;
@@ -1065,7 +1065,7 @@ fn vertical_sample_wall_accepts_a_new_baseline() {
         }
         built = set_wall(
             data,
-            &mut entity.common.graphic_data,
+            &mut entity.common.extras_mut().graphic_data,
             start,
             end,
             300.0,
@@ -1133,14 +1133,14 @@ fn unsupported_sample_bounds_leave_native_data_unchanged() {
             if data.dxf_name != class_name {
                 continue;
             }
-            let before = (data.clone(), entity.common.graphic_data.clone());
+            let before = (data.clone(), entity.common.graphic_data().map(<[u8]>::to_vec));
             assert!(
-                set_profile_bounds(data, &mut entity.common.graphic_data, min, max).is_err(),
+                set_profile_bounds(data, &mut entity.common.extras_mut().graphic_data, min, max).is_err(),
                 "{file_name} {class_name} unexpectedly accepted proxy-only bounds"
             );
             assert_eq!(
-                (&*data, &entity.common.graphic_data),
-                (&before.0, &before.1)
+                (&*data, entity.common.graphic_data().map(<[u8]>::to_vec)),
+                (&before.0, before.1.clone())
             );
             found = true;
             break;

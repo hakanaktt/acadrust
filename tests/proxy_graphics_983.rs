@@ -344,7 +344,7 @@ fn graphics_reachable_for_every_entity_class() {
 
     // a proxy that only has the common graphic data (DXF 92/310)
     let mut proxy = proxy_entity_with(&[]);
-    proxy.common_mut().graphic_data = Some(bytes.clone());
+    proxy.common_mut().extras_mut().graphic_data = Some(bytes.clone());
     assert_eq!(
         proxy.checked_proxy_graphics().unwrap().unwrap().records,
         expect
@@ -352,13 +352,13 @@ fn graphics_reachable_for_every_entity_class() {
 
     // a native entity, an unknown entity and an AEC wrapper keep it in the common data
     let mut line = EntityType::Line(Line::new());
-    line.common_mut().graphic_data = Some(bytes.clone());
+    line.common_mut().extras_mut().graphic_data = Some(bytes.clone());
     assert_eq!(
         line.checked_proxy_graphics().unwrap().unwrap().records,
         expect
     );
     let mut unknown = EntityType::Unknown(Box::new(UnknownEntity::new("CUSTOM")));
-    unknown.common_mut().graphic_data = Some(bytes.clone());
+    unknown.common_mut().extras_mut().graphic_data = Some(bytes.clone());
     assert_eq!(
         unknown.checked_proxy_graphics().unwrap().unwrap().records,
         expect
@@ -372,7 +372,7 @@ fn graphics_reachable_for_every_entity_class() {
         .proxy_graphics_bytes()
         .is_none());
     let mut bad = EntityType::Line(Line::new());
-    bad.common_mut().graphic_data = Some(vec![1, 2, 3]);
+    bad.common_mut().extras_mut().graphic_data = Some(vec![1, 2, 3]);
     bad.checked_proxy_graphics().unwrap().unwrap_err();
 }
 

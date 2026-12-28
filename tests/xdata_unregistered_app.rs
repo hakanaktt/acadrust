@@ -22,7 +22,7 @@ fn document(register: bool) -> CadDocument {
     let mut line = Line::new();
     let mut record = ExtendedDataRecord::new(APP);
     record.add_value(XDataValue::String("hello".into()));
-    line.common.extended_data.upsert_record(record);
+    line.common.extras_mut().extended_data.upsert_record(record);
     doc.add_entity(EntityType::Line(line)).unwrap();
     doc
 }
@@ -30,7 +30,7 @@ fn document(register: bool) -> CadDocument {
 fn xdata_of(doc: &CadDocument) -> Option<Vec<XDataValue>> {
     doc.entities().find_map(|e| {
         e.common()
-            .extended_data
+            .extended_data()
             .get_record(APP)
             .map(|r| r.values.clone())
     })

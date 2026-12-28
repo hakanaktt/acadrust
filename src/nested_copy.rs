@@ -170,10 +170,10 @@ impl CadDocument {
                 continue;
             }
             if common
-                .material_handle
+                .material_handle()
                 .is_some_and(|handle| !handle.is_null())
                 || common
-                    .plotstyle_handle
+                    .plotstyle_handle()
                     .is_some_and(|handle| !handle.is_null())
                 || !matches!(
                     entity,
@@ -286,7 +286,7 @@ impl CadDocument {
             common.layer = layer_name;
             common.layer_handle = layer_handle;
             common.linetype = line_name;
-            common.linetype_handle = line_handle;
+            common.extras_mut().linetype_handle = line_handle;
         }
         retained
     }
@@ -371,7 +371,7 @@ mod tests {
             ("Detail", "Dash")
         );
         assert_eq!(
-            common.linetype_handle,
+            common.linetype_handle(),
             document.line_types.get("Dash").map(|line| line.handle)
         );
         assert_eq!(

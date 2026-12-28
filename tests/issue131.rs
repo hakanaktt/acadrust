@@ -368,7 +368,7 @@ fn legacy_table_names_eed_xrecord_and_summary_strings_use_selected_page() {
             text.common.layer = layer.clone();
             let mut eed = ExtendedDataRecord::new("ENCODING131");
             eed.add_value(XDataValue::String(value.clone()));
-            text.common.extended_data.add_record(eed);
+            text.common.extras_mut().extended_data.add_record(eed);
             let text_handle = document.add_entity(EntityType::Text(Box::new(text))).unwrap();
             let record_handle = document.allocate_handle();
             let mut record = XRecord::named("ENCODING131");
@@ -385,7 +385,7 @@ fn legacy_table_names_eed_xrecord_and_summary_strings_use_selected_page() {
             assert!(read.layers.get(&layer).is_some(), "{page} {version:?}");
             assert_eq!(
                 text.common()
-                    .extended_data
+                    .extended_data()
                     .get_record("ENCODING131")
                     .unwrap()
                     .values,

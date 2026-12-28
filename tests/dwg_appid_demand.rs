@@ -61,7 +61,7 @@ fn explicit_xdata_and_generated_data_share_a_registration() {
     let mut line = Line::new();
     let mut record = ExtendedDataRecord::new("accmtransparency");
     record.add_value(XDataValue::Integer32(42));
-    line.common.extended_data.upsert_record(record);
+    line.common.extras_mut().extended_data.upsert_record(record);
     let h = d.add_entity(EntityType::Line(line)).unwrap();
     d.layers.get_mut("0").unwrap().transparency = Transparency::T_50;
     let read = cycle(&d);
@@ -74,7 +74,7 @@ fn explicit_xdata_and_generated_data_share_a_registration() {
         read.get_entity(h)
             .unwrap()
             .common()
-            .extended_data
+            .extended_data()
             .get_record("AcCmTransparency")
             .unwrap()
             .values,

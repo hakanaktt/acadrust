@@ -802,7 +802,7 @@ fn a_damaged_appid_table_does_not_lose_the_drawing() {
         document
             .entities()
             .map(|entity| {
-                let records = entity.common().extended_data.records();
+                let records = entity.common().extended_data().records();
                 assert_eq!(records.len(), 1);
                 (
                     records[0].application_name.clone(),

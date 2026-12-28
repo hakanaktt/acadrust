@@ -2149,32 +2149,36 @@ impl Table {
     }
 
     pub(crate) fn visit_object_handles_mut(&mut self, visit: &mut impl FnMut(&mut Handle)) {
-        if let Some(handle) = self.common.linetype_handle.as_mut() {
-            visit(handle);
-        }
-        for handle in &mut self.common.reactors {
-            visit(handle);
-        }
-        if let Some(handle) = self.common.xdictionary_handle.as_mut() {
-            visit(handle);
+        {
+            let extras = self.common.extras_mut();
+            if let Some(handle) = extras.linetype_handle.as_mut() {
+                visit(handle);
+            }
+            for handle in &mut extras.reactors {
+                visit(handle);
+            }
+            if let Some(handle) = extras.xdictionary_handle.as_mut() {
+                visit(handle);
+            }
         }
         visit(&mut self.common.owner_handle);
-        if let Some(handle) = self.common.color_book_handle.as_mut() {
+        let extras = self.common.extras_mut();
+        if let Some(handle) = extras.color_book_handle.as_mut() {
             visit(handle);
         }
-        if let Some(handle) = self.common.full_visual_style_handle.as_mut() {
+        if let Some(handle) = extras.full_visual_style_handle.as_mut() {
             visit(handle);
         }
-        if let Some(handle) = self.common.face_visual_style_handle.as_mut() {
+        if let Some(handle) = extras.face_visual_style_handle.as_mut() {
             visit(handle);
         }
-        if let Some(handle) = self.common.edge_visual_style_handle.as_mut() {
+        if let Some(handle) = extras.edge_visual_style_handle.as_mut() {
             visit(handle);
         }
-        if let Some(handle) = self.common.material_handle.as_mut() {
+        if let Some(handle) = extras.material_handle.as_mut() {
             visit(handle);
         }
-        if let Some(handle) = self.common.plotstyle_handle.as_mut() {
+        if let Some(handle) = extras.plotstyle_handle.as_mut() {
             visit(handle);
         }
         if let Some(handle) = self.table_style_handle.as_mut() {

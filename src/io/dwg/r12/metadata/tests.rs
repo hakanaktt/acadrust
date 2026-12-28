@@ -135,7 +135,7 @@ fn independent_native_shape_retains_number_style_and_unsigned_viewport() {
         Some(document.text_styles.get("SHAPES").unwrap().handle)
     );
     assert_eq!(
-        imported.common.r12_metadata.as_ref().unwrap().viewport,
+        imported.common.r12_metadata().as_ref().unwrap().viewport,
         Some(65535)
     );
     let document = roundtrip(&document);
@@ -144,7 +144,7 @@ fn independent_native_shape_retains_number_style_and_unsigned_viewport() {
     assert_eq!(
         shape(&document)
             .common
-            .r12_metadata
+            .r12_metadata()
             .as_ref()
             .unwrap()
             .viewport,
@@ -262,7 +262,7 @@ fn shape_writer_rejects_out_of_range_and_unresolved_named_identity() {
 fn native_viewports_survive_top_level_edits_and_polyline_vertex_addition() {
     let mut document = CadDocument::with_version(DxfVersion::AC1009);
     let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 2.0, 0.0);
-    line.common.r12_metadata = Some(R12EntityMetadata {
+    line.common.extras_mut().r12_metadata = Some(R12EntityMetadata {
         viewport: Some(0),
         child_viewports: Vec::new(),
     });
@@ -270,7 +270,7 @@ fn native_viewports_survive_top_level_edits_and_polyline_vertex_addition() {
     let mut polyline = Polyline2D::new();
     polyline.add_vertex(Vertex2D::new(Vector3::ZERO));
     polyline.add_vertex(Vertex2D::new(Vector3::new(1.0, 2.0, 0.0)));
-    polyline.common.r12_metadata = Some(R12EntityMetadata {
+    polyline.common.extras_mut().r12_metadata = Some(R12EntityMetadata {
         viewport: Some(32768),
         child_viewports: vec![Some(2), None, Some(65535)],
     });
@@ -292,7 +292,7 @@ fn native_viewports_survive_top_level_edits_and_polyline_vertex_addition() {
             .get_entity(line_handle)
             .unwrap()
             .common()
-            .r12_metadata
+            .r12_metadata()
             .as_ref()
             .unwrap()
             .viewport,
@@ -302,8 +302,7 @@ fn native_viewports_survive_top_level_edits_and_polyline_vertex_addition() {
         .get_entity(handle)
         .unwrap()
         .common()
-        .r12_metadata
-        .as_ref()
+        .r12_metadata()
         .unwrap();
     assert_eq!(metadata.viewport, Some(32768));
     assert_eq!(metadata.child_viewports, [Some(2), None, None, Some(65535)]);
@@ -320,13 +319,13 @@ fn insert_attributes_keep_viewports_when_reordered() {
         let mut attribute = AttributeEntity::default();
         attribute.common.handle = document.allocate_handle();
         attribute.tag = format!("V{viewport}");
-        attribute.common.r12_metadata = Some(R12EntityMetadata {
+        attribute.common.extras_mut().r12_metadata = Some(R12EntityMetadata {
             viewport: Some(viewport),
             child_viewports: Vec::new(),
         });
         insert.attributes.push(attribute);
     }
-    insert.common.r12_metadata = Some(R12EntityMetadata {
+    insert.common.extras_mut().r12_metadata = Some(R12EntityMetadata {
         viewport: Some(42),
         child_viewports: vec![Some(0), Some(65535), Some(32768)],
     });
@@ -343,7 +342,7 @@ fn insert_attributes_keep_viewports_when_reordered() {
     assert_eq!(
         insert.attributes[0]
             .common
-            .r12_metadata
+            .r12_metadata()
             .as_ref()
             .unwrap()
             .viewport,
@@ -352,14 +351,14 @@ fn insert_attributes_keep_viewports_when_reordered() {
     assert_eq!(
         insert.attributes[1]
             .common
-            .r12_metadata
+            .r12_metadata()
             .as_ref()
             .unwrap()
             .viewport,
         Some(0)
     );
     assert_eq!(
-        insert.common.r12_metadata.as_ref().unwrap().child_viewports,
+        insert.common.r12_metadata().as_ref().unwrap().child_viewports,
         [Some(65535), Some(0), Some(32768)]
     );
 }
@@ -373,7 +372,7 @@ fn new_insert_attributes_keep_viewports_without_allocated_child_handles() {
     let mut insert = Insert::new("PART", Vector3::ZERO);
     let mut attribute = AttributeEntity::default();
     attribute.tag = "NEW".into();
-    attribute.common.r12_metadata = Some(R12EntityMetadata {
+    attribute.common.extras_mut().r12_metadata = Some(R12EntityMetadata {
         viewport: Some(65535),
         child_viewports: Vec::new(),
     });
@@ -386,7 +385,7 @@ fn new_insert_attributes_keep_viewports_without_allocated_child_handles() {
     assert_eq!(
         insert.attributes[0]
             .common
-            .r12_metadata
+            .r12_metadata()
             .as_ref()
             .unwrap()
             .viewport,
@@ -397,13 +396,13 @@ fn new_insert_attributes_keep_viewports_without_allocated_child_handles() {
 #[test]
 fn storage_preservation_keeps_r12_native_metadata() {
     let mut source = EntityType::Line(Line::default());
-    source.common_mut().r12_metadata = Some(R12EntityMetadata {
+    source.common_mut().extras_mut().r12_metadata = Some(R12EntityMetadata {
         viewport: Some(65535),
         child_viewports: Vec::new(),
     });
     let mut edited = EntityType::Line(Line::default());
     edited.preserve_storage_data_from(&source);
-    assert_eq!(edited.common().r12_metadata, source.common().r12_metadata);
+    assert_eq!(edited.common().r12_metadata(), source.common().r12_metadata());
 }
 
 #[cfg(feature = "serde")]
@@ -412,5 +411,5 @@ fn serde_defaults_missing_native_metadata() {
     let mut serialized = serde_json::to_value(EntityCommon::default()).unwrap();
     serialized.as_object_mut().unwrap().remove("r12_metadata");
     let common: EntityCommon = serde_json::from_value(serialized).unwrap();
-    assert_eq!(common.r12_metadata, None);
+    assert_eq!(common.r12_metadata(), None);
 }

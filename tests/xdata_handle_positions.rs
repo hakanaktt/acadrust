@@ -26,7 +26,7 @@ fn round_trip(pick: impl FnOnce(&CadDocument) -> Handle) -> (Handle, Vec<XDataVa
     let mut line = Line::from_points(Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
     let mut record = ExtendedDataRecord::new(APP);
     record.values = vec![text("first"), XDataValue::Handle(handle), text("last")];
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     let h = doc.add_entity(EntityType::Line(line)).expect("line");
 
     let bytes = DxfWriter::new(&doc).write_to_vec().expect("dxf");
@@ -36,7 +36,7 @@ fn round_trip(pick: impl FnOnce(&CadDocument) -> Handle) -> (Handle, Vec<XDataVa
         .expect("read");
     let values = back
         .get_entity(h)
-        .and_then(|e| e.common().extended_data.get_record(APP))
+        .and_then(|e| e.common().extended_data().get_record(APP))
         .map(|r| r.values.clone())
         .expect("the record");
     (handle, values)

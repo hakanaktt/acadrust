@@ -2098,7 +2098,7 @@ impl CadDocument {
         // A block reference's attributes live inside it, each with its own layer.
         let names_a_changed_layer = |common: &EntityCommon| {
             changed.contains_key(&normalize_name(&common.layer))
-                || common.extended_data.records().iter().any(|record| {
+                || common.extended_data().records().iter().any(|record| {
                     record.values.iter().any(|value| {
                         matches!(value, XDataValue::LayerName(name) if changed.contains_key(&normalize_name(name)))
                     })
@@ -2132,7 +2132,7 @@ impl CadDocument {
             // Apps whose raw extended data names a layer by a handle that
             // no longer is that layer's.
             let mut changed_apps = Vec::new();
-            for record in common.extended_data.records_mut() {
+            for record in common.extras_mut().extended_data.records_mut() {
                 let mut replaced_handle = false;
                 for value in &mut record.values {
                     let XDataValue::LayerName(name) = value else {
@@ -2154,6 +2154,7 @@ impl CadDocument {
             }
             if !changed_apps.is_empty() {
                 common
+                    .extras_mut()
                     .extended_data
                     .raw_dwg_eed
                     .retain(|(handle, _)| !changed_apps.contains(handle));
@@ -2225,7 +2226,7 @@ impl CadDocument {
                     .is_some_and(|(_, data)| data.raw_dwg_data.is_some()),
                 _ => false,
             };
-            raw || !e.common().extended_data.raw_dwg_eed.is_empty()
+            raw || !e.common().extended_data().raw_dwg_eed.is_empty()
                 || subentity_records(e)
                     .any(|(_, data)| data.is_some_and(|d| !d.extended_data.raw_dwg_eed.is_empty()))
         });
@@ -4174,7 +4175,7 @@ impl CadDocument {
                     let style = self
                         .dim_styles
                         .get(&base.style_name)
-                        .map(|style| self.dim_style_in_effect(style, &base.common.extended_data));
+                        .map(|style| self.dim_style_in_effect(style, &base.common.extended_data()));
                     let mut parts =
                         crate::entities::modification::explode::explode_dimension_with_style(
                             dimension,
@@ -5293,7 +5294,7 @@ impl CadDocument {
             return None;
         }
         if let Some(entity) = self.get_entity(owner) {
-            if let Some(handle) = entity.common().xdictionary_handle {
+            if let Some(handle) = entity.common().xdictionary_handle() {
                 return (!handle.is_null()).then_some(handle);
             }
         }
@@ -5431,7 +5432,7 @@ impl CadDocument {
     /// symbol table record or an object.
     pub fn set_extension_dictionary(&mut self, owner: Handle, dictionary: Handle) {
         if let Some(entity) = self.get_entity_mut(owner) {
-            entity.common_mut().xdictionary_handle = Some(dictionary);
+            entity.common_mut().extras_mut().xdictionary_handle = Some(dictionary);
         }
         self.xdic_by_handle.insert(owner, dictionary);
     }
@@ -5642,8 +5643,8 @@ impl CadDocument {
         for &e in entities {
             group.add_entity(e);
             if let Some(entity) = self.get_entity_mut(e) {
-                if !entity.common().reactors.contains(&group_handle) {
-                    entity.common_mut().reactors.push(group_handle);
+                if !entity.common().reactors().contains(&group_handle) {
+                    entity.common_mut().extras_mut().reactors.push(group_handle);
                 }
             }
         }
@@ -5695,8 +5696,8 @@ impl CadDocument {
         for &e in entities {
             group.add_entity(e);
             if let Some(entity) = self.get_entity_mut(e) {
-                if !entity.common().reactors.contains(&group_handle) {
-                    entity.common_mut().reactors.push(group_handle);
+                if !entity.common().reactors().contains(&group_handle) {
+                    entity.common_mut().extras_mut().reactors.push(group_handle);
                 }
             }
         }
@@ -5737,8 +5738,8 @@ impl CadDocument {
         }
 
         if let Some(e) = self.get_entity_mut(entity) {
-            if !e.common().reactors.contains(&group_handle) {
-                e.common_mut().reactors.push(group_handle);
+            if !e.common().reactors().contains(&group_handle) {
+                e.common_mut().extras_mut().reactors.push(group_handle);
             }
         }
 
@@ -5772,7 +5773,7 @@ impl CadDocument {
         }
 
         if let Some(e) = self.get_entity_mut(entity) {
-            e.common_mut().reactors.retain(|&r| r != group_handle);
+            e.common_mut().extras_mut().reactors.retain(|&r| r != group_handle);
         }
 
         Ok(())
@@ -5797,7 +5798,7 @@ impl CadDocument {
 
         for &e in &group.entities {
             if let Some(entity) = self.get_entity_mut(e) {
-                entity.common_mut().reactors.retain(|&r| r != group_handle);
+                entity.common_mut().extras_mut().reactors.retain(|&r| r != group_handle);
             }
         }
 
@@ -6245,7 +6246,7 @@ impl CadDocument {
         // The representation lies under the INSERT's extension dictionary:
         // search down from it (as deep as an owner chain is followed), not
         // through every representation of the drawing.
-        if let Some(xdict) = insert.common.xdictionary_handle {
+        if let Some(xdict) = insert.common.xdictionary_handle() {
             let mut level = vec![xdict];
             for _ in 0..16 {
                 let mut next = Vec::new();
@@ -7748,11 +7749,13 @@ impl CadDocument {
             // look the definition up by this handle to find the file path).
             for entity in self.entities.iter_mut() {
                 let entity = Arc::make_mut(entity);
-                if let Some(handle) = entity.common_mut().color_book_handle.as_mut() {
-                    remap_object_handle(handle);
-                }
-                if let Some(handle) = entity.common_mut().xdictionary_handle.as_mut() {
-                    remap_object_handle(handle);
+                if let Some(extras) = entity.common_mut().extras.as_deref_mut() {
+                    if let Some(handle) = extras.color_book_handle.as_mut() {
+                        remap_object_handle(handle);
+                    }
+                    if let Some(handle) = extras.xdictionary_handle.as_mut() {
+                        remap_object_handle(handle);
+                    }
                 }
                 match entity {
                     EntityType::Insert(insert) => {
@@ -7964,10 +7967,10 @@ impl CadDocument {
 
         let resolve = |common: &mut EntityCommon| {
             let resolved = common
-                .color_book_handle
+                .color_book_handle()
                 .and_then(|handle| colors.iter().find(|entry| entry.0 == handle))
                 .or_else(|| {
-                    let identity = common.color_name.as_deref()?;
+                    let identity = common.color_name()?;
                     let (book_name, color_name) = crate::io::dxf::split_color_book_name(identity);
                     let book_name = book_name.as_deref()?;
                     let color_name = color_name.as_deref()?;
@@ -7977,9 +7980,9 @@ impl CadDocument {
                     })
                 });
             if let Some((handle, color, book_name, color_name)) = resolved {
-                common.color_book_handle = Some(*handle);
+                common.extras_mut().color_book_handle = Some(*handle);
                 common.color = *color;
-                common.color_name =
+                common.extras_mut().color_name =
                     crate::io::dxf::join_color_book_name(Some(book_name), Some(color_name));
             }
         };

@@ -38,7 +38,7 @@ pub(super) fn writable_dictionary(
         return dictionary;
     };
     let shared = document.entities().any(|entity| entity.common().handle != owner
-        && entity.common().xdictionary_handle == previous)
+        && entity.common().xdictionary_handle() == previous)
         || document.objects.iter().any(|(handle, object)| *handle != owner
             && (matches!(object, ObjectType::DynamicBlock(object) if object.xdictionary_handle == previous)
                 || document.extension_dictionary_handle(*handle) == previous))

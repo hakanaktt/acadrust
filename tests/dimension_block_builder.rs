@@ -114,7 +114,7 @@ fn association(doc: &CadDocument, dimension: Handle) -> (i32, Vec<Slot>) {
             assert_eq!((r.main_subent_type, r.main_gs_marker), (2, 0));
             assert_eq!(r.xrefs.len(), 1);
             let entity = r.xrefs[0];
-            assert!(doc.get_entity(entity).unwrap().common().reactors.contains(&handle));
+            assert!(doc.get_entity(entity).unwrap().common().reactors().contains(&handle));
             slots.push((slot, r.osnap_type, entity, r.osnap_distance, r.osnap_point));
         }
     }

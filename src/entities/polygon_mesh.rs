@@ -56,8 +56,8 @@ impl PolygonMeshVertex {
             common.layer = parent.layer.clone();
             common.layer_handle = parent.layer_handle;
             common.color = parent.color;
-            common.color_name = parent.color_name.clone();
-            common.color_book_handle = parent.color_book_handle;
+            common.extras_mut().color_name = parent.color_name().map(str::to_string);
+            common.extras_mut().color_book_handle = parent.color_book_handle();
         }
         common
     }

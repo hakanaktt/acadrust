@@ -513,7 +513,7 @@ impl<'a> DwgObjectWriter<'a> {
     pub(super) fn extension_dictionary_handle(&self, owner: Handle) -> Option<Handle> {
         let document = self.document;
         if let Some(entity) = document.get_entity(owner) {
-            if let Some(handle) = entity.common().xdictionary_handle {
+            if let Some(handle) = entity.common().xdictionary_handle() {
                 return (!handle.is_null()).then_some(handle);
             }
         }
@@ -2601,21 +2601,21 @@ impl<'a> DwgObjectWriter<'a> {
             common.invisible,
             common.linetype_scale,
             &common.linetype,
-            &common.linetype_handle,
-            &common.extended_data,
-            &common.reactors,
-            &common.xdictionary_handle,
-            common.graphic_data.as_deref(),
+            &common.linetype_handle(),
+            &common.extended_data(),
+            &common.reactors(),
+            &common.xdictionary_handle(),
+            common.graphic_data().as_deref(),
             common.entity_mode,
-            common.material_flags,
-            &common.material_handle,
-            common.shadow_flags,
-            common.plotstyle_flags,
-            &common.plotstyle_handle,
-            &common.color_book_handle,
-            &common.full_visual_style_handle,
-            &common.face_visual_style_handle,
-            &common.edge_visual_style_handle,
+            common.material_flags(),
+            &common.material_handle(),
+            common.shadow_flags(),
+            common.plotstyle_flags(),
+            &common.plotstyle_handle(),
+            &common.color_book_handle(),
+            &common.full_visual_style_handle(),
+            &common.face_visual_style_handle(),
+            &common.edge_visual_style_handle(),
         );
 
         // An anonymous header stores the bare name (`*U`); its marker keeps the
@@ -2675,21 +2675,21 @@ impl<'a> DwgObjectWriter<'a> {
             common.invisible,
             common.linetype_scale,
             &common.linetype,
-            &common.linetype_handle,
-            &common.extended_data,
-            &common.reactors,
-            &common.xdictionary_handle,
-            common.graphic_data.as_deref(),
+            &common.linetype_handle(),
+            &common.extended_data(),
+            &common.reactors(),
+            &common.xdictionary_handle(),
+            common.graphic_data().as_deref(),
             common.entity_mode,
-            common.material_flags,
-            &common.material_handle,
-            common.shadow_flags,
-            common.plotstyle_flags,
-            &common.plotstyle_handle,
-            &common.color_book_handle,
-            &common.full_visual_style_handle,
-            &common.face_visual_style_handle,
-            &common.edge_visual_style_handle,
+            common.material_flags(),
+            &common.material_handle(),
+            common.shadow_flags(),
+            common.plotstyle_flags(),
+            &common.plotstyle_handle(),
+            &common.color_book_handle(),
+            &common.full_visual_style_handle(),
+            &common.face_visual_style_handle(),
+            &common.edge_visual_style_handle(),
         );
 
         self.register_object(common.handle);

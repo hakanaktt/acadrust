@@ -28,7 +28,7 @@ fn explode(edit: impl FnOnce(&mut DimStyle), dimasz_override: Option<f64>) -> Ve
         record.add_value(XDataValue::Integer16(41));
         record.add_value(XDataValue::Real(size));
         record.add_value(XDataValue::ControlString("}".into()));
-        d.base.common.extended_data.add_record(record);
+        d.base.common.extras_mut().extended_data.add_record(record);
     }
     doc.explode_entity(&EntityType::Dimension(Box::new(Dimension::Linear(d))))
 }

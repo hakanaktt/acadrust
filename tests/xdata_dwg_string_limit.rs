@@ -21,7 +21,7 @@ fn with_xdata(version: DxfVersion, text: &str) -> CadDocument {
     let mut record = ExtendedDataRecord::new(APP);
     record.add_value(XDataValue::String(text.to_string()));
     record.add_value(XDataValue::Integer16(7));
-    circle.common.extended_data.add_record(record);
+    circle.common.extras_mut().extended_data.add_record(record);
     doc.add_entity(EntityType::Circle(circle)).unwrap();
     doc
 }
@@ -47,7 +47,7 @@ fn xdata(doc: &CadDocument) -> Option<Vec<XDataValue>> {
     doc.entities().find_map(|e| match e {
         EntityType::Circle(c) => c
             .common
-            .extended_data
+            .extended_data()
             .get_record(APP)
             .map(|r| r.values.clone()),
         _ => None,

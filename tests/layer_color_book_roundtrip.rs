@@ -62,7 +62,7 @@ fn entity_color_book_identity_survives_dxf_roundtrip() {
     );
     let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 1.0, 0.0);
     line.common.color = Color::from_rgb(220, 100, 20);
-    line.common.color_name = Some("Brand colors$Accent".to_string());
+    line.common.extras_mut().color_name = Some("Brand colors$Accent".to_string());
     let handle = document.add_entity(EntityType::Line(line)).unwrap();
 
     let bytes = DxfWriter::new(&document).write_to_vec().expect("DXF write");
@@ -73,8 +73,8 @@ fn entity_color_book_identity_survives_dxf_roundtrip() {
     let common = roundtripped.get_entity(handle).expect("line").common();
 
     assert_eq!(common.color, Color::from_rgb(220, 100, 20));
-    assert_eq!(common.color_name.as_deref(), Some("Brand colors$Accent"));
-    assert_eq!(common.color_book_handle, Some(book_handle));
+    assert_eq!(common.color_name().as_deref(), Some("Brand colors$Accent"));
+    assert_eq!(common.color_book_handle(), Some(book_handle));
 }
 
 #[test]

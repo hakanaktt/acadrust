@@ -17,7 +17,7 @@ fn read_chunk(hex: &str) -> Vec<XDataValue> {
     let Some(EntityType::Line(line)) = document.entities().next() else {
         panic!("expected EntityType::Line");
     };
-    line.common.extended_data.get_record("ACME").expect("ACME XDATA").values.clone()
+    line.common.extended_data().get_record("ACME").expect("ACME XDATA").values.clone()
 }
 
 #[test]

@@ -31,7 +31,7 @@ fn parts(mut dim: Dimension, style: DimStyle, overrides: &[(i16, XDataValue)]) -
             r.add_value(value.clone());
         }
         r.add_value(XDataValue::ControlString("}".into()));
-        base.common.extended_data.upsert_record(r);
+        base.common.extras_mut().extended_data.upsert_record(r);
     }
     doc.explode_entity(&EntityType::Dimension(Box::new(dim)))
 }

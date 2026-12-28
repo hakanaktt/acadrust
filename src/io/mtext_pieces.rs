@@ -91,7 +91,7 @@ pub(crate) fn named_columns(values: &[XDataValue]) -> impl Iterator<Item = Handl
 fn acad_values(mtext: &MText) -> &[XDataValue] {
     mtext
         .common
-        .extended_data
+        .extended_data()
         .get_record("ACAD")
         .map_or(&[], |record| &record.values)
 }
@@ -157,7 +157,7 @@ pub(crate) fn whole<'a>(
         text.background_fill_flags |= FRAME_FLAG;
         text.background_scale = real(values, FRAME, 46).unwrap_or(text.background_scale);
     }
-    let data = &mut text.common.extended_data;
+    let data = &mut text.common.extras_mut().extended_data;
     unname(data, COLUMNS);
     if !pieces.frame.is_empty() {
         unname(data, FRAME);
@@ -239,7 +239,7 @@ pub(crate) fn join_fields(document: &mut CadDocument, first: Handle, pieces: &Pi
         return;
     };
     let container = field_container(document, mtext);
-    let extension = mtext.common.xdictionary_handle;
+    let extension = mtext.common.xdictionary_handle();
 
     let mut code = String::new();
     let mut fields = Vec::new();
@@ -345,13 +345,13 @@ fn entry(document: &CadDocument, dictionary: Handle, key: &str) -> Option<Handle
 /// The `_text` field of an MTEXT: `ACAD_FIELD`, `TEXT` in its extension
 /// dictionary.
 fn field_container(document: &CadDocument, mtext: &MText) -> Option<Handle> {
-    let fields = entry(document, mtext.common.xdictionary_handle?, "ACAD_FIELD")?;
+    let fields = entry(document, mtext.common.xdictionary_handle()?, "ACAD_FIELD")?;
     entry(document, fields, "TEXT").filter(|&field| stored_field(document, field).is_some())
 }
 
 /// The `_text` field in an MTEXT's 2008+ round-trip record.
 fn roundtrip_field(document: &CadDocument, mtext: &MText) -> Option<Handle> {
-    let record = entry(document, mtext.common.xdictionary_handle?, ROUNDTRIP_KEY)?;
+    let record = entry(document, mtext.common.xdictionary_handle()?, ROUNDTRIP_KEY)?;
     let Some(ObjectType::XRecord(record)) = document.objects.get(&record) else {
         return None;
     };

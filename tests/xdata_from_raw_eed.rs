@@ -27,8 +27,8 @@ fn raw_eed_from_read_visiting_decodes_to_the_records_read_attaches() {
         let streamed = DwgReader::from_stream(Cursor::new(dwg.clone()))
             .read_visiting(|_, entity| {
                 let common = entity.common();
-                if !common.extended_data.raw_dwg_eed.is_empty() {
-                    raw.insert(common.handle, common.extended_data.raw_dwg_eed.clone());
+                if !common.extended_data().raw_dwg_eed.is_empty() {
+                    raw.insert(common.handle, common.extended_data().raw_dwg_eed.clone());
                 }
                 None
             })
@@ -42,7 +42,7 @@ fn raw_eed_from_read_visiting_decodes_to_the_records_read_attaches() {
                 .get_entity(*handle)
                 .unwrap()
                 .common()
-                .extended_data
+                .extended_data()
                 .records()
                 .to_vec();
             assert_eq!(

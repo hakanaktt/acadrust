@@ -107,7 +107,7 @@ pub(crate) fn application_object_streams(
 pub(crate) fn dxf_skips_aec_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
     if let EntityType::RasterImage(image) = entity {
         return image.stored_class.is_some()
-            && image.common.graphic_data.as_deref().is_none_or(|g| g.is_empty());
+            && image.common.graphic_data().as_deref().is_none_or(|g| g.is_empty());
     }
     let EntityType::Extended(entity) = entity else {
         return false;
@@ -118,7 +118,7 @@ pub(crate) fn dxf_skips_aec_entity(entity: &EntityType, target: crate::types::Dx
     data.raw_dxf_codes.is_none()
         && entity
             .common
-            .graphic_data
+            .graphic_data()
             .as_deref()
             .is_none_or(|graphics| graphics.is_empty())
         && toolset_streams(

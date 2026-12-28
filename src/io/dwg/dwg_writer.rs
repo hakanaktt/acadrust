@@ -510,9 +510,9 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
             }
             _ => false,
         };
-        check(common.handle, &common.extended_data, marked)?;
+        check(common.handle, &common.extended_data(), marked)?;
         for part in crate::document::part_commons(entity) {
-            check(part.handle, &part.extended_data, false)?;
+            check(part.handle, &part.extended_data(), false)?;
         }
         for (handle, data) in crate::document::subentity_records(entity) {
             if let Some(data) = data {
@@ -550,12 +550,12 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                 for attribute in &insert.attributes {
                     if attribute
                         .common
-                        .color_name
+                        .color_name()
                         .as_ref()
                         .is_some_and(|name| !name.is_empty())
                         || attribute
                             .common
-                            .color_book_handle
+                            .color_book_handle()
                             .is_some_and(|handle| !handle.is_null())
                     {
                         return Err(DxfError::NotImplemented(format!(
@@ -569,12 +569,12 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
         if document.version < DxfVersion::AC1018
             && (entity
                 .common()
-                .color_name
+                .color_name()
                 .as_ref()
                 .is_some_and(|name| !name.is_empty())
                 || entity
                     .common()
-                    .color_book_handle
+                    .color_book_handle()
                     .is_some_and(|handle| !handle.is_null()))
         {
             return Err(DxfError::NotImplemented(format!(
@@ -699,11 +699,11 @@ fn prepare_book_colors(document: &mut std::borrow::Cow<'_, CadDocument>) -> Resu
     use crate::objects::{BookColor, ObjectType};
     let mut missing = Vec::new();
     let mut collect = |owner, attribute_index, common: &crate::entities::EntityCommon| {
-        let Some(name) = common.color_name.as_ref().filter(|name| !name.is_empty()) else {
+        let Some(name) = common.color_name().filter(|name| !name.is_empty()) else {
             return;
         };
         let existing = common
-            .color_book_handle
+            .color_book_handle()
             .and_then(|handle| document.objects.get(&handle));
         if let Some(ObjectType::BookColor(color)) = existing {
             let identity = crate::io::dxf::join_color_book_name(
@@ -718,7 +718,7 @@ fn prepare_book_colors(document: &mut std::borrow::Cow<'_, CadDocument>) -> Resu
                 return;
             }
         }
-        missing.push((owner, attribute_index, common.color, name.clone()));
+        missing.push((owner, attribute_index, common.color, name.to_string()));
     };
     for entity in document.entities() {
         let owner = entity.common().handle;
@@ -776,7 +776,7 @@ fn prepare_book_colors(document: &mut std::borrow::Cow<'_, CadDocument>) -> Resu
             } else {
                 entity.common_mut()
             };
-            common.color_book_handle = Some(handle);
+            common.extras_mut().color_book_handle = Some(handle);
         }
     }
     Ok(())
@@ -838,7 +838,7 @@ fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_ver
                     if document
                         .get_entity(boundary_handle)
                         .is_some_and(|boundary| {
-                            !boundary.common().reactors.contains(&hatch.common.handle)
+                            !boundary.common().reactors().contains(&hatch.common.handle)
                         })
                     {
                         missing_hatch_reactors.push((boundary_handle, hatch.common.handle));
@@ -1055,8 +1055,8 @@ fn prepare_references(document: &mut std::borrow::Cow<'_, CadDocument>, same_ver
     }
     for (boundary_handle, hatch_handle) in missing_hatch_reactors {
         if let Some(boundary) = output.get_entity_mut(boundary_handle) {
-            if !boundary.common().reactors.contains(&hatch_handle) {
-                boundary.common_mut().reactors.push(hatch_handle);
+            if !boundary.common().reactors().contains(&hatch_handle) {
+                boundary.common_mut().extras_mut().reactors.push(hatch_handle);
             }
         }
     }
@@ -1263,8 +1263,8 @@ pub(crate) fn prepare_unique_parts(document: &mut std::borrow::Cow<'_, CadDocume
             if parts.contains(&(owner, n)) {
                 part.handle = Handle::NULL;
                 part.raw_record = None;
-                part.reactors.clear();
-                part.xdictionary_handle = None;
+                part.extras_mut().reactors.clear();
+                part.extras_mut().xdictionary_handle = None;
             }
             n += 1;
         });
@@ -3921,7 +3921,7 @@ mod tests {
             assert_eq!(
                 (
                     h.is_associative,
-                    doc.get_entity(edge).unwrap().common().reactors.clone()
+                    doc.get_entity(edge).unwrap().common().reactors().to_vec()
                 ),
                 (true, vec![])
             );
@@ -3942,7 +3942,7 @@ mod tests {
         let mut prepared = std::borrow::Cow::Borrowed(&read);
         prepare_references(&mut prepared, true);
         assert_eq!(
-            prepared.get_entity(edge).unwrap().common().reactors,
+            prepared.get_entity(edge).unwrap().common().reactors(),
             [empty]
         );
         read.remove_entity(edge).unwrap();
@@ -3979,13 +3979,13 @@ mod tests {
             .get_entity(boundary)
             .unwrap()
             .common()
-            .reactors
+            .reactors()
             .is_empty());
         assert!(prepared
             .get_entity(boundary)
             .unwrap()
             .common()
-            .reactors
+            .reactors()
             .contains(&hatch_handle));
     }
 

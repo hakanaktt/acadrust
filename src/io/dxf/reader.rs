@@ -1129,7 +1129,7 @@ fn drop_leader_hook_vertices(document: &mut CadDocument) {
         let Some(style) = document.dim_styles.get(&leader.dimension_style) else {
             continue;
         };
-        let overridden = style.with_overrides(&leader.common.extended_data);
+        let overridden = style.with_overrides(&leader.common.extended_data());
         let style = overridden.as_ref().unwrap_or(style);
         // DIMSCALE 0 scales by the layout: no factor is known here.
         let scale = if style.dimscale.is_finite() && style.dimscale != 0.0 {

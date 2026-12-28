@@ -22,7 +22,7 @@ fn assert_document_marker_xdata(document: &acadrust::CadDocument, stage: &str) {
     };
     let data = marker
         .common
-        .extended_data
+        .extended_data()
         .get_record("ACME")
         .unwrap_or_else(|| panic!("{stage}: BLOCK marker has no ACME XDATA"));
     assert_eq!(data.values.len(), 1, "{stage}");

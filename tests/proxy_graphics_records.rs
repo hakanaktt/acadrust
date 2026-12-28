@@ -261,7 +261,7 @@ fn reconstructed_snapshot_survives_production_dwg_and_both_dxf_writers() {
         Vector3::new(3., 3., 0.),
         vec![Vector3::ZERO, Vector3::new(2., 2., 0.)],
     );
-    leader.common.graphic_data = Some(expected.encode_checked().unwrap());
+    leader.common.extras_mut().graphic_data = Some(expected.encode_checked().unwrap());
     doc.add_entity(EntityType::MultiLeader(Box::new(leader)))
         .unwrap();
     let ascii = DxfReader::from_reader(Cursor::new(DxfWriter::new(&doc).write_to_vec().unwrap()))
@@ -281,7 +281,7 @@ fn reconstructed_snapshot_survives_production_dwg_and_both_dxf_writers() {
         let bytes = drawing
             .entities()
             .find_map(|entity| match entity {
-                EntityType::MultiLeader(leader) => leader.common.graphic_data.as_deref(),
+                EntityType::MultiLeader(leader) => leader.common.graphic_data(),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("{format} lost saved graphics"));

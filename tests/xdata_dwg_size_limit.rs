@@ -22,7 +22,7 @@ fn drawing(version: DxfVersion, strings: usize) -> CadDocument {
     for i in 0..strings {
         record.add_value(XDataValue::String(format!("{i:06}{}", "x".repeat(94))));
     }
-    circle.common.extended_data.add_record(record);
+    circle.common.extras_mut().extended_data.add_record(record);
     doc.add_entity(EntityType::Circle(circle)).unwrap();
     doc
 }
@@ -38,7 +38,7 @@ fn circle_xdata_len(bytes: Vec<u8>) -> Option<usize> {
     let len = back.entities().find_map(|e| match e {
         EntityType::Circle(c) => c
             .common
-            .extended_data
+            .extended_data()
             .get_record(APP)
             .map(|r| r.values.len()),
         _ => None,

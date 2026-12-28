@@ -47,7 +47,7 @@ fn scaled_ordinate(is_x: bool) -> DimensionOrdinate {
     record.add_value(XDataValue::Integer16(144));
     record.add_value(XDataValue::Real(FACTOR));
     record.add_value(XDataValue::ControlString("}".into()));
-    d.base.common.extended_data.upsert_record(record);
+    d.base.common.extras_mut().extended_data.upsert_record(record);
     d
 }
 

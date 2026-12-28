@@ -27,8 +27,8 @@ fn through_dxf() -> (CadDocument, Line) {
     doc.objects
         .insert(handle, ObjectType::Material(Box::new(material)));
     let mut line = Line::from_points(Vector3::ZERO, Vector3::new(4.0, 0.0, 0.0));
-    line.common.material_flags = 0b01;
-    line.common.shadow_flags = 2;
+    line.common.extras_mut().material_flags = 0b01;
+    line.common.extras_mut().shadow_flags = 2;
     doc.add_entity(EntityType::Line(line)).unwrap();
     let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
     let back = DxfReader::from_reader(Cursor::new(bytes))
@@ -48,16 +48,16 @@ fn through_dxf() -> (CadDocument, Line) {
 #[test]
 fn a_byblock_material_is_kept() {
     let (doc, line) = through_dxf();
-    let material = line.common.material_handle.and_then(|h| doc.objects.get(&h));
+    let material = line.common.material_handle().and_then(|h| doc.objects.get(&h));
     assert!(
         matches!(material, Some(ObjectType::Material(m)) if m.name == "ByBlock"),
         "material flags {}, handle {:?}",
-        line.common.material_flags,
-        line.common.material_handle
+        line.common.material_flags(),
+        line.common.material_handle()
     );
 }
 
 #[test]
 fn the_shadow_display_is_kept() {
-    assert_eq!(through_dxf().1.common.shadow_flags, 2);
+    assert_eq!(through_dxf().1.common.shadow_flags(), 2);
 }

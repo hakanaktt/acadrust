@@ -28,49 +28,50 @@ fn common_with_retained_values(handle: u64) -> EntityCommon {
     let mut common = EntityCommon::new();
     let reference = Some(Handle::new(handle));
     common.layer_handle = reference;
-    common.linetype_handle = reference;
-    common.color_book_handle = reference;
-    common.face_visual_style_handle = reference;
-    common.edge_visual_style_handle = reference;
-    common.material_flags = 3;
-    common.material_handle = reference;
-    common.shadow_flags = 2;
-    common.plotstyle_flags = 3;
-    common.plotstyle_handle = reference;
     common.entity_mode = Some(2);
+    let extras = common.extras_mut();
+    extras.linetype_handle = reference;
+    extras.color_book_handle = reference;
+    extras.face_visual_style_handle = reference;
+    extras.edge_visual_style_handle = reference;
+    extras.material_flags = 3;
+    extras.material_handle = reference;
+    extras.shadow_flags = 2;
+    extras.plotstyle_flags = 3;
+    extras.plotstyle_handle = reference;
     common
 }
 
 fn assert_retained_common(common: &EntityCommon, handle: u64) {
     let reference = Some(Handle::new(handle));
     assert_eq!(common.layer_handle, reference);
-    assert_eq!(common.linetype_handle, reference);
-    assert_eq!(common.color_book_handle, reference);
-    assert_eq!(common.face_visual_style_handle, reference);
-    assert_eq!(common.edge_visual_style_handle, reference);
-    assert_eq!(common.material_flags, 3);
-    assert_eq!(common.material_handle, reference);
-    assert_eq!(common.shadow_flags, 2);
-    assert_eq!(common.plotstyle_flags, 3);
-    assert_eq!(common.plotstyle_handle, reference);
+    assert_eq!(common.linetype_handle(), reference);
+    assert_eq!(common.color_book_handle(), reference);
+    assert_eq!(common.face_visual_style_handle(), reference);
+    assert_eq!(common.edge_visual_style_handle(), reference);
+    assert_eq!(common.material_flags(), 3);
+    assert_eq!(common.material_handle(), reference);
+    assert_eq!(common.shadow_flags(), 2);
+    assert_eq!(common.plotstyle_flags(), 3);
+    assert_eq!(common.plotstyle_handle(), reference);
     assert_eq!(common.entity_mode, Some(2));
 }
 
 fn assert_missing_common_defaults(common: &EntityCommon) {
     assert_eq!(common.layer_handle, None);
-    assert_eq!(common.linetype_handle, None);
-    assert_eq!(common.color_book_handle, None);
-    assert_eq!(common.face_visual_style_handle, None);
-    assert_eq!(common.edge_visual_style_handle, None);
-    assert_eq!(common.material_flags, 0);
-    assert_eq!(common.material_handle, None);
-    assert_eq!(common.shadow_flags, 0);
-    assert_eq!(common.plotstyle_flags, 0);
-    assert_eq!(common.plotstyle_handle, None);
+    assert_eq!(common.linetype_handle(), None);
+    assert_eq!(common.color_book_handle(), None);
+    assert_eq!(common.face_visual_style_handle(), None);
+    assert_eq!(common.edge_visual_style_handle(), None);
+    assert_eq!(common.material_flags(), 0);
+    assert_eq!(common.material_handle(), None);
+    assert_eq!(common.shadow_flags(), 0);
+    assert_eq!(common.plotstyle_flags(), 0);
+    assert_eq!(common.plotstyle_handle(), None);
     assert_eq!(common.entity_mode, None);
     // Unrelated fields from the old serialized input must also survive.
     assert_eq!(common.layer, "LegacyLayer");
-    assert_eq!(common.full_visual_style_handle, Some(Handle::new(42)));
+    assert_eq!(common.full_visual_style_handle(), Some(Handle::new(42)));
 }
 
 #[test]
@@ -183,31 +184,31 @@ fn serde_old_missing_fields_keep_documented_defaults() {
 fn serde_keeps_inactive_and_reserved_common_values() {
     for flags in [0, 1, 2, 3, u8::MAX] {
         let mut common = common_with_retained_values(HIGH_HANDLE);
-        common.material_flags = flags;
-        common.plotstyle_flags = flags;
-        common.shadow_flags = u8::MAX;
+        common.extras_mut().material_flags = flags;
+        common.extras_mut().plotstyle_flags = flags;
+        common.extras_mut().shadow_flags = u8::MAX;
         common.entity_mode = Some(u8::MAX);
         let restored: EntityCommon =
             serde_json::from_slice(&serde_json::to_vec(&common).unwrap()).unwrap();
-        assert_eq!(restored.material_flags, flags);
-        assert_eq!(restored.plotstyle_flags, flags);
-        assert_eq!(restored.shadow_flags, u8::MAX);
+        assert_eq!(restored.material_flags(), flags);
+        assert_eq!(restored.plotstyle_flags(), flags);
+        assert_eq!(restored.shadow_flags(), u8::MAX);
         assert_eq!(restored.entity_mode, Some(u8::MAX));
-        assert_eq!(restored.material_handle, common.material_handle);
-        assert_eq!(restored.plotstyle_handle, common.plotstyle_handle);
+        assert_eq!(restored.material_handle(), common.material_handle());
+        assert_eq!(restored.plotstyle_handle(), common.plotstyle_handle());
     }
 }
 
 #[test]
 fn serde_still_excludes_raw_entity_storage() {
     let mut common = common_with_retained_values(HIGH_HANDLE);
-    common.graphic_data = Some(vec![0xde, 0xad, 0xbe, 0xef]);
+    common.extras_mut().graphic_data = Some(vec![0xde, 0xad, 0xbe, 0xef]);
     common.raw_record = Some(Arc::new(RawRecord {
         data: vec![0xfa, 0xce],
         handle_bits: 8,
         version: DxfVersion::AC1032,
     }));
-    common.has_ds_data = true;
+    common.extras_mut().has_ds_data = true;
     let mut helix = Helix::new();
     helix.common = common.clone();
     helix.spline.common = common;
@@ -219,9 +220,9 @@ fn serde_still_excludes_raw_entity_storage() {
     }
     let restored: Helix = serde_json::from_value(value).unwrap();
     for common in [&restored.common, &restored.spline.common] {
-        assert_eq!(common.graphic_data, None);
+        assert_eq!(common.graphic_data(), None);
         assert_eq!(common.raw_record, None);
-        assert!(!common.has_ds_data);
+        assert!(!common.has_ds_data());
     }
 }
 
@@ -231,8 +232,8 @@ fn assert_entity_storage_restore_respects_edits(clear: bool) {
         ..Default::default()
     };
     line.common.handle = Handle::new(42);
-    line.common.graphic_data = Some(vec![0xde, 0xad]);
-    line.common.has_ds_data = true;
+    line.common.extras_mut().graphic_data = Some(vec![0xde, 0xad]);
+    line.common.extras_mut().has_ds_data = true;
     line.common.raw_record = Some(Arc::new(RawRecord {
         data: vec![0xfa, 0xce],
         handle_bits: 8,
@@ -252,8 +253,8 @@ fn assert_entity_storage_restore_respects_edits(clear: bool) {
     }
     let mut edited: EntityType = serde_json::from_value(edited_json.clone()).unwrap();
     assert_eq!(edited.common().handle, source.common().handle);
-    assert_eq!(edited.common().graphic_data, None);
-    assert!(!edited.common().has_ds_data);
+    assert_eq!(edited.common().graphic_data(), None);
+    assert!(!edited.common().has_ds_data());
     assert_eq!(edited.common().raw_record, None);
 
     edited.preserve_storage_data_from(&source);
@@ -265,8 +266,8 @@ fn assert_entity_storage_restore_respects_edits(clear: bool) {
             "storage restoration overwrote the edit to {field}"
         );
     }
-    assert_eq!(edited.common().graphic_data, Some(vec![0xde, 0xad]));
-    assert!(edited.common().has_ds_data);
+    assert_eq!(edited.common().graphic_data(), Some(&[0xde, 0xad][..]));
+    assert!(edited.common().has_ds_data());
     assert_eq!(edited.common().raw_record, None);
     assert!(source.common().raw_record.is_some());
 }

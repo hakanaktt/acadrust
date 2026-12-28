@@ -18,8 +18,8 @@ pub(crate) fn has_inputs(document: &CadDocument) -> bool {
             cross_section_entities, guide_entities, path_entity, cross_sections, guide_curves, path_curve, ..
         } if !cross_section_entities.is_empty() || !guide_entities.is_empty() || path_entity.is_some()
             || !cross_sections.is_empty() || !guide_curves.is_empty() || path_curve.is_some()
-            || has_record(document, surface.common.xdictionary_handle, KEY)
-            || has_record(document, surface.common.xdictionary_handle, REFERENCE_KEY))))
+            || has_record(document, surface.common.xdictionary_handle(), KEY)
+            || has_record(document, surface.common.xdictionary_handle(), REFERENCE_KEY))))
 }
 
 pub(crate) fn store(document: &mut CadDocument) {
@@ -42,13 +42,13 @@ pub(crate) fn store(document: &mut CadDocument) {
             if cross_section_entities.is_empty()
                 && guide_entities.is_empty()
                 && path_entity.is_none()
-                && !has_record(document, surface.common.xdictionary_handle, KEY)
+                && !has_record(document, surface.common.xdictionary_handle(), KEY)
             {
                 return None;
             }
             Some((
                 surface.common.handle,
-                surface.common.xdictionary_handle,
+                surface.common.xdictionary_handle(),
                 cross_section_entities.clone(),
                 guide_entities.clone(),
                 path_entity.clone(),
@@ -58,7 +58,7 @@ pub(crate) fn store(document: &mut CadDocument) {
     for (handle, previous, sections, guides, path) in inputs {
         let mut dictionary = writable_dictionary(document, handle, previous);
         if let Some(entity) = document.get_entity_mut(handle) {
-            entity.common_mut().xdictionary_handle = Some(dictionary.handle);
+            entity.common_mut().extras_mut().xdictionary_handle = Some(dictionary.handle);
         }
         document.xdic_by_handle.insert(handle, dictionary.handle);
         if sections.is_empty() && guides.is_empty() && path.is_none() {
@@ -135,7 +135,7 @@ pub(crate) fn restore(document: &mut CadDocument) {
                 return None;
             }
             let ObjectType::Dictionary(dictionary) =
-                document.objects.get(&surface.common.xdictionary_handle?)?
+                document.objects.get(&surface.common.xdictionary_handle()?)?
             else {
                 return None;
             };
@@ -220,7 +220,7 @@ fn store_references(document: &mut CadDocument) {
         let path = path_curve.and_then(|h| embedded_from_handle(document, h));
         let mut dictionary = writable_dictionary(document, owner, previous);
         if let Some(EntityType::Surface(output)) = document.get_entity_mut(owner) {
-            output.common.xdictionary_handle = Some(dictionary.handle);
+            output.common.extras_mut().xdictionary_handle = Some(dictionary.handle);
             if let SurfaceData::Lofted {
                 cross_section_entities,
                 guide_entities,

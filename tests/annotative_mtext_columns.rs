@@ -112,7 +112,7 @@ fn contexts<'a>(doc: &'a CadDocument, mtext: &MText) -> Vec<(Handle, String, &'a
     };
     let collection = mtext
         .common
-        .xdictionary_handle
+        .xdictionary_handle()
         .and_then(dictionary)
         .and_then(|extension| extension.get("AcDbContextDataManager"))
         .and_then(dictionary)
@@ -211,7 +211,7 @@ fn a_text_names_no_entity_that_is_gone() {
     for name in TWO_SCALES.into_iter().chain([ONE_SCALE]) {
         let doc = fixture(name);
         for (layer, _) in TEXTS {
-            for record in mtexts(&doc, layer)[0].common.extended_data.records() {
+            for record in mtexts(&doc, layer)[0].common.extended_data().records() {
                 for value in &record.values {
                     if let XDataValue::Handle(named) = value {
                         assert!(
@@ -440,7 +440,7 @@ fn a_sharded_read_keeps_what_is_no_column() {
     record.add_value(XDataValue::Integer16(2));
     record.add_value(XDataValue::Handle(title));
     record.add_value(XDataValue::String("ACAD_MTEXT_COLUMNS_END".into()));
-    text.common.extended_data.add_record(record);
+    text.common.extras_mut().extended_data.add_record(record);
     doc.add_entity(EntityType::MText(Box::new(text))).unwrap();
     let other = MText::with_value("TWO", Vector3::ZERO);
     doc.add_entity(EntityType::MText(Box::new(other))).unwrap();

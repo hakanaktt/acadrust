@@ -65,7 +65,7 @@ fn rename_layer_updates_saved_state_and_xdata_references() {
     let mut line = Line::new();
     let mut record = ExtendedDataRecord::new("APP");
     record.add_value(XDataValue::LayerName("fIrSt".to_string()));
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     let entity_handle = document.add_entity(EntityType::Line(line)).unwrap();
 
     document.rename_layer("First", "Renamed").unwrap();
@@ -78,7 +78,7 @@ fn rename_layer_updates_saved_state_and_xdata_references() {
         .get_entity(entity_handle)
         .unwrap()
         .common()
-        .extended_data
+        .extended_data()
         .records()[0]
         .values;
     assert!(matches!(&values[0], XDataValue::LayerName(name) if name == "Renamed"));
@@ -94,8 +94,9 @@ fn rename_layer_keeps_raw_xdata_when_handle_is_preserved() {
     let mut line = Line::new();
     let mut record = ExtendedDataRecord::new("ACAD");
     record.add_value(XDataValue::LayerName("First".to_string()));
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     line.common
+        .extras_mut()
         .extended_data
         .raw_dwg_eed
         .push((app_handle, vec![3, 0]));
@@ -108,7 +109,7 @@ fn rename_layer_keeps_raw_xdata_when_handle_is_preserved() {
             .get_entity(entity_handle)
             .unwrap()
             .common()
-            .extended_data
+            .extended_data()
             .raw_dwg_eed
             .len(),
         1
@@ -123,8 +124,9 @@ fn rename_layer_drops_raw_xdata_when_handle_is_repaired() {
     let mut line = Line::new();
     let mut record = ExtendedDataRecord::new("ACAD");
     record.add_value(XDataValue::LayerName("First".to_string()));
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     line.common
+        .extras_mut()
         .extended_data
         .raw_dwg_eed
         .push((app_handle, vec![3, 0]));
@@ -136,7 +138,7 @@ fn rename_layer_drops_raw_xdata_when_handle_is_repaired() {
         .get_entity(entity_handle)
         .unwrap()
         .common()
-        .extended_data
+        .extended_data()
         .raw_dwg_eed
         .is_empty());
 }
@@ -166,14 +168,14 @@ fn rename_layer_reaches_the_extended_data_of_an_attribute() {
     let mut attribute = acadrust::entities::AttributeEntity::default();
     let mut record = ExtendedDataRecord::new("ACAD");
     record.add_value(XDataValue::LayerName("A".into()));
-    attribute.common.extended_data.add_record(record);
+    attribute.common.extras_mut().extended_data.add_record(record);
     insert.attributes.push(attribute);
     let handle = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     document.rename_layer("A", "B").unwrap();
     let Some(EntityType::Insert(insert)) = document.get_entity(handle) else {
         panic!("insert")
     };
-    let record = &insert.attributes[0].common.extended_data.records()[0];
+    let record = &insert.attributes[0].common.extended_data().records()[0];
     assert!(matches!(&record.values[0], XDataValue::LayerName(name) if name == "B"));
 }
 

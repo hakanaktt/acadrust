@@ -207,7 +207,7 @@ fn recompose(
         EntityType::Insert(insert)
             if DECOMPOSITION_APPS
                 .iter()
-                .any(|app| insert.common.extended_data.get_record(app).is_some()) =>
+                .any(|app| insert.common.extended_data().get_record(app).is_some()) =>
         {
             let block = document.block_records.get(&insert.block_name)?;
             if !block.name.starts_with('*') {
@@ -307,7 +307,7 @@ fn recompose(
         common.layer = layer;
         common.layer_handle = Some(first.layer);
         common.raw_record = None;
-        common.reactors = decomposed.reactors.clone();
+        common.extras_mut().reactors = decomposed.reactors().to_vec();
     }
     if let EntityType::Insert(insert) = &mut object {
         for attribute in &mut insert.attributes {
@@ -335,7 +335,7 @@ fn recompose(
         _ => {}
     }
     {
-        let data = &mut object.common_mut().extended_data;
+        let data = &mut object.common_mut().extras_mut().extended_data;
         data.raw_dwg_eed
             .retain(|(app, _)| Some(*app) != annotative_app && Some(*app) != acad_app);
         if by_xdata {
@@ -436,7 +436,7 @@ fn annotation_scales(
     handle: Handle,
     object: &mut EntityType,
 ) -> Handle {
-    let taken = object.common().xdictionary_handle.filter(|extension| {
+    let taken = object.common().xdictionary_handle().filter(|extension| {
         match document.objects.get_mut(extension) {
             Some(ObjectType::Dictionary(entries)) => {
                 entries.owner = handle;
@@ -449,7 +449,7 @@ fn annotation_scales(
         Some(extension) => extension,
         None => {
             let extension = new_dictionary(document, handle, true);
-            object.common_mut().xdictionary_handle = Some(extension);
+            object.common_mut().extras_mut().xdictionary_handle = Some(extension);
             extension
         }
     };
@@ -713,12 +713,13 @@ fn prune_dimension_overrides(
 fn redirect_reactors(document: &mut CadDocument, gone: &HashSet<Handle>, handle: Handle) {
     let listing: Vec<Handle> = document
         .entities()
-        .filter(|entity| entity.common().reactors.iter().any(|r| gone.contains(r)))
+        .filter(|entity| entity.common().reactors().iter().any(|r| gone.contains(r)))
         .map(|entity| entity.common().handle)
         .collect();
     for listed in listing {
         if let Some(entity) = document.get_entity_mut(listed) {
-            let reactors = &mut entity.common_mut().reactors;
+            let common = entity.common_mut();
+            let reactors = &mut common.extras_mut().reactors;
             let mut seen = false;
             reactors.retain(|reactor| {
                 if gone.contains(reactor) || *reactor == handle {

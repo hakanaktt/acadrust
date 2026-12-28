@@ -94,7 +94,7 @@ fn unsupported_named_colors_return_errors_before_writing() {
     ] {
         let mut document = CadDocument::with_version(version);
         let mut line = Line::from_points(Vector3::ZERO, Vector3::UNIT_X);
-        line.common.color_name = Some("MYBOOK$MYCOLOR".into());
+        line.common.extras_mut().color_name = Some("MYBOOK$MYCOLOR".into());
         document.add_entity(EntityType::Line(line)).unwrap();
         let mut output = Cursor::new(vec![1, 2, 3]);
         assert!(DwgWriter::write_to_writer(&mut output, &document)
@@ -118,7 +118,7 @@ fn entity_named_colors_survive_both_conversion_directions_and_reuse_objects() {
         for _ in 0..2 {
             let mut line = Line::from_points(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0));
             line.common.color = Color::from_rgb(13, 24, 35);
-            line.common.color_name = Some("MYBOOK$MYCOLOR".into());
+            line.common.extras_mut().color_name = Some("MYBOOK$MYCOLOR".into());
             document.add_entity(EntityType::Line(line)).unwrap();
         }
         let input = dxf_roundtrip(&document, false);
@@ -148,7 +148,7 @@ fn entity_named_colors_survive_both_conversion_directions_and_reuse_objects() {
                 _ => None,
             }) {
                 assert_eq!(
-                    line.common.color_name.as_deref(),
+                    line.common.color_name().as_deref(),
                     Some("MYBOOK$MYCOLOR"),
                     "{version:?}"
                 );

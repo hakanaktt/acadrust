@@ -619,8 +619,8 @@ fn compare_single_entity(
 fn normalize_entity_common(common: &mut EntityCommon) {
     common.handle = Handle::NULL;
     common.owner_handle = Handle::NULL;
-    common.reactors.clear();
-    common.xdictionary_handle = None;
+    common.extras_mut().reactors.clear();
+    common.extras_mut().xdictionary_handle = None;
     // entity_mode is DWG-internal and not set for programmatic documents;
     // normalize to None to avoid false differences in DWG roundtrip tests.
     common.entity_mode = None;
@@ -1062,7 +1062,7 @@ fn dwg_r2018_planar_body_solid_survives_roundtrip() {
         "planar-body solid lost its ACIS geometry on DWG roundtrip"
     );
     assert!(
-        s.common.has_ds_data,
+        s.common.has_ds_data(),
         "planar-body solid was not linked to its AcDs SAB blob (would be dropped)"
     );
 }
@@ -1093,7 +1093,7 @@ fn dwg_r2018_acds_sab_pairs_with_correct_solid() {
             "solid {h:?} came back with the wrong SAB blob (mis-paired)"
         );
         assert!(
-            s.common.has_ds_data,
+            s.common.has_ds_data(),
             "solid {h:?} lost its has_ds_data link — other CAD apps would \
              drop it as an empty data stream"
         );
@@ -3119,6 +3119,7 @@ fn xdata_record_survives_dwg_roundtrip(version: DxfVersion) {
     doc.get_entity_mut(h)
         .expect("entity")
         .common_mut()
+        .extras_mut()
         .extended_data
         .add_record(rec);
 
@@ -3126,7 +3127,7 @@ fn xdata_record_survives_dwg_roundtrip(version: DxfVersion) {
     let got = rt
         .entities()
         .find_map(|e| match e {
-            EntityType::Point(_) => e.common().extended_data.get_record("DEMO_SURVEY"),
+            EntityType::Point(_) => e.common().extended_data().get_record("DEMO_SURVEY"),
             _ => None,
         })
         .expect("record survived save+reopen");

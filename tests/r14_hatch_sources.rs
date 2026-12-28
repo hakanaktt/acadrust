@@ -48,7 +48,7 @@ fn source(valid: bool, null: bool) -> (CadDocument, Handle, Handle) {
         s(1),
         n(0),
     ];
-    ins.common.extended_data.upsert_record(record);
+    ins.common.extras_mut().extended_data.upsert_record(record);
     let h = d.add_entity(EntityType::Insert(Box::new(ins))).unwrap();
     (cycle(&d), h, boundary)
 }

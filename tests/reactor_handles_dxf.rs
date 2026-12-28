@@ -42,10 +42,10 @@ fn test_entity_reactors_written_and_filtered() {
 
     let mut circle = Circle::from_center_radius(Vector3::ZERO, 5.0);
     // Add valid handles, NULL handle, and non-existent handle
-    circle.common.reactors.push(line1_handle);
-    circle.common.reactors.push(Handle::NULL);
-    circle.common.reactors.push(Handle::new(0xDEADBEEF));
-    circle.common.reactors.push(line2_handle);
+    circle.common.extras_mut().reactors.push(line1_handle);
+    circle.common.extras_mut().reactors.push(Handle::NULL);
+    circle.common.extras_mut().reactors.push(Handle::new(0xDEADBEEF));
+    circle.common.extras_mut().reactors.push(line2_handle);
 
     let circle_handle = document
         .add_entity(EntityType::Circle(circle))
@@ -69,7 +69,7 @@ fn test_entity_reactors_written_and_filtered() {
     let EntityType::Circle(read_circle) = read.get_entity(circle_handle).unwrap() else {
         panic!("expected circle");
     };
-    assert_eq!(read_circle.common.reactors, vec![line1_handle, line2_handle]);
+    assert_eq!(read_circle.common.reactors(), vec![line1_handle, line2_handle]);
 }
 
 #[test]
@@ -79,8 +79,8 @@ fn test_entity_reactors_unfiltered_when_valid_handles_empty() {
     let mut circle = Circle::from_center_radius(Vector3::ZERO, 5.0);
     let h1 = Handle::new(0x10);
     let h2 = Handle::new(0x20);
-    circle.common.reactors.push(h1);
-    circle.common.reactors.push(h2);
+    circle.common.extras_mut().reactors.push(h1);
+    circle.common.extras_mut().reactors.push(h2);
 
     document.add_entity(EntityType::Circle(circle)).unwrap();
 

@@ -12002,8 +12002,8 @@ impl<'a> SectionReader<'a> {
             // comes with the handle in group 390, which sets the flags itself.
             380 => {
                 if let Some(v @ (0..=2)) = pair.as_i16() {
-                    if common.plotstyle_handle.is_none() {
-                        common.plotstyle_flags = v as u8;
+                    if common.plotstyle_handle().is_none() {
+                        common.extras_mut().plotstyle_flags = v as u8;
                     }
                 }
                 Ok(true)
@@ -12011,8 +12011,8 @@ impl<'a> SectionReader<'a> {
             // Named plot style: the handle of its ACDBPLACEHOLDER (R2000+).
             390 => {
                 if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
-                    common.plotstyle_flags = 0b11;
-                    common.plotstyle_handle = Some(Handle::new(h));
+                    common.extras_mut().plotstyle_flags = 0b11;
+                    common.extras_mut().plotstyle_handle = Some(Handle::new(h));
                 }
                 Ok(true)
             }
@@ -12020,15 +12020,15 @@ impl<'a> SectionReader<'a> {
             // whose material is ByLayer has no such group.
             347 => {
                 if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
-                    common.material_flags = 0b11;
-                    common.material_handle = Some(Handle::new(h));
+                    common.extras_mut().material_flags = 0b11;
+                    common.extras_mut().material_handle = Some(Handle::new(h));
                 }
                 Ok(true)
             }
             // Shadow display (AC1021+); no group when the entity casts and receives.
             284 => {
                 if let Some(v @ (0..=3)) = pair.as_i16() {
-                    common.shadow_flags = v as u8;
+                    common.extras_mut().shadow_flags = v as u8;
                 }
                 Ok(true)
             }
@@ -12055,12 +12055,12 @@ impl<'a> SectionReader<'a> {
             348 => {
                 if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
                     let handle = Handle::new(h);
-                    if common.full_visual_style_handle.is_none() {
-                        common.full_visual_style_handle = Some(handle);
-                    } else if common.face_visual_style_handle.is_none() {
-                        common.face_visual_style_handle = Some(handle);
-                    } else if common.edge_visual_style_handle.is_none() {
-                        common.edge_visual_style_handle = Some(handle);
+                    if common.full_visual_style_handle().is_none() {
+                        common.extras_mut().full_visual_style_handle = Some(handle);
+                    } else if common.face_visual_style_handle().is_none() {
+                        common.extras_mut().face_visual_style_handle = Some(handle);
+                    } else if common.edge_visual_style_handle().is_none() {
+                        common.extras_mut().edge_visual_style_handle = Some(handle);
                     }
                 }
                 Ok(true)
@@ -12068,9 +12068,9 @@ impl<'a> SectionReader<'a> {
             102 => {
                 let val = pair.value_string.trim();
                 if val == "{ACAD_REACTORS" {
-                    common.reactors = self.read_reactor_handles()?;
+                    common.extras_mut().reactors = self.read_reactor_handles()?;
                 } else if val == "{ACAD_XDICTIONARY" {
-                    common.xdictionary_handle = self.read_xdictionary_handle()?;
+                    common.extras_mut().xdictionary_handle = self.read_xdictionary_handle()?;
                 } else if val.starts_with('{') {
                     // Skip unknown defined groups
                     self.skip_defined_group()?;
@@ -12086,7 +12086,7 @@ impl<'a> SectionReader<'a> {
                 Ok(true)
             }
             430 => {
-                common.color_name = Some(pair.value_string.clone());
+                common.extras_mut().color_name = Some(pair.value_string.clone());
                 Ok(true)
             }
             // Transparency (code 440): packed alpha value.
@@ -12112,7 +12112,7 @@ impl<'a> SectionReader<'a> {
                 // Push back the pair and read XDATA
                 self.reader.push_back(pair.clone());
                 let (extended_data, next_pair) = self.read_extended_data()?;
-                common.extended_data = extended_data;
+                common.extras_mut().extended_data = extended_data;
                 // Push back the non-XDATA pair for next iteration
                 if let Some(p) = next_pair {
                     self.reader.push_back(p);
@@ -12197,7 +12197,7 @@ impl<'a> SectionReader<'a> {
         let mut data = crate::classes::ToolsetEntity::from_parts(
             entity.dxf_name.clone(),
             cpp,
-            entity.common.graphic_data.as_deref(),
+            entity.common.graphic_data().as_deref(),
         );
         data.raw_dxf_codes = entity.raw_dxf_codes.take();
         data.dwg_type_code = entity.dwg_type_code;
@@ -14043,7 +14043,7 @@ impl<'a> SectionReader<'a> {
         // R2007 to R2013 keep the column layout in ACAD extended data.
         if mtext.column_data.column_type == 0 {
             if let Some(columns) = MTextColumnData::from_acad_xdata(
-                &mtext.common.extended_data,
+                &mtext.common.extended_data(),
             ) {
                 mtext.column_data = columns;
             }
@@ -15597,7 +15597,7 @@ impl<'a> SectionReader<'a> {
         }
         common_graphics.truncate(common_graphics_size);
         if common_graphics_size != 0 || !common_graphics.is_empty() {
-            common.graphic_data = Some(common_graphics);
+            common.extras_mut().graphic_data = Some(common_graphics);
         }
         proxy_data.truncate(proxy_data_size);
         if dwg_version == 0 && maintenance_version == 0 {
@@ -15613,7 +15613,7 @@ impl<'a> SectionReader<'a> {
             semantic_property::decode_registered_class_envelope(&payload)
         {
             if !proxy_data.is_empty() {
-                common.graphic_data = Some(proxy_data);
+                common.extras_mut().graphic_data = Some(proxy_data);
             }
             return Ok(Some(ExtendedEntity {
                 common,
@@ -18631,13 +18631,13 @@ impl<'a> SectionReader<'a> {
                                 if let Ok(h) =
                                     u64::from_str_radix(group_pair.value_string.trim(), 16)
                                 {
-                                    ml.common.reactors.push(Handle::new(h));
+                                    ml.common.extras_mut().reactors.push(Handle::new(h));
                                 }
                             } else if group == "{ACAD_XDICTIONARY" && group_pair.code == 360 {
                                 if let Ok(h) =
                                     u64::from_str_radix(group_pair.value_string.trim(), 16)
                                 {
-                                    ml.common.xdictionary_handle = Some(Handle::new(h));
+                                    ml.common.extras_mut().xdictionary_handle = Some(Handle::new(h));
                                 }
                             }
                         }
@@ -18934,7 +18934,7 @@ impl<'a> SectionReader<'a> {
         }
         if proxy_graphics_size != 0 || !proxy_graphics.is_empty() {
             proxy_graphics.truncate(proxy_graphics_size);
-            ml.common.graphic_data = Some(proxy_graphics);
+            ml.common.extras_mut().graphic_data = Some(proxy_graphics);
         }
         Ok(Some(ml))
     }
@@ -20186,7 +20186,7 @@ impl<'a> SectionReader<'a> {
         }
         if proxy_graphics_size != 0 || !proxy_graphics.is_empty() {
             proxy_graphics.truncate(proxy_graphics_size);
-            light.common.graphic_data = Some(proxy_graphics);
+            light.common.extras_mut().graphic_data = Some(proxy_graphics);
         }
         Ok(Some(light))
     }
@@ -20672,7 +20672,7 @@ impl<'a> SectionReader<'a> {
                     }
                 }
                 if let Some((sections, guides, path)) =
-                    loft_reference_xdata(&surface.common.extended_data)
+                    loft_reference_xdata(&surface.common.extended_data())
                 {
                     *cross_sections = sections;
                     *guide_curves = guides;
@@ -20758,7 +20758,7 @@ impl<'a> SectionReader<'a> {
         }
         if proxy_graphics_size != 0 || !proxy_graphics.is_empty() {
             proxy_graphics.truncate(proxy_graphics_size);
-            surface.common.graphic_data = Some(proxy_graphics);
+            surface.common.extras_mut().graphic_data = Some(proxy_graphics);
         }
         Ok(Some(surface))
     }
@@ -20841,13 +20841,13 @@ impl<'a> SectionReader<'a> {
                                 if let Ok(h) =
                                     u64::from_str_radix(group_pair.value_string.trim(), 16)
                                 {
-                                    table.common.reactors.push(Handle::new(h));
+                                    table.common.extras_mut().reactors.push(Handle::new(h));
                                 }
                             } else if group == "{ACAD_XDICTIONARY" && group_pair.code == 360 {
                                 if let Ok(h) =
                                     u64::from_str_radix(group_pair.value_string.trim(), 16)
                                 {
-                                    table.common.xdictionary_handle = Some(Handle::new(h));
+                                    table.common.extras_mut().xdictionary_handle = Some(Handle::new(h));
                                 }
                             }
                         }
@@ -21465,7 +21465,7 @@ impl<'a> SectionReader<'a> {
         }
         if proxy_graphics_size != 0 || !proxy_graphics.is_empty() {
             proxy_graphics.truncate(proxy_graphics_size);
-            table.common.graphic_data = Some(proxy_graphics);
+            table.common.extras_mut().graphic_data = Some(proxy_graphics);
         }
         // The entity record carries merges only as per-cell dimensions.
         table.sync_merged_ranges_from_cells();

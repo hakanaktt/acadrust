@@ -133,8 +133,8 @@ fn test_document_group_helpers_and_reactors() {
     assert_ne!(group_h, Handle::NULL);
 
     // verify entity reactors contain group handle
-    assert!(doc.get_entity(line1).unwrap().common().reactors.contains(&group_h));
-    assert!(doc.get_entity(line2).unwrap().common().reactors.contains(&group_h));
+    assert!(doc.get_entity(line1).unwrap().common().reactors().contains(&group_h));
+    assert!(doc.get_entity(line2).unwrap().common().reactors().contains(&group_h));
 
     // verify group lookup
     let group = doc.get_group("steelbeams").expect("group should exist");
@@ -152,12 +152,12 @@ fn test_document_group_helpers_and_reactors() {
     ))).unwrap();
     doc.add_entity_to_group("SteelBeams", line3).unwrap();
     assert!(doc.get_group("SteelBeams").unwrap().contains(line3));
-    assert!(doc.get_entity(line3).unwrap().common().reactors.contains(&group_h));
+    assert!(doc.get_entity(line3).unwrap().common().reactors().contains(&group_h));
 
     // remove_entity_from_group
     doc.remove_entity_from_group("SteelBeams", line2).unwrap();
     assert!(!doc.get_group("SteelBeams").unwrap().contains(line2));
-    assert!(!doc.get_entity(line2).unwrap().common().reactors.contains(&group_h));
+    assert!(!doc.get_entity(line2).unwrap().common().reactors().contains(&group_h));
 
     // create_unnamed_group
     let unnamed_h = doc.create_unnamed_group(&[line1]).unwrap();
@@ -171,8 +171,8 @@ fn test_document_group_helpers_and_reactors() {
     assert_eq!(doc.get_group("SteelBeams"), None);
     assert!(!doc.objects.contains_key(&group_h));
     // entity reactors for line1 and line3 no longer contain group_h
-    assert!(!doc.get_entity(line1).unwrap().common().reactors.contains(&group_h));
-    assert!(!doc.get_entity(line3).unwrap().common().reactors.contains(&group_h));
+    assert!(!doc.get_entity(line1).unwrap().common().reactors().contains(&group_h));
+    assert!(!doc.get_entity(line3).unwrap().common().reactors().contains(&group_h));
 }
 
 #[test]

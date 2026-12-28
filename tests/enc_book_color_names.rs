@@ -216,7 +216,7 @@ fn assert_read(version: DxfVersion, word: u16, names: Names, kind: Kind, color: 
     }
     assert_eq!(entity.common().color, color, "{case}");
     assert_eq!(
-        entity.common().color_book_handle,
+        entity.common().color_book_handle(),
         Some(Handle::new(COLOR_OBJECT)),
         "{case}"
     );

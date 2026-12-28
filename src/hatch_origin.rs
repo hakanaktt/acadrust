@@ -18,7 +18,7 @@ fn origin_index(record: &ExtendedDataRecord) -> Option<usize> {
 impl Hatch {
     /// Pattern origin recorded as the top-level ACAD 1010 point, in hatch coordinates.
     pub fn stored_pattern_origin(&self) -> Option<Vector2> {
-        let record = self.common.extended_data.get_record("ACAD")?;
+        let record = self.common.extended_data().get_record("ACAD")?;
         let XDataValue::Point3D(point) = &record.values[origin_index(record)?] else {
             return None;
         };
@@ -39,7 +39,7 @@ impl Hatch {
         }
         let mut record = self
             .common
-            .extended_data
+            .extended_data()
             .get_record("ACAD")
             .cloned()
             .unwrap_or_else(|| ExtendedDataRecord::new("ACAD"));
@@ -49,7 +49,7 @@ impl Hatch {
         } else {
             record.values.push(value);
         }
-        self.common.extended_data.upsert_record(record);
+        self.common.extras_mut().extended_data.upsert_record(record);
         true
     }
 
@@ -145,20 +145,20 @@ mod tests {
             XDataValue::String("keep".to_string()),
             XDataValue::Point3D(Vector3::new(1.0, 2.0, 3.0)),
         ];
-        hatch.common.extended_data.add_record(acad);
+        hatch.common.extras_mut().extended_data.add_record(acad);
         let mut other = ExtendedDataRecord::new("OTHER");
         other.values.push(XDataValue::Integer16(7));
-        hatch.common.extended_data.add_record(other.clone());
+        hatch.common.extras_mut().extended_data.add_record(other.clone());
 
         assert!(hatch.record_pattern_origin(Vector2::new(4.0, 5.0)));
         assert_eq!(hatch.pattern_origin(), Vector2::new(4.0, 5.0));
-        let acad = hatch.common.extended_data.get_record("ACAD").unwrap();
+        let acad = hatch.common.extended_data().get_record("ACAD").unwrap();
         assert_eq!(
             acad.values[1],
             XDataValue::Point3D(Vector3::new(90.0, 91.0, 92.0))
         );
         assert_eq!(acad.values[3], XDataValue::String("keep".to_string()));
-        assert_eq!(hatch.common.extended_data.get_record("OTHER"), Some(&other));
+        assert_eq!(hatch.common.extended_data().get_record("OTHER"), Some(&other));
     }
 
     #[test]
@@ -217,6 +217,7 @@ mod tests {
             hatch.is_mpolygon = is_mpolygon;
             hatch
                 .common
+                .extras_mut()
                 .extended_data
                 .raw_dwg_eed
                 .push((app_handle, stale.clone()));
@@ -257,7 +258,7 @@ mod tests {
             assert!(hatch.record_pattern_origin(Vector2::new(2., 3.)));
             let mut other = ExtendedDataRecord::new("OTHER");
             other.values.push(XDataValue::Integer16(7));
-            hatch.common.extended_data.add_record(other);
+            hatch.common.extras_mut().extended_data.add_record(other);
             doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
         }
         let roundtrip = |doc: &CadDocument| {
@@ -274,11 +275,11 @@ mod tests {
         let mut count = 0;
         for e in first.entities() {
             let EntityType::Hatch(hatch) = e else { continue };
-            let data = &hatch.common.extended_data.raw_dwg_eed;
+            let data = &hatch.common.extended_data().raw_dwg_eed;
             assert_eq!(data.len(), 2);
             assert_eq!(data[0].0, first.app_ids.get("ACAD").unwrap().handle.value());
             let saved = second.get_entity(hatch.common.handle).unwrap();
-            assert_eq!(&saved.common().extended_data.raw_dwg_eed, data);
+            assert_eq!(&saved.common().extended_data().raw_dwg_eed, data);
             count += 1;
         }
         assert_eq!(count, 2);

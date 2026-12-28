@@ -1345,11 +1345,11 @@ mod lifecycle {
         };
         doc.add_entity(owner).unwrap();
         let mut line = Line::from_points(Vector3::ZERO, Vector3::UNIT_X);
-        line.common.reactors.push(end);
+        line.common.extras_mut().reactors.push(end);
         let handle = doc.add_entity(EntityType::Line(line)).unwrap();
         let back = dwg(&DwgWriter::write_to_vec(&doc).unwrap());
         assert_eq!(
-            back.get_entity(handle).unwrap().common().reactors,
+            back.get_entity(handle).unwrap().common().reactors(),
             [end],
             "LINE lost reactor to SEQEND"
         );
@@ -1717,7 +1717,7 @@ mod handle_sweep {
 
     fn set_child(common: &mut EntityCommon, handle: Handle, value: i16) {
         common.handle = handle;
-        put_data(&mut common.extended_data, CHILD_APP, value);
+        put_data(&mut common.extras_mut().extended_data, CHILD_APP, value);
     }
 
     impl Owner {
@@ -1888,7 +1888,8 @@ mod handle_sweep {
                 }
                 EntityType::PolygonMesh(p) => {
                     for v in &mut p.vertices {
-                        set(&mut v.common.reactors, &mut v.common.xdictionary_handle);
+                        let extras = v.common.extras_mut();
+                        set(&mut extras.reactors, &mut extras.xdictionary_handle);
                     }
                     &mut p.seqend_data
                 }
@@ -1899,13 +1900,15 @@ mod handle_sweep {
                         .map(|v| &mut v.common)
                         .chain(p.faces.iter_mut().map(|f| &mut f.common))
                     {
-                        set(&mut common.reactors, &mut common.xdictionary_handle);
+                        let extras = common.extras_mut();
+                        set(&mut extras.reactors, &mut extras.xdictionary_handle);
                     }
                     &mut p.seqend_data
                 }
                 EntityType::Insert(p) => {
                     for a in &mut p.attributes {
-                        set(&mut a.common.reactors, &mut a.common.xdictionary_handle);
+                        let extras = a.common.extras_mut();
+                        set(&mut extras.reactors, &mut extras.xdictionary_handle);
                     }
                     &mut p.seqend_data
                 }
@@ -2031,9 +2034,9 @@ mod handle_sweep {
                         let common = &child.common;
                         check_child(
                             common.handle,
-                            &common.extended_data,
-                            &common.reactors,
-                            common.xdictionary_handle,
+                            &common.extended_data(),
+                            &common.reactors(),
+                            common.xdictionary_handle(),
                         );
                     }
                     (p.seqend_handle, p.seqend_data.as_deref())
@@ -2047,9 +2050,9 @@ mod handle_sweep {
                     {
                         check_child(
                             common.handle,
-                            &common.extended_data,
-                            &common.reactors,
-                            common.xdictionary_handle,
+                            &common.extended_data(),
+                            &common.reactors(),
+                            common.xdictionary_handle(),
                         );
                     }
                     (p.seqend_handle, p.seqend_data.as_deref())
@@ -2060,9 +2063,9 @@ mod handle_sweep {
                         assert_eq!(common.owner_handle, owner, "{case}: ATTRIB owner");
                         check_child(
                             common.handle,
-                            &common.extended_data,
-                            &common.reactors,
-                            common.xdictionary_handle,
+                            &common.extended_data(),
+                            &common.reactors(),
+                            common.xdictionary_handle(),
                         );
                     }
                     (p.seqend_handle, p.seqend_data.as_deref())

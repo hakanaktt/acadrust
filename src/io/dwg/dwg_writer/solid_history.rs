@@ -67,7 +67,7 @@ pub(super) fn fold(document: &mut Cow<'_, CadDocument>) {
             document.objects.remove(&fold.dictionary);
             document.xdic_by_handle.remove(&fold.entity);
             if let Some(entity) = document.get_entity_mut(fold.entity) {
-                entity.common_mut().xdictionary_handle = None;
+                entity.common_mut().extras_mut().xdictionary_handle = None;
             }
         }
     }
@@ -96,7 +96,7 @@ fn fold_of(document: &CadDocument, entity: &EntityType) -> Option<Fold> {
     let handle = entity.common().handle;
     let dictionary = entity
         .common()
-        .xdictionary_handle
+        .xdictionary_handle()
         .or_else(|| document.extension_dictionary_handle(handle))?;
     let Some(ObjectType::Dictionary(entries)) = document.objects.get(&dictionary) else {
         return None;

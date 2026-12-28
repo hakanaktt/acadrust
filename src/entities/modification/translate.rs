@@ -632,6 +632,7 @@ impl EntityType {
             EntityType::SectionSymbol(_) | EntityType::ViewBorder(_) | EntityType::Unknown(_)
         ) && self
             .common_mut()
+            .extras_mut()
             .extended_data
             .apply_transform(&Transform::from_translation(offset))
         {

@@ -15,7 +15,7 @@ fn imported_registration_survives_removal_of_last_reference() {
     let mut line = Line::from_coords(0., 0., 0., 1., 0., 0.);
     let mut record = ExtendedDataRecord::new("ACADANNOTATIVE");
     record.add_value(XDataValue::String("marker".into()));
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     doc.add_entity(EntityType::Line(line)).unwrap();
     let first = DwgWriter::write_to_vec(&doc).unwrap();
     assert!(contains(&first));
@@ -25,6 +25,6 @@ fn imported_registration_survives_removal_of_last_reference() {
         .get_entity_mut(id)
         .unwrap()
         .common_mut()
-        .extended_data = Default::default();
+        .extras_mut().extended_data = Default::default();
     assert!(contains(&DwgWriter::write_to_vec(&loaded).unwrap()));
 }

@@ -151,7 +151,7 @@ fn proxy_entity_graphics_are_written_once_inside_the_proxy_subclass() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let graphics = vec![0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     let mut common = EntityCommon::new();
-    common.graphic_data = Some(graphics.clone());
+    common.extras_mut().graphic_data = Some(graphics.clone());
     let entity = ExtendedEntity {
         common,
         data: ExtendedEntityData::Proxy(ProxyEntityData {

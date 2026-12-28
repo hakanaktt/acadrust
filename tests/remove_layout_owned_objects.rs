@@ -69,7 +69,7 @@ fn removing_a_layout_takes_what_its_entities_own() {
     doc.get_entity_mut(lines[0])
         .expect("line")
         .common_mut()
-        .xdictionary_handle = Some(dictionary_handle);
+        .extras_mut().xdictionary_handle = Some(dictionary_handle);
     let in_dictionary = add_xrecord(&mut doc, dictionary_handle);
     let direct = add_xrecord(&mut doc, lines[1]);
     let owner = doc.header.named_objects_dict_handle;

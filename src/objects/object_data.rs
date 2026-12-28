@@ -433,7 +433,7 @@ impl CadDocument {
     pub fn object_data(&self, entity: Handle) -> Vec<ObjectDataAttachment> {
         let Some(ObjectType::Dictionary(xdictionary)) = self
             .get_entity(entity)
-            .and_then(|entity| entity.common().xdictionary_handle)
+            .and_then(|entity| entity.common().xdictionary_handle())
             .and_then(|handle| self.objects.get(&handle))
         else {
             return Vec::new();

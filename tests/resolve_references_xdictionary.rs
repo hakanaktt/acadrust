@@ -10,7 +10,7 @@ fn remaps_entity_xdictionary_reference_with_colliding_object() {
 
     let mut line = Line::from_points(Vector3::ZERO, Vector3::UNIT_X);
     line.common.handle = colliding;
-    line.common.xdictionary_handle = Some(colliding);
+    line.common.extras_mut().xdictionary_handle = Some(colliding);
     document.add_entity(EntityType::Line(line)).unwrap();
 
     let mut extension_dictionary = Dictionary::new();
@@ -29,7 +29,7 @@ fn remaps_entity_xdictionary_reference_with_colliding_object() {
             _ => None,
         })
         .unwrap();
-    let remapped_dictionary = line.common.xdictionary_handle.unwrap();
+    let remapped_dictionary = line.common.xdictionary_handle().unwrap();
 
     assert_ne!(remapped_dictionary, colliding);
     assert!(matches!(

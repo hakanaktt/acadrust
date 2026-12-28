@@ -477,62 +477,40 @@ impl SubentityData {
     }
 }
 
-/// Common entity data shared by all entities.
+/// The entity fields most entities of a drawing leave at their default value.
 ///
-/// With the `serde` feature, native references and flags are retained alongside
-/// the public appearance fields. Older field-named input (such as JSON) without
-/// these fields defaults optional references and `entity_mode` to `None`, and
-/// flags to zero. Positional formats require a separate compatibility strategy.
-/// Raw DWG records, graphic bytes and the derived data-store bit remain excluded.
-#[derive(Debug)]
+/// They live in one block allocated in a [`Box`] on the first write
+/// ([`EntityCommon::extras_mut`]): an entity pays one pointer for them instead
+/// of the fields themselves, and an entity that never sets one pays nothing.
+/// Read them through the accessors of [`EntityCommon`]
+/// ([`EntityCommon::reactors`], [`EntityCommon::extended_data`], …).
+#[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct EntityCommon {
-    /// Unique handle
-    pub handle: Handle,
-    /// Layer name
-    pub layer: String,
-    /// DWG layer handle as read from the file. Preserved so consumers can tell
-    /// an entity on layer "0" from one whose layer reference did not resolve
-    /// (the DWG reader falls back to `layer = "0"` in that case).
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub layer_handle: Option<Handle>,
-    /// Color
-    pub color: Color,
-    /// Line weight
-    pub line_weight: LineWeight,
-    /// Linetype name (empty string = "ByLayer")
-    pub linetype: String,
+pub struct EntityExtras {
     /// DWG linetype handle. Preserved so R13/R14 entities can round-trip
     /// non-ByLayer linetypes even when the table name cannot be resolved.
     #[cfg_attr(feature = "serde", serde(default))]
     pub linetype_handle: Option<Handle>,
-    /// Linetype scale factor (default 1.0)
-    pub linetype_scale: f64,
-    /// Transparency
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub transparency: Transparency,
     /// Named/color-book identity from DXF group code 430.
     #[cfg_attr(feature = "serde", serde(default))]
     pub color_name: Option<String>,
-    /// Visibility flag
-    pub invisible: bool,
     /// Extended data (XDATA)
+    #[cfg_attr(feature = "serde", serde(default))]
     pub extended_data: crate::xdata::ExtendedData,
     /// Raw entity graphic data bytes (stored for DWG round-trip; None otherwise).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub graphic_data: Option<Vec<u8>>,
     /// Reactor handles — objects attached as reactors ({ACAD_REACTORS})
+    #[cfg_attr(feature = "serde", serde(default))]
     pub reactors: Vec<Handle>,
     /// Extended dictionary handle ({ACAD_XDICTIONARY}) — hard-owner handle to a Dictionary
+    #[cfg_attr(feature = "serde", serde(default))]
     pub xdictionary_handle: Option<Handle>,
-    /// Owner handle (soft pointer, code 330)
-    pub owner_handle: Handle,
-
-    // ── Native reference/round-trip fields ──
     /// AcDbColor object handle for a color-book color — R2004+.
     #[cfg_attr(feature = "serde", serde(default))]
     pub color_book_handle: Option<Handle>,
     /// Full visual-style override handle — R2010+; DXF code 348.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub full_visual_style_handle: Option<Handle>,
     /// Face visual-style override handle — R2010+.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -555,9 +533,6 @@ pub struct EntityCommon {
     /// Plotstyle handle (only valid when plotstyle_flags == 0b11) — R2000+
     #[cfg_attr(feature = "serde", serde(default))]
     pub plotstyle_handle: Option<Handle>,
-    /// Entity mode (0=owned, 1=paper, 2=model) — raw DWG value for round-trip
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub entity_mode: Option<u8>,
     /// Native AC1009 viewport references retained across edits and DWG writes.
     #[cfg_attr(feature = "serde", serde(default))]
     pub r12_metadata: Option<R12EntityMetadata>,
@@ -568,6 +543,85 @@ pub struct EntityCommon {
     /// model, so skipped for serde.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub has_ds_data: bool,
+}
+
+impl EntityExtras {
+    /// The block as the optional box of [`EntityCommon::extras`]: `None` when
+    /// every field is at its default.
+    pub fn into_option(self) -> Option<Box<EntityExtras>> {
+        if self.is_empty() {
+            None
+        } else {
+            Some(Box::new(self))
+        }
+    }
+
+    /// Whether every field is at its default — the same value as no block at all.
+    pub fn is_empty(&self) -> bool {
+        self.linetype_handle.is_none()
+            && self.color_name.is_none()
+            && self.extended_data.is_empty()
+            && self.extended_data.raw_dwg_eed.is_empty()
+            && self.graphic_data.is_none()
+            && self.reactors.is_empty()
+            && self.xdictionary_handle.is_none()
+            && self.color_book_handle.is_none()
+            && self.full_visual_style_handle.is_none()
+            && self.face_visual_style_handle.is_none()
+            && self.edge_visual_style_handle.is_none()
+            && self.material_flags == 0
+            && self.material_handle.is_none()
+            && self.shadow_flags == 0
+            && self.plotstyle_flags == 0
+            && self.plotstyle_handle.is_none()
+            && self.r12_metadata.is_none()
+            && !self.has_ds_data
+    }
+}
+
+/// Пустые расширенные данные для аксессора, когда блока полей нет.
+static NO_EXTENDED_DATA: crate::xdata::ExtendedData = crate::xdata::ExtendedData::new();
+
+/// Common entity data shared by all entities.
+///
+/// With the `serde` feature, native references and flags are retained alongside
+/// the public appearance fields. Older field-named input (such as JSON) without
+/// these fields defaults optional references and `entity_mode` to `None`, and
+/// flags to zero. Positional formats require a separate compatibility strategy.
+/// Raw DWG records, graphic bytes and the derived data-store bit remain excluded.
+///
+/// The fields that most entities of a drawing leave empty live in
+/// [`EntityExtras`] — one boxed block allocated on the first write through
+/// [`extras_mut`](Self::extras_mut); their accessors ([`reactors`](Self::reactors),
+/// [`extended_data`](Self::extended_data), …) read the default when there is none.
+#[derive(Debug)]
+pub struct EntityCommon {
+    /// Unique handle
+    pub handle: Handle,
+    /// Layer name
+    pub layer: String,
+    /// DWG layer handle as read from the file. Preserved so consumers can tell
+    /// an entity on layer "0" from one whose layer reference did not resolve
+    /// (the DWG reader falls back to `layer = "0"` in that case).
+    pub layer_handle: Option<Handle>,
+    /// Color
+    pub color: Color,
+    /// Line weight
+    pub line_weight: LineWeight,
+    /// Linetype name (empty string = "ByLayer")
+    pub linetype: String,
+    /// Linetype scale factor (default 1.0)
+    pub linetype_scale: f64,
+    /// Transparency
+    pub transparency: Transparency,
+    /// Visibility flag
+    pub invisible: bool,
+    /// Owner handle (soft pointer, code 330)
+    pub owner_handle: Handle,
+    /// Entity mode (0=owned, 1=paper, 2=model) — raw DWG value for round-trip
+    pub entity_mode: Option<u8>,
+    /// The fields most entities leave at their default; `None` — all defaults.
+    pub extras: Option<Box<EntityExtras>>,
     /// The exact merged-stream bytes this entity was decoded from (DWG only),
     /// with the framing the writer needs to re-emit them verbatim.
     /// Set by the DWG reader; cleared by every mutable access (`get_entity_mut`,
@@ -575,7 +629,6 @@ pub struct EntityCommon {
     /// the entity (`Clone`), so it is only ever present on an entity that is
     /// byte-for-byte what the source file contained. The writer copies such
     /// records instead of re-encoding them (same target version only).
-    #[cfg_attr(feature = "serde", serde(skip))]
     pub raw_record: Option<std::sync::Arc<RawRecord>>,
 }
 
@@ -588,66 +641,23 @@ impl Clone for EntityCommon {
     /// it carried the record, the drawing would be saved as it was before the
     /// change.
     fn clone(&self) -> Self {
-        let Self {
-            handle,
-            layer,
-            layer_handle,
-            color,
-            line_weight,
-            linetype,
-            linetype_handle,
-            linetype_scale,
-            transparency,
-            color_name,
-            invisible,
-            extended_data,
-            graphic_data,
-            reactors,
-            xdictionary_handle,
-            owner_handle,
-            color_book_handle,
-            full_visual_style_handle,
-            face_visual_style_handle,
-            edge_visual_style_handle,
-            material_flags,
-            material_handle,
-            shadow_flags,
-            plotstyle_flags,
-            plotstyle_handle,
-            entity_mode,
-            r12_metadata,
-            has_ds_data,
-            raw_record: _,
-        } = self;
         Self {
-            handle: *handle,
-            layer: layer.clone(),
-            layer_handle: *layer_handle,
-            color: *color,
-            line_weight: *line_weight,
-            linetype: linetype.clone(),
-            linetype_handle: *linetype_handle,
-            linetype_scale: *linetype_scale,
-            transparency: *transparency,
-            color_name: color_name.clone(),
-            invisible: *invisible,
-            extended_data: extended_data.clone(),
-            graphic_data: graphic_data.clone(),
-            reactors: reactors.clone(),
-            xdictionary_handle: *xdictionary_handle,
-            owner_handle: *owner_handle,
-            color_book_handle: *color_book_handle,
-            full_visual_style_handle: *full_visual_style_handle,
-            face_visual_style_handle: *face_visual_style_handle,
-            edge_visual_style_handle: *edge_visual_style_handle,
-            material_flags: *material_flags,
-            material_handle: *material_handle,
-            shadow_flags: *shadow_flags,
-            plotstyle_flags: *plotstyle_flags,
-            plotstyle_handle: *plotstyle_handle,
-            entity_mode: *entity_mode,
-            r12_metadata: r12_metadata.clone(),
-            has_ds_data: *has_ds_data,
+            handle: self.handle,
+            layer: self.layer.clone(),
+            layer_handle: self.layer_handle,
+            color: self.color,
+            line_weight: self.line_weight,
+            linetype: self.linetype.clone(),
+            linetype_scale: self.linetype_scale,
+            transparency: self.transparency,
+            invisible: self.invisible,
+            owner_handle: self.owner_handle,
+            entity_mode: self.entity_mode,
+            extras: self
+                .extras
+                .as_ref()
+                .filter(|extras| !extras.is_empty())
+                .map(|extras| extras.clone()),
             raw_record: None,
         }
     }
@@ -656,109 +666,75 @@ impl Clone for EntityCommon {
 impl PartialEq for EntityCommon {
     /// Equality of the entity data. [`raw_record`](Self::raw_record) is a
     /// cache of the source bytes, not part of that data: an entity and its
-    /// copy are equal.
+    /// copy are equal. A block of [`EntityExtras`] set and then cleared is
+    /// equal to no block at all.
     fn eq(&self, other: &Self) -> bool {
-        let Self {
-            handle,
-            layer,
-            layer_handle,
-            color,
-            line_weight,
-            linetype,
-            linetype_handle,
-            linetype_scale,
-            transparency,
-            color_name,
-            invisible,
-            extended_data,
-            graphic_data,
-            reactors,
-            xdictionary_handle,
-            owner_handle,
-            color_book_handle,
-            full_visual_style_handle,
-            face_visual_style_handle,
-            edge_visual_style_handle,
-            material_flags,
-            material_handle,
-            shadow_flags,
-            plotstyle_flags,
-            plotstyle_handle,
-            entity_mode,
-            r12_metadata,
-            has_ds_data,
-            raw_record: _,
-        } = self;
-        *handle == other.handle
-            && *layer == other.layer
-            && *layer_handle == other.layer_handle
-            && *color == other.color
-            && *line_weight == other.line_weight
-            && *linetype == other.linetype
-            && *linetype_handle == other.linetype_handle
-            && *linetype_scale == other.linetype_scale
-            && *transparency == other.transparency
-            && *color_name == other.color_name
-            && *invisible == other.invisible
-            && *extended_data == other.extended_data
-            && *graphic_data == other.graphic_data
-            && *reactors == other.reactors
-            && *xdictionary_handle == other.xdictionary_handle
-            && *owner_handle == other.owner_handle
-            && *color_book_handle == other.color_book_handle
-            && *full_visual_style_handle == other.full_visual_style_handle
-            && *face_visual_style_handle == other.face_visual_style_handle
-            && *edge_visual_style_handle == other.edge_visual_style_handle
-            && *material_flags == other.material_flags
-            && *material_handle == other.material_handle
-            && *shadow_flags == other.shadow_flags
-            && *plotstyle_flags == other.plotstyle_flags
-            && *plotstyle_handle == other.plotstyle_handle
-            && *entity_mode == other.entity_mode
-            && *r12_metadata == other.r12_metadata
-            && *has_ds_data == other.has_ds_data
+        self.handle == other.handle
+            && self.layer == other.layer
+            && self.layer_handle == other.layer_handle
+            && self.color == other.color
+            && self.line_weight == other.line_weight
+            && self.linetype == other.linetype
+            && self.linetype_scale == other.linetype_scale
+            && self.transparency == other.transparency
+            && self.invisible == other.invisible
+            && self.owner_handle == other.owner_handle
+            && self.entity_mode == other.entity_mode
+            && extras_eq(self.extras.as_deref(), other.extras.as_deref())
+    }
+}
+
+/// Equality of two optional extras blocks, where a block that holds only
+/// defaults is the same as no block.
+fn extras_eq(a: Option<&EntityExtras>, b: Option<&EntityExtras>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), None) => a.is_empty(),
+        (None, Some(b)) => b.is_empty(),
+        (Some(a), Some(b)) => a == b,
     }
 }
 
 impl EntityCommon {
     fn preserve_storage_data_from(&mut self, source: &Self) {
-        self.graphic_data = source.graphic_data.clone();
-        self.r12_metadata = source.r12_metadata.clone();
-        self.has_ds_data = source.has_ds_data;
+        let source_extras = source.extras.as_deref();
+        match self.extras.as_deref_mut() {
+            Some(extras) => {
+                extras.graphic_data = source_extras.and_then(|e| e.graphic_data.clone());
+                extras.r12_metadata = source_extras.and_then(|e| e.r12_metadata.clone());
+                extras.has_ds_data = source_extras.is_some_and(|e| e.has_ds_data);
+            }
+            None => {
+                let (graphic_data, r12_metadata, has_ds_data) = match source_extras {
+                    Some(e) => (e.graphic_data.clone(), e.r12_metadata.clone(), e.has_ds_data),
+                    None => (None, None, false),
+                };
+                if graphic_data.is_some() || r12_metadata.is_some() || has_ds_data {
+                    let extras = self.extras_mut();
+                    extras.graphic_data = graphic_data;
+                    extras.r12_metadata = r12_metadata;
+                    extras.has_ds_data = has_ds_data;
+                }
+            }
+        }
     }
 
     /// Create new common entity data with defaults
     pub fn new() -> Self {
         EntityCommon {
-            raw_record: None,
             handle: Handle::NULL,
             layer: "0".to_string(),
             layer_handle: None,
             color: Color::ByLayer,
             line_weight: LineWeight::ByLayer,
             linetype: String::new(),
-            linetype_handle: None,
             linetype_scale: 1.0,
             transparency: Transparency::BY_LAYER,
-            color_name: None,
             invisible: false,
-            extended_data: crate::xdata::ExtendedData::new(),
-            graphic_data: None,
-            reactors: Vec::new(),
-            xdictionary_handle: None,
             owner_handle: Handle::NULL,
-            color_book_handle: None,
-            full_visual_style_handle: None,
-            face_visual_style_handle: None,
-            edge_visual_style_handle: None,
-            material_flags: 0,
-            material_handle: None,
-            shadow_flags: 0,
-            plotstyle_flags: 0,
-            plotstyle_handle: None,
             entity_mode: None,
-            r12_metadata: None,
-            has_ds_data: false,
+            extras: None,
+            raw_record: None,
         }
     }
 
@@ -774,11 +750,248 @@ impl EntityCommon {
     pub fn has_linetype(&self) -> bool {
         !self.linetype.is_empty() && self.linetype != "ByLayer"
     }
+
+    /// The block of rarely-set fields, or `None` when every one of them is default.
+    pub fn extras(&self) -> Option<&EntityExtras> {
+        self.extras.as_deref()
+    }
+
+    /// The block of rarely-set fields for writing: allocates it on the first call.
+    pub fn extras_mut(&mut self) -> &mut EntityExtras {
+        self.extras
+            .get_or_insert_with(|| Box::new(EntityExtras::default()))
+    }
+
+    /// DWG linetype handle, as read from the file.
+    pub fn linetype_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.linetype_handle)
+    }
+
+    /// Named/color-book identity from DXF group code 430.
+    pub fn color_name(&self) -> Option<&str> {
+        self.extras.as_ref().and_then(|e| e.color_name.as_deref())
+    }
+
+    /// Extended data (XDATA)
+    pub fn extended_data(&self) -> &crate::xdata::ExtendedData {
+        self.extras
+            .as_ref()
+            .map_or(&NO_EXTENDED_DATA, |e| &e.extended_data)
+    }
+
+    /// Raw entity graphic data bytes (stored for DWG round-trip; None otherwise).
+    pub fn graphic_data(&self) -> Option<&[u8]> {
+        self.extras
+            .as_ref()
+            .and_then(|e| e.graphic_data.as_deref())
+    }
+
+    /// Take the raw graphic bytes out of the entity: the writer that emits them
+    /// elsewhere (in the proxy data) calls this before writing the common data.
+    pub fn take_graphic_data(&mut self) -> Option<Vec<u8>> {
+        self.extras
+            .as_deref_mut()
+            .and_then(|extras| extras.graphic_data.take())
+    }
+
+    /// Reactor handles — objects attached as reactors ({ACAD_REACTORS})
+    pub fn reactors(&self) -> &[Handle] {
+        self.extras
+            .as_ref()
+            .map_or(&[], |e| e.reactors.as_slice())
+    }
+
+    /// Extended dictionary handle ({ACAD_XDICTIONARY}) — hard-owner handle to a Dictionary
+    pub fn xdictionary_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.xdictionary_handle)
+    }
+
+    /// AcDbColor object handle for a color-book color — R2004+.
+    pub fn color_book_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.color_book_handle)
+    }
+
+    /// Full visual-style override handle — R2010+; DXF code 348.
+    pub fn full_visual_style_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.full_visual_style_handle)
+    }
+
+    /// Face visual-style override handle — R2010+.
+    pub fn face_visual_style_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.face_visual_style_handle)
+    }
+
+    /// Edge visual-style override handle — R2010+.
+    pub fn edge_visual_style_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.edge_visual_style_handle)
+    }
+
+    /// Material flags (BB: 00=bylayer, 01=byblock, 10=reserved, 11=handle) — R2007+
+    pub fn material_flags(&self) -> u8 {
+        self.extras.as_ref().map_or(0, |e| e.material_flags)
+    }
+
+    /// Material handle (only valid when material_flags == 0b11) — R2007+; DXF code 347.
+    pub fn material_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.material_handle)
+    }
+
+    /// Shadow flags (RC) — R2007+
+    pub fn shadow_flags(&self) -> u8 {
+        self.extras.as_ref().map_or(0, |e| e.shadow_flags)
+    }
+
+    /// Plotstyle flags (BB: 00=bylayer, 01=byblock, 10=reserved, 11=handle) — R2000+
+    pub fn plotstyle_flags(&self) -> u8 {
+        self.extras.as_ref().map_or(0, |e| e.plotstyle_flags)
+    }
+
+    /// Plotstyle handle (only valid when plotstyle_flags == 0b11) — R2000+
+    pub fn plotstyle_handle(&self) -> Option<Handle> {
+        self.extras.as_ref().and_then(|e| e.plotstyle_handle)
+    }
+
+    /// Native AC1009 viewport references retained across edits and DWG writes.
+    pub fn r12_metadata(&self) -> Option<&R12EntityMetadata> {
+        self.extras.as_ref().and_then(|e| e.r12_metadata.as_ref())
+    }
+
+    /// R2013+ `has_ds_data` bit (see [`EntityExtras::has_ds_data`]).
+    pub fn has_ds_data(&self) -> bool {
+        self.extras.as_ref().is_some_and(|e| e.has_ds_data)
+    }
 }
 
 impl Default for EntityCommon {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for EntityCommon {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut state = serializer.serialize_struct("EntityCommon", 25)?;
+        state.serialize_field("handle", &self.handle)?;
+        state.serialize_field("layer", &self.layer)?;
+        state.serialize_field("layer_handle", &self.layer_handle)?;
+        state.serialize_field("color", &self.color)?;
+        state.serialize_field("line_weight", &self.line_weight)?;
+        state.serialize_field("linetype", &self.linetype)?;
+        state.serialize_field("linetype_handle", &self.linetype_handle())?;
+        state.serialize_field("linetype_scale", &self.linetype_scale)?;
+        state.serialize_field("transparency", &self.transparency)?;
+        state.serialize_field("color_name", &self.color_name())?;
+        state.serialize_field("invisible", &self.invisible)?;
+        state.serialize_field("extended_data", self.extended_data())?;
+        state.serialize_field("reactors", &self.reactors())?;
+        state.serialize_field("xdictionary_handle", &self.xdictionary_handle())?;
+        state.serialize_field("owner_handle", &self.owner_handle)?;
+        state.serialize_field("color_book_handle", &self.color_book_handle())?;
+        state.serialize_field("full_visual_style_handle", &self.full_visual_style_handle())?;
+        state.serialize_field("face_visual_style_handle", &self.face_visual_style_handle())?;
+        state.serialize_field("edge_visual_style_handle", &self.edge_visual_style_handle())?;
+        state.serialize_field("material_flags", &self.material_flags())?;
+        state.serialize_field("material_handle", &self.material_handle())?;
+        state.serialize_field("shadow_flags", &self.shadow_flags())?;
+        state.serialize_field("plotstyle_flags", &self.plotstyle_flags())?;
+        state.serialize_field("plotstyle_handle", &self.plotstyle_handle())?;
+        state.serialize_field("entity_mode", &self.entity_mode)?;
+        state.serialize_field("r12_metadata", &self.r12_metadata())?;
+        state.end()
+    }
+}
+
+/// The serialized form of [`EntityCommon`]: the rarely-set fields sit at the
+/// same level as the rest, as they did before the extras block existed.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct EntityCommonFields {
+    handle: Handle,
+    layer: String,
+    #[serde(default)]
+    layer_handle: Option<Handle>,
+    color: Color,
+    line_weight: LineWeight,
+    linetype: String,
+    #[serde(default)]
+    linetype_handle: Option<Handle>,
+    linetype_scale: f64,
+    #[serde(default)]
+    transparency: Transparency,
+    #[serde(default)]
+    color_name: Option<String>,
+    invisible: bool,
+    extended_data: crate::xdata::ExtendedData,
+    reactors: Vec<Handle>,
+    xdictionary_handle: Option<Handle>,
+    owner_handle: Handle,
+    #[serde(default)]
+    color_book_handle: Option<Handle>,
+    full_visual_style_handle: Option<Handle>,
+    #[serde(default)]
+    face_visual_style_handle: Option<Handle>,
+    #[serde(default)]
+    edge_visual_style_handle: Option<Handle>,
+    #[serde(default)]
+    material_flags: u8,
+    #[serde(default)]
+    material_handle: Option<Handle>,
+    #[serde(default)]
+    shadow_flags: u8,
+    #[serde(default)]
+    plotstyle_flags: u8,
+    #[serde(default)]
+    plotstyle_handle: Option<Handle>,
+    #[serde(default)]
+    entity_mode: Option<u8>,
+    #[serde(default)]
+    r12_metadata: Option<R12EntityMetadata>,
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for EntityCommon {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let fields = EntityCommonFields::deserialize(deserializer)?;
+        let extras = EntityExtras {
+            linetype_handle: fields.linetype_handle,
+            color_name: fields.color_name,
+            extended_data: fields.extended_data,
+            graphic_data: None,
+            reactors: fields.reactors,
+            xdictionary_handle: fields.xdictionary_handle,
+            color_book_handle: fields.color_book_handle,
+            full_visual_style_handle: fields.full_visual_style_handle,
+            face_visual_style_handle: fields.face_visual_style_handle,
+            edge_visual_style_handle: fields.edge_visual_style_handle,
+            material_flags: fields.material_flags,
+            material_handle: fields.material_handle,
+            shadow_flags: fields.shadow_flags,
+            plotstyle_flags: fields.plotstyle_flags,
+            plotstyle_handle: fields.plotstyle_handle,
+            r12_metadata: fields.r12_metadata,
+            has_ds_data: false,
+        };
+        Ok(EntityCommon {
+            handle: fields.handle,
+            layer: fields.layer,
+            layer_handle: fields.layer_handle,
+            color: fields.color,
+            line_weight: fields.line_weight,
+            linetype: fields.linetype,
+            linetype_scale: fields.linetype_scale,
+            transparency: fields.transparency,
+            invisible: fields.invisible,
+            owner_handle: fields.owner_handle,
+            entity_mode: fields.entity_mode,
+            extras: if extras.is_empty() {
+                None
+            } else {
+                Some(Box::new(extras))
+            },
+            raw_record: None,
+        })
     }
 }
 
@@ -979,8 +1192,8 @@ impl EntityType {
             }
         }
         self.common()
-            .graphic_data
-            .clone()
+            .graphic_data()
+            .map(<[u8]>::to_vec)
             .filter(|data| !data.is_empty())
     }
 
@@ -1001,7 +1214,7 @@ mod storage_data_tests {
     #[test]
     fn public_record_edit_can_preserve_opaque_entity_data() {
         let mut source = UnknownEntity::new("CUSTOM_ENTITY");
-        source.common.graphic_data = Some(vec![1, 2, 3]);
+        source.common.extras_mut().graphic_data = Some(vec![1, 2, 3]);
         source.raw_dwg_data = Some(vec![4, 5, 6]);
         source.raw_dxf_codes = Some(vec![(100, "payload".into())]);
         let source = EntityType::Unknown(Box::new(source));
@@ -1009,7 +1222,7 @@ mod storage_data_tests {
         let mut edited = source.clone();
         if let EntityType::Unknown(value) = &mut edited {
             value.common.layer = "Edited".into();
-            value.common.graphic_data = None;
+            value.common.extras_mut().graphic_data = None;
             value.raw_dwg_data = None;
             value.raw_dxf_codes = None;
         }
@@ -1019,7 +1232,7 @@ mod storage_data_tests {
             panic!("expected EntityType::Unknown")
         };
         assert_eq!(edited.common.layer, "Edited");
-        assert_eq!(edited.common.graphic_data, Some(vec![1, 2, 3]));
+        assert_eq!(edited.common.graphic_data(), Some(&[1u8, 2, 3][..]));
         assert_eq!(edited.raw_dwg_data, Some(vec![4, 5, 6]));
         assert_eq!(edited.raw_dxf_codes, Some(vec![(100, "payload".into())]));
     }
@@ -1030,5 +1243,24 @@ mod storage_data_tests {
         assert!(size <= 200, "EntityType is {size} bytes");
         let size = size_of::<EntityCommon>();
         assert!(size <= 112, "EntityCommon is {size} bytes");
+    }
+
+    #[test]
+    fn a_read_dwg_allocates_no_empty_extras_block() {
+        let mut document = crate::CadDocument::new();
+        document
+            .add_entity(EntityType::Line(Line::new()))
+            .expect("line added");
+        let bytes = crate::DwgWriter::write_to_vec(&document).expect("write");
+        let read = crate::DwgReader::from_stream(std::io::Cursor::new(bytes))
+            .read()
+            .expect("read");
+        for entity in read.entities() {
+            assert!(
+                entity.common().extras().is_none(),
+                "a field the drawing did not set must not allocate the block: {:?}",
+                entity.common().extras()
+            );
+        }
     }
 }

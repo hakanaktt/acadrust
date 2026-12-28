@@ -34,7 +34,7 @@ fn after_dwg(entity: EntityType, version: DxfVersion) -> Vec<XDataValue> {
     let handle = doc.add_entity(entity).unwrap();
     let back = through_dwg(&doc);
     let entity = back.get_entity(handle).expect("the entity");
-    acad(Some(&entity.common().extended_data))
+    acad(Some(&entity.common().extended_data()))
 }
 
 fn light() -> EntityType {
@@ -67,14 +67,14 @@ fn the_mark_goes_before_what_is_there_and_only_once() {
     let mut light = Light::new();
     let mut record = ExtendedDataRecord::new("ACAD");
     record.values = vec![own.clone()];
-    light.common.extended_data.upsert_record(record);
+    light.common.extras_mut().extended_data.upsert_record(record);
     let mut doc = CadDocument::with_version(DxfVersion::AC1018);
     let handle = doc.add_entity(EntityType::Light(Box::new(light))).unwrap();
     let twice = through_dwg(&through_dwg(&doc));
     let entity = twice.get_entity(handle).expect("the light");
     let mut wanted = mark();
     wanted.push(own);
-    assert_eq!(acad(Some(&entity.common().extended_data)), wanted);
+    assert_eq!(acad(Some(&entity.common().extended_data())), wanted);
 }
 
 fn history(name: &str, version: DxfVersion) -> Vec<XDataValue> {
@@ -125,7 +125,7 @@ fn read_from_r2004() -> (CadDocument, [Handle; 3]) {
     let mut doc = CadDocument::with_version(DxfVersion::AC1018);
     let surface = EntityType::Surface(Box::new(Surface::new(SurfaceKind::Extruded)));
     let [light, surface] = [light(), surface].map(|mut entity| {
-        entity.common_mut().extended_data.add_record(own.clone());
+        entity.common_mut().extras_mut().extended_data.add_record(own.clone());
         doc.add_entity(entity).unwrap()
     });
     let mut object = DynamicBlockObject::new("ACSH_EXTRUSION_CLASS", "AcDbShExtrusion");
@@ -145,7 +145,7 @@ fn read_from_r2004() -> (CadDocument, [Handle; 3]) {
 
 fn acad_of(doc: &CadDocument, handle: Handle) -> Vec<XDataValue> {
     match doc.get_entity(handle) {
-        Some(entity) => acad(Some(&entity.common().extended_data)),
+        Some(entity) => acad(Some(&entity.common().extended_data())),
         None => acad(doc.object_xdata.get(&handle)),
     }
 }
@@ -190,7 +190,7 @@ fn the_mark_keeps_values_held_only_as_bytes() {
     let (mut doc, [light, surface, _]) = read_from_r2004();
     for handle in [light, surface] {
         let entity = doc.get_entity_mut(handle).unwrap();
-        entity.common_mut().extended_data.remove_record("ACAD");
+        entity.common_mut().extras_mut().extended_data.remove_record("ACAD");
     }
     let back = through_dwg(&doc);
     assert_eq!([light, surface].map(|h| acad_of(&back, h)), [marked_own(), marked_own()]);

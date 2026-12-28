@@ -26,7 +26,7 @@ fn acad(count: usize) -> ExtendedDataRecord {
 
 fn with_entity(mut entity: EntityType, version: DxfVersion, count: usize) -> (CadDocument, Handle) {
     let mut doc = CadDocument::with_version(version);
-    entity.common_mut().extended_data.add_record(acad(count));
+    entity.common_mut().extras_mut().extended_data.add_record(acad(count));
     let handle = doc.add_entity(entity).unwrap();
     (doc, handle)
 }
@@ -85,7 +85,7 @@ fn integers_kept(version: DxfVersion, count: usize) -> usize {
         .get_entity(handle)
         .expect("the light")
         .common()
-        .extended_data;
+        .extended_data();
     data.get_record("ACAD").map_or(0, |record| {
         let own = |value: &&XDataValue| **value == XDataValue::Integer16(7);
         record.values.iter().filter(own).count()

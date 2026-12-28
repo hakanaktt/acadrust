@@ -38,7 +38,7 @@ fn attribute_xdata(document: &CadDocument) -> Vec<(String, Vec<ExtendedDataRecor
             _ => None,
         })
         .flatten()
-        .map(|a| (a.tag.clone(), a.common.extended_data.records().to_vec()))
+        .map(|a| (a.tag.clone(), a.common.extended_data().records().to_vec()))
         .collect()
 }
 
@@ -51,7 +51,7 @@ fn raw_blocks(document: &CadDocument) -> Vec<usize> {
             _ => None,
         })
         .flatten()
-        .map(|a| a.common.extended_data.raw_dwg_eed.len())
+        .map(|a| a.common.extended_data().raw_dwg_eed.len())
         .collect()
 }
 
@@ -105,7 +105,7 @@ fn a_read_without_roundtrip_data_keeps_attribute_xdata_only_decoded() {
         for entity in lean.entities() {
             let EntityType::Insert(insert) = entity else { continue };
             assert!(
-                insert.attributes.iter().all(|a| a.common.extended_data.raw_dwg_eed.is_empty()),
+                insert.attributes.iter().all(|a| a.common.extended_data().raw_dwg_eed.is_empty()),
                 "{version:?}"
             );
         }

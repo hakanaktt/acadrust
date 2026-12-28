@@ -20,7 +20,7 @@ fn ac1009_write_keeps_annotative_application_when_extended_data_names_it() {
     let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
     let mut record = ExtendedDataRecord::new("ACADANNOTATIVE");
     record.add_value(XDataValue::String("AnnotativeData".into()));
-    line.common.extended_data.add_record(record);
+    line.common.extras_mut().extended_data.add_record(record);
     document.add_entity(EntityType::Line(line)).unwrap();
 
     let bytes = DwgWriter::write_to_vec(&document).unwrap();
@@ -32,7 +32,7 @@ fn ac1009_write_keeps_annotative_application_when_extended_data_names_it() {
     let entity = restored.entities().next().expect("line");
     let record = entity
         .common()
-        .extended_data
+        .extended_data()
         .records()
         .iter()
         .find(|record| {

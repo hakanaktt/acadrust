@@ -121,7 +121,7 @@ fn snapshots(document: &CadDocument) -> Vec<(String, bool, ObjectContextKind)> {
     let mut owner = arc(document)
         .base
         .common
-        .xdictionary_handle
+        .xdictionary_handle()
         .expect("extension");
     for key in ["AcDbContextDataManager", "ACDB_ANNOTATIONSCALES"] {
         let Some(ObjectType::Dictionary(dictionary)) = document.objects.get(&owner) else {

@@ -842,7 +842,7 @@ impl DwgObjectWriter<'_> {
         common: &'c crate::entities::EntityCommon,
         older: bool,
     ) -> std::borrow::Cow<'c, crate::entities::EntityCommon> {
-        let data = &common.extended_data;
+        let data = &common.extended_data();
         let own = match data.get_record("ACAD") {
             Some(record) => record.values.clone(),
             None => self
@@ -858,12 +858,12 @@ impl DwgObjectWriter<'_> {
         let mut made = common.clone();
         if let Some(app) = self.document.app_ids.get("ACAD") {
             let app = app.handle.value();
-            made.extended_data.raw_dwg_eed.retain(|(raw, _)| *raw != app);
+            made.extras_mut().extended_data.raw_dwg_eed.retain(|(raw, _)| *raw != app);
         }
         if acad.values.is_empty() {
-            made.extended_data.remove_record("ACAD");
+            made.extras_mut().extended_data.remove_record("ACAD");
         } else {
-            made.extended_data.upsert_record(acad);
+            made.extras_mut().extended_data.upsert_record(acad);
         }
         std::borrow::Cow::Owned(made)
     }

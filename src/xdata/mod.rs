@@ -114,7 +114,7 @@ fn same_application(a: &str, b: &str) -> bool {
 
 impl ExtendedData {
     /// Create a new extended data collection
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             records: Vec::new(),
             raw_dwg_eed: Vec::new(),
@@ -317,12 +317,12 @@ mod tests {
         record.add_value(XDataValue::Distance(5.0));
         record.add_value(XDataValue::ScaleFactor(1.0));
         record.add_value(XDataValue::Real(5.0));
-        line.common.extended_data.add_record(record);
+        line.common.extras_mut().extended_data.add_record(record);
         crate::entities::EntityType::Line(line)
     }
 
     fn values(entity: &crate::entities::EntityType) -> Vec<XDataValue> {
-        entity.common().extended_data.records()[0].values.clone()
+        entity.common().extended_data().records()[0].values.clone()
     }
 
     fn close(a: Vector3, b: Vector3) -> bool {

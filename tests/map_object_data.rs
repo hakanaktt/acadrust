@@ -191,7 +191,7 @@ fn attach_after_a_deleted_record_takes_a_new_key() {
         .get_entity(line)
         .unwrap()
         .common()
-        .xdictionary_handle
+        .xdictionary_handle()
         .unwrap();
     let Some(ObjectType::Dictionary(dictionary)) = document.objects.get_mut(&xdictionary) else {
         panic!("no extension dictionary");

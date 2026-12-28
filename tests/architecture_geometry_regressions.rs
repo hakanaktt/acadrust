@@ -25,7 +25,7 @@ fn first(doc: &CadDocument, kind: ArchKind) -> (ToolsetEntity, Option<Vec<u8>>) 
             let ExtendedEntityData::Arch(data) = &e.data else {
                 return None;
             };
-            (data.arch_kind() == kind).then(|| (data.clone(), e.common.graphic_data.clone()))
+            (data.arch_kind() == kind).then(|| (data.clone(), e.common.graphic_data().map(<[u8]>::to_vec)))
         })
         .unwrap()
 }
@@ -85,10 +85,10 @@ fn zero_coordinate_wall_translation_preserves_native_record_and_dwg_handles() {
         if data.arch_kind() != ArchKind::Wall {
             continue;
         }
-        data.translate(&mut e.common.graphic_data, v(10.0, 20.0, 0.0)).unwrap();
+        data.translate(&mut e.common.extras_mut().graphic_data, v(10.0, 20.0, 0.0)).unwrap();
         let geometry = data.straight_wall_geometry().unwrap();
         assert!((geometry.start - v(10.0, 20.0, 0.0)).length() < 1e-6);
-        agrees(data, &e.common.graphic_data);
+        agrees(data, &e.common.graphic_data().map(<[u8]>::to_vec));
         changed = true;
     }
     assert!(changed);
@@ -236,7 +236,7 @@ fn wall_baseline_turns_horizontal_and_diagonal() {
             panic!("wall");
         };
         entity.data = ExtendedEntityData::Arch(data);
-        entity.common.graphic_data = graphics;
+        entity.common.extras_mut().graphic_data = graphics;
         DwgWriter::write_to_vec(&document).unwrap()
     };
     let reread = DwgReader::from_stream(std::io::Cursor::new(bytes))
@@ -401,7 +401,7 @@ fn continuous_wall_edits_preflight_all_handles_and_dimensions() {
         };
         set_wall(
             data,
-            &mut extended.common.graphic_data,
+            &mut extended.common.extras_mut().graphic_data,
             start,
             end,
             240.0,
@@ -444,7 +444,7 @@ fn continuous_walls_do_not_join_segments_across_a_subunit_gap() {
     };
     set_wall(
         data,
-        &mut extended.common.graphic_data,
+        &mut extended.common.extras_mut().graphic_data,
         v(1000.5, 0.0, 0.0),
         v(2000.5, 0.0, 0.0),
         240.0,

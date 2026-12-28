@@ -26,7 +26,7 @@ fn document(edit: impl FnOnce(&mut DimStyle), overrides: &[(i16, i16)]) -> (CadD
             record.add_value(XDataValue::Integer16(*value));
         }
         record.add_value(XDataValue::ControlString("}".into()));
-        d.base.common.extended_data.add_record(record);
+        d.base.common.extras_mut().extended_data.add_record(record);
     }
     (doc, EntityType::Dimension(Box::new(Dimension::Linear(d))))
 }

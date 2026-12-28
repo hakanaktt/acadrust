@@ -10,7 +10,7 @@ pub(super) fn explode_leader(leader: &Leader) -> Vec<EntityType> {
 pub(crate) fn leader_hook_size(leader: &Leader, style: Option<&DimStyle>) -> f64 {
     match style {
         Some(style) => {
-            let overridden = style.with_overrides(&leader.common.extended_data);
+            let overridden = style.with_overrides(&leader.common.extended_data());
             let style = overridden.as_ref().unwrap_or(style);
             (style.dimasz * dimension_scale(style)).abs()
         }
@@ -316,8 +316,8 @@ pub(crate) fn leader_common(ml: &MultiLeader, line: Option<&LeaderLine>) -> Enti
         .map_or(ml.line_color, |line| line.line_color);
     if color != Color::ByBlock {
         common.color = color;
-        common.color_name = None;
-        common.color_book_handle = None;
+        common.extras_mut().color_name = None;
+        common.extras_mut().color_book_handle = None;
     }
     let weight = line
         .filter(|line| line.override_flags.contains(LeaderLinePropertyOverrideFlags::LINE_WEIGHT))
@@ -385,8 +385,8 @@ pub(crate) fn explode_multileader(ml: &MultiLeader, block_name: BlockName<'_>) -
         let mut common = inherit_common(&ml.common);
         if ml.context.text_color != Color::ByBlock {
             common.color = ml.context.text_color;
-            common.color_name = None;
-            common.color_book_handle = None;
+            common.extras_mut().color_name = None;
+            common.extras_mut().color_book_handle = None;
         }
         let mut text = MText {
             common,

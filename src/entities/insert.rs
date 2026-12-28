@@ -345,8 +345,8 @@ impl Insert {
         // Color ByBlock → inherit insert's color
         if common.color == Color::ByBlock {
             common.color = self.common.color;
-            common.color_name = self.common.color_name.clone();
-            common.color_book_handle = self.common.color_book_handle;
+            common.extras_mut().color_name = self.common.color_name().map(str::to_string);
+            common.extras_mut().color_book_handle = self.common.color_book_handle();
         }
         // LineWeight ByBlock → inherit insert's line weight
         if common.line_weight == LineWeight::ByBlock {
@@ -361,7 +361,7 @@ impl Insert {
         // separate property of the resulting entity.
         if common.linetype.eq_ignore_ascii_case("byblock") {
             common.linetype = self.common.linetype.clone();
-            common.linetype_handle = self.common.linetype_handle;
+            common.extras_mut().linetype_handle = self.common.linetype_handle();
         }
     }
 
@@ -427,18 +427,18 @@ impl Insert {
         let common = entity.common_mut();
         common.handle = Handle::NULL;
         common.owner_handle = Handle::NULL;
-        common.xdictionary_handle = None;
-        common.reactors.clear();
-        common.graphic_data = None;
+        common.extras_mut().xdictionary_handle = None;
+        common.extras_mut().reactors.clear();
+        common.extras_mut().graphic_data = None;
         common.raw_record = None;
         Self::detach_exploded_history(entity);
         if let EntityType::Insert(insert) = entity {
             for attribute in &mut insert.attributes {
                 attribute.common.handle = Handle::NULL;
                 attribute.common.owner_handle = Handle::NULL;
-                attribute.common.xdictionary_handle = None;
-                attribute.common.reactors.clear();
-                attribute.common.graphic_data = None;
+                attribute.common.extras_mut().xdictionary_handle = None;
+                attribute.common.extras_mut().reactors.clear();
+                attribute.common.extras_mut().graphic_data = None;
                 attribute.common.raw_record = None;
             }
             insert.view_rep_handle = None;

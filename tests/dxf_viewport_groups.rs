@@ -97,7 +97,7 @@ fn paper_space_viewport_fields_survive_dxf() {
     assert_eq!(vp.ucs_ortho_type, 1);
     assert_eq!(vp.elevation, 2.5);
     assert_eq!(vp.visual_style_handle, visual_style);
-    assert_eq!(vp.common.full_visual_style_handle, None);
+    assert_eq!(vp.common.full_visual_style_handle(), None);
     assert!(!vp.default_lighting);
     assert_eq!(vp.default_lighting_type, 2);
     assert_eq!((vp.brightness, vp.contrast), (10.0, 20.0));

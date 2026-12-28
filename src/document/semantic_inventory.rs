@@ -259,7 +259,7 @@ impl<'a> SemanticInventoryV1<'a> {
                 SemanticReferenceV1::Resolved(SemanticNodeV1::Entity(entity)),
                 common.owner_handle,
             );
-            if let Some(dictionary) = common.xdictionary_handle {
+            if let Some(dictionary) = common.xdictionary_handle() {
                 self.visit_relationship(
                     &mut visitor,
                     SemanticRelationshipKindV1::ExtensionDictionary,
@@ -267,7 +267,7 @@ impl<'a> SemanticInventoryV1<'a> {
                     dictionary,
                 );
             }
-            for reactor in &common.reactors {
+            for reactor in common.reactors() {
                 self.visit_relationship(
                     &mut visitor,
                     SemanticRelationshipKindV1::Reactor,

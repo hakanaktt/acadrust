@@ -96,7 +96,7 @@ fn an_existing_extension_dictionary_survives() {
     // Linked from the ATTDEF itself, not only findable by owner.
     let linked = a
         .common
-        .xdictionary_handle
+        .xdictionary_handle()
         .expect("extension dictionary unlinked");
     let Some(ObjectType::Dictionary(d)) = back.objects.get(&linked) else {
         panic!("linked dictionary missing");

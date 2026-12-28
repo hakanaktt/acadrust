@@ -35,7 +35,7 @@ fn explode(pairs: &[(i16, XDataValue)]) -> Vec<EntityType> {
     d.definition_point = Vector3::new(40.0, 10.0, 0.0);
     d.base.definition_point = d.definition_point;
     d.base.style_name = "T".into();
-    d.base.common.extended_data.add_record(dstyle(pairs));
+    d.base.common.extras_mut().extended_data.add_record(dstyle(pairs));
     doc.explode_entity(&EntityType::Dimension(Box::new(Dimension::Linear(d))))
 }
 
@@ -98,7 +98,7 @@ fn dimtih_off_turns_the_text_of_a_vertical_dimension() {
         let mut d = DimensionLinear::rotated(Vector3::ZERO, to, std::f64::consts::FRAC_PI_2);
         d.definition_point = to;
         d.base.style_name = "T".into();
-        d.base.common.extended_data.add_record(dstyle(pairs));
+        d.base.common.extras_mut().extended_data.add_record(dstyle(pairs));
         doc.explode_entity(&EntityType::Dimension(Box::new(Dimension::Linear(d))))
             .iter()
             .find_map(|part| match part {

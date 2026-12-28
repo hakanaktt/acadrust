@@ -139,12 +139,12 @@ fn assert_plot_style(doc: &CadDocument, stage: &str, flag: u8) {
         .find(|e| matches!(e, EntityType::Line(_)))
         .unwrap_or_else(|| panic!("{stage}: the LINE"));
     assert_eq!(
-        line.common().plotstyle_flags,
+        line.common().plotstyle_flags(),
         flag,
         "{stage}: the LINE's plot style must match group 380"
     );
     assert_eq!(
-        line.common().plotstyle_handle,
+        line.common().plotstyle_handle(),
         None,
         "{stage}: ByBlock and explicit Normal have no handle"
     );

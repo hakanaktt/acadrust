@@ -20,10 +20,10 @@ fn dwg_entity_reactors_to_missing_handles_are_dropped() {
     let doomed_handle = document.add_entity(EntityType::Line(doomed)).unwrap();
 
     let mut circle = Circle::from_center_radius(Vector3::ZERO, 5.0);
-    circle.common.reactors.push(line1_handle);
-    circle.common.reactors.push(doomed_handle);
-    circle.common.reactors.push(Handle::new(0xDEADBEEF));
-    circle.common.reactors.push(line2_handle);
+    circle.common.extras_mut().reactors.push(line1_handle);
+    circle.common.extras_mut().reactors.push(doomed_handle);
+    circle.common.extras_mut().reactors.push(Handle::new(0xDEADBEEF));
+    circle.common.extras_mut().reactors.push(line2_handle);
     let circle_handle = document.add_entity(EntityType::Circle(circle)).unwrap();
     document.remove_entity(doomed_handle).unwrap();
 
@@ -32,6 +32,6 @@ fn dwg_entity_reactors_to_missing_handles_are_dropped() {
     let back = DwgReader::from_file(&path).unwrap().read().unwrap();
     std::fs::remove_file(&path).unwrap();
 
-    let reactors = &back.get_entity(circle_handle).expect("circle survives").common().reactors;
+    let reactors = &back.get_entity(circle_handle).expect("circle survives").common().reactors();
     assert_eq!(reactors, &vec![line1_handle, line2_handle]);
 }

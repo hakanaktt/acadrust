@@ -76,7 +76,7 @@ pub(crate) fn record(v: &Viewport, document: &CadDocument) -> ExtendedDataRecord
     values.extend([X::ControlString("}".into()), X::ControlString("}".into())]);
     let mut record = v
         .common
-        .extended_data
+        .extended_data()
         .records()
         .iter()
         .find(|record| record.application_name.eq_ignore_ascii_case("ACAD"))
@@ -114,7 +114,7 @@ fn restore_impl(
 ) {
     let Some(record) = v
         .common
-        .extended_data
+        .extended_data()
         .records()
         .iter()
         .find(|record| record.application_name.eq_ignore_ascii_case("ACAD"))
@@ -223,7 +223,7 @@ mod tests {
         let mut original = record(&viewport, &doc);
         original.values.insert(0, X::Integer32(123));
         original.values.push(X::String("OTHER".into()));
-        viewport.common.extended_data.add_record(original);
+        viewport.common.extras_mut().extended_data.add_record(original);
         viewport.view_height = 77.;
         let updated = record(&viewport, &doc);
         assert_eq!(updated.values.first(), Some(&X::Integer32(123)));
@@ -236,7 +236,7 @@ mod tests {
                 .count(),
             1
         );
-        viewport.common.extended_data.upsert_record(updated);
+        viewport.common.extras_mut().extended_data.upsert_record(updated);
         viewport.view_height = 0.;
         restore(&mut viewport, |_| None);
         assert_eq!(viewport.view_height, 77.);
@@ -247,7 +247,7 @@ mod tests {
         let mut viewport = Viewport::new();
         let mut data = ExtendedDataRecord::new("ACAD");
         data.values = vec![X::String("MVIEW".into()), X::ControlString("{".into())];
-        viewport.common.extended_data.add_record(data);
+        viewport.common.extras_mut().extended_data.add_record(data);
         let expected = viewport.clone();
         restore(&mut viewport, |_| None);
         assert_eq!(viewport, expected);
@@ -259,10 +259,10 @@ mod tests {
         let mut viewport = Viewport::new();
         let mut data = ExtendedDataRecord::new("ACAD");
         data.values = vec![X::String("MVIEW".into()), X::Integer32(123)];
-        viewport.common.extended_data.add_record(data.clone());
+        viewport.common.extras_mut().extended_data.add_record(data.clone());
         let updated = record(&viewport, &doc);
         assert_eq!(updated.values[..2], data.values);
-        viewport.common.extended_data.upsert_record(updated);
+        viewport.common.extras_mut().extended_data.upsert_record(updated);
         viewport.view_height = 0.;
         restore(&mut viewport, |_| None);
         assert_eq!(viewport.view_height, Viewport::new().view_height);
@@ -274,7 +274,7 @@ mod tests {
         let mut viewport = Viewport::new();
         let mut data = record(&viewport, &doc);
         data.values[7] = X::Integer32(123);
-        viewport.common.extended_data.add_record(data);
+        viewport.common.extras_mut().extended_data.add_record(data);
         let expected = viewport.clone();
         restore(&mut viewport, |_| None);
         assert_eq!(viewport, expected);

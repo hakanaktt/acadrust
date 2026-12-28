@@ -89,10 +89,10 @@ fn nested_document(version: DxfVersion) -> CadDocument {
                 attribute.common.handle = document.allocate_handle();
             }
             attribute.common.color = color;
-            attribute.common.color_name = Some(format!("BOOK132$COLOR{index}"));
+            attribute.common.extras_mut().color_name = Some(format!("BOOK132$COLOR{index}"));
             // The first definition should be reused. Later stale references
             // must be replaced with definitions matching their name and method.
-            attribute.common.color_book_handle =
+            attribute.common.extras_mut().color_book_handle =
                 (index == 0 || explicit_handles).then_some(existing);
             insert.attributes.push(attribute);
         }
@@ -120,12 +120,12 @@ fn assert_attributes(document: &CadDocument) {
                 insert.block_name
             );
             assert_eq!(
-                attribute.common.color_name.as_deref(),
+                attribute.common.color_name().as_deref(),
                 Some(format!("BOOK132$COLOR{index}").as_str())
             );
             let handle = attribute
                 .common
-                .color_book_handle
+                .color_book_handle()
                 .expect("attribute has a color reference");
             assert!(!handle.is_null());
             let ObjectType::BookColor(definition) = &document.objects[&handle] else {
@@ -192,8 +192,8 @@ fn handle_only_nested_attribute_colors_resolve_after_dwg_read() {
         for entity in source.entities_mut() {
             if let EntityType::Insert(insert) = entity {
                 for (index, attribute) in insert.attributes.iter_mut().enumerate() {
-                    attribute.common.color_name = None;
-                    attribute.common.color_book_handle = Some(color_handles[index]);
+                    attribute.common.extras_mut().color_name = None;
+                    attribute.common.extras_mut().color_book_handle = Some(color_handles[index]);
                 }
             }
         }
@@ -215,7 +215,7 @@ fn unsupported_nested_attribute_named_colors_fail_before_modifying_output() {
                 for entity in source.entities_mut() {
                     if let EntityType::Insert(insert) = entity {
                         for attribute in &mut insert.attributes {
-                            attribute.common.color_name = None;
+                            attribute.common.extras_mut().color_name = None;
                         }
                     }
                 }
