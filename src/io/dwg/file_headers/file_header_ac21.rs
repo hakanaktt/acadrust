@@ -113,11 +113,11 @@ impl CrcRandomEncoder {
 
         // MT-style init for entries 2..624
         let mut value = table[1];
-        for i in 2..0x270usize {
+        for (i, entry) in table.iter_mut().enumerate().skip(2) {
             value = ((value >> 30) ^ value)
                 .wrapping_mul(0x6c078965)
                 .wrapping_add(i as u32);
-            table[i] = value;
+            *entry = value;
         }
 
         let mut encoder = Self {

@@ -293,8 +293,8 @@ fn build_inverse_permutation(n: usize) -> [u8; 32] {
 /// `d` should be written during literal compression.
 fn reorder_tables() -> [[u8; 32]; 32] {
     let mut tables = [[0u8; 32]; 32];
-    for n in 0..32 {
-        tables[n] = build_inverse_permutation(n);
+    for (n, table) in tables.iter_mut().enumerate() {
+        *table = build_inverse_permutation(n);
     }
     tables
 }
@@ -1131,12 +1131,12 @@ mod tests {
         // Length 1: identity
         assert_eq!(tables[1][0], 0);
         // Length 4: identity
-        for i in 0..4 {
-            assert_eq!(tables[4][i], i as u8);
+        for (i, &value) in tables[4][..4].iter().enumerate() {
+            assert_eq!(value, i as u8);
         }
         // Length 8: identity
-        for i in 0..8 {
-            assert_eq!(tables[8][i], i as u8);
+        for (i, &value) in tables[8][..8].iter().enumerate() {
+            assert_eq!(value, i as u8);
         }
     }
 
@@ -1488,8 +1488,8 @@ mod tests {
         // Create data with multiple 3-byte matches and short gaps
         let mut data = vec![0u8; 40];
         // Unique initial literal
-        for i in 0..8 {
-            data[i] = (i * 11 + 5) as u8;
+        for (i, byte) in data[..8].iter_mut().enumerate() {
+            *byte = (i * 11 + 5) as u8;
         }
         // Match at pos 8 (matches pos 0-2)
         data[8] = data[0];
@@ -1507,8 +1507,8 @@ mod tests {
         data[17] = 211;
         data[18] = 212;
         // Fill rest with unique data
-        for i in 19..40 {
-            data[i] = (i * 13 + 1) as u8;
+        for (i, byte) in data.iter_mut().enumerate().skip(19) {
+            *byte = (i * 13 + 1) as u8;
         }
 
         roundtrip(&data);
@@ -1541,8 +1541,8 @@ mod tests {
         //  [25 bytes matching from earlier]      → long match (len=25, needs upper nibble 0)
         let mut data = vec![0u8; 128];
         // Initial unique literal (8 bytes)
-        for i in 0..8 {
-            data[i] = (i as u8).wrapping_mul(37).wrapping_add(100);
+        for (i, byte) in data[..8].iter_mut().enumerate() {
+            *byte = (i as u8).wrapping_mul(37).wrapping_add(100);
         }
         // First match: 3 bytes at offset 8 (compact)
         data[8] = data[0];
@@ -1554,20 +1554,20 @@ mod tests {
         // Long match: 25 bytes repeating a pattern with offset ≤ 4096
         // Place a 25-byte pattern starting at position 13, that matches
         // position 50 with offset 37.
-        for i in 13..38 {
-            data[i] = (i as u8).wrapping_mul(19).wrapping_add(7);
+        for (i, byte) in data.iter_mut().enumerate().take(38).skip(13) {
+            *byte = (i as u8).wrapping_mul(19).wrapping_add(7);
         }
         // Copy that pattern at position 50 (offset = 37, well within 4096)
         for i in 0..25 {
             data[50 + i] = data[13 + i];
         }
         // Fill the gap (38..50) with unique data
-        for i in 38..50 {
-            data[i] = (i as u8).wrapping_mul(53).wrapping_add(200);
+        for (i, byte) in data.iter_mut().enumerate().take(50).skip(38) {
+            *byte = (i as u8).wrapping_mul(53).wrapping_add(200);
         }
         // Fill the rest with unique data
-        for i in 75..128 {
-            data[i] = (i as u8).wrapping_mul(41).wrapping_add(11);
+        for (i, byte) in data.iter_mut().enumerate().skip(75) {
+            *byte = (i as u8).wrapping_mul(41).wrapping_add(11);
         }
         roundtrip(&data);
     }

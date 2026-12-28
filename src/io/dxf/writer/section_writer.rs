@@ -10407,9 +10407,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// ACAD does: one matrix row per group of four, translation last
     /// (the bottom row is implied). See `matrix_from_dxf_4x3` in the reader.
     fn write_matrix_4x3(&mut self, m: &crate::types::Matrix4) -> Result<()> {
-        for row in 0..3 {
-            for col in 0..4 {
-                self.writer.write_double(40, m.m[row][col])?;
+        for row in &m.m[..3] {
+            for &value in row {
+                self.writer.write_double(40, value)?;
             }
         }
         Ok(())

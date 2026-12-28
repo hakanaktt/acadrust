@@ -1685,14 +1685,14 @@ pub fn build_planar_body(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<
     }
 
     // Loops + faces (each face's normal already matches its plane → Forward).
-    for fi in 0..faces.len() {
+    for (fi, &first_coedge) in face_first_co.iter().enumerate() {
         sat.add_loop(
             SatPointer::NULL,
-            ptr(face_first_co[fi]),
+            ptr(first_coedge),
             ptr(face_base + fi as i32),
         );
     }
-    for fi in 0..faces.len() {
+    for (fi, &surface) in surf_idx.iter().enumerate() {
         let next_face = if fi + 1 < faces.len() {
             ptr(face_base + fi as i32 + 1)
         } else {
@@ -1702,7 +1702,7 @@ pub fn build_planar_body(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<
             next_face,
             ptr(loop_base + fi as i32),
             ptr(shell_idx),
-            ptr(surf_idx[fi]),
+            ptr(surface),
             Sense::Forward,
             Sidedness::Single,
         );

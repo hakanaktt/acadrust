@@ -4279,10 +4279,10 @@ pub fn read_table(
             });
         }
         style_handle = reader.read_handle();
-        for ri in 0..(nrows as usize) {
+        for row in &mut rows {
             for _ in 0..ncols {
                 let cell = read_table_cell_data(reader, version, dxf_version);
-                rows[ri].cells.push(cell);
+                row.cells.push(cell);
             }
         }
         if reader.read_bit() {
@@ -5253,8 +5253,8 @@ fn read_multileader_annotation_context_body(
             block_rotation = reader.read_bit_double();
             block_content_color = reader.read_cm_color();
 
-            for i in 0..16 {
-                transform_matrix[i] = reader.read_bit_double();
+            for value in &mut transform_matrix {
+                *value = reader.read_bit_double();
             }
         }
     }

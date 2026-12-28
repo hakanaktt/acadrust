@@ -141,8 +141,8 @@ pub(super) fn elements(vertices: &[Vector2], curves: &[VertexCurve]) -> Vec<Alig
     // records: the fit's fixed arc, then the floating spiral-spiral-curve
     // running to the last vertex).
     let mut steps: Vec<(bool, usize)> = Vec::new();
-    for j in 0..n {
-        if !dropped[j] {
+    for (j, &is_dropped) in dropped.iter().enumerate() {
+        if !is_dropped {
             steps.push((true, j));
         }
         if curves.get(j).map(|c| c.is_some()).unwrap_or(false) {

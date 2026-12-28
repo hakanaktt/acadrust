@@ -700,7 +700,7 @@ fn read_dimension_association(reader: &mut DwgMergedReader) -> AssocDimensionAss
     let dimension = handle(reader);
     let mut references: [Vec<AssocDimensionReference>; 4] = std::array::from_fn(|_| Vec::new());
     let mut total_references = 0usize;
-    for slot in 0..4 {
+    for (slot, slot_references) in references.iter_mut().enumerate() {
         if associativity & (1 << slot) == 0 {
             continue;
         }
@@ -759,7 +759,7 @@ fn read_dimension_association(reader: &mut DwgMergedReader) -> AssocDimensionAss
                 (Vec::new(), 0, 0, Vec::new())
             };
             let has_last_point_reference = reader.read_bit();
-            references[slot].push(AssocDimensionReference {
+            slot_references.push(AssocDimensionReference {
                 class_name,
                 osnap_type,
                 xrefs,

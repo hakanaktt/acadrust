@@ -881,10 +881,10 @@ pub fn read_block_visibility_parameter(
     // ── AcDbBlock1PtParameter ──
     p.def_point = reader.read_3bit_double(); // 3BD def_pt (1010)
                                              // Two PropInfo blocks: each is a BL connection count + (BL code, T name) pairs.
-    for property_index in 0..2 {
+    for info in &mut p.property_info {
         let n = safe_count(reader.read_bit_long(), reader);
         for _ in 0..n {
-            p.property_info[property_index].connections.push(
+            info.connections.push(
                 crate::objects::BlockParameterConnection {
                     code: reader.read_bit_long(),
                     name: reader.read_variable_text(),
@@ -1459,10 +1459,10 @@ pub fn read_sort_entities_table(reader: &mut DwgMergedReader) -> SortEntitiesTab
     }
     let block_owner_handle = reader.read_handle();
     let mut entries = Vec::with_capacity(num_entries as usize);
-    for k in 0..num_entries as usize {
+    for sort_handle in sort_handles {
         let entity_handle = reader.read_handle();
         entries.push(SortEntitiesEntry {
-            sort_handle: sort_handles[k],
+            sort_handle,
             entity_handle,
         });
     }
@@ -1905,11 +1905,11 @@ pub fn read_spatial_filter(reader: &mut DwgMergedReader) -> SpatialFilterData {
     if reader.read_bit_short() != 0 {
         d.back_clip = Some(reader.read_bit_double());
     }
-    for i in 0..12 {
-        d.inverse_block_transform[i] = reader.read_bit_double();
+    for value in &mut d.inverse_block_transform {
+        *value = reader.read_bit_double();
     }
-    for i in 0..12 {
-        d.clip_bound_transform[i] = reader.read_bit_double();
+    for value in &mut d.clip_bound_transform {
+        *value = reader.read_bit_double();
     }
     d
 }

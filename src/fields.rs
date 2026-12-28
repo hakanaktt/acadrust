@@ -3061,10 +3061,8 @@ impl CadDocument {
                 continue;
             }
             span[r][c] = (w.min(nc - c), h.min(nr - r));
-            for rr in r..(r + h).min(nr) {
-                for cc in c..(c + w).min(nc) {
-                    owner[rr][cc] = (r, c);
-                }
+            for row in &mut owner[r..(r + h).min(nr)] {
+                row[c..(c + w).min(nc)].fill((r, c));
             }
         }
         let vmargin = style.as_ref().map_or(0.06, |s| s.vertical_margin);
