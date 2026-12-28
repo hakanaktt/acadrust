@@ -44,10 +44,8 @@ whichever = { version = "0.7", default-features = false }
 
 # Error handling
 thiserror = "2"
-anyhow = "1.0"
 
 # Binary parsing
-nom = "7.1"
 memchr = "2"
 byteorder = "1.5"
 
@@ -92,6 +90,7 @@ memmap2 = "0.9"
 rayon = { version = "1", optional = true }
 
 [dev-dependencies]
+anyhow = "1.0"
 criterion = "0.5"
 proptest = "1.4"
 serde_json = { version = "1", features = ["float_roundtrip"] }
