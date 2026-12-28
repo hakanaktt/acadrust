@@ -233,6 +233,23 @@ const UNUSED: u32 = 0x40_0000;
 /// Adds a grading by Grade to Distance from `g.feature_line` (see the
 /// module) and returns the grading's handle.
 pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Result<Handle, DxfError> {
+    add_grading_to_distance_as(doc, g, None)
+}
+
+/// The handles a grading to distance takes of its own: its criteria copy,
+/// its new feature lines (the daylight's, then the start's and end's
+/// projections) and the grading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GradingHandles {
+    pub copy: Handle,
+    pub lines: Vec<Handle>,
+    pub grading: Handle,
+}
+
+/// [`add_grading_to_distance`], the grading taking `handles` (those
+/// [`remove_grading_to_distance_keeping`] gave back) when they are all free
+/// and as many feature lines as it makes; new handles otherwise.
+pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, handles: Option<&GradingHandles>) -> Result<Handle, DxfError> {
     g.target.check()?;
     // The footprint and its site.
     let (container, edge) = match doc.get_entity(g.feature_line) {
@@ -278,9 +295,22 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     // The handles, in the application's order: the copy, the daylight,
     // start and end feature lines (a closed footprint's daylight alone),
     // the grading.
-    let copy = doc.allocate_handle();
-    let lines: Vec<Handle> = new.new_edges().iter().map(|_| doc.allocate_handle()).collect();
-    let grading = doc.allocate_handle();
+    let free = |h: &Handle| *h != Handle::NULL && doc.objects.get(h).is_none() && doc.get_entity(*h).is_none();
+    let kept = handles.filter(|k| {
+        let mut all: Vec<Handle> = k.lines.iter().copied().chain([k.copy, k.grading]).collect();
+        let n = all.len();
+        all.sort_by_key(|h| h.value());
+        all.dedup();
+        k.lines.len() == new.new_edges().len() && all.len() == n && all.iter().all(free)
+    });
+    let (copy, lines, grading) = match kept {
+        Some(k) => (k.copy, k.lines.clone(), k.grading),
+        None => {
+            let copy = doc.allocate_handle();
+            let lines: Vec<Handle> = new.new_edges().iter().map(|_| doc.allocate_handle()).collect();
+            (copy, lines, doc.allocate_handle())
+        }
+    };
     // The container's references.
     let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
     // A closed footprint's inside face: the grading it holds (its graph
@@ -584,6 +614,12 @@ pub fn set_grading_styles(doc: &mut CadDocument, grading: Handle, style: Handle,
 /// carries its writing time), and nothing may have been added to the lists
 /// after it. Refused, by name, otherwise, with the drawing unchanged.
 pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &GradeToDistance) -> Result<(), DxfError> {
+    remove_grading_to_distance_keeping(doc, grading, g).map(|_| ())
+}
+
+/// [`remove_grading_to_distance`], giving back the handles the grading
+/// held, for [`add_grading_to_distance_as`] to write it again under them.
+pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle, g: &GradeToDistance) -> Result<GradingHandles, DxfError> {
     let (container, edge) = match doc.get_entity(g.feature_line) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_FEATURE_LINE" => (
@@ -955,8 +991,8 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     // The changes: the grading and its membership first (refused whole),
     // then the rest.
     super::grading_edit::remove_grading(doc, grading)?;
-    for h in lines {
-        doc.remove_entity(h);
+    for h in &lines {
+        doc.remove_entity(*h);
     }
     doc.objects.remove(&copy);
     rewrite_object(doc, source.handle, |w| body.write(w), Body { refs: source_refs, strings })?;
@@ -979,7 +1015,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
         };
         super::grading_entity::refit_face_grading(doc, held, Some(inside), restored, shape.as_ref())?;
     }
-    Ok(())
+    Ok(GradingHandles { copy, lines, grading })
 }
 
 /// The label point, extents and mean elevation of the face a closed ring
