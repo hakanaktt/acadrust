@@ -74,6 +74,36 @@ pub(crate) fn subentity_records(
         )
 }
 
+/// The records inside a compound entity that have an entity's common data:
+/// the attributes of an INSERT, the vertices and faces of a mesh.
+pub(crate) fn part_commons(entity: &EntityType) -> impl Iterator<Item = &EntityCommon> {
+    let (attributes, mesh, vertices, faces): (&[crate::entities::AttributeEntity], &[_], &[_], &[_]) = match entity {
+        EntityType::Insert(i) => (&i.attributes, &[], &[], &[]),
+        EntityType::PolygonMesh(m) => (&[], &m.vertices, &[], &[]),
+        EntityType::PolyfaceMesh(m) => (&[], &[], &m.vertices, &m.faces),
+        _ => (&[], &[], &[], &[]),
+    };
+    attributes
+        .iter()
+        .map(|a| &a.common)
+        .chain(mesh.iter().map(|v| &v.common))
+        .chain(vertices.iter().map(|v| &v.common))
+        .chain(faces.iter().map(|f| &f.common))
+}
+
+/// [`part_commons`], to change them.
+pub(crate) fn for_each_part_common(entity: &mut EntityType, visit: &mut dyn FnMut(&mut EntityCommon)) {
+    match entity {
+        EntityType::Insert(i) => i.attributes.iter_mut().for_each(|a| visit(&mut a.common)),
+        EntityType::PolygonMesh(m) => m.vertices.iter_mut().for_each(|v| visit(&mut v.common)),
+        EntityType::PolyfaceMesh(m) => {
+            m.vertices.iter_mut().for_each(|v| visit(&mut v.common));
+            m.faces.iter_mut().for_each(|f| visit(&mut f.common));
+        }
+        _ => {}
+    }
+}
+
 /// Drop the references belonging to a source record, leaving its extended data.
 pub(crate) fn clear_subentity_links(data: &mut Option<Box<SubentityData>>) {
     if let Some(data) = data {
@@ -6882,6 +6912,41 @@ impl CadDocument {
                 }
             }
         }
+        // The records inside a compound entity (attributes, vertices, faces, SEQEND) are the
+        // file's too. Only those another record may have to give way to are kept, since a
+        // drawing can hold millions of vertices.
+        let part_handles = {
+            let mut movable: HashSet<u64> = self.objects.keys().map(|h| h.value()).collect();
+            movable.extend(self.app_ids.iter().map(|e| e.handle().value()));
+            movable.extend(self.block_records.iter().flat_map(|br| {
+                [br.block_entity_handle.value(), br.block_end_handle.value()]
+            }));
+            movable.extend([
+                self.vports.handle().value(),
+                self.line_types.handle().value(),
+                self.layers.handle().value(),
+                self.text_styles.handle().value(),
+                self.views.handle().value(),
+                self.ucss.handle().value(),
+                self.app_ids.handle().value(),
+                self.dim_styles.handle().value(),
+                self.block_records.handle().value(),
+                self.vx_table.handle().value(),
+            ]);
+            movable.remove(&0);
+            let mut found: HashSet<u64> = HashSet::new();
+            for e in &self.entities {
+                found.extend(
+                    part_commons(e)
+                        .map(|c| c.handle)
+                        .chain(subentity_records(e).map(|(h, _)| h))
+                        .map(|h| h.value())
+                        .filter(|h| movable.contains(h)),
+                );
+            }
+            found
+        };
+        used_handles.extend(&part_handles);
         // Snapshot the handles used by NON-object records. Object keys are
         // unique in `self.objects`, so an object can only truly collide with a
         // record of a different kind (entity, table entry, block record). The
@@ -7063,6 +7128,7 @@ impl CadDocument {
         for e in self.entities.iter() {
             taken.insert(e.common().handle.value());
         }
+        taken.extend(&part_handles);
         taken.extend(self.objects.keys().map(|handle| handle.value()));
         for control in [
             self.vports.handle(),
