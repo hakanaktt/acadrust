@@ -118,10 +118,8 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
         }
         (EntityType::MText(t), ObjectContextKind::MText(context)) if !own_fields => {
             let mut m: MText = (**t).clone();
-            let direction = context.x_axis_dir;
-            let angle = level.unwrap_or_else(|| direction.y.atan2(direction.x));
-            m.rotation = angle;
-            m.dwg_x_direction = Some(Vector3::new(angle.cos(), angle.sin(), 0.0));
+            let at_angle = |angle: f64| Vector3::new(angle.cos(), angle.sin(), 0.0);
+            m.set_x_direction(level.map_or(context.x_axis_dir, at_angle));
             if !leaf.is_default {
                 m.insertion_point = context.insertion;
                 m.height *= factor;

@@ -31,8 +31,7 @@ pub(super) fn mtext_axes(mtext: &MText) -> (Vector3, Vector3) {
     } else {
         Vector3::UNIT_Z
     };
-    let fallback = Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0);
-    let raw_x = mtext.dwg_x_direction.unwrap_or(fallback);
+    let raw_x = mtext.x_direction();
     let projected = raw_x - normal * raw_x.dot(&normal);
     let x_axis = if projected.length_squared() > 1e-20 {
         projected.normalize()
@@ -41,6 +40,17 @@ pub(super) fn mtext_axes(mtext: &MText) -> (Vector3, Vector3) {
     };
     let y_axis = normal.cross(&x_axis).normalize();
     (x_axis, y_axis)
+}
+
+/// The way to the object coordinates of the plane an MTEXT stands in, and the angle its lines, along `x_axis`, have
+/// there: a TEXT keeps its place and its angle in them.
+fn object_plane(mtext: &MText, x_axis: Vector3) -> (Matrix3, f64) {
+    if mtext.normal == Vector3::UNIT_Z || mtext.normal.length_squared() <= 1e-20 {
+        return (Matrix3::identity(), mtext.rotation);
+    }
+    let to_object = Matrix3::arbitrary_axis(mtext.normal).transpose();
+    let along = to_object * x_axis;
+    (to_object, along.y.atan2(along.x))
 }
 
 pub(super) fn mtext_column_layout(
@@ -99,12 +109,8 @@ pub(super) fn explode_mtext(mtext: &MText) -> Vec<EntityType> {
         1 => -height + total / 2.0,
         _ => -height + total,
     };
-    let rotation = mtext
-        .dwg_x_direction
-        .filter(|direction| direction.x.abs() + direction.y.abs() > 1e-12)
-        .map(|direction| direction.y.atan2(direction.x))
-        .unwrap_or(mtext.rotation);
     let (x_axis, y_axis) = mtext_axes(mtext);
+    let (to_object, rotation) = object_plane(mtext, x_axis);
     let column_width = (mtext.rectangle_width + mtext.column_data.gutter).max(0.0);
     let horizontal = match column {
         0 => TextHorizontalAlignment::Left,
@@ -119,8 +125,8 @@ pub(super) fn explode_mtext(mtext: &MText) -> Vec<EntityType> {
         .map(|(i, line)| {
             let (column_index, row_index) = mtext_column_layout(mtext, line_count, i);
             let y = first - spacing * row_index as f64;
-            let point =
-                mtext.insertion_point + x_axis * (column_width * column_index as f64) + y_axis * y;
+            let column_offset = x_axis * (column_width * column_index as f64);
+            let point = to_object * (mtext.insertion_point + column_offset + y_axis * y);
             EntityType::Text(Text {
                 common: inherit_common(&mtext.common),
                 value: line,
@@ -158,6 +164,7 @@ pub(super) fn explode_formatted_mtext(
             1.0
         };
     let (x_axis, y_axis) = mtext_axes(mtext);
+    let (to_object, rotation) = object_plane(mtext, x_axis);
     let column_width = (mtext.rectangle_width + mtext.column_data.gutter).max(0.0);
     let lines = wrap_formatted_paragraphs(document, mtext.rectangle_width, base_height);
     let mut result = Vec::new();
@@ -169,9 +176,8 @@ pub(super) fn explode_formatted_mtext(
             let span = piece.span;
             let height = span_height(span, base_height);
             let width_factor = span.properties.width_factor.unwrap_or(1.0).max(1e-9);
-            let rotation =
-                mtext.rotation + span.properties.oblique_angle.unwrap_or(0.0).to_radians();
-            let point = mtext.insertion_point + column_offset + y_axis * y + x_axis * piece.x;
+            let point = to_object
+                * (mtext.insertion_point + column_offset + y_axis * y + x_axis * piece.x);
             let mut text = Text {
                 common: inherit_common(&mtext.common),
                 value: piece.text.clone(),
@@ -180,7 +186,7 @@ pub(super) fn explode_formatted_mtext(
                 height,
                 rotation,
                 width_factor,
-                oblique_angle: 0.0,
+                oblique_angle: span.properties.oblique_angle.unwrap_or(0.0).to_radians(),
                 style: mtext.style.clone(),
                 horizontal_alignment: TextHorizontalAlignment::Left,
                 vertical_alignment: TextVerticalAlignment::Baseline,
