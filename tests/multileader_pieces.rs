@@ -9,6 +9,7 @@ use acadrust::entities::{
 use acadrust::tables::BlockRecord;
 use acadrust::types::{Color, DxfVersion, Handle, Matrix3, Transform, Vector3};
 use acadrust::{CadDocument, DxfReader, DxfWriter};
+use std::f64::consts::PI;
 use std::io::Cursor;
 
 /// Half the root of 3, the cosine of 30 degrees.
@@ -336,6 +337,43 @@ fn a_leader_without_a_landing_reaches_its_content() {
         // The arrowhead, 2.5 long, points along the line.
         let expected = (plane.at(25.0, 15.0) - plane.at(0.0, 0.0)).normalize() * 2.5 + plane.at(0.0, 0.0);
         assert!(same(start, expected), "{name}: the line starts at {start:?}, not {expected:?}");
+    }
+}
+
+/// A balloon mirrored left to right, and one mirrored upside down, which holds half a turn too. With MIRRTEXT off its
+/// values are ones to read, in the box the block gives them. With it on they are mirrored like the circle.
+#[test]
+fn the_values_of_a_mirrored_balloon() {
+    let plane = Plane::new(X, UP);
+    for (turn, mirror_text) in [(0.0, false), (PI, false), (0.0, true), (PI, true)] {
+        let what = format!("turned by {turn}, MIRRTEXT {mirror_text}");
+        let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+        doc.header.mirror_text = mirror_text;
+        balloon(&mut doc);
+        let mut leader = with_balloon(&doc, &plane);
+        leader.context.block_content_scale.x = -1.5;
+        leader.context.block_rotation = turn;
+        let shown = EntityType::MultiLeader(Box::new(leader));
+        doc.add_entity(shown.clone()).unwrap();
+        for parts in [model(&through_r12(&doc)), doc.explode_entity(&shown)] {
+            let insert = inserts(&parts)[0];
+            let value = |tag: &str| insert.attributes.iter().find(|a| a.tag == tag).unwrap();
+            let place = insert.get_transform();
+            let (number, above) = (value("NUM"), value("UPP"));
+            assert!(same(number.alignment_point, place.apply(-BASE)), "{what}: the middle of the number");
+            for (a, slant) in [(number, 0.0), (above, 0.3)] {
+                // From left to right it runs the other way, upside down only its slant changes.
+                let expected = if mirror_text { turn - slant } else { -slant };
+                assert!(((a.rotation - expected) / 2.0).sin().abs() < 1e-9, "{what}: {} at {}", a.tag, a.rotation);
+                assert_eq!(a.text_generation_flags & 2 != 0, mirror_text, "{what}: {}", a.tag);
+            }
+            if turn > 0.0 && !mirror_text {
+                // Its line was under it and now is over it: two high in the block.
+                let (sin, cos) = 0.3_f64.sin_cos();
+                let top = Vector3::new(0.0, 4.0, 0.0) + Vector3::new(-sin, cos, 0.0) * 2.0;
+                assert!(same(above.insertion_point, place.apply(top - BASE)), "{what}: {:?}", above.insertion_point);
+            }
+        }
     }
 }
 

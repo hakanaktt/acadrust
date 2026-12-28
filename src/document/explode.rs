@@ -9,9 +9,10 @@ use std::collections::HashMap;
 
 use super::{clear_subentity_links, CadDocument};
 use crate::entities::modification::explode as ex;
+use crate::entities::modification::transform::is_reflecting;
 use crate::entities::{
     Block, BlockEnd, Entity, EntityCommon, EntityType, Insert, LeaderContentType, Line, MLine,
-    MultiLeader,
+    MirrorOptions, MultiLeader,
 };
 use crate::tables::BlockRecord;
 use crate::types::{Handle, Matrix3, Transform, Vector3};
@@ -82,7 +83,12 @@ impl CadDocument {
             });
             let value = value.map(|value| value.text.clone());
             let mut attribute = crate::entities::AttributeEntity::from_definition(definition, value);
-            attribute.apply_transform(&place);
+            // A mirrored block mirrors its values as MIRRTEXT says.
+            let options = MirrorOptions { mirror_text: self.header.mirror_text, ..Default::default() };
+            match is_reflecting(&place) {
+                true => attribute.apply_mirror_with_options(&place, options),
+                false => attribute.apply_transform(&place),
+            }
             insert.attributes.push(attribute);
         }
         Some(insert)
