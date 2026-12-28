@@ -3403,16 +3403,23 @@ pub fn add_grading_infill(doc: &mut CadDocument, g: &GradeInfill) -> Result<Hand
     let (container, c, mut s) = group_container(doc, g.group)?;
     let site = c.owner;
     let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
+    // The group's tessellation spacing cuts the face's arcs (measured: also
+    // the one a group without a surface keeps).
+    // ponytail: a group keeping none takes 10, the application's default.
+    let spacing = match object(doc, g.group).and_then(|o| o.grading_group()) {
+        Some(crate::classes::aec::civil::GradingGroupRecord::Group(r)) => r.settings.map(|x| x.spacing).filter(|x| *x > 0.0).unwrap_or(10.0),
+        _ => 10.0,
+    };
     // The face round the pick: the smallest ring holding it.
     let mut best: Option<(f64, usize, (Vec<P3>, Vec<[P3; 2]>))> = None;
     for (k, f) in s.faces.iter().enumerate().skip(1) {
-        let Some(ring) = face_ring(&s, f.id) else { continue };
+        let Some(ring) = face_ring(&s, f.id, spacing) else { continue };
         let area = ring_area(&ring.0);
         if area > 0.0 && in_ring(&ring.0, g.pick) && best.as_ref().is_none_or(|b| area < b.0) {
             best = Some((area, k, ring));
         }
     }
-    let (_, k, (ring, segments)) = best.ok_or_else(|| invalid("no face of straight segments holds the point"))?;
+    let (_, k, (ring, segments)) = best.ok_or_else(|| invalid("no face holds the point"))?;
     let face = s.faces[k].id;
     let mut triangles = ear_clip(&ring).ok_or_else(|| invalid("the face does not cut in triangles"))?;
     delaunay_flips(&mut triangles, &segments);
@@ -3615,22 +3622,21 @@ fn head_words(bits: &[bool]) -> Option<[i32; 7]> {
 
 /// The ring round graph face `face` with the face on its left (each side
 /// of an edge's segments has its face, the left first): its nodes' points,
-/// a line into the face run out and back, and each other ring of the face
-/// (a line inside it touching no edge, an island) joined to it by a
-/// line there and back to its nearest point in sight. `None` for a face
-/// with an arc or whose sides do not close.
-// ponytail: arcs are refused (their solid is not measured).
-fn face_ring(s: &Container, face: i32) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
-    let mut sides: Vec<(i32, i32)> = Vec::new();
+/// an arc's in even chords, as many as its length over `spacing` rounded
+/// up (measured: a quarter of radius 10 in 2 at a spacing of 10 or 15, in
+/// 4 at 4; a half of radius 15 in 5, 12 and 4), a line into the face run
+/// out and back, and each other ring of the face (a line inside it
+/// touching no edge, an island) joined to it by a line there and back to
+/// its nearest point in sight. `None` for a face whose sides do not close.
+fn face_ring(s: &Container, face: i32, spacing: f64) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
+    let mut sides: Vec<(i32, i32, f64)> = Vec::new();
     for e in &s.edges {
         // A closed edge's last point runs to its first.
         let wrap = (e.flags & 1 != 0).then(|| e.vertices.last().zip(e.vertices.first())).flatten();
         for w in e.vertices.windows(2).map(|w| (&w[0], &w[1])).chain(wrap) {
+            let bulge = w.0.bulge.unwrap_or(0.0);
             let on = [w.0.left == face, w.0.right == face];
-            if on.iter().any(|x| *x) && w.0.bulge.is_some_and(|b| b != 0.0) {
-                return None;
-            }
-            for side in [on[0].then_some((w.0.node, w.1.node)), on[1].then_some((w.1.node, w.0.node))].into_iter().flatten() {
+            for side in [on[0].then_some((w.0.node, w.1.node, bulge)), on[1].then_some((w.1.node, w.0.node, -bulge))].into_iter().flatten() {
                 if side.0 != side.1 && !sides.contains(&side) {
                     sides.push(side);
                 }
@@ -3638,18 +3644,37 @@ fn face_ring(s: &Container, face: i32) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
         }
     }
     let point = |id: i32| s.nodes.iter().find(|n| n.id == id).map(|n| [n.x, n.y, n.z]);
-    let angle = |a: i32, b: i32| -> Option<f64> {
-        let (p, q) = (point(a)?, point(b)?);
-        Some((q[1] - p[1]).atan2(q[0] - p[0]))
-    };
+    // The points each side runs through after its start, its end last.
+    let runs = sides
+        .iter()
+        .map(|&(u, v, bulge)| {
+            let (p, q) = (point(u)?, point(v)?);
+            if bulge == 0.0 {
+                return Some(vec![q]);
+            }
+            let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+            let k = (1.0 - bulge * bulge) / (4.0 * bulge);
+            let (cx, cy) = ((p[0] + q[0]) / 2.0 - dy * k, (p[1] + q[1]) / 2.0 + dx * k);
+            let (radius, start, sweep) = ((p[0] - cx).hypot(p[1] - cy), (p[1] - cy).atan2(p[0] - cx), 4.0 * bulge.atan());
+            let n = ((radius * sweep.abs() / spacing).ceil() as usize).max(1);
+            Some((1..=n).map(|i| {
+                let t = i as f64 / n as f64;
+                let a = start + sweep * t;
+                if i == n { q } else { [cx + radius * a.cos(), cy + radius * a.sin(), p[2] + (q[2] - p[2]) * t] }
+            }).collect())
+        })
+        .collect::<Option<Vec<Vec<P3>>>>()?;
+    let angle = |p: P3, q: P3| (q[1] - p[1]).atan2(q[0] - p[0]);
     // Each side's next: the side out of its end nearest clockwise from
-    // the way back; the rings are the runs round.
+    // the way back (an arc's way: its chord there); the rings are the
+    // runs round.
     let mut next = Vec::with_capacity(sides.len());
-    for &(u, v) in &sides {
-        let back = angle(v, u)?;
+    for (i, &(u, v, _)) in sides.iter().enumerate() {
+        let end = point(v)?;
+        let back = angle(end, runs[i].iter().rev().nth(1).copied().or_else(|| point(u))?);
         let mut best: Option<(f64, usize)> = None;
-        for (j, side) in sides.iter().enumerate().filter(|x| x.1 .0 == v) {
-            let mut turn = (back - angle(side.0, side.1)?).rem_euclid(std::f64::consts::TAU);
+        for (j, _) in sides.iter().enumerate().filter(|x| x.1 .0 == v) {
+            let mut turn = (back - angle(end, runs[j][0])).rem_euclid(std::f64::consts::TAU);
             if turn < 1e-12 {
                 turn = std::f64::consts::TAU;
             }
@@ -3667,6 +3692,7 @@ fn face_ring(s: &Container, face: i32) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
         while !used[k] {
             used[k] = true;
             ring.push(point(sides[k].0)?);
+            ring.extend(&runs[k][..runs[k].len() - 1]);
             k = next[k];
         }
         if k != first && !ring.is_empty() {
@@ -3710,7 +3736,14 @@ fn face_ring(s: &Container, face: i32) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
         joined.extend(ring[i..].iter().copied());
         ring = joined;
     }
-    let segments = sides.iter().map(|(u, v)| Some([point(*u)?, point(*v)?])).collect::<Option<Vec<_>>>()?;
+    let mut segments = Vec::new();
+    for (side, run) in sides.iter().zip(&runs) {
+        let mut from = point(side.0)?;
+        for &to in run {
+            segments.push([from, to]);
+            from = to;
+        }
+    }
     Some((ring, segments))
 }
 
