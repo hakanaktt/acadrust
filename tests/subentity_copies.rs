@@ -31,12 +31,11 @@ type Part = (Handle, Option<String>, Option<Handle>, Vec<Handle>);
 
 fn parts(entity: &EntityType) -> Vec<Part> {
     let text = |data: &acadrust::xdata::ExtendedData| {
-        data.get_record(APP).and_then(|record| {
-            record.values.iter().find_map(|value| match value {
-                // The AC1032 drawing has a zero at the end of each string.
-                XDataValue::String(text) => Some(text.trim_end_matches('\0').to_string()),
-                _ => None,
-            })
+        let record = data.get_record(APP)?;
+        record.values.iter().find_map(|value| match value {
+            // The AC1032 drawing has a zero at the end of each string.
+            XDataValue::String(text) => Some(text.trim_end_matches('\0').to_string()),
+            _ => None,
         })
     };
     let common = |c: &acadrust::entities::EntityCommon| {
