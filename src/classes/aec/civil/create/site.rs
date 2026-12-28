@@ -5688,7 +5688,7 @@ pub fn site_settings(doc: &CadDocument, site: Handle) -> Option<SiteSettings> {
 /// keys included), so a refusal leaves the drawing as it was.
 pub fn set_site_settings(doc: &mut CadDocument, site: Handle, settings: &SiteSettings) -> Result<(), DxfError> {
     use crate::classes::aec::civil::alignment::KeyValue;
-    if !settings.elevation.is_finite() || !(settings.tessellation > 0.0) || settings.next_manual < 1 || settings.next_auto < 1 {
+    if !settings.elevation.is_finite() || settings.tessellation.is_nan() || settings.tessellation <= 0.0 || settings.next_manual < 1 || settings.next_auto < 1 {
         return Err(invalid("the elevation must be finite, the tessellation positive and the counters from 1"));
     }
     let before = site_settings(doc, site).ok_or_else(|| invalid("the record is not a site this crate reads"))?;

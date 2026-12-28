@@ -503,7 +503,7 @@ fn encode_match(length: u32, offset: u32, trailing_lit: u32) -> MatchEncoding {
     } else {
         // Fallback: clamp to extended-long maximum
         let clamped_len = length.min(65791);
-        let clamped_off = offset.min(65536).max(1);
+        let clamped_off = offset.clamp(1, 65536);
         encode_extended_long(clamped_len, clamped_off, trailing_lit)
     };
 

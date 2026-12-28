@@ -115,7 +115,7 @@ pub(super) fn close_gaps(
     let mut stats = RepairStats::default();
     let open = mesh.open_edges();
     stats.open_edges_before = open.len();
-    if open.is_empty() || !(limit > 0.0) {
+    if open.is_empty() || limit.is_nan() || limit <= 0.0 {
         stats.open_edges_after = open.len();
         return (triangles.to_vec(), normals.to_vec(), stats);
     }
