@@ -218,14 +218,17 @@ pub enum GradingGroupRecord {
 /// each 0x80000000 | tag), BL 0, ... (unmapped)
 /// ```
 ///
-/// The text stream holds the root's own (empty) name and then one name
-/// per member, in the order of the tags. The handle stream holds one
+/// The text stream holds the root's own (empty) name and then the name of
+/// each named member (its tag's high bit set), in the order of the tags; a
+/// member of another form (its tag's high bit clear, a group without a
+/// name) keeps none. The handle stream holds one
 /// member group per tag, then a null terminator. A site without named
 /// groups stores the empty record.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradingGroupTree {
-    /// Names of the member groups, in tag order.
+    /// Names of the named member groups, in tag order (a member of
+    /// another form has none here).
     pub names: Vec<String>,
     /// Handles of the member groups (`AECC_GRADING_GROUP` records of the
     /// [`Group`](GradingGroupRecord::Group) form), in tag order.
@@ -278,15 +281,16 @@ pub struct GradingGroup {
 }
 
 /// A named grading group's settings: its automatic surface's
-/// tessellation and, in the short layout, the two switches of the
-/// application's group dialog.
+/// tessellation and the two switches of the application's group dialog.
 ///
 /// ```text
-/// short layout: BL 0, BL 0, 5 constant bits (0 1 0 1 0),
+/// short layout:   BL 0, BL 0, 5 constant bits (0 1 0 1 0),
 ///   B automatic surface creation, B volume base surface,
 ///   BD spacing, BD angle
-/// long layout:  BL 0, BL 0, 7 bits, RC, BD spacing, BD angle
-/// edited:       BL 0, BL 0, 143 bits, then the long layout's rest
+/// long layout:    BL 0, BL 0, 13 bits, B automatic surface creation,
+///   B volume base surface, BD spacing, BD angle
+/// creator form:   BL 0, BL 0, BL 0, BL 0, two BD-coded words, 7 bits,
+///   then the long layout from its 13 bits
 /// ```
 ///
 /// The short layout is the application-saved form of every group of the
@@ -294,18 +298,25 @@ pub struct GradingGroup {
 /// descriptions, tessellations and switches: the spacing and angle
 /// follow the dialog's values with or without an automatic surface, the
 /// two bits follow the switches). The long layout is the one the
-/// crate's create writers store (the earlier captures' create form); its
-/// doubles read as the default tessellation (10 units, 3 degrees), its
-/// other bits carry no mapped field. A group whose properties were changed
-/// in the application is saved in the edited form (measured: the angle
-/// set to 6 degrees, then the spacing to 4, each read back from the
-/// doubles; the 143 bits carry no mapped field).
+/// crate's create writers store (the earlier captures' create form) and
+/// the one the application keeps for a group made with an automatic
+/// surface; its doubles read as the default tessellation (10 units, 3
+/// degrees) in the create form, and its two bits before the doubles
+/// follow the switches (both set on such a group; the base bit alone
+/// clears when the application turns the group's volume base surface
+/// off). The creator form is the one the application resaves a group in
+/// after an edit in its group dialog: the second word changes with each
+/// edit, the switches and doubles end the record as in the long layout
+/// (measured: the angle set to 6 degrees, then the spacing to 4, each read
+/// back from the doubles; the volume base surface turned off and on, read
+/// back from the base bit and the last reference).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradingGroupSettings {
-    /// Automatic surface creation (short layout only).
+    /// Automatic surface creation.
     pub automatic_surface: Option<bool>,
-    /// Volume base surface (short layout only).
+    /// Volume base surface: when set, the record's last reference is the
+    /// base surface.
     pub volume_base: Option<bool>,
     /// Tessellation spacing in drawing units.
     pub spacing: f64,
@@ -339,15 +350,26 @@ fn group_settings(data: &[u8], at: usize, start: usize, end: usize) -> Option<Gr
             return Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at });
         }
     }
-    // The long layout, then the edited one.
-    let long = |at: usize| {
-        let mut long = Bits::new(data, at, end);
-        long.skip(7)?;
-        long.byte()?;
-        doubles(&mut long)
+    // The long layout: 15 bits, the last two the switches.
+    let long = |pos: usize| -> Option<GradingGroupSettings> {
+        let mut long = Bits::new(data, pos, end);
+        long.skip(13)?;
+        let auto = long.bit()?;
+        let base = long.bit()?;
+        let (spacing, angle, doubles_at) = doubles(&mut long)?;
+        Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at })
     };
-    let (spacing, angle, doubles_at) = long(after).or_else(|| long(after + 143))?;
-    Some(GradingGroupSettings { automatic_surface: None, volume_base: None, spacing, angle, doubles_at })
+    long(after).or_else(|| {
+        // The creator form: BL 0, BL 0, two BD-coded words, 7 bits, then
+        // the long layout.
+        let mut b = Bits::new(data, after, end);
+        (b.bit_long()? == 0).then_some(())?;
+        (b.bit_long()? == 0).then_some(())?;
+        b.bit_double()?;
+        b.bit_double()?;
+        b.skip(7)?;
+        long(b.pos)
+    })
 }
 
 /// Reads a grading group record: `data`/`start`/`end` is its class
@@ -369,13 +391,15 @@ pub(super) fn group_record(data: &[u8], start: usize, end: usize, strings: &[Str
 
 fn tree(bits: &mut Bits<'_>, strings: &[String], handles: &[u64]) -> Option<GradingGroupTree> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
+    let mut named = 0;
     for _ in 0..n {
-        (bits.bit_long()? as u32 & 0x8000_0000 != 0).then_some(())?;
+        named += usize::from(bits.bit_long()? as u32 & 0x8000_0000 != 0);
     }
     (bits.bit_long()? == 0).then_some(())?;
     (strings.first()?.is_empty()).then_some(())?;
-    let names: Vec<String> = strings.iter().skip(1).take(n).cloned().collect();
-    (names.len() == n).then_some(())?;
+    // A member of another form (a group without a name) keeps no name.
+    let names: Vec<String> = strings[1..].to_vec();
+    (names.len() == named).then_some(())?;
     (handles.last()? == &0).then_some(())?;
     let members = &handles[..handles.len() - 1];
     (members.len() == n && members.iter().all(|h| *h != 0)).then_some(())?;
