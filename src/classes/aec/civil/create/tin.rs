@@ -130,18 +130,24 @@ fn new_guid(seed: u64) -> [u8; 16] {
 }
 
 /// The definitions block (see `tin::read_definitions`): head (10 bits
-/// 8 + 32 x count, RC 2 + 8 x count, RC 4 with a boundary else 2, RC 0x81
-/// with contours else 0x80), 2 bits (00 with contours), BL 0, BS 0x800C
-/// and B holding the breakline count + 1, the definitions, BL 0 (four-byte
+/// 8 + count / 32 + 32 x (count % 32), RC 2 + 8 x count wrapped, RC 4
+/// with a boundary holding its own lines else 2, RC 0x81 with contours else
+/// 0x80), 2 bits (00 with contours), BL 0, BS 0x800C and B holding 1 + the
+/// breaklines holding their own lines (no source objects), the definitions, BL 0 (four-byte
 /// form), BL options, 2 bits. `rebuilt` writes the operations the way the
 /// application does after the rebuild it runs on every edit (see
 /// [`write_operation`]).
 pub(super) fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefinition], auto_rebuild: bool, seed: u64, rebuilt: bool) {
     let n = definitions.len() as u32;
     let contours = definitions.iter().any(|d| matches!(d.operation, TinOperation::Contours(_)));
-    let boundary = definitions.iter().any(|d| matches!(d.operation, TinOperation::Boundary { .. }));
-    let breaklines = definitions.iter().filter(|d| matches!(d.operation, TinOperation::Breaklines(..))).count() as u16 + 1;
-    bits(w, &format!("{:010b}", 8 + 32 * n));
+    // Measured: lines kept as source objects count in neither (a detached
+    // surface's, every line an object of a null source: 2 and 1; one
+    // breakline of an entity added to 31 of their own: 32).
+    let boundary = definitions.iter().any(|d| matches!(&d.operation, TinOperation::Boundary { lines, .. } if lines.objects == 0));
+    let breaklines = definitions.iter().filter(|d| matches!(&d.operation, TinOperation::Breaklines(_, lines) if lines.objects == 0)).count() as u16 + 1;
+    // Past 31 definitions the low five bits count the whole 32s (measured:
+    // 154 definitions, 1101001100 and the byte D2).
+    bits(w, &format!("{:010b}", (8 + n / 32) | (n % 32) << 5));
     w.write_bytes(&[(2 + 8 * n) as u8, if boundary { 4 } else { 2 }, if contours { 0x81 } else { 0x80 }]);
     bits(w, if contours { "00" } else { "10" });
     w.write_bit_long(0);
@@ -418,7 +424,7 @@ pub(super) fn triangulation(w: &mut DwgMergedWriter, tin: &Triangulation, hidden
 ///   0x0B001081 BL 2, BL 0, BL 0 (geometry stamp), 0x03001093 RC 0,
 ///   0x0201230C BD 0, 0x02011E27 BD DBL_MAX, 0x01011E28 BL 8
 /// BL 0 (byte form), 121 zero bits, 3BD origin 0, 9 BD identity, BD 1
-/// RC 1 item, 5 bits 01000
+/// RC 1 item, 5 bits 8 + definition count / 32
 /// the definitions (`write_definitions`)
 /// RL -1, RS 0x04A2, RC 2, RS 0, RS 0x2A3C, "MMS01"
 /// triangulation: BL vertex count, BL 0, 1, 2, 3 (the corners),
@@ -478,7 +484,9 @@ pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &
                 w.write_bit_double(v);
             }
             byte(w, 1);
-            bits(w, "01000");
+            // Measured: the head's whole 32s again (154 definitions 01100,
+            // 32 01001); the application refuses the surface otherwise.
+            bits(w, &format!("{:05b}", 8 + definitions.len() / 32));
             write_definitions(w, definitions, auto_rebuild, seed, rebuilt);
             w.write_raw_long(-1);
             w.write_bytes(&[0xA2, 0x04, 2, 0, 0, 0x3C, 0x2A]);
@@ -543,7 +551,9 @@ pub(super) fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefiniti
                 }
                 // Civil 3D 2027 adds linked sources in the listed order (acadrust#979).
                 TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => {
-                    for h in &d.sources {
+                    // A null source (a detached surface's) keeps its line
+                    // with the definition.
+                    for h in d.sources.iter().filter(|h| **h != 0) {
                         l.polylines.push(shape(*h, l.mid_ordinate)?);
                     }
                 }
@@ -726,7 +736,7 @@ pub fn add_tin_surface_with_crossing(doc: &mut CadDocument, props: &SurfacePrope
 /// Refused, with nothing changed: the surface is not a TIN surface; its
 /// definitions do not read (a surface without a definitions block, the
 /// application's shell, is not updated); its definitions head is one of
-/// the two alternate counts (a rewrite would re-lay the record); it holds 31 definitions already; a `lines`
+/// the two alternate counts (a rewrite would re-lay the record); a `lines`
 /// entity is not a line, polyline, 3D polyline or feature line; another
 /// definition's sources no longer resolve; or the resulting surface
 /// cannot be built (fewer than three points, or a boundary that leaves
@@ -1008,9 +1018,6 @@ type FlaggedTriangulation = (Triangulation, Vec<bool>);
 /// hidden flags, and the one snapshot's triangulation (a `Kind40`
 /// definition's), which keeps what the definitions before it build.
 pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Result<(Triangulation, Vec<bool>, Option<FlaggedTriangulation>), DxfError> {
-    if definitions.len() > 31 {
-        return Err(invalid("a surface holds at most 31 definitions"));
-    }
     for d in definitions {
         // ponytail: these kinds read and write but do not build; a surface
         // holding one is refused rather than rebuilt without it.
