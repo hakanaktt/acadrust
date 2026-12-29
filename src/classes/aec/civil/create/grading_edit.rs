@@ -534,6 +534,47 @@ fn is_tin(doc: &CadDocument, h: Handle) -> bool {
     )
 }
 
+/// Gives a named grading group that names no site (its first reference
+/// null, as groups written before [`add_grading_group_in_site`] were) the
+/// site `site` (an `AECC_PARCEL` site record), the slot the application
+/// lists a group under. The body bits and the other references are carried
+/// over. Refused, by name: a handle that is not a named grading group
+/// record; a group that already names a site; a site that is not a site
+/// record.
+///
+/// [`add_grading_group_in_site`]: super::add_grading_group_in_site
+pub fn set_grading_group_site(doc: &mut CadDocument, group: Handle, site: Handle) -> Result<(), DxfError> {
+    let a = object(doc, group).ok_or_else(|| invalid("not a civil object"))?.clone();
+    let Some(GradingGroupRecord::Group(_)) = a.grading_group() else {
+        return Err(invalid("not a named grading group record"));
+    };
+    if !matches!(
+        doc.get_entity(site),
+        Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(t) if t.dxf_name == "AECC_PARCEL")
+    ) {
+        return Err(invalid("the grading group's site is not a site record"));
+    }
+    let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
+    match refs.first_mut() {
+        Some(r) if r.1 == 0 => *r = soft_pointer(site.value()),
+        _ => return Err(invalid("the grading group already names a site")),
+    }
+    let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the grading group's record does not read"))?;
+    let mut b = Bits::new(data, start, end);
+    b.bit_short().ok_or_else(|| invalid("the grading group's record does not read"))?;
+    let from = b.pos;
+    let kept: Vec<bool> = (from..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
+    rewrite_object_keeping_handle_tail(doc, group, |w| {
+        for bit in &kept {
+            w.write_bit(*bit);
+        }
+    }, Body { refs, strings: a.decode().strings })?;
+    match object(doc, group).and_then(|o| o.grading_group()) {
+        Some(GradingGroupRecord::Group(g)) if g.parcel == Some(site.value()) => Ok(()),
+        _ => Err(invalid("the rewritten grading group does not read back to the site written")),
+    }
+}
+
 /// Sets a named grading group's automatic surface (`surface`, the TIN
 /// surface made from its gradings) and volume base surface (`base`), each
 /// on (`Some`) or off (`None`); see [`GradingGroupSettings`].
