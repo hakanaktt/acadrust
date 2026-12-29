@@ -130,7 +130,7 @@ fn new_guid(seed: u64) -> [u8; 16] {
 }
 
 /// The definitions block (see `tin::read_definitions`): head (10 bits
-/// 8 + 32 x count, RC 2 + 8 x count, RC 4 with a boundary else 2, RC 0x81
+/// 8 + count / 32 + 32 x (count % 32), RC 2 + 8 x count wrapped, RC 4 with a boundary else 2, RC 0x81
 /// with contours else 0x80), 2 bits (00 with contours), BL 0, BS 0x800C
 /// and B holding the breakline count + 1, the definitions, BL 0 (four-byte
 /// form), BL options, 2 bits. `rebuilt` writes the operations the way the
@@ -141,7 +141,9 @@ pub(super) fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefin
     let contours = definitions.iter().any(|d| matches!(d.operation, TinOperation::Contours(_)));
     let boundary = definitions.iter().any(|d| matches!(d.operation, TinOperation::Boundary { .. }));
     let breaklines = definitions.iter().filter(|d| matches!(d.operation, TinOperation::Breaklines(..))).count() as u16 + 1;
-    bits(w, &format!("{:010b}", 8 + 32 * n));
+    // Past 31 definitions the low five bits count the whole 32s (measured:
+    // 154 definitions, 1101001100 and the byte D2).
+    bits(w, &format!("{:010b}", (8 + n / 32) | (n % 32) << 5));
     w.write_bytes(&[(2 + 8 * n) as u8, if boundary { 4 } else { 2 }, if contours { 0x81 } else { 0x80 }]);
     bits(w, if contours { "00" } else { "10" });
     w.write_bit_long(0);
@@ -726,7 +728,7 @@ pub fn add_tin_surface_with_crossing(doc: &mut CadDocument, props: &SurfacePrope
 /// Refused, with nothing changed: the surface is not a TIN surface; its
 /// definitions do not read (a surface without a definitions block, the
 /// application's shell, is not updated); its definitions head is one of
-/// the two alternate counts (a rewrite would re-lay the record); it holds 31 definitions already; a `lines`
+/// the two alternate counts (a rewrite would re-lay the record); a `lines`
 /// entity is not a line, polyline, 3D polyline or feature line; another
 /// definition's sources no longer resolve; or the resulting surface
 /// cannot be built (fewer than three points, or a boundary that leaves
@@ -1004,9 +1006,6 @@ pub(super) fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -
 /// hidden flags, and the one snapshot's triangulation (a `Kind40`
 /// definition's), which keeps what the definitions before it build.
 pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Result<(Triangulation, Vec<bool>, Option<(Triangulation, Vec<bool>)>), DxfError> {
-    if definitions.len() > 31 {
-        return Err(invalid("a surface holds at most 31 definitions"));
-    }
     for d in definitions {
         // ponytail: these kinds read and write but do not build; a surface
         // holding one is refused rather than rebuilt without it.
