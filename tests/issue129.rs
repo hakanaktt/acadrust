@@ -311,9 +311,9 @@ fn modeler_entities_survive_strict_and_failsafe_file_reading() {
         solid.wires.push(wire.clone());
         region.wires.push(wire.clone());
         body.wires.push(wire.clone());
-        document.add_entity(EntityType::Solid3D(solid)).unwrap();
-        document.add_entity(EntityType::Region(region)).unwrap();
-        document.add_entity(EntityType::Body(body)).unwrap();
+        document.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
+        document.add_entity(EntityType::Region(Box::new(region))).unwrap();
+        document.add_entity(EntityType::Body(Box::new(body))).unwrap();
         if dxf_version >= DxfVersion::AC1021 {
             let mut surface = Surface::new(SurfaceKind::Generic);
             surface.acis_data = geometry.clone();

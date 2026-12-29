@@ -22,14 +22,14 @@ impl CadDocument {
     /// reference for each arrowhead that is one, and for its block content.
     pub(crate) fn explode_multileader_with_context(&self, leader: &MultiLeader) -> Vec<EntityType> {
         let mut parts = ex::explode_multileader_native(leader, &|block| self.block_name(block));
-        parts.extend(self.multileader_block(leader).map(EntityType::Insert));
+        parts.extend(self.multileader_block(leader).map(|ins| EntityType::Insert(Box::new(ins))));
         parts
     }
 
     /// [`Self::explode_multileader_with_context`] with the pieces of `flatten`.
     pub(crate) fn flatten_multileader_with_context(&self, leader: &MultiLeader) -> Vec<EntityType> {
         let mut parts = ex::explode_multileader(leader, &|block| self.block_name(block));
-        parts.extend(self.multileader_block(leader).map(EntityType::Insert));
+        parts.extend(self.multileader_block(leader).map(|ins| EntityType::Insert(Box::new(ins))));
         parts
     }
 
@@ -174,7 +174,7 @@ impl CadDocument {
                 );
                 solid.common =
                     crate::entities::modification::explode::inherit_common(&mline.common);
-                parts.push(EntityType::Solid(solid));
+                parts.push(EntityType::Solid(Box::new(solid)));
             }
         }
 
@@ -493,7 +493,7 @@ impl CadDocument {
         let mut marker = Block::new(&name, Vector3::ZERO);
         marker.common.handle = marker_handle;
         marker.common.owner_handle = record_handle;
-        self.add_entity(EntityType::Block(marker)).ok()?;
+        self.add_entity(EntityType::Block(Box::new(marker))).ok()?;
         for mut entity in geometry {
             let old = entity.common().handle;
             let fresh = self.allocate_handle();
@@ -516,7 +516,7 @@ impl CadDocument {
 
         let mut fallback = Insert::new(name, Vector3::ZERO);
         fallback.common = common.clone();
-        Some(EntityType::Insert(fallback))
+        Some(EntityType::Insert(Box::new(fallback)))
     }
 
     /// Assign fresh entity and compound-child identities and clone each
@@ -599,7 +599,7 @@ mod tests {
 
         let mut block = Block::new("B", Vector3::ZERO);
         block.common.owner_handle = owner;
-        let block_handle = document.add_entity(EntityType::Block(block)).unwrap();
+        let block_handle = document.add_entity(EntityType::Block(Box::new(block))).unwrap();
         document
             .block_records
             .get_mut("B")
@@ -620,12 +620,12 @@ mod tests {
         let (mut document, mut insert, _, _) = document_with_line();
         document.block_records.get_mut("B").unwrap().flags.is_xref = true;
         assert!(document
-            .explode_entity(&EntityType::Insert(insert.clone()))
+            .explode_entity(&EntityType::Insert(Box::new(insert.clone())))
             .is_empty());
         document.block_records.get_mut("B").unwrap().flags.is_xref = false;
         insert = insert.with_array(2, 1, 5.0, 0.0);
         assert!(document
-            .explode_entity(&EntityType::Insert(insert))
+            .explode_entity(&EntityType::Insert(Box::new(insert)))
             .is_empty());
     }
 
@@ -645,7 +645,7 @@ mod tests {
             MLine::from_points(&[Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0)]);
         mline.style_name = "CAPS".to_string();
         mline.style_handle = Some(style_handle);
-        let parts = document.explode_entity(&EntityType::MLine(mline));
+        let parts = document.explode_entity(&EntityType::MLine(Box::new(mline)));
         let lines: Vec<_> = parts
             .iter()
             .filter(|part| matches!(part, EntityType::Line(_)))
@@ -678,7 +678,7 @@ mod tests {
             MLine::from_points(&[Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0)]);
         mline.style_name = "ROUND".to_string();
         mline.style_handle = Some(style_handle);
-        let parts = document.explode_entity(&EntityType::MLine(mline));
+        let parts = document.explode_entity(&EntityType::MLine(Box::new(mline)));
         assert_eq!(
             parts
                 .iter()
@@ -698,7 +698,7 @@ mod tests {
     #[test]
     fn context_explode_assigns_fresh_owner_and_handle() {
         let (mut document, insert, _owner, source_handle) = document_with_line();
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         assert_eq!(parts.len(), 1);
         let line = match &parts[0] {
             EntityType::Line(value) => value,
@@ -744,7 +744,7 @@ mod tests {
             reactors: vec![reactor],
             xdictionary_handle: Some(dictionary_handle),
         }));
-        let source = document.add_entity(EntityType::Insert(nested)).unwrap();
+        let source = document.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
 
         let parts = document.explode_insert_with_context(&insert);
         let nested = parts
@@ -803,7 +803,7 @@ mod tests {
         let marker = Handle::new(0x101);
         polyline.seqend_handle = Some(marker);
         polyline.seqend_data = Some(make_data(marker));
-        let source = document.add_entity(EntityType::Polyline2D(polyline)).unwrap();
+        let source = document.add_entity(EntityType::Polyline2D(Box::new(polyline))).unwrap();
 
         let parts = document.explode_insert_with_context(&insert);
         let copy = parts
@@ -841,7 +841,7 @@ mod tests {
         );
         assert!(document.objects.contains_key(&source_record));
 
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         let line = match &parts[0] {
             EntityType::Line(value) => value,
             _ => panic!("expected line"),
@@ -870,12 +870,12 @@ mod tests {
         attribute.common.handle = Handle::new(0x1201);
         attribute.common.owner_handle = nested.common.handle;
         nested.attributes.push(attribute);
-        document.add_entity(EntityType::Insert(nested)).unwrap();
+        document.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
 
         // The helper's block member list now contains the line and nested
         // INSERT.  The source nested record remains untouched after EXPLODE.
         insert.common.owner_handle = document.header.model_space_block_handle;
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         let output = parts
             .iter()
             .find_map(|part| match part {
@@ -905,7 +905,7 @@ mod tests {
             document.block_records.add(record).unwrap();
             let mut marker = Block::new("CHILD", Vector3::ZERO);
             marker.common.owner_handle = owner;
-            let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+            let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
             document
                 .block_records
                 .get_mut("CHILD")
@@ -923,7 +923,7 @@ mod tests {
             document.block_records.add(record).unwrap();
             let mut marker = Block::new("PARENT", Vector3::ZERO);
             marker.common.owner_handle = owner;
-            let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+            let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
             document
                 .block_records
                 .get_mut("PARENT")
@@ -934,10 +934,10 @@ mod tests {
         let mut nested =
             Insert::new("CHILD", Vector3::ZERO).with_rotation(std::f64::consts::FRAC_PI_4);
         nested.common.owner_handle = parent_owner;
-        document.add_entity(EntityType::Insert(nested)).unwrap();
+        document.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
         let mut outer = Insert::new("PARENT", Vector3::ZERO).with_scale(2.0, 1.0, 1.0);
         outer.common.owner_handle = document.header.model_space_block_handle;
-        let parts = document.explode_entity(&EntityType::Insert(outer));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(outer)));
         let fallback = parts
             .iter()
             .find_map(|part| match part {
@@ -961,7 +961,7 @@ mod tests {
         document.block_records.add(record).unwrap();
         let mut marker = Block::new("MODEL", Vector3::ZERO);
         marker.common.owner_handle = owner;
-        let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+        let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
         document
             .block_records
             .get_mut("MODEL")
@@ -969,14 +969,14 @@ mod tests {
             .block_entity_handle = marker_handle;
         let mut solid = crate::entities::Solid3D::new();
         solid.common.owner_handle = owner;
-        document.add_entity(EntityType::Solid3D(solid)).unwrap();
+        document.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
         let mut line = Line::from_points(Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0));
         line.common.owner_handle = owner;
         document.add_entity(EntityType::Line(line)).unwrap();
 
         let mut insert = Insert::new("MODEL", Vector3::ZERO).with_scale(2.0, 1.0, 1.0);
         insert.common.owner_handle = document.header.model_space_block_handle;
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         assert!(parts.iter().any(|part| matches!(part, EntityType::Line(_))));
         let fallback = parts
             .iter()

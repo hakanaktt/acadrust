@@ -56,11 +56,11 @@ fn sample_underlay(kind: UnderlayType) -> Underlay {
 /// Round-trip an underlay through DWG at `version` and pull it back out.
 fn roundtrip_underlay(version: DxfVersion, kind: UnderlayType) -> Underlay {
     let mut doc = CadDocument::with_version(version);
-    doc.add_entity(EntityType::Underlay(sample_underlay(kind)))
+    doc.add_entity(EntityType::Underlay(Box::new(sample_underlay(kind))))
         .unwrap();
     let rt = dwg_roundtrip(&doc);
     let found = rt.entities().find_map(|e| match e {
-        EntityType::Underlay(u) => Some(u.clone()),
+        EntityType::Underlay(u) => Some(u.as_ref().clone()),
         _ => None,
     });
     found.expect("UNDERLAY missing after DWG roundtrip")

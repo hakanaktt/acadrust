@@ -31,7 +31,7 @@ fn drawing(version: DxfVersion) -> CadDocument {
         let mut text =
             Text::with_value(*label, Vector3::new(0.0, index as f64 * 5.0, 0.0)).with_height(2.5);
         text.oblique_angle = degrees.to_radians();
-        document.add_entity(EntityType::Text(text)).unwrap();
+        document.add_entity(EntityType::Text(Box::new(text))).unwrap();
     }
     document
 }

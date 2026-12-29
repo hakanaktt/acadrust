@@ -25,7 +25,7 @@ fn underlay_dxf(kind: UnderlayType) -> (String, Handle) {
     let mut underlay = Underlay::new(kind);
     underlay.flags = UnderlayDisplayFlags::ON | UnderlayDisplayFlags::MONOCHROME;
     (underlay.contrast, underlay.fade) = (60, 40);
-    let handle = doc.add_entity(EntityType::Underlay(underlay)).unwrap();
+    let handle = doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap();
     let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
     (String::from_utf8(bytes).unwrap(), handle)
 }

@@ -357,7 +357,7 @@ fn graphics_reachable_for_every_entity_class() {
         line.checked_proxy_graphics().unwrap().unwrap().records,
         expect
     );
-    let mut unknown = EntityType::Unknown(UnknownEntity::new("CUSTOM"));
+    let mut unknown = EntityType::Unknown(Box::new(UnknownEntity::new("CUSTOM")));
     unknown.common_mut().graphic_data = Some(bytes.clone());
     assert_eq!(
         unknown.checked_proxy_graphics().unwrap().unwrap().records,

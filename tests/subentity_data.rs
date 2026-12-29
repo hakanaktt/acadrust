@@ -320,7 +320,7 @@ macro_rules! version_tests {
                 check_empty_owner_marker(DxfVersion::$version, |marker| {
                     let mut owner = Polyline2D::new();
                     owner.seqend_handle = Some(marker);
-                    EntityType::Polyline2D(owner)
+                    EntityType::Polyline2D(Box::new(owner))
                 });
             }
 
@@ -329,7 +329,7 @@ macro_rules! version_tests {
                 check_empty_owner_marker(DxfVersion::$version, |marker| {
                     let mut owner = Polyline3D::new();
                     owner.seqend_handle = Some(marker);
-                    EntityType::Polyline3D(owner)
+                    EntityType::Polyline3D(Box::new(owner))
                 });
             }
 
@@ -338,7 +338,7 @@ macro_rules! version_tests {
                 check_empty_owner_marker(DxfVersion::$version, |marker| {
                     let mut owner = PolyfaceMesh::new();
                     owner.seqend_handle = Some(marker);
-                    EntityType::PolyfaceMesh(owner)
+                    EntityType::PolyfaceMesh(Box::new(owner))
                 });
             }
         }
@@ -725,7 +725,7 @@ mod attachments {
                 p.vertices.push(v);
                 p.seqend_handle = Some(end);
                 p.seqend_data = Some(end_data);
-                EntityType::Polyline3D(p)
+                EntityType::Polyline3D(Box::new(p))
             } else {
                 let mut p = Polyline2D::new();
                 let mut v = Vertex2D::new(Vector3::ZERO);
@@ -734,7 +734,7 @@ mod attachments {
                 p.add_vertex(v);
                 p.seqend_handle = Some(end);
                 p.seqend_data = Some(end_data);
-                EntityType::Polyline2D(p)
+                EntityType::Polyline2D(Box::new(p))
             };
             let owner = doc.add_entity(owner).unwrap();
             expected.push((owner, vertex_dictionary, end_dictionary));
@@ -783,11 +783,11 @@ mod attachments {
         block.block_end_handle = doc.allocate_handle();
         doc.block_records.add(block).unwrap();
         let owners = [
-            EntityType::Polyline2D(Polyline2D::new()),
-            EntityType::Polyline3D(Polyline3D::new()),
-            EntityType::PolyfaceMesh(PolyfaceMesh::new()),
+            EntityType::Polyline2D(Box::new(Polyline2D::new())),
+            EntityType::Polyline3D(Box::new(Polyline3D::new())),
+            EntityType::PolyfaceMesh(Box::new(PolyfaceMesh::new())),
             EntityType::PolygonMesh(PolygonMeshEntity::new()),
-            EntityType::Insert(Insert::new("EMPTY_SEQUENCE_BLOCK", Vector3::ZERO)),
+            EntityType::Insert(Box::new(Insert::new("EMPTY_SEQUENCE_BLOCK", Vector3::ZERO))),
         ];
         let mut identities = Vec::new();
         for (index, mut owner) in owners.into_iter().enumerate() {
@@ -865,29 +865,29 @@ mod attachments {
                 let mut v = Vertex2D::new(Vector3::ZERO);
                 v.subentity = Some(data);
                 p.add_vertex(v);
-                EntityType::Polyline2D(p)
+                EntityType::Polyline2D(Box::new(p))
             }),
             ("3D vertex", |data| {
                 let mut p = Polyline3D::new();
                 let mut v = Vertex3DPolyline::new(Vector3::ZERO);
                 v.subentity = Some(data);
                 p.vertices.push(v);
-                EntityType::Polyline3D(p)
+                EntityType::Polyline3D(Box::new(p))
             }),
             ("2D SEQEND", |data| {
                 let mut p = Polyline2D::new();
                 p.seqend_data = Some(data);
-                EntityType::Polyline2D(p)
+                EntityType::Polyline2D(Box::new(p))
             }),
             ("3D SEQEND", |data| {
                 let mut p = Polyline3D::new();
                 p.seqend_data = Some(data);
-                EntityType::Polyline3D(p)
+                EntityType::Polyline3D(Box::new(p))
             }),
             ("INSERT SEQEND", |data| {
                 let mut p = Insert::new("*Model_Space", Vector3::ZERO);
                 p.seqend_data = Some(data);
-                EntityType::Insert(p)
+                EntityType::Insert(Box::new(p))
             }),
         ];
         for (name, attach) in slots {
@@ -1072,7 +1072,7 @@ mod lifecycle {
             vertex.subentity = Some(oversized);
             p.add_vertex(vertex);
         }
-        doc.add_entity(EntityType::Polyline2D(p)).unwrap();
+        doc.add_entity(EntityType::Polyline2D(Box::new(p))).unwrap();
         let err = DwgWriter::write_to_vec(&doc).expect_err("oversized subentity XDATA was accepted");
         let expected = format!(
             "XDATA of {CORNER_APP} on {handle} encodes to 33000 bytes; a DWG XDATA block holds at most 32767"
@@ -1134,7 +1134,7 @@ mod lifecycle {
         v.subentity = Some(data(CORNER_APP, 2));
         p.add_vertex(v);
         p.seqend_data = Some(data(END_APP, 3));
-        doc.add_entity(EntityType::Polyline2D(p)).unwrap();
+        doc.add_entity(EntityType::Polyline2D(Box::new(p))).unwrap();
         let unused = doc.unused_app_ids();
         assert!(
             !unused.contains(&corner_app) && !unused.contains(&end_app),
@@ -1184,14 +1184,14 @@ mod lifecycle {
         let mut polyline = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::UNIT_X]);
         polyline.seqend_handle = Some(marker);
         if clash {
-            doc.add_entity(EntityType::Polyline3D(polyline.clone()))
+            doc.add_entity(EntityType::Polyline3D(Box::new(polyline.clone())))
                 .unwrap();
         }
         let mut marker_data = data(END_APP, 3);
         marker_data.reactors.push(reactor);
         marker_data.xdictionary_handle = Some(dictionary_handle);
         polyline.seqend_data = Some(marker_data);
-        let owner = doc.add_entity(EntityType::Polyline3D(polyline)).unwrap();
+        let owner = doc.add_entity(EntityType::Polyline3D(Box::new(polyline))).unwrap();
         let records = scan(&DwgWriter::write_to_vec(&doc).unwrap());
         let (handle, attachments) = seqend(&records, owner);
         assert_eq!(handle == marker.value(), !clash, "marker handle {handle:X}");
@@ -1225,7 +1225,7 @@ mod lifecycle {
             let mut p = PolyfaceMesh::new();
             p.seqend_handle = Some(marker);
             p.seqend_data = Some(data(END_APP, value));
-            doc.add_entity(EntityType::PolyfaceMesh(p)).unwrap()
+            doc.add_entity(EntityType::PolyfaceMesh(Box::new(p))).unwrap()
         });
         (doc, app, marker, owners)
     }
@@ -1247,7 +1247,7 @@ mod lifecycle {
         let (mut doc, app, first_handle, owners) = polyface_pair();
         let mut mesh = PolyfaceMesh::new();
         mesh.seqend_data = Some(data(END_APP, 3));
-        let third_owner = doc.add_entity(EntityType::PolyfaceMesh(mesh)).unwrap();
+        let third_owner = doc.add_entity(EntityType::PolyfaceMesh(Box::new(mesh))).unwrap();
         let highest = Handle::new(doc.next_handle());
         let Some(EntityType::PolyfaceMesh(mesh)) = doc.get_entity_mut(third_owner) else {
             panic!("missing third polyface mesh");
@@ -1277,7 +1277,7 @@ mod lifecycle {
         let handle = v.handle;
         v.subentity = Some(data(CORNER_APP, 4));
         p.add_vertex(v);
-        doc.add_entity(EntityType::Polyline2D(p)).unwrap();
+        doc.add_entity(EntityType::Polyline2D(Box::new(p))).unwrap();
         (doc, handle)
     }
 
@@ -1302,7 +1302,7 @@ mod lifecycle {
         doc.block_records.add(block).unwrap();
         let mut insert = Insert::new("END_MARKER_BLOCK", Vector3::ZERO);
         insert.seqend_data = with_data.then(|| data(END_APP, 5));
-        let owner = doc.add_entity(EntityType::Insert(insert)).unwrap();
+        let owner = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
         (doc, owner, app)
     }
 
@@ -1337,7 +1337,7 @@ mod lifecycle {
         let owner = if polyface {
             let mut mesh = PolyfaceMesh::new();
             mesh.seqend_handle = Some(end);
-            EntityType::PolyfaceMesh(mesh)
+            EntityType::PolyfaceMesh(Box::new(mesh))
         } else {
             let mut mesh = PolygonMeshEntity::new();
             mesh.seqend_handle = Some(end);
@@ -1493,17 +1493,17 @@ mod lifecycle {
                             if matches!(self, Self::Vertex2D) {
                                 p.add_vertex(Vertex2D::new(Vector3::ZERO));
                             }
-                            EntityType::Polyline2D(p)
+                            EntityType::Polyline2D(Box::new(p))
                         }
                         Self::Vertex3D | Self::End3D => {
                             let mut p = Polyline3D::new();
                             if matches!(self, Self::Vertex3D) {
                                 p.vertices.push(Vertex3DPolyline::new(Vector3::ZERO));
                             }
-                            EntityType::Polyline3D(p)
+                            EntityType::Polyline3D(Box::new(p))
                         }
                         Self::PolygonEnd => EntityType::PolygonMesh(PolygonMeshEntity::new()),
-                        Self::PolyfaceEnd => EntityType::PolyfaceMesh(PolyfaceMesh::new()),
+                        Self::PolyfaceEnd => EntityType::PolyfaceMesh(Box::new(PolyfaceMesh::new())),
                         Self::InsertEnd => panic!("INSERT needs a block definition"),
                     };
                     let owner = doc.add_entity(entity).unwrap();
@@ -1755,7 +1755,7 @@ mod handle_sweep {
                         v.subentity = Some(compact_data(payload(index)));
                         p.add_vertex(v);
                     }
-                    EntityType::Polyline2D(p)
+                    EntityType::Polyline2D(Box::new(p))
                 }
                 Self::Polyline3D => {
                     let mut p = Polyline3D::new();
@@ -1767,7 +1767,7 @@ mod handle_sweep {
                         v.subentity = Some(compact_data(payload(index)));
                         p.vertices.push(v);
                     }
-                    EntityType::Polyline3D(p)
+                    EntityType::Polyline3D(Box::new(p))
                 }
                 Self::Polygon => {
                     let mut p = PolygonMeshEntity::new();
@@ -1795,7 +1795,7 @@ mod handle_sweep {
                     let mut face = PolyfaceFace::triangle(1, 2, 3);
                     set_child(&mut face.common, children[3], payload(3));
                     p.add_face(face);
-                    EntityType::PolyfaceMesh(p)
+                    EntityType::PolyfaceMesh(Box::new(p))
                 }
                 Self::Insert => {
                     let mut insert = Insert::new("SWEEP_BLOCK", Vector3::ZERO);
@@ -1807,7 +1807,7 @@ mod handle_sweep {
                         set_child(&mut att.common, handle, payload(index));
                         insert.attributes.push(att);
                     }
-                    EntityType::Insert(insert)
+                    EntityType::Insert(Box::new(insert))
                 }
             }
         }
@@ -2181,10 +2181,10 @@ mod handle_sweep {
             };
             let (mut back, before) = write(&doc);
             let new_owner = back
-                .add_entity(EntityType::Polyline3D(Polyline3D::from_points(vec![
+                .add_entity(EntityType::Polyline3D(Box::new(Polyline3D::from_points(vec![
                     Vector3::ZERO,
                     Vector3::UNIT_Y,
-                ])))
+                ]))))
                 .unwrap();
             assert!(
                 !before.kinds.contains_key(&new_owner.value()),
@@ -2289,7 +2289,7 @@ mod handle_sweep {
         let (mut doc, app) = drawing(true);
         let mut insert = Insert::new("SWEEP_BLOCK", Vector3::ZERO);
         insert.seqend_data = Some(compact_data(9));
-        let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+        let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
         let first = doc.allocate_handle();
         let end = doc.allocate_handle();

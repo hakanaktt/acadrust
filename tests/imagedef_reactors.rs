@@ -33,7 +33,7 @@ fn image_document_without_list() -> (CadDocument, Handle, Handle, Handle) {
 
     let mut image = RasterImage::new("photo.png", Vector3::ZERO, 64.0, 32.0);
     image.definition_handle = Some(def);
-    let image = doc.add_entity(EntityType::RasterImage(image)).unwrap();
+    let image = doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
 
     let mut reactor = ImageDefinitionReactor::new(image);
     reactor.handle = doc.allocate_handle();

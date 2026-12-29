@@ -2271,7 +2271,7 @@ mod tests {
                 let mut drawing = crate::CadDocument::with_version(version);
                 let solid = crate::entities::Solid3D::from_sat(&doc.to_sat_string());
                 drawing
-                    .add_entity(crate::EntityType::Solid3D(solid))
+                    .add_entity(crate::EntityType::Solid3D(Box::new(solid)))
                     .unwrap();
                 let bytes = crate::DwgWriter::write_to_vec(&drawing).unwrap();
                 let read = crate::DwgReader::from_stream(std::io::Cursor::new(bytes))

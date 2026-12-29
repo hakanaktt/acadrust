@@ -53,7 +53,7 @@ fn through_points(parameterization: i32) -> CadDocument {
     spline.knot_parameterization = parameterization;
     spline.dwg_flags1 = 9;
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Spline(spline)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
     doc
 }
 

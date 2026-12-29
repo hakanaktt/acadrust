@@ -22,7 +22,7 @@ fn image_document(version: DxfVersion, clip_mode: ClipMode) -> (CadDocument, Han
         Vector2::new(4.0, 28.0),
         Vector2::new(4.0, 4.0),
     ];
-    let handle = document.add_entity(EntityType::RasterImage(image)).unwrap();
+    let handle = document.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
     (document, handle)
 }
 
@@ -109,7 +109,7 @@ fn clip_mode_group_absent_before_r2010() {
 fn image_without_clipping_writes_default_mode() {
     let mut document = CadDocument::with_version(DxfVersion::AC1024);
     let image = RasterImage::new("photo.png", Vector3::ZERO, 64.0, 32.0);
-    let image = document.add_entity(EntityType::RasterImage(image)).unwrap();
+    let image = document.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
     assert_eq!(written_clip_mode(&document).as_deref(), Some("0"));
     let read = dxf_round_trip(&document);
     assert_eq!(clip_mode_of(&read, image), ClipMode::Outside);

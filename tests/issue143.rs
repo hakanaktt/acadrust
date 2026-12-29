@@ -37,7 +37,7 @@ fn drawing(version: DxfVersion) -> (CadDocument, Vec<(Handle, Handle)>) {
         block.block_end_handle = doc.allocate_handle();
         block.flags.anonymous = true;
         doc.block_records.add(block).unwrap();
-        doc.add_entity(EntityType::Insert(Insert::new(name, Vector3::ZERO)))
+        doc.add_entity(EntityType::Insert(Box::new(Insert::new(name, Vector3::ZERO))))
             .unwrap();
     }
     (doc, lines)

@@ -49,21 +49,21 @@ fn assert_empty(version: DxfVersion, name: &str, entity: EntityType) {
 #[test]
 fn empty_solid3d_stays_empty() {
     for version in VERSIONS {
-        assert_empty(version, "3DSOLID", EntityType::Solid3D(Solid3D::new()));
+        assert_empty(version, "3DSOLID", EntityType::Solid3D(Box::new(Solid3D::new())));
     }
 }
 
 #[test]
 fn empty_region_stays_empty() {
     for version in VERSIONS {
-        assert_empty(version, "REGION", EntityType::Region(Region::new()));
+        assert_empty(version, "REGION", EntityType::Region(Box::new(Region::new())));
     }
 }
 
 #[test]
 fn empty_body_stays_empty() {
     for version in VERSIONS {
-        assert_empty(version, "BODY", EntityType::Body(Body::new()));
+        assert_empty(version, "BODY", EntityType::Body(Box::new(Body::new())));
     }
 }
 
@@ -87,7 +87,7 @@ fn non_empty_body_keeps_its_data() {
     for version in [DxfVersion::AC1015, DxfVersion::AC1024] {
         let mut solid = Solid3D::new();
         solid.acis_data = AcisData::from_sat(&sat);
-        let (document, handle) = round_trip(version, EntityType::Solid3D(solid));
+        let (document, handle) = round_trip(version, EntityType::Solid3D(Box::new(solid)));
         let acis = acis_of(&document, handle);
         assert!(acis.has_data(), "{version:?}: data lost");
         assert!(

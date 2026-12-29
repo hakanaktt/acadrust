@@ -412,7 +412,7 @@ fn radial_text_as_acad_places_it() {
     let arrow = doc
         .entities_in_block(&name)
         .find_map(|e| match e {
-            EntityType::Solid(s) => Some(s.clone()),
+            EntityType::Solid(s) => Some(s.as_ref().clone()),
             _ => None,
         })
         .unwrap();

@@ -171,7 +171,7 @@ pub(super) fn explode_ellipse(ellipse: &Ellipse) -> Vec<EntityType> {
     if is_full {
         s.flags.closed = true;
     }
-    vec![EntityType::Spline(s)]
+    vec![EntityType::Spline(Box::new(s))]
 }
 
 pub(super) fn explode_solid(solid: &Solid) -> Vec<EntityType> {

@@ -1322,7 +1322,7 @@ mod tests {
     fn insert(block: &str, owner: Handle) -> EntityType {
         let mut insert = crate::entities::Insert::new(block, crate::types::Vector3::new(0.0, 0.0, 0.0));
         insert.common.owner_handle = owner;
-        EntityType::Insert(insert)
+        EntityType::Insert(Box::new(insert))
     }
 
     #[test]

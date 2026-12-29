@@ -781,7 +781,7 @@ fn deep_polyface_mesh(orig: &CadDocument, rt: &CadDocument) {
         .entities()
         .filter_map(|e| {
             if let EntityType::PolyfaceMesh(m) = e {
-                Some(m)
+                Some(m.as_ref())
             } else {
                 None
             }
@@ -791,7 +791,7 @@ fn deep_polyface_mesh(orig: &CadDocument, rt: &CadDocument) {
         .entities()
         .filter_map(|e| {
             if let EntityType::PolyfaceMesh(m) = e {
-                Some(m)
+                Some(m.as_ref())
             } else {
                 None
             }

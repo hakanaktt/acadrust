@@ -53,7 +53,7 @@ fn with_attributes(version: DxfVersion, text: &MText) -> CadDocument {
     definition.mtext_flag = MTextFlag::MultiLine;
     definition.line_count = 2;
     definition.embedded_mtext = Some(Box::new(text.clone()));
-    doc.add_entity(EntityType::AttributeDefinition(definition)).unwrap();
+    doc.add_entity(EntityType::AttributeDefinition(Box::new(definition))).unwrap();
     let mut attribute = AttributeEntity::simple("NOTE", &text.value);
     attribute.normal = text.normal;
     attribute.height = text.height;
@@ -63,7 +63,7 @@ fn with_attributes(version: DxfVersion, text: &MText) -> CadDocument {
     attribute.embedded_mtext = Some(Box::new(text.clone()));
     let mut insert = Insert::new("TAGGED", Vector3::ZERO);
     insert.attributes.push(attribute);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     doc
 }
 

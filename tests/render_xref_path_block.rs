@@ -20,7 +20,7 @@ fn doc_with_block(xref_path: &str, flagged: bool, with_content: bool) -> (CadDoc
         doc.block_records.get_mut("*Model_Space").unwrap().entity_handles.retain(|&h| h != line);
         doc.block_records.get_mut("REF").unwrap().entity_handles.push(line);
     }
-    let insert = doc.add_entity(EntityType::Insert(Insert::new("REF".to_string(), Vector3::ZERO))).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(Insert::new("REF".to_string(), Vector3::ZERO)))).unwrap();
     (doc, insert)
 }
 

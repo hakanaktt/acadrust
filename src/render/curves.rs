@@ -70,7 +70,7 @@ pub(crate) fn ellipse_points(ellipse: &Ellipse) -> Vec<Vector3> {
 }
 
 pub(crate) fn spline_points(spline: &Spline) -> Vec<Vector3> {
-    let lines = crate::entities::EntityType::Spline(spline.clone()).flatten();
+    let lines = crate::entities::EntityType::Spline(Box::new(spline.clone())).flatten();
     let mut points = Vec::new();
     for entity in lines {
         if let crate::entities::EntityType::Line(line) = entity {

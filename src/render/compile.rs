@@ -110,7 +110,7 @@ fn template_viewports(doc: &CadDocument, block: &str) -> HashSet<Handle> {
     let borders: Vec<&crate::entities::ViewBorder> = entities
         .iter()
         .filter_map(|entity| match entity {
-            EntityType::ViewBorder(border) => Some(border),
+            EntityType::ViewBorder(border) => Some(border.as_ref()),
             _ => None,
         })
         .collect();
@@ -2182,7 +2182,7 @@ impl Compiler<'_> {
             if attribute.flags.invisible {
                 continue;
             }
-            let attribute = EntityType::AttributeEntity(attribute.clone());
+            let attribute = EntityType::AttributeEntity(Box::new(attribute.clone()));
             self.draw(&attribute, frame, transform, path);
         }
     }

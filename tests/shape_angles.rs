@@ -10,7 +10,7 @@ fn document() -> CadDocument {
     shape.insertion_point = Vector3::new(1.0, 2.0, 0.0);
     shape.rotation = 30.0_f64.to_radians();
     shape.oblique_angle = -12.5_f64.to_radians();
-    document.add_entity(EntityType::Shape(shape)).unwrap();
+    document.add_entity(EntityType::Shape(Box::new(shape))).unwrap();
     document
 }
 

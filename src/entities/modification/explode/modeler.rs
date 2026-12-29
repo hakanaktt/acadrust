@@ -57,7 +57,7 @@ pub(super) fn modeler_regions(
                     let mut region = Region::new();
                     region.common = inherit_common(common);
                     region.wires.push(wire);
-                    EntityType::Region(region)
+                    EntityType::Region(Box::new(region))
                 })
             } else {
                 // Analytic curved faces can have a one-vertex seam loop (for
@@ -137,7 +137,7 @@ pub(super) fn sat_edge_entity(
         if reverse {
             std::mem::swap(&mut ellipse.start_parameter, &mut ellipse.end_parameter);
         }
-        return Some(EntityType::Ellipse(ellipse));
+        return Some(EntityType::Ellipse(Box::new(ellipse)));
     }
 
     if let Some(curve) = SatIntCurve::from_record(curve) {
@@ -172,7 +172,7 @@ pub(super) fn sat_edge_entity(
             if fit_points.len() >= 2 {
                 let mut spline = Spline::from_fit_points(fit_points);
                 spline.common = inherit_common(common);
-                return Some(EntityType::Spline(spline));
+                return Some(EntityType::Spline(Box::new(spline)));
             }
             return None;
         }
@@ -207,7 +207,7 @@ pub(super) fn sat_edge_entity(
                 }
             }
         }
-        return Some(EntityType::Spline(spline));
+        return Some(EntityType::Spline(Box::new(spline)));
     }
 
     None

@@ -18,7 +18,7 @@ fn baseline(
     text.horizontal_alignment = horizontal;
     text.vertical_alignment = vertical;
     let mut doc = CadDocument::new();
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     compile(&doc, &CompileOptions::default())
         .strokes
         .iter()

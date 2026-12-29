@@ -112,11 +112,11 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Ellipse(Ellipse::from_center_axes(
+                EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
                     Vector3::new(50.0, 50.0, 0.0),
                     Vector3::new(40.0, 0.0, 0.0),
                     0.5,
-                ))
+                )))
             },
         );
 
@@ -163,12 +163,12 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Solid(Solid::new(
+                EntityType::Solid(Box::new(Solid::new(
                     Vector3::new(0.0, 0.0, 0.0),
                     Vector3::new(10.0, 0.0, 0.0),
                     Vector3::new(10.0, 10.0, 0.0),
                     Vector3::new(0.0, 10.0, 0.0),
-                ))
+                )))
             },
         );
 
@@ -181,12 +181,12 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Face3D(Face3D::new(
+                EntityType::Face3D(Box::new(Face3D::new(
                     Vector3::new(0.0, 0.0, 0.0),
                     Vector3::new(10.0, 0.0, 0.0),
                     Vector3::new(10.0, 10.0, 5.0),
                     Vector3::new(0.0, 10.0, 5.0),
-                ))
+                )))
             },
         );
 
@@ -200,7 +200,7 @@ fn main() {
             &mut ok,
             &mut fail,
             &mut skip,
-            || EntityType::Text(Text::with_value("Hello World", Vector3::new(0.0, 0.0, 0.0))),
+            || EntityType::Text(Box::new(Text::with_value("Hello World", Vector3::new(0.0, 0.0, 0.0)))),
         );
 
         gen(
@@ -252,7 +252,7 @@ fn main() {
                 pl.add_vertex(Vertex2D::new(Vector3::new(0.0, 0.0, 0.0)));
                 pl.add_vertex(Vertex2D::new(Vector3::new(20.0, 0.0, 0.0)));
                 pl.add_vertex(Vertex2D::new(Vector3::new(20.0, 20.0, 0.0)));
-                EntityType::Polyline2D(pl)
+                EntityType::Polyline2D(Box::new(pl))
             },
         );
 
@@ -265,11 +265,11 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Polyline3D(Polyline3D::from_points(vec![
+                EntityType::Polyline3D(Box::new(Polyline3D::from_points(vec![
                     Vector3::new(0.0, 0.0, 0.0),
                     Vector3::new(10.0, 0.0, 5.0),
                     Vector3::new(20.0, 10.0, 10.0),
-                ]))
+                ])))
             },
         );
 
@@ -282,7 +282,7 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Spline(Spline::from_control_points(
+                EntityType::Spline(Box::new(Spline::from_control_points(
                     3,
                     vec![
                         Vector3::new(0.0, 0.0, 0.0),
@@ -290,7 +290,7 @@ fn main() {
                         Vector3::new(10.0, 0.0, 0.0),
                         Vector3::new(15.0, 10.0, 0.0),
                     ],
-                ))
+                )))
             },
         );
 
@@ -305,10 +305,10 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Leader(Leader::two_point(
+                EntityType::Leader(Box::new(Leader::two_point(
                     Vector3::new(0.0, 0.0, 0.0),
                     Vector3::new(10.0, 10.0, 0.0),
-                ))
+                )))
             },
         );
 
@@ -337,10 +337,10 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Tolerance(Tolerance::with_text(
+                EntityType::Tolerance(Box::new(Tolerance::with_text(
                     Vector3::new(10.0, 10.0, 0.0),
                     "{\\Fgdt;p}%%v0.5",
-                ))
+                )))
             },
         );
 
@@ -352,7 +352,7 @@ fn main() {
             &mut ok,
             &mut fail,
             &mut skip,
-            || EntityType::Shape(Shape::with_name(Vector3::new(50.0, 50.0, 0.0), "BOX", 5.0)),
+            || EntityType::Shape(Box::new(Shape::with_name(Vector3::new(50.0, 50.0, 0.0), "BOX", 5.0))),
         );
 
         gen(
@@ -436,11 +436,11 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::MLine(MLine::from_points(&[
+                EntityType::MLine(Box::new(MLine::from_points(&[
                     Vector3::new(0.0, 0.0, 0.0),
                     Vector3::new(50.0, 0.0, 0.0),
                     Vector3::new(50.0, 50.0, 0.0),
-                ]))
+                ])))
             },
         );
 
@@ -462,7 +462,7 @@ fn main() {
                 let v4 = pf.add_vertex_xyz(10.0, 10.0, 5.0);
                 pf.add_triangle(v1, v2, v3);
                 pf.add_triangle(v2, v4, v3);
-                EntityType::PolyfaceMesh(pf)
+                EntityType::PolyfaceMesh(Box::new(pf))
             },
         );
 
@@ -496,14 +496,14 @@ fn main() {
             &mut fail,
             &mut skip,
             || {
-                EntityType::Mesh(Mesh::from_triangles(
+                EntityType::Mesh(Box::new(Mesh::from_triangles(
                     vec![
                         Vector3::new(0.0, 0.0, 0.0),
                         Vector3::new(10.0, 0.0, 0.0),
                         Vector3::new(5.0, 10.0, 5.0),
                     ],
                     &[(0, 1, 2)],
-                ))
+                )))
             },
         );
 
@@ -519,7 +519,7 @@ fn main() {
             &mut skip,
             || {
                 let sat_doc = build_cylinder_sat();
-                EntityType::Solid3D(Solid3D::from_sat(&sat_doc.to_sat_string()))
+                EntityType::Solid3D(Box::new(Solid3D::from_sat(&sat_doc.to_sat_string())))
             },
         );
 
@@ -546,7 +546,7 @@ fn main() {
                        straight-curve $-1 -5 -5 0 1 0 0 I I #\n\
                        point $-1 -5 -5 0 #\n\
                        End-of-ACIS-data\n";
-                EntityType::Region(Region::from_sat(sat))
+                EntityType::Region(Box::new(Region::from_sat(sat)))
             },
         );
 
@@ -573,7 +573,7 @@ fn main() {
                        straight-curve $-1 -5 -5 0 1 0 0 I I #\n\
                        point $-1 -5 -5 0 #\n\
                        End-of-ACIS-data\n";
-                EntityType::Body(Body::from_sat(sat))
+                EntityType::Body(Box::new(Body::from_sat(sat)))
             },
         );
 
@@ -697,7 +697,7 @@ fn gen_insert(
 
     // 3. Add an INSERT entity referencing "TestBlock"
     let insert = Insert::new("TestBlock", Vector3::new(50.0, 50.0, 0.0));
-    if let Err(e) = doc.add_entity(EntityType::Insert(insert)) {
+    if let Err(e) = doc.add_entity(EntityType::Insert(Box::new(insert))) {
         println!("  SKIP {:<20} add_entity error: {:?}", name, e);
         *_skip += 1;
         return;

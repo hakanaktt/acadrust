@@ -99,7 +99,7 @@ fn heavy_polyline_writes_ocs_normal_and_mirrored_mtext_writes_wcs_direction() {
         polyline.add_vertex(Vertex2D::new(point));
     }
     document
-        .add_entity(EntityType::Polyline2D(polyline))
+        .add_entity(EntityType::Polyline2D(Box::new(polyline)))
         .unwrap();
 
     let mut mtext = MText::with_value("mirrored", Vector3::ZERO);
