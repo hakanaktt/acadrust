@@ -769,6 +769,7 @@ pub fn add_tin_surface_boundary(doc: &mut CadDocument, surface: Handle, boundary
 ///
 /// Refused under the conditions of [`add_tin_surface_boundary`], and when
 /// `name` is empty or an option is not finite and non-negative.
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_tin_surface_breakline(doc: &mut CadDocument, surface: Handle, kind: TinBreaklineType, lines: &[Handle], mid_ordinate: f64, maximum_distance: f64, weeding_distance: f64, weeding_angle: f64, name: &str) -> Result<(), DxfError> {
     if lines.is_empty() {
         return Err(invalid("a breakline needs a line, polyline or feature line to run along"));
@@ -1009,11 +1010,14 @@ pub(super) fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -
     Ok((common, style))
 }
 
+/// A triangulation and the hidden flags of its triangles.
+type FlaggedTriangulation = (Triangulation, Vec<bool>);
+
 /// The triangulation the definitions build, with their sources resolved
 /// in the drawing (point groups, line entities, pasted surfaces), the
 /// hidden flags, and the one snapshot's triangulation (a `Kind40`
 /// definition's), which keeps what the definitions before it build.
-pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Result<(Triangulation, Vec<bool>, Option<(Triangulation, Vec<bool>)>), DxfError> {
+pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Result<(Triangulation, Vec<bool>, Option<FlaggedTriangulation>), DxfError> {
     for d in definitions {
         // ponytail: these kinds read and write but do not build; a surface
         // holding one is refused rather than rebuilt without it.

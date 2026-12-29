@@ -947,10 +947,12 @@ mod tests {
         // R2007+ uses three-stream merge (main + text + handle).
         // This test verifies the reader correctly splits the streams,
         // including TEXT values from the separate text sub-stream.
-        let mut original = HeaderVariables::default();
-        original.fingerprint_guid = "{TEST-GUID-1234}".to_string();
-        original.version_guid = "{VERSION-GUID-5678}".to_string();
-        original.current_layer_handle = Handle::new(98);
+        let original = HeaderVariables {
+            fingerprint_guid: "{TEST-GUID-1234}".to_string(),
+            version_guid: "{VERSION-GUID-5678}".to_string(),
+            current_layer_handle: Handle::new(98),
+            ..HeaderVariables::default()
+        };
         let written = header_writer::write_header(DxfVersion::AC1021, &original, 0);
         let read = read_header(&written, DxfVersion::AC1021, 0).unwrap();
 
@@ -996,8 +998,10 @@ mod tests {
 
     #[test]
     fn test_header_roundtrip_r2010() {
-        let mut original = HeaderVariables::default();
-        original.current_layer_handle = Handle::new(98);
+        let original = HeaderVariables {
+            current_layer_handle: Handle::new(98),
+            ..HeaderVariables::default()
+        };
         let written = header_writer::write_header(DxfVersion::AC1024, &original, 0);
         let read = read_header(&written, DxfVersion::AC1024, 0).unwrap();
 

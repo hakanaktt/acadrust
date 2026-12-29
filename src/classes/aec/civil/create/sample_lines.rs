@@ -255,6 +255,7 @@ pub(super) fn write_line(doc: &mut CadDocument, l: &Line) -> Result<Handle, DxfE
 /// lineweight, linetype ByBlock; no class data. With these the collection
 /// (style tree key 0xCD5) and its default style (id 30) equal WL13's
 /// records apart from the dates and the users.
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the style record it writes, as the other style writers take them")]
 fn line_style(doc: &mut CadDocument, handle: Handle, owner: Handle, id: i32, children: &[(i32, Handle)], own: u64, layer: u64, by_block: u64) -> Result<(), DxfError> {
     let c = |index: i32, visible: bool| Component { index, visible, color: Color::ByLayer, lineweight: -1, linetype: by_block, scale: 1.0 };
     let lists = [vec![c(0, true), c(1, false)], vec![c(0, false), c(1, false)], Vec::new(), Vec::new()];

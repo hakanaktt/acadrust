@@ -384,8 +384,10 @@ mod tests {
     #[test]
     fn default_global_material_is_an_implicit_layer_default() {
         let mut document = CadDocument::new();
-        let mut material = Material::default();
-        material.advanced_data_present = true;
+        let material = Material {
+            advanced_data_present: true,
+            ..Material::default()
+        };
         let handle = install_global_material(&mut document, material, &[]);
         let mut layer = Layer::new("Imported");
         layer.material = handle;
@@ -413,8 +415,10 @@ mod tests {
     #[test]
     fn customized_global_material_is_retained() {
         let mut document = CadDocument::new();
-        let mut material = Material::default();
-        material.opacity_percent = 0.5;
+        let material = Material {
+            opacity_percent: 0.5,
+            ..Material::default()
+        };
         let handle = install_global_material(&mut document, material, &[]);
         let mut layer = Layer::new("Imported");
         layer.material = handle;

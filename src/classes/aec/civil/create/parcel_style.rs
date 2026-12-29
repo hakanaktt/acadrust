@@ -303,6 +303,7 @@ pub(super) fn write_style(doc: &mut CadDocument, style: Handle, settings: &Parce
         for p in &pieces {
             match *p {
                 Piece::Bits(a, b) => {
+                    #[expect(clippy::needless_range_loop, reason = "`q` is a bit position matched against the modified and leader ranges; it indexes `raw` only outside them, and the pieces' bounds are not checked against its length")]
                     for q in a..b {
                         match modified {
                             Some((ms, _)) if (ms..ms + 64).contains(&q) => w.write_bit(ft >> ((7 - (q - ms) % 8) + 8 * ((q - ms) / 8)) & 1 == 1),

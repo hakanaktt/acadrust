@@ -1167,6 +1167,7 @@ impl DwgDocumentBuilder {
         self.build_with_optional_visitor(document, Some(visit))
     }
 
+    #[expect(clippy::type_complexity, reason = "an optional borrowed entity-visitor closure; an alias for the `dyn FnMut` would need a lifetime parameter to keep the borrow's object lifetime and would hide the closure's signature")]
     fn build_with_optional_visitor(
         mut self,
         document: &mut CadDocument,
@@ -4628,6 +4629,7 @@ impl DwgDocumentBuilder {
     }
 
     /// Process a single object record in Pass 2.
+    #[expect(clippy::too_many_arguments, reason = "the record being decoded and each part of the pass-2 state it reads or updates")]
     fn process_pass2_record(
         &self,
         handle: u64,
@@ -4940,11 +4942,13 @@ impl DwgDocumentBuilder {
                         self.obj_reader.version(),
                         self.obj_reader.dxf_version(),
                     );
-                    let mut e = Table::default();
-                    e.common = entity_common;
-                    e.insertion_point = data.insert.insert_point;
-                    e.normal = data.insert.normal;
-                    e.horizontal_direction = data.horizontal_direction;
+                    let mut e = Table {
+                        common: entity_common,
+                        insertion_point: data.insert.insert_point,
+                        normal: data.insert.normal,
+                        horizontal_direction: data.horizontal_direction,
+                        ..Table::default()
+                    };
                     if data.insert.block_handle != 0 {
                         e.block_record_handle = Some(Handle::from(data.insert.block_handle));
                         // The file names the block by handle alone. A handle

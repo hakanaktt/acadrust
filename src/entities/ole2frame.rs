@@ -42,11 +42,15 @@ const FRAME_HEADER_LEN: usize = 128;
 /// which start at header offset 98: header offset 114.
 const ITEM_TYPE_OFFSET: usize = 16;
 
+/// The parts of OLE2FRAME data: the header kind, the four corners, the
+/// undecoded header bytes and the compound file.
+type FrameParts<'a> = (u16, [Vector3; 4], &'a [u8], &'a [u8]);
+
 /// The header kind, the four corners, the undecoded header bytes and the
 /// compound file of OLE2FRAME data, when it has the saved layout
 /// ([`OleFrameEnvelope`]): a known kind, then the compound file after the
 /// 128-byte header.
-pub(crate) fn frame_parts(data: &[u8]) -> Option<(u16, [Vector3; 4], &[u8], &[u8])> {
+pub(crate) fn frame_parts(data: &[u8]) -> Option<FrameParts<'_>> {
     let header = data.get(..FRAME_HEADER_LEN)?;
     let kind = u16::from_le_bytes([header[0], header[1]]);
     if !matches!(kind, 0x5580 | 0x5581) {

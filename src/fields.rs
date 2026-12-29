@@ -1447,8 +1447,11 @@ fn spline_measure(
     Some((4.0 * fine - coarse) / 3.0)
 }
 
+/// An `(x, y, bulge)` vertex of a 2-D polyline.
+type BulgeVertex = (f64, f64, f64);
+
 /// The `(x, y, bulge)` vertices of a 2-D polyline and whether it is closed.
-fn bulge_vertices(e: &EntityType) -> Option<(Vec<(f64, f64, f64)>, bool)> {
+fn bulge_vertices(e: &EntityType) -> Option<(Vec<BulgeVertex>, bool)> {
     let (vertices, closed): (Vec<_>, bool) = match e {
         EntityType::LwPolyline(p) => (
             p.vertices
@@ -2961,11 +2964,7 @@ impl CadDocument {
         &self,
         t: &Table,
         extra: &[(usize, usize)],
-    ) -> (
-        Vec<((usize, usize), crate::entities::MText)>,
-        Vec<crate::entities::Line>,
-        Vec<crate::entities::Solid>,
-    ) {
+    ) -> TableBlockPlan {
         use crate::entities::table::CellStylePropertyFlags as P;
         use crate::entities::{Line, MText, Solid};
         use crate::types::{Color, LineWeight, Transparency, Vector3};
@@ -3062,10 +3061,8 @@ impl CadDocument {
                 continue;
             }
             span[r][c] = (w.min(nc - c), h.min(nr - r));
-            for rr in r..(r + h).min(nr) {
-                for cc in c..(c + w).min(nc) {
-                    owner[rr][cc] = (r, c);
-                }
+            for row in &mut owner[r..(r + h).min(nr)] {
+                row[c..(c + w).min(nc)].fill((r, c));
             }
         }
         let vmargin = style.as_ref().map_or(0.06, |s| s.vertical_margin);

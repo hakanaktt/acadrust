@@ -187,6 +187,10 @@ pub struct SampleLineVertices {
     pub right: Vec<(f64, f64)>,
 }
 
+/// One side of a sample line: its vertices as (offset, station less the
+/// line's).
+type LineSide = Vec<(f64, f64)>;
+
 /// One sample line's (`AECC_SAMPLE_LINE`) station and vertex sides:
 ///
 /// ```text
@@ -210,7 +214,7 @@ pub struct SampleLineVertices {
 /// application lists the same way; within them only a record GUID and the
 /// 6 tag bits vary. The line's name is its text stream's third string, and
 /// its group lists its lines in station order among its references.
-pub(super) fn line_station_and_sides(data: &[u8], start: usize, end: usize) -> Option<(f64, [Vec<(f64, f64)>; 2])> {
+pub(super) fn line_station_and_sides(data: &[u8], start: usize, end: usize) -> Option<(f64, [LineSide; 2])> {
     let mut bits = Bits::new(data, start, end);
     for want in [80, 0, 80, 80, 0] {
         (bits.bit_long()? == want).then_some(())?;

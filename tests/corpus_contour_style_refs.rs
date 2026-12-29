@@ -30,7 +30,10 @@ fn group_of(
 ) -> (CadDocument, ToolsetEntity, EntityCommon, Vec<(u64, u8)>) {
     let mut reader = DwgReader::from_file(dir.join(file)).expect("capture drawing opens");
     let doc = reader.read().expect("capture drawing parses");
-    let mut found: Option<(ToolsetEntity, EntityCommon, Vec<(u64, u8)>)> = None;
+    /// The group's entity, its common part and its references as
+    /// `(handle, flag)` pairs.
+    type Group = (ToolsetEntity, EntityCommon, Vec<(u64, u8)>);
+    let mut found: Option<Group> = None;
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
         let ExtendedEntityData::Civil(a) = &x.data else {

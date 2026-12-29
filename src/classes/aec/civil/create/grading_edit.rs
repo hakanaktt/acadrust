@@ -76,11 +76,14 @@ impl GradingCriteriaUpdate {
     }
 }
 
+/// Reads one named criteria field of an update.
+type UpdateField = fn(&GradingCriteriaUpdate) -> Option<f64>;
+
 /// The value keys one named criteria field is stored under: the primary
 /// id and the record's copy of the same value (the slopes only — the
 /// captured cut and fill changes each flip two stored copies; the other
 /// fields are stored once). See the gradingpairs lane's FIELDS.md.
-const VALUE_KEYS: &[(u16, u16, fn(&GradingCriteriaUpdate) -> Option<f64>)] = &[
+const VALUE_KEYS: &[(u16, u16, UpdateField)] = &[
     (0x3102, 0x3101, |u| u.cut_slope),
     (0x3112, 0x3111, |u| u.fill_slope),
     (0x3122, 0x3121, |u| u.slope),

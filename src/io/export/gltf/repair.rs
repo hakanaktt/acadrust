@@ -353,7 +353,9 @@ fn bridge(mesh: &mut Mesh, limit: f64) -> usize {
         best.map(|(_, index, point)| (index, point))
     };
     // The far side of each open edge, for both its ends.
-    let across: Vec<Option<((usize, Vector3), (usize, Vector3))>> = open
+    /// A vertex on the far side: its index and point.
+    type FarSide = (usize, Vector3);
+    let across: Vec<Option<(FarSide, FarSide)>> = open
         .iter()
         .enumerate()
         .map(|(index, &(_, _, a, b))| {

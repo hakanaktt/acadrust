@@ -512,7 +512,7 @@ impl MLine {
             None
         };
 
-        for index in 0..count {
+        for (index, vertex) in self.vertices.iter_mut().enumerate() {
             let before = direction_before(index);
             let after = direction_after(index);
             let direction = after.or(before).unwrap_or(Vector3::UNIT_X);
@@ -530,8 +530,8 @@ impl MLine {
                 (Some(value), None) | (None, Some(value)) => value,
                 (None, None) => Vector3::UNIT_Y,
             };
-            self.vertices[index].direction = direction;
-            self.vertices[index].miter = miter;
+            vertex.direction = direction;
+            vertex.miter = miter;
         }
     }
 

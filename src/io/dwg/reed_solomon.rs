@@ -73,8 +73,8 @@ impl GfTables {
         let mut log = [0u8; 256];
 
         let mut x: u16 = 1; // α⁰ = 1
-        for i in 0..255usize {
-            exp[i] = x as u8;
+        for (i, entry) in exp[..255].iter_mut().enumerate() {
+            *entry = x as u8;
             log[x as usize] = i as u8;
             x <<= 1; // multiply by α (= x in the polynomial ring)
             if x & 0x100 != 0 {
@@ -736,9 +736,9 @@ mod tests {
                 }
             }
             let mut powers = std::collections::HashSet::new();
-            for exponent in 0..RS_N {
+            for (exponent, &value) in gf.exp.iter().enumerate().take(RS_N) {
                 let power = polynomial_power(exponent, modulus);
-                assert_eq!(gf.exp[exponent], power);
+                assert_eq!(value, power);
                 assert!(powers.insert(power), "field generator must have order 255");
             }
             assert_eq!(polynomial_power(RS_N, modulus), 1);

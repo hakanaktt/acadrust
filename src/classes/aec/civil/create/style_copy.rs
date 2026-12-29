@@ -705,12 +705,16 @@ mod tests {
         back(&bare);
     }
 
+    /// A record as [`normal`] gives it: class, owner, settings keys, the
+    /// bits after the keys, the other references and the texts.
+    type NormalRecord = (String, u64, Vec<String>, Vec<bool>, Vec<(u64, u8)>, Vec<String>);
+
     /// A record as compared with a capture: class, owner, settings keys
     /// in key order (a reference as the record it points to when that is
     /// one of `old`'s, else "new"; times left out with `times` false),
     /// the bits after the keys, the other references and the texts in
     /// order of value.
-    fn normal(doc: &CadDocument, old: &CadDocument, h: u64, times: bool) -> (String, u64, Vec<String>, Vec<bool>, Vec<(u64, u8)>, Vec<String>) {
+    fn normal(doc: &CadDocument, old: &CadDocument, h: u64, times: bool) -> NormalRecord {
         let o = object(doc, Handle::new(h)).unwrap_or_else(|| panic!("no record {h:X}"));
         let (data, start, end) = o.main_stream().unwrap();
         let s = spans(data, start, end).unwrap();
@@ -743,7 +747,7 @@ mod tests {
     fn band_style_duplicates_match_civil_3d_captures() {
         let dir = std::env::var("I1480_BANDS").unwrap();
         // GUID names left out, the references to new records as one.
-        let guidless = |old: &CadDocument, mut n: (String, u64, Vec<String>, Vec<bool>, Vec<(u64, u8)>, Vec<String>)| {
+        let guidless = |old: &CadDocument, mut n: NormalRecord| {
             n.5.retain(|t| t.len() != 36);
             if !old.objects.contains_key(&Handle::new(n.1)) {
                 n.1 = u64::MAX;

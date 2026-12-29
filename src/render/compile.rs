@@ -2309,6 +2309,7 @@ impl Compiler<'_> {
         );
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the label, the entity it belongs to, and the frame and the two transforms it is drawn with")]
     fn draw_label_with_transforms(
         &mut self,
         label: &super::text_draw::GlyphLabel<'_>,
@@ -4134,6 +4135,7 @@ impl Compiler<'_> {
         );
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the line's geometry, the entity it belongs to and the frame and transform it is drawn in")]
     fn draw_infinite(
         &mut self,
         origin: Vector3,
@@ -4169,6 +4171,7 @@ impl Compiler<'_> {
         );
     }
 
+    #[expect(clippy::too_many_arguments, reason = "the box's geometry and clips, the entity it belongs to and the frame and transform it is drawn in")]
     fn draw_point_cloud_box(
         &mut self,
         min: Vector3,
@@ -5622,6 +5625,7 @@ fn has_drawable_pattern_line(hatch: &crate::entities::Hatch) -> bool {
     })
 }
 
+#[expect(clippy::too_many_arguments, reason = "the scene, the marks where the viewport's geometry starts in each of its lists, and the viewport's clip settings")]
 fn clip_viewport_depth(
     scene: &mut Scene,
     stroke_from: usize,
@@ -7025,6 +7029,7 @@ fn spatial_filter<'a>(
 /// Clips what was drawn since the given marks to `polygon`. A concave boundary
 /// (an L shaped viewport) is cut into convex pieces and the geometry clipped to
 /// each.
+#[expect(clippy::too_many_arguments, reason = "the scene and the marks where the clipped geometry starts in each of its lists, the polygon and the sampling setting")]
 fn clip_recent_geometry(
     scene: &mut Scene,
     patterns: &[Vec<f64>],
@@ -7172,6 +7177,7 @@ fn convex_pieces(polygon: &[Vector2]) -> Vec<Vec<Vector2>> {
 
 /// [`clip_recent_geometry`] for a convex `polygon`.
 /// Without `curve_samples`, a clipped piece of a curve keeps only its ends.
+#[expect(clippy::too_many_arguments, reason = "the scene and the marks where the clipped geometry starts in each of its lists, the polygon and the sampling setting")]
 fn clip_recent_convex(
     scene: &mut Scene,
     patterns: &[Vec<f64>],

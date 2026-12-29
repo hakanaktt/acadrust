@@ -1539,8 +1539,8 @@ fn invert4(m: &[f32; 16]) -> [f32; 16] {
         }
         a.swap(column, pivot);
         let divisor = a[column][column];
-        for entry in 0..8 {
-            a[column][entry] /= divisor;
+        for entry in &mut a[column] {
+            *entry /= divisor;
         }
         for row in 0..4 {
             if row == column {

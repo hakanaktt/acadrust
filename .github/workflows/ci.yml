@@ -56,16 +56,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      # A version of its own: a newer Clippy brings new lints, which would turn
+      # every open pull request red. Raise it on purpose, with the fixes.
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: clippy
-      # Fails on the lints Clippy denies by default (the correctness group);
-      # its warnings are reported but do not fail the job yet.
+      # Fails on any warning, rustc's and Clippy's: a lint that has a reason
+      # to stay is silenced on its item with `#[expect(.., reason = "..")]`.
       - name: Clippy all targets and features
-        run: cargo clippy --all-targets --all-features
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
   wasm:
     name: Check WebAssembly

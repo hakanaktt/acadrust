@@ -62,8 +62,10 @@ fn fixture_with_references(
         extras_start,
         extras_size: 0,
     };
-    let mut vars = crate::document::HeaderVariables::default();
-    vars.handle_seed = seed;
+    let vars = crate::document::HeaderVariables {
+        handle_seed: seed,
+        ..Default::default()
+    };
     let mut out = write_header(&vars, layout, &locators, references, 0, None).unwrap();
     out[0x4ec..0x4ee].copy_from_slice(&u16::from(seed != 0).to_le_bytes()); // HANDLING disabled: every entity receives an import handle.
     let crc = crate::io::dwg::crc::crc16(

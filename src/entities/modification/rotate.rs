@@ -200,8 +200,10 @@ mod tests {
         let mut light = Light::new();
         light.position = Vector3::new(3.0, 2.0, 1.0);
         light.target = Vector3::new(4.0, 2.0, 1.0);
-        let mut photometric = LightPhotometricData::default();
-        photometric.web_rotation = Vector3::UNIT_X;
+        let photometric = LightPhotometricData {
+            web_rotation: Vector3::UNIT_X,
+            ..LightPhotometricData::default()
+        };
         light.photometric_data = Some(photometric);
         let mut entity = EntityType::Light(Box::new(light));
         entity.rotate(Vector3::new(2.0, 2.0, 0.0), FRAC_PI_2);

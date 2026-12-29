@@ -111,9 +111,13 @@ fn header(bits: &mut Bits<'_>) -> Option<()> {
     Some(())
 }
 
+/// An override property: its set, its id and the point it holds (for
+/// the kinds holding one).
+type OverrideProperty = (u16, u8, Option<[f64; 3]>);
+
 /// One property of an override block (see the module docs), and whether
 /// it is the block's last.
-fn property(bits: &mut Bits<'_>) -> Option<((u16, u8, Option<[f64; 3]>), bool)> {
+fn property(bits: &mut Bits<'_>) -> Option<(OverrideProperty, bool)> {
     let id = bits.raw_short_byte()?;
     let set = u16::from_le_bytes([bits.raw_short_byte()?, bits.raw_short_byte()?]);
     let mut value = None;
@@ -1195,10 +1199,15 @@ fn key_exact(bits: &mut Bits<'_>) -> Option<(u32, KeyValue)> {
     Some((key, value))
 }
 
+/// What [`header_full`] reads: the tag and its bits, the 16 residual
+/// bytes, the long between the words, the trailing 3 bits and the class
+/// word.
+type RecordHeader = (u8, Option<u8>, [u8; 16], u32, u8, u32);
+
 /// The record header, lossless (see the module docs): the shared class
 /// header, the 16 residual bytes, the `80, 80, 0x04BE0000` words, the
 /// long between them and the trailing 3 bits.
-fn header_full(bits: &mut Bits<'_>) -> Option<(u8, Option<u8>, [u8; 16], u32, u8, u32)> {
+fn header_full(bits: &mut Bits<'_>) -> Option<RecordHeader> {
     for want in [80, 0, 80, 80, 0] {
         (bits.bit_long()? == want).then_some(())?;
     }
@@ -1387,6 +1396,10 @@ pub(super) fn contour_record_full(data: &[u8], start: usize, end: usize) -> Opti
     })
 }
 
+/// What [`record_tail`] reads: the labels, the settings, the class's own
+/// residual run (its bytes and bit count) and the closing bit.
+type RecordTail = (Vec<LabelGroupLabel>, LabelGroupSettings, Vec<u8>, usize, bool);
+
 /// A record's run after its header: the labels, the settings, the
 /// class's own residual run and the close; the close must fit before
 /// `end`.
@@ -1394,7 +1407,7 @@ fn record_tail(
     bits: &mut Bits<'_>,
     end: usize,
     keys_at: &mut Vec<Vec<(u32, usize)>>,
-) -> Option<(Vec<LabelGroupLabel>, LabelGroupSettings, Vec<u8>, usize, bool)> {
+) -> Option<RecordTail> {
     let mut labels = Vec::new();
     for _ in 0..bits.bit_long()? {
         let mut at = Vec::new();

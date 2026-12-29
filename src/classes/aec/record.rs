@@ -722,7 +722,9 @@ fn steps(words: &mut Words) -> Vec<Step> {
 
 impl Test {
     fn parse(text: &'static str) -> Test {
-        let joins: [(char, fn(Vec<Test>) -> Test); 2] = [('|', Test::One), (',', Test::All)];
+        /// Joins the tests between one separator into one.
+        type Join = fn(Vec<Test>) -> Test;
+        let joins: [(char, Join); 2] = [('|', Test::One), (',', Test::All)];
         for (separator, join) in joins {
             let mut depth = 0;
             let parts: Vec<&'static str> = text

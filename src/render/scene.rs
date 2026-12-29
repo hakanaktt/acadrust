@@ -562,6 +562,7 @@ fn consider_pick<'a>(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the best hit so far, one source's segments, and the view, screen position and tolerance of the pick")]
 fn pick_segments<'a, I>(
     best: &mut Option<(&'a EntityRef, f64, f64)>,
     source: &'a EntityRef,

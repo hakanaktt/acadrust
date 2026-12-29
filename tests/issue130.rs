@@ -88,6 +88,7 @@ fn assert_merges(document: &CadDocument) {
     assert_table_merges(table(document));
 }
 
+#[expect(clippy::needless_range_loop, reason = "the indexing is the check: a merged range reaching outside the table must fail the test, not be skipped")]
 fn assert_table_merges(table: &Table) {
     assert_eq!(table.merged_ranges, merged_ranges());
     for range in merged_ranges() {

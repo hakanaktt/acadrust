@@ -763,8 +763,8 @@ fn build_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_prof
             }
         }
         if let Some(c) = &returns {
-            for g in 0..c.len() {
-                roads[0].curb_returns[g] = doc.allocate_handle().value();
+            for slot in roads[0].curb_returns.iter_mut().take(c.len()) {
+                *slot = doc.allocate_handle().value();
             }
         }
         // The profile locking reshapes the other road's profile at a
@@ -836,12 +836,12 @@ fn build_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_prof
             // The offset profiles come after the curb returns (WC65: their
             // edges in the site's container follow the curb returns').
             if let Some(p) = curb_profiles {
-                for k in 0..2 {
+                for road in &mut roads {
                     for i in 0..2 {
-                        let offset = Handle::new(roads[k].offsets[i]);
+                        let offset = Handle::new(road.offsets[i]);
                         let offset_name = arch(doc, offset).and_then(|a| a.alignment_name()).unwrap_or_default();
-                        let h = super::profile::add_offset_profile_styled(doc, Handle::new(roads[k].profile), offset, &format!("{offset_name} - {:.3}%", p.slope * 100.0), p.slope, styles.profiles, layer)?;
-                        roads[k].offset_profiles[i] = h.value();
+                        let h = super::profile::add_offset_profile_styled(doc, Handle::new(road.profile), offset, &format!("{offset_name} - {:.3}%", p.slope * 100.0), p.slope, styles.profiles, layer)?;
+                        road.offset_profiles[i] = h.value();
                     }
                 }
             }

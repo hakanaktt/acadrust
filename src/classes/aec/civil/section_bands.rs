@@ -128,9 +128,13 @@ fn label(bits: &mut Bits<'_>) -> Option<SectionDataBandLabel> {
     Some(SectionDataBandLabel { keys, run, ids })
 }
 
+/// A group's settings: its words, doubles, stagger, range and band number
+/// (see [`SectionDataBandGroup`]).
+type BandSettings = ((u32, u32), [f64; 4], u32, (u32, f64, f64), i32);
+
 /// The settings after the labels (the standard label settings with no
 /// keys of its own), the range and the band number.
-fn settings(bits: &mut Bits<'_>) -> Option<((u32, u32), [f64; 4], u32, (u32, f64, f64), i32)> {
+fn settings(bits: &mut Bits<'_>) -> Option<BandSettings> {
     (bits.bit_long()? == 0).then_some(())?;
     let words = (bits.bit_long()? as u32, bits.bit_long()? as u32);
     // The standard label settings' doubles: the anchor value and the

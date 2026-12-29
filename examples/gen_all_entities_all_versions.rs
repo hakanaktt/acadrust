@@ -616,6 +616,7 @@ fn version_label(v: DxfVersion) -> &'static str {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the example's per-entity driver: the target version and paths, the three tallies it updates and the entity to write")]
 fn gen<F>(
     version: DxfVersion,
     ver_str: &str,

@@ -46,8 +46,10 @@ fn assert_base_groups(base: &DimensionBase) {
 #[test]
 fn arc_dimension_base_groups_survive_dxf() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    let mut dim = DimensionArc::default();
-    dim.definition_point = Vector3::new(8.0, 8.0, 0.0);
+    let mut dim = DimensionArc {
+        definition_point: Vector3::new(8.0, 8.0, 0.0),
+        ..DimensionArc::default()
+    };
     dim.base.definition_point = dim.definition_point;
     set_base_groups(&mut dim.base);
     let handle = doc
@@ -65,8 +67,10 @@ fn arc_dimension_base_groups_survive_dxf() {
 #[test]
 fn large_radial_dimension_base_groups_survive_dxf() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    let mut dim = DimensionLargeRadial::default();
-    dim.definition_point = Vector3::new(8.0, 8.0, 0.0);
+    let mut dim = DimensionLargeRadial {
+        definition_point: Vector3::new(8.0, 8.0, 0.0),
+        ..DimensionLargeRadial::default()
+    };
     dim.base.definition_point = dim.definition_point;
     set_base_groups(&mut dim.base);
     let handle = doc

@@ -113,11 +113,11 @@ impl CrcRandomEncoder {
 
         // MT-style init for entries 2..624
         let mut value = table[1];
-        for i in 2..0x270usize {
+        for (i, entry) in table.iter_mut().enumerate().skip(2) {
             value = ((value >> 30) ^ value)
                 .wrapping_mul(0x6c078965)
                 .wrapping_add(i as u32);
-            table[i] = value;
+            *entry = value;
         }
 
         let mut encoder = Self {
@@ -638,34 +638,36 @@ impl DwgFileHeaderWriterAC21 {
         )?;
 
         // ── Step 4: Build compressed metadata ──
-        let mut metadata = Dwg21CompressedMetadata::default();
-        metadata.file_size = 0; // Patched after writing header copy
-
-        // Pages map fields — offsets relative to data start (RESERVED_HEADER_SIZE)
-        metadata.pages_map_crc_compressed = page_map_result.crc_compressed;
-        metadata.pages_map_correction_factor = page_map_result.correction_factor;
-        // pages_map_crc_seed is set later by the CRC random encoder (§5.2.1.1.4)
-        metadata.pages_map_offset = pm_abs_offset - RESERVED_HEADER_SIZE as u64;
-        metadata.pages_map_id = page_map_page_id as u64;
-        metadata.map2_offset = pm_abs_offset2 - RESERVED_HEADER_SIZE as u64;
-        metadata.map2_id = page_map2_page_id as u64;
-        metadata.pages_map_size_compressed = page_map_result.compressed_size;
-        metadata.pages_map_size_uncompressed = page_map_result.uncompressed_size;
         // Total pages = data pages + section map pages + page map pages
         let total_pages = self.page_records.len() as u64 + 2; // +2 for page map pages
-        metadata.pages_amount = total_pages;
-        metadata.pages_max_id = (self.next_page_id - 1) as u64;
-        metadata.pages_map_crc_uncompressed = page_map_result.crc_uncompressed;
+        let mut metadata = Dwg21CompressedMetadata {
+            file_size: 0, // Patched after writing header copy
 
-        // Sections map fields
-        metadata.sections_amount = (self.sections.len() + 1) as u64; // +1 per spec
-        metadata.sections_map_crc_uncompressed = section_map_result.crc_uncompressed;
-        metadata.sections_map_size_compressed = section_map_result.compressed_size;
-        metadata.sections_map2_id = section_map2_result.page_id as u64;
-        metadata.sections_map_id = section_map_result.page_id as u64;
-        metadata.sections_map_size_uncompressed = section_map_result.uncompressed_size;
-        metadata.sections_map_crc_compressed = section_map_result.crc_compressed;
-        metadata.sections_map_correction_factor = section_map_result.correction_factor;
+            // Pages map fields — offsets relative to data start (RESERVED_HEADER_SIZE)
+            pages_map_crc_compressed: page_map_result.crc_compressed,
+            pages_map_correction_factor: page_map_result.correction_factor,
+            // pages_map_crc_seed is set later by the CRC random encoder (§5.2.1.1.4)
+            pages_map_offset: pm_abs_offset - RESERVED_HEADER_SIZE as u64,
+            pages_map_id: page_map_page_id as u64,
+            map2_offset: pm_abs_offset2 - RESERVED_HEADER_SIZE as u64,
+            map2_id: page_map2_page_id as u64,
+            pages_map_size_compressed: page_map_result.compressed_size,
+            pages_map_size_uncompressed: page_map_result.uncompressed_size,
+            pages_amount: total_pages,
+            pages_max_id: (self.next_page_id - 1) as u64,
+            pages_map_crc_uncompressed: page_map_result.crc_uncompressed,
+
+            // Sections map fields
+            sections_amount: (self.sections.len() + 1) as u64, // +1 per spec
+            sections_map_crc_uncompressed: section_map_result.crc_uncompressed,
+            sections_map_size_compressed: section_map_result.compressed_size,
+            sections_map2_id: section_map2_result.page_id as u64,
+            sections_map_id: section_map_result.page_id as u64,
+            sections_map_size_uncompressed: section_map_result.uncompressed_size,
+            sections_map_crc_compressed: section_map_result.crc_compressed,
+            sections_map_correction_factor: section_map_result.correction_factor,
+            ..Dwg21CompressedMetadata::default()
+        };
 
         // CRC/random fields (spec §5.2.1.1 — order is critical for RNG state)
         // §5.2.1.1.1: RandomSeed IS the CRC encoder's seed (input, not output)

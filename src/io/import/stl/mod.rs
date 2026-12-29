@@ -306,9 +306,11 @@ mod tests {
             endfacet\n\
             endsolid s\n";
 
-        let mut config = ImportConfig::default();
-        config.scale_factor = 10.0;
-        config.merge_vertices = false;
+        let config = ImportConfig {
+            scale_factor: 10.0,
+            merge_vertices: false,
+            ..ImportConfig::default()
+        };
 
         let importer = StlImporter::from_bytes(stl.to_vec()).with_config(config);
         let doc = importer.import().unwrap();
@@ -341,8 +343,10 @@ mod tests {
             endfacet\n\
             endsolid m\n";
 
-        let mut config = ImportConfig::default();
-        config.merge_vertices = true;
+        let config = ImportConfig {
+            merge_vertices: true,
+            ..ImportConfig::default()
+        };
 
         let importer = StlImporter::from_bytes(stl.to_vec()).with_config(config);
         let stl_mesh = importer.parse().unwrap();

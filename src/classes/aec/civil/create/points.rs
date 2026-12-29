@@ -156,7 +156,9 @@ fn write_database<'a>(doc: &mut CadDocument, handle: Handle, root: Handle, point
     strings.extend(described.iter().filter_map(|p| p.description.clone()));
     // Property values by slot, one entry per key in key order, points in
     // database order; each entry's key text, then its text values.
-    let mut slots: Vec<Vec<(i32, Vec<(u32, &PropertyValue)>)>> = vec![Vec::new(); 13];
+    /// A key's values by point number.
+    type ValuesByNumber<'a> = Vec<(u32, &'a PropertyValue)>;
+    let mut slots: Vec<Vec<(i32, ValuesByNumber<'_>)>> = vec![Vec::new(); 13];
     for (text, key) in keys {
         let values: Vec<(u32, &PropertyValue)> = points.iter().filter_map(|p| p.properties.iter().find(|(k, _)| k == text).map(|(_, v)| (p.number, v))).collect();
         if let (false, Some(slot)) = (values.is_empty(), PropertyValue::slot(key_code(*key))) {

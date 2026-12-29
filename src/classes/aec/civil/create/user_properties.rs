@@ -226,9 +226,12 @@ fn as_number(v: &PropertyValue) -> Option<f64> {
     }
 }
 
+/// A bound's value and whether it is inclusive.
+type Bound = (PropertyValue, bool);
+
 /// Whether `value` lies within `bounds` (a boolean always does: its
 /// bounds are stored without the inclusive flag).
-fn within(value: &PropertyValue, bounds: &Option<((PropertyValue, bool), (PropertyValue, bool))>) -> bool {
+fn within(value: &PropertyValue, bounds: &Option<(Bound, Bound)>) -> bool {
     let (Some(((lo, lo_in), (hi, hi_in))), false) = (bounds, matches!(value, PropertyValue::Boolean(_))) else { return true };
     match (as_number(value), as_number(lo), as_number(hi)) {
         (Some(v), Some(l), Some(h)) => (if *lo_in { v >= l } else { v > l }) && (if *hi_in { v <= h } else { v < h }),

@@ -234,8 +234,10 @@ fn menu_writes_the_full_native_capacity_and_clears_stale_continuation() {
 
 #[test]
 fn menu_limits_use_encoded_bytes_and_reject_nul() {
-    let mut variables = HeaderVariables::default();
-    variables.code_page = "ANSI_1252".into();
+    let mut variables = HeaderVariables {
+        code_page: "ANSI_1252".into(),
+        ..HeaderVariables::default()
+    };
     for sample in [
         "M".repeat(61),
         format!("{}\u{4e2d}", "M".repeat(54)),
