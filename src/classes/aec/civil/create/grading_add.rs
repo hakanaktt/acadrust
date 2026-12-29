@@ -4265,26 +4265,21 @@ mod tests {
         let grading = add_grading_to_distance(&mut doc, &g).unwrap();
         let written = doc.clone();
         let kept = remove_grading_to_distance_keeping(&mut doc, grading, &g).unwrap();
-        let edge = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+        let civil = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Civil(a) => a.feature_line_edge(),
+                ExtendedEntityData::Civil(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,
         };
+        let edge = |doc: &CadDocument, h: Handle| -> Option<i32> { civil(doc, h)?.feature_line_edge() };
 
         let mut same = doc.clone();
         assert_eq!(add_grading_to_distance_as(&mut same, &GradeToDistance { now: 1.8e9, ..g.clone() }, Some(&kept)).unwrap(), grading);
         for h in kept.lines.iter().chain([&grading]) {
             assert_eq!(same.get_entity(*h), written.get_entity(*h));
         }
-        let container = Handle::new(match written.get_entity(footprint) {
-            Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Civil(a) => a.feature_line_container().unwrap(),
-                _ => unreachable!(),
-            },
-            _ => unreachable!(),
-        });
+        let container = Handle::new(civil(&written, footprint).and_then(|a| a.feature_line_container()).unwrap());
         for h in [container, criteria, kept.copy] {
             assert_eq!(same.objects.get(&h), written.objects.get(&h));
         }
