@@ -68,12 +68,13 @@ fn skip_roundtrip_data_keeps_the_model_and_drops_the_verbatim_bytes() {
     }
 }
 
-/// The lean read is for consumers that never write the document back: it does
-/// not decode the object EED into `object_xdata`, which can be seconds on a
-/// drawing whose non-entity objects carry large XDATA. The raw EED stays, so a
-/// DWG written from the lean document still carries the object XDATA.
+/// `without_object_xdata` is for consumers that never write the document
+/// back: it does not decode the object EED into `object_xdata`, which can be
+/// seconds on a drawing whose non-entity objects carry large XDATA. The raw
+/// EED stays, so a DWG written from the lean document still carries the
+/// object XDATA. `without_roundtrip_data` alone keeps the map.
 #[test]
-fn skip_roundtrip_data_leaves_object_xdata_empty_and_keeps_raw_eed_for_saving() {
+fn without_object_xdata_leaves_the_map_empty_and_keeps_raw_eed_for_saving() {
     use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 
     for version in [DxfVersion::AC1018, DxfVersion::AC1032] {
@@ -91,19 +92,31 @@ fn skip_roundtrip_data_leaves_object_xdata_empty_and_keeps_raw_eed_for_saving() 
         );
         let expected = full.object_xdata(layer).unwrap().clone();
 
-        let lean = read(&dwg, DwgReadOptions::default().without_roundtrip_data());
-        assert!(
-            lean.object_xdata.is_empty(),
-            "lean read should not decode object XDATA {version:?}"
+        let roundtrip = read(&dwg, DwgReadOptions::default().without_roundtrip_data());
+        assert_eq!(
+            roundtrip.object_xdata(layer),
+            Some(&expected),
+            "without_roundtrip_data alone keeps the object XDATA {version:?}"
         );
-        assert_eq!(lean.layers.iter().count(), full.layers.iter().count(), "{version:?}");
-        assert_eq!(lean.entities().count(), full.entities().count(), "{version:?}");
 
-        let resaved = read(&DwgWriter::write_to_vec(&lean).unwrap(), DwgReadOptions::default());
+        let no_object = read(
+            &dwg,
+            DwgReadOptions::default()
+                .without_roundtrip_data()
+                .without_object_xdata(),
+        );
+        assert!(
+            no_object.object_xdata.is_empty(),
+            "without_object_xdata should leave the map empty {version:?}"
+        );
+        assert_eq!(no_object.layers.iter().count(), full.layers.iter().count(), "{version:?}");
+        assert_eq!(no_object.entities().count(), full.entities().count(), "{version:?}");
+
+        let resaved = read(&DwgWriter::write_to_vec(&no_object).unwrap(), DwgReadOptions::default());
         assert_eq!(
             resaved.object_xdata(layer),
             Some(&expected),
-            "DWG written from the lean document keeps the object XDATA {version:?}"
+            "DWG written from the no-object-XDATA document keeps the object XDATA {version:?}"
         );
     }
 }

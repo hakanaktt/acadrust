@@ -367,16 +367,29 @@ pub struct DwgReadOptions {
     /// When `true`, entities are read without the verbatim bytes a DWG save
     /// copies for an unedited entity: `EntityCommon::raw_record`, and the raw
     /// EED of every XDATA block that decoded into a record. That saves memory
-    /// for read-only use. Entity records are the same; a DWG written from the
+    /// for read-only use. The model is the same; a DWG written from the
     /// document re-encodes those entities and their XDATA records instead of
-    /// copying the source bytes. Objects keep their raw EED, but the decoded
-    /// `CadDocument::object_xdata` map is not built: the raw EED is still
-    /// written by a DWG save, while a DXF save leaves that object XDATA out.
+    /// copying the source bytes. Objects keep their raw data.
     ///
     /// The default (`false`) keeps the bytes, so an unedited entity is saved
     /// byte for byte.
     #[cfg_attr(feature = "serde", serde(default))]
     pub skip_roundtrip_data: bool,
+    /// When `true`, the decoded XDATA of non-entity objects and table records
+    /// is not built: `CadDocument::object_xdata` stays empty. That saves the
+    /// decode time and memory on drawings whose objects carry large EED (for
+    /// example `DgnLineStyle` ACAD records), for readers that only draw or
+    /// query the document and never save it.
+    ///
+    /// The map is also where readers find some records: an annotative block's
+    /// `AcadAnnotative` and `AcDbBlockRepBTag` records in its block record,
+    /// and an annotative layout's `AcadAnnoAV` record. A DWG written from the
+    /// document still carries the object XDATA (the raw EED is kept), while a
+    /// DXF written from it leaves the object XDATA out.
+    ///
+    /// The default (`false`) decodes the map, as a DXF read does.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub skip_object_xdata: bool,
 }
 
 
@@ -439,6 +452,13 @@ impl DwgReadOptions {
     /// (see [`Self::skip_roundtrip_data`]).
     pub fn without_roundtrip_data(mut self) -> Self {
         self.skip_roundtrip_data = true;
+        self
+    }
+
+    /// Read without decoding the object XDATA map
+    /// (see [`Self::skip_object_xdata`]).
+    pub fn without_object_xdata(mut self) -> Self {
+        self.skip_object_xdata = true;
         self
     }
 
@@ -1809,6 +1829,7 @@ impl<R: Read + Seek> DwgReader<R> {
                         let mut builder = crate::io::dwg::dwg_document_builder::DwgDocumentBuilder::new(obj_reader);
                         builder.set_failsafe(failsafe);
                         builder.set_skip_roundtrip_data(self.options.skip_roundtrip_data);
+                        builder.set_skip_object_xdata(self.options.skip_object_xdata);
                         if let Some(progress) = &self.progress {
                             builder.set_progress_callback(std::sync::Arc::clone(progress));
                         }

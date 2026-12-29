@@ -938,6 +938,8 @@ pub struct DwgDocumentBuilder {
     failsafe: bool,
     /// See [`crate::DwgReadOptions::skip_roundtrip_data`].
     skip_roundtrip_data: bool,
+    /// See [`crate::DwgReadOptions::skip_object_xdata`].
+    skip_object_xdata: bool,
     /// Notifications collected during building.
     notifications: NotificationCollection,
     /// Shared with `DwgReader`; reports the object-build portion of the
@@ -973,6 +975,7 @@ impl DwgDocumentBuilder {
             obj_reader,
             failsafe: false,
             skip_roundtrip_data: false,
+            skip_object_xdata: false,
             notifications: NotificationCollection::new(),
             progress: None,
         }
@@ -990,6 +993,12 @@ impl DwgDocumentBuilder {
     /// (see [`crate::DwgReadOptions::skip_roundtrip_data`]).
     pub fn set_skip_roundtrip_data(&mut self, skip: bool) {
         self.skip_roundtrip_data = skip;
+    }
+
+    /// Leave `CadDocument::object_xdata` empty
+    /// (see [`crate::DwgReadOptions::skip_object_xdata`]).
+    pub fn set_skip_object_xdata(&mut self, skip: bool) {
+        self.skip_object_xdata = skip;
     }
 
     pub fn set_progress_callback(&mut self, progress: std::sync::Arc<dyn Fn(u16) + Send + Sync>) {
@@ -3857,50 +3866,45 @@ impl DwgDocumentBuilder {
                 });
                 // Objects keep their EED in `eed_by_handle`; decode it the
                 // same way so the DXF writer can write it after the object.
-                // A lean read is for consumers that never write DXF: the
-                // decoded map would only be built to be thrown away (and can
-                // be seconds and tens of MB on drawings with large object
-                // EED). The raw EED stays for a DWG write.
-                if self.skip_roundtrip_data {
-                    document.object_xdata = std::collections::HashMap::new();
-                } else {
-                    let mut object_xdata = std::collections::HashMap::new();
-                    #[expect(clippy::iter_over_hash_type, reason = "each record goes under its own key")]
-                    for (handle, blocks) in &document.eed_by_handle {
-                        match document.objects.get(handle) {
-                            // FIELD decodes its XDATA onto `Field::xdata` itself.
-                            Some(crate::objects::ObjectType::Field(_)) => continue,
-                            None if document.get_entity(*handle).is_some() => continue,
-                            _ => {}
-                        }
-                        let mut xdata = crate::xdata::ExtendedData::default();
-                        for (app_handle, bytes) in blocks {
-                            let Some(name) = app_name_by_handle.get(app_handle) else {
-                                continue;
-                            };
-                            if let Some(values) =
-                                crate::io::dwg::eed_codec::decode_values(bytes, wide, |h| {
-                                    layer_name_by_handle.get(&h).cloned()
-                                })
-                            {
-                                let mut record = crate::xdata::ExtendedDataRecord::new(name.clone());
-                                record.values = values;
-                                xdata.add_record(record);
-                            }
-                        }
-                        if !xdata.is_empty() {
-                            object_xdata.insert(*handle, xdata);
+                let mut object_xdata = std::collections::HashMap::new();
+                if !self.skip_object_xdata {
+                #[expect(clippy::iter_over_hash_type, reason = "each record goes under its own key")]
+                for (handle, blocks) in &document.eed_by_handle {
+                    match document.objects.get(handle) {
+                        // FIELD decodes its XDATA onto `Field::xdata` itself.
+                        Some(crate::objects::ObjectType::Field(_)) => continue,
+                        None if document.get_entity(*handle).is_some() => continue,
+                        _ => {}
+                    }
+                    let mut xdata = crate::xdata::ExtendedData::default();
+                    for (app_handle, bytes) in blocks {
+                        let Some(name) = app_name_by_handle.get(app_handle) else {
+                            continue;
+                        };
+                        if let Some(values) =
+                            crate::io::dwg::eed_codec::decode_values(bytes, wide, |h| {
+                                layer_name_by_handle.get(&h).cloned()
+                            })
+                        {
+                            let mut record = crate::xdata::ExtendedDataRecord::new(name.clone());
+                            record.values = values;
+                            xdata.add_record(record);
                         }
                     }
-                    document.object_xdata = object_xdata;
+                    if !xdata.is_empty() {
+                        object_xdata.insert(*handle, xdata);
+                    }
                 }
+                }
+                document.object_xdata = object_xdata;
             }
         }
         // ── TrueType typeface from `ACAD` EED (STYLE) ──
         // The typeface lives in the fields from here on, and the raw block is
         // dropped so a save writes the fields back instead of the stale blob.
-        // The decoded record stays in `object_xdata` above, the way a DXF read
-        // leaves it: the model does not depend on the input format.
+        // The decoded record stays in `object_xdata` above (unless that map is
+        // skipped), the way a DXF read leaves it: the model does not depend on
+        // the input format.
         if let Some(acad) = document.app_ids.get("ACAD").map(|a| a.handle.value()) {
             let wide = self.obj_reader.version().r2007_plus();
             let handles: Vec<Handle> = document.text_styles.iter().map(|s| s.handle).collect();
