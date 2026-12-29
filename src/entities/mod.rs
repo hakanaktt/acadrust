@@ -789,7 +789,7 @@ impl Clone for EntityCommon {
             entity_mode: *entity_mode,
             has_ds_data: *has_ds_data,
             raw_record: None,
-            extras: extras.clone(),
+            extras: extras.as_ref().filter(|extras| ***extras != EntityExtras::EMPTY).cloned(),
         }
     }
 }
@@ -1140,6 +1140,7 @@ mod storage_data_tests {
         common.reactors.clear();
         assert!(common.has_extras());
         assert_eq!(common, untouched);
+        assert!(!common.clone().has_extras());
         common.release_empty_extras();
         assert!(!common.has_extras());
     }

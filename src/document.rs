@@ -3911,6 +3911,7 @@ impl CadDocument {
 
     /// [`add_entity`](Self::add_entity), without the `Result` it never fails with.
     pub(crate) fn push_entity(&mut self, mut entity: EntityType) -> Handle {
+        entity.common_mut().release_empty_extras();
         entity.common_mut().raw_record = None; // (re)placed in the document: owner/handle may differ from the source bytes
                                                // Allocate a handle if the entity doesn't have one
         let handle = if entity.common().handle.is_null() {
