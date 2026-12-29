@@ -534,22 +534,23 @@ fn is_tin(doc: &CadDocument, h: Handle) -> bool {
     )
 }
 
-/// Turns a named grading group's volume base surface on (`Some`, the TIN
-/// surface the group's volumes are taken against) or off (`None`), or
-/// changes it; see [`GradingGroupSettings`].
+/// Sets a named grading group's automatic surface (`surface`, the TIN
+/// surface made from its gradings) and volume base surface (`base`), each
+/// on (`Some`) or off (`None`); see [`GradingGroupSettings`].
 ///
-/// The application's own edit (Grading Group Properties, the volume base
-/// surface switch on a group with an automatic surface) clears or sets
-/// the base bit before the doubles and drops or appends the base surface
-/// as the record's last reference; the rest of the body is carried over
-/// bit for bit. Refused, by name: a handle that is not a named grading
-/// group record; a group whose switches do not read; a base surface on a
-/// group without an automatic surface (the application's switch is off
-/// there); a base that is not a TIN surface; a rewritten record that
-/// does not read back to the base written.
+/// The application's own edits (Grading Group Properties, its automatic
+/// surface creation and volume base surface switches) set or clear the two
+/// bits before the doubles and keep the two surfaces as the record's last
+/// references, the automatic surface first: turning the automatic surface
+/// off drops its reference and keeps the base's (the base bit stays), one
+/// made again is put back before the base. The rest of the body is carried
+/// over bit for bit. Refused, by name: a handle that is not a named grading
+/// group record; a group whose switches do not read; a surface that is not
+/// a TIN surface; a rewritten record that does not read back to the
+/// surfaces written.
 ///
 /// [`GradingGroupSettings`]: crate::classes::aec::civil::GradingGroupSettings
-pub fn set_grading_group_base(doc: &mut CadDocument, group: Handle, base: Option<Handle>) -> Result<(), DxfError> {
+pub fn set_grading_group_surfaces(doc: &mut CadDocument, group: Handle, surface: Option<Handle>, base: Option<Handle>) -> Result<(), DxfError> {
     let a = object(doc, group).ok_or_else(|| invalid("not a civil object"))?.clone();
     let Some(GradingGroupRecord::Group(g)) = a.grading_group() else {
         return Err(invalid("not a named grading group record"));
@@ -558,45 +559,40 @@ pub fn set_grading_group_base(doc: &mut CadDocument, group: Handle, base: Option
     let (Some(auto), Some(was)) = (s.automatic_surface, s.volume_base) else {
         return Err(invalid("the grading group's surface switches do not read"));
     };
-    if let Some(b) = base {
-        if !auto {
-            return Err(invalid("a volume base surface needs the group's automatic surface"));
-        }
-        if !is_tin(doc, b) {
-            return Err(invalid("the volume base surface is not a TIN surface"));
-        }
+    if surface.iter().chain(&base).any(|h| !is_tin(doc, *h)) {
+        return Err(invalid("a grading group surface is not a TIN surface"));
     }
     let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the grading group's record does not read"))?;
     let mut b = Bits::new(data, start, end);
     b.bit_short().ok_or_else(|| invalid("the grading group's record does not read"))?;
     let from = b.pos;
     let mut kept: Vec<bool> = (from..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
+    kept[start + s.doubles_at - 2 - from] = surface.is_some();
     kept[start + s.doubles_at - 1 - from] = base.is_some();
     let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
-    if was {
+    for on in [was, auto] {
         // Only a surface leaves the list: never a grading of the group.
-        let last = refs.pop().map(|r| Handle::new(r.1)).filter(|h| *h != Handle::NULL);
-        if last.is_none_or(|h| object(doc, h).is_some() || (doc.get_entity(h).is_some() && !is_tin(doc, h))) {
-            return Err(invalid("the grading group's volume base surface reference does not read"));
+        let last = on.then(|| refs.pop()).flatten().map(|r| Handle::new(r.1)).filter(|h| *h != Handle::NULL);
+        if on && last.is_none_or(|h| object(doc, h).is_some() || (doc.get_entity(h).is_some() && !is_tin(doc, h))) {
+            return Err(invalid("the grading group's surface references do not read"));
         }
     }
-    if let Some(b) = base {
-        refs.push(soft_pointer(b.value()));
-    }
+    refs.extend(surface.iter().chain(&base).map(|h| soft_pointer(h.value())));
     rewrite_object_keeping_handle_tail(doc, group, |w| {
         for bit in &kept {
             w.write_bit(*bit);
         }
     }, Body { refs, strings: a.decode().strings })?;
-    // The backstop: the written record reads back to the base.
+    // The backstop: the written record reads back to the surfaces.
+    let wanted: Vec<u64> = surface.iter().chain(&base).map(|h| h.value()).collect();
     match object(doc, group).and_then(|o| o.grading_group()) {
         Some(GradingGroupRecord::Group(w))
-            if w.settings.is_some_and(|s| s.volume_base == Some(base.is_some()))
-                && (base.is_none() || w.references.last() == base.map(|b| b.value()).as_ref()) =>
+            if w.settings.is_some_and(|s| s.automatic_surface == Some(surface.is_some()) && s.volume_base == Some(base.is_some()))
+                && w.references.ends_with(&wanted) =>
         {
             Ok(())
         }
-        _ => Err(invalid("the rewritten grading group does not read back to the base written")),
+        _ => Err(invalid("the rewritten grading group does not read back to the surfaces written")),
     }
 }
 
@@ -1061,20 +1057,25 @@ mod tests {
         assert_eq!(record_raw(&doc, h.value()), before);
     }
 
-    /// The volume base surface of a group goes on, off and to another
-    /// surface: one bit and the last reference change, nothing else does.
+    /// The surfaces of a group go on, off and to others: the two bits and
+    /// the last references change, nothing else does.
     #[test]
-    fn a_group_takes_and_drops_a_volume_base_surface() {
+    fn a_group_takes_and_drops_its_surfaces() {
         use crate::types::Vector3;
         let mut doc = drawing();
         let corners = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(10.0, 0.0, 2.0), Vector3::new(0.0, 10.0, 3.0)];
         let [own, base, other] = ["Pad surface", "Ground", "Other"].map(|n| super::super::tin::add_tin_surface(&mut doc, n, &corners, None).unwrap());
         let plain = crate::classes::aec::civil::create::add_grading_group_named(&mut doc, "Plain").unwrap();
         let tree = object(&doc, plain).unwrap().owner;
-        // Without an automatic surface the application has no such switch.
-        let before = record_raw(&doc, plain.value());
-        assert!(set_grading_group_base(&mut doc, plain, Some(base)).is_err());
-        assert_eq!(record_raw(&doc, plain.value()), before);
+        // A created group takes both surfaces after its empty parcel slot.
+        set_grading_group_surfaces(&mut doc, plain, Some(own), Some(base)).unwrap();
+        match object(&doc, plain).and_then(|a| a.grading_group()) {
+            Some(GradingGroupRecord::Group(g)) => {
+                let s = g.settings.unwrap();
+                assert_eq!((s.automatic_surface, s.volume_base, g.references), (Some(true), Some(true), vec![own.value(), base.value()]));
+            }
+            other => panic!("not a group: {other:?}"),
+        }
 
         // The long layout and the form a record has after an edit.
         for edited in [false, true] {
@@ -1101,31 +1102,36 @@ mod tests {
             let state = |doc: &CadDocument| match object(doc, group).and_then(|a| a.grading_group()) {
                 Some(GradingGroupRecord::Group(g)) => {
                     let s = g.settings.unwrap();
-                    assert_eq!((s.automatic_surface, s.spacing, s.angle), (Some(true), 4.0, 0.1));
-                    (s.volume_base, g.references)
+                    assert_eq!((s.spacing, s.angle), (4.0, 0.1));
+                    (s.automatic_surface, s.volume_base, g.references)
                 }
                 other => panic!("not a group: {other:?}"),
             };
             write(&mut doc, false, vec![soft_pointer(0), soft_pointer(own.value())]);
             let off = record_raw(&doc, group.value());
-            set_grading_group_base(&mut doc, group, Some(base)).unwrap();
-            assert_eq!(state(&doc), (Some(true), vec![own.value(), base.value()]));
-            set_grading_group_base(&mut doc, group, Some(other)).unwrap();
-            assert_eq!(state(&doc), (Some(true), vec![own.value(), other.value()]));
+            set_grading_group_surfaces(&mut doc, group, Some(own), Some(base)).unwrap();
+            assert_eq!(state(&doc), (Some(true), Some(true), vec![own.value(), base.value()]));
+            set_grading_group_surfaces(&mut doc, group, Some(own), Some(other)).unwrap();
+            assert_eq!(state(&doc), (Some(true), Some(true), vec![own.value(), other.value()]));
             let bytes = DwgWriter::write_to_vec(&doc).unwrap();
             let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
             assert_eq!(state(&back), state(&doc));
             // Not a surface: refused, and nothing is written.
             let on = record_raw(&doc, group.value());
-            assert!(set_grading_group_base(&mut doc, group, Some(plain)).is_err());
+            assert!(set_grading_group_surfaces(&mut doc, group, Some(own), Some(plain)).is_err());
             assert_eq!(record_raw(&doc, group.value()), on);
-            set_grading_group_base(&mut doc, group, None).unwrap();
+            // The automatic surface off: its reference goes, the base's stays.
+            set_grading_group_surfaces(&mut doc, group, None, Some(other)).unwrap();
+            assert_eq!(state(&doc), (Some(false), Some(true), vec![other.value()]));
+            set_grading_group_surfaces(&mut doc, group, Some(own), Some(other)).unwrap();
+            assert_eq!(record_raw(&doc, group.value()), on);
+            set_grading_group_surfaces(&mut doc, group, Some(own), None).unwrap();
             assert_eq!(record_raw(&doc, group.value()), off);
 
             // A record whose last reference is no surface keeps it.
             write(&mut doc, true, vec![soft_pointer(0), soft_pointer(plain.value())]);
             let odd = record_raw(&doc, group.value());
-            assert!(set_grading_group_base(&mut doc, group, None).is_err());
+            assert!(set_grading_group_surfaces(&mut doc, group, Some(own), None).is_err());
             assert_eq!(record_raw(&doc, group.value()), odd);
         }
     }

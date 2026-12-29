@@ -227,7 +227,7 @@ pub use grading::{
     STANDARD_CRITERIA_SET,
 };
 pub use grading_edit::{
-    grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_base, set_grading_group_settings,
+    grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_surfaces, set_grading_group_settings,
     set_grading_tools_criteria, GradingCriteriaUpdate,
 };
 pub use grading_add::{add_grading_infill, add_grading_to_distance, add_grading_to_distance_as, grade_to_distance_of, infill_group, infill_style, remove_grading_infill, remove_grading_to_distance, remove_grading_to_distance_keeping, set_grading_styles, GradeInfill, GradeTarget, GradeToDistance, GradingHandles, KeptRecord};
@@ -280,7 +280,7 @@ pub use parcel_style::{
 };
 pub use paste::{
     add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface,
-    set_tin_surface_definitions, set_tin_surface_stored_triangles, set_tin_surface_triangles,
+    set_tin_surface_definitions, set_tin_surface_grading_group, set_tin_surface_stored_triangles, set_tin_surface_triangles,
 };
 pub use pipe_section_labels::{
     add_pipe_section_label, remove_pipe_section_label, set_pipe_section_label,
