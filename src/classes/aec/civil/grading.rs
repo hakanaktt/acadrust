@@ -276,7 +276,7 @@ pub struct GradingGroup {
     /// the surfaces, so the split is by class at the document level.
     pub references: Vec<u64>,
     /// The group's settings, when the body after the head reads as one
-    /// of the two observed layouts.
+    /// of the observed layouts.
     pub settings: Option<GradingGroupSettings>,
 }
 
@@ -359,17 +359,17 @@ fn group_settings(data: &[u8], at: usize, start: usize, end: usize) -> Option<Gr
         let (spacing, angle, doubles_at) = doubles(&mut long)?;
         Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at })
     };
-    long(after).or_else(|| {
-        // The creator form: BL 0, BL 0, two BD-coded words, 7 bits, then
-        // the long layout.
-        let mut b = Bits::new(data, after, end);
-        (b.bit_long()? == 0).then_some(())?;
-        (b.bit_long()? == 0).then_some(())?;
+    // The creator form says so itself: two more BL 0 stand where the other
+    // layouts have the code 01 of their first word. Two BD-coded words and
+    // 7 bits follow, then the long layout.
+    let mut b = Bits::new(data, after, end);
+    if b.bit_long()? == 0 && b.bit_long()? == 0 {
         b.bit_double()?;
         b.bit_double()?;
         b.skip(7)?;
-        long(b.pos)
-    })
+        return long(b.pos);
+    }
+    long(after)
 }
 
 /// Reads a grading group record: `data`/`start`/`end` is its class
@@ -590,6 +590,48 @@ mod tests {
         assert_eq!(group.creator.as_deref(), Some("user"));
         assert_eq!(group.parcel, None);
         assert_eq!(group.references, Vec::<u64>::new());
+    }
+
+    /// The bits of a `BD` in its full form.
+    fn bd(value: f64) -> String {
+        let mut bits = String::from("00");
+        for b in value.to_le_bytes() {
+            write!(bits, "{b:08b}").unwrap();
+        }
+        bits
+    }
+
+    /// The three layouts of a group's settings, each told by its own first
+    /// bits: the switches, the doubles and where the doubles stand.
+    #[test]
+    fn reads_a_groups_settings_in_every_layout() {
+        let read = |rest: &str| {
+            let b = bits_of(&format!("00 10111110 00000100 {} {rest}", bl(0x8000_0151)));
+            // The body ends with the angle, not with the padded byte.
+            let end = 18 + 34 + rest.chars().filter(|c| *c != ' ').count();
+            match group_record(&b, 0, end, &["Pad".to_string(), String::new()], &[0]) {
+                Some(GradingGroupRecord::Group(g)) => g.settings,
+                other => panic!("not a group: {other:?}"),
+            }
+        };
+        let (long, edited) = ("01 00100000 000", "10 10");
+        for (auto, base) in [(false, false), (true, false), (true, true)] {
+            let tail = format!("{}{} {} {}", u8::from(auto), u8::from(base), bd(4.0), bd(0.1));
+            // The words before the switches of the edited form change with
+            // each edit, in value and in length.
+            for (head, at) in [
+                (format!("10 10 01010 {tail}"), 7),
+                (format!("10 10 {long} {tail}"), 15),
+                (format!("10 10 {edited} {} {} 0100100 {long} {tail}", bd(2.5), bd(7.25)), 4 + 132 + 7 + 15),
+                (format!("10 10 {edited} 10 01 0100100 {long} {tail}"), 4 + 4 + 7 + 15),
+            ] {
+                let s = read(&head).unwrap_or_else(|| panic!("no settings: {head}"));
+                assert_eq!((s.automatic_surface, s.volume_base, s.spacing, s.angle), (Some(auto), Some(base), 4.0, 0.1), "{head}");
+                assert_eq!(s.doubles_at, 18 + 34 + 4 + at, "{head}");
+            }
+        }
+        // A body that ends elsewhere has no settings, not wrong ones.
+        assert_eq!(read(&format!("10 10 {edited} 10 01 0100100 {long} 11 {} {} 0", bd(4.0), bd(0.1))), None);
     }
 
     #[test]
