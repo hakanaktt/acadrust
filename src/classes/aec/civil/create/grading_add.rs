@@ -2222,7 +2222,7 @@ impl Container {
                 // The daylight's point strictly inside the straight segment
                 // from the point to its neighbour `k`.
                 let lies = |k: Option<usize>, from: usize| {
-                    k.and_then(&at).is_some_and(|q| {
+                    k.and_then(at).is_some_and(|q| {
                         let (u, w) = ([q[0] - p[0], q[1] - p[1]], [day[0] - p[0], day[1] - p[1]]);
                         let len2 = u[0] * u[0] + u[1] * u[1];
                         let t = (u[0] * w[0] + u[1] * w[1]) / len2;

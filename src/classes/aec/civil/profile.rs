@@ -101,7 +101,7 @@ fn parabola_a(param: i32, value: f64, sag: bool) -> Option<f64> {
         0x2002 => value / 100.0,
         _ => return None,
     };
-    (k > 0.0 && k.is_finite()).then(|| if sag { 1.0 } else { -1.0 } / (200.0 * k))
+    (k > 0.0 && k.is_finite()).then_some(if sag { 1.0 } else { -1.0 } / (200.0 * k))
 }
 
 fn sag_or_crest(flag: i32) -> Option<bool> {

@@ -1034,7 +1034,7 @@ fn interior_point(poly: &[Vector2]) -> Vector2 {
     let mut xs: Vec<f64> = (0..poly.len())
         .filter_map(|i| {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-            ((a.y > y) != (b.y > y)).then(|| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+            ((a.y > y) != (b.y > y)).then_some(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
         })
         .collect();
     xs.sort_by(f64::total_cmp);
