@@ -733,7 +733,9 @@ pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfE
     };
     g.raw_dwg_data = Some(out);
     g.raw_dwg_handle_bits -= 24;
-    if doc.remove_entity_arc(grading).is_none() {
+    // Off its block's list too: a grading written again under its handle
+    // is listed once.
+    if doc.remove_entity(grading).is_none() {
         return Err(invalid("the grading's record did not remove"));
     }
     // The all-or-nothing backstop: the rewritten group reads back as a
