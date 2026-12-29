@@ -168,7 +168,8 @@ pub fn add_grading_group_tree(doc: &mut CadDocument) -> Result<Handle, DxfError>
 }
 
 /// A tree-form record's members: `(name tag, member handle)` pairs in
-/// stored order, and the members' names.
+/// stored order, and the members' names (empty for a member of another
+/// form, a group without a name).
 pub(super) struct TreeMembers {
     pub members: Vec<(u32, u64)>,
     pub names: Vec<String>,
@@ -182,10 +183,12 @@ fn tree_members(doc: &CadDocument, tree: Handle) -> Option<TreeMembers> {
     let mut b = Bits::new(data, start, end);
     (b.bit_long()? == KEY_GRADING_GROUPS).then_some(())?;
     let n = usize::try_from(b.bit_long()?).ok()?;
+    // The high bit marks a named member.
     let mut tags = Vec::new();
+    let mut named = Vec::new();
     for _ in 0..n {
         let tag = b.bit_long()? as u32;
-        (tag & 0x8000_0000 != 0).then_some(())?;
+        named.push(tag & 0x8000_0000 != 0);
         tags.push(tag & 0x7FFF_FFFF);
     }
     (b.bit_long()? == 0).then_some(())?;
@@ -197,7 +200,10 @@ fn tree_members(doc: &CadDocument, tree: Handle) -> Option<TreeMembers> {
     let record = o.grading_group()?;
     let GradingGroupRecord::Tree(tree) = record else { return None };
     (tree.members == members.iter().map(|m| m.1).collect::<Vec<_>>()).then_some(())?;
-    Some(TreeMembers { members, names: tree.names })
+    // A member of another form keeps no name.
+    let mut stored = tree.names.into_iter();
+    let names = named.iter().map(|n| if *n { stored.next() } else { Some(String::new()) }).collect::<Option<_>>()?;
+    Some(TreeMembers { members, names })
 }
 
 /// The name tags the drawing's grading-group records already use: the
@@ -215,10 +221,11 @@ fn used_name_tags(doc: &CadDocument) -> Vec<u32> {
         let Some(head) = b.bit_long() else { continue };
         if head == KEY_GRADING_GROUPS {
             let Some(n) = b.bit_long() else { continue };
+            // A member of another form's tag too (its high bit clear).
             for _ in 0..n {
                 match b.bit_long() {
-                    Some(t) if t < 0 => used.push(t as u32 & 0x7FFF_FFFF),
-                    _ => break,
+                    Some(t) => used.push(t as u32 & 0x7FFF_FFFF),
+                    None => break,
                 }
             }
         } else if head < 0 {
@@ -368,16 +375,18 @@ fn named_group(doc: &mut CadDocument, name: &str, gradings: &[u64], parcel: u64)
     order.sort_by_key(|i| members[*i].0);
     let members: Vec<(u32, u64)> = order.iter().map(|i| members[*i]).collect();
     let names: Vec<String> = order.iter().map(|i| names[*i].clone()).collect();
+    // A named member's tag has the high bit, and its name is kept.
+    let tags: Vec<i32> = members.iter().zip(&names).map(|(m, n)| if n.is_empty() { m.0 } else { 0x8000_0000 | m.0 } as i32).collect();
     let mut refs: Vec<Ref> = members.iter().map(|m| soft_owner(m.1)).collect();
     refs.push(soft_pointer(0));
     let mut strings = vec![String::new()];
-    strings.extend(names);
+    strings.extend(names.into_iter().filter(|n| !n.is_empty()));
     // The tree record keeps its owner, reactors and extension dictionary.
     rewrite_object(doc, tree, |w| {
         w.write_bit_long(KEY_GRADING_GROUPS);
         w.write_bit_long(members.len() as i32);
-        for m in &members {
-            w.write_bit_long((0x8000_0000u32 | m.0) as i32);
+        for t in &tags {
+            w.write_bit_long(*t);
         }
         w.write_bit_long(0);
         bits(w, TREE_TAIL);

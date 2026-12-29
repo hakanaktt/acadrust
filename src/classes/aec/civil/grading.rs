@@ -218,14 +218,17 @@ pub enum GradingGroupRecord {
 /// each 0x80000000 | tag), BL 0, ... (unmapped)
 /// ```
 ///
-/// The text stream holds the root's own (empty) name and then one name
-/// per member, in the order of the tags. The handle stream holds one
+/// The text stream holds the root's own (empty) name and then the name of
+/// each named member (its tag's high bit set), in the order of the tags; a
+/// member of another form (its tag's high bit clear, a group without a
+/// name) keeps none. The handle stream holds one
 /// member group per tag, then a null terminator. A site without named
 /// groups stores the empty record.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradingGroupTree {
-    /// Names of the member groups, in tag order.
+    /// Names of the named member groups, in tag order (a member of
+    /// another form has none here).
     pub names: Vec<String>,
     /// Handles of the member groups (`AECC_GRADING_GROUP` records of the
     /// [`Group`](GradingGroupRecord::Group) form), in tag order.
@@ -362,13 +365,15 @@ pub(super) fn group_record(data: &[u8], start: usize, end: usize, strings: &[Str
 
 fn tree(bits: &mut Bits<'_>, strings: &[String], handles: &[u64]) -> Option<GradingGroupTree> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
+    let mut named = 0;
     for _ in 0..n {
-        (bits.bit_long()? as u32 & 0x8000_0000 != 0).then_some(())?;
+        named += usize::from(bits.bit_long()? as u32 & 0x8000_0000 != 0);
     }
     (bits.bit_long()? == 0).then_some(())?;
     (strings.first()?.is_empty()).then_some(())?;
-    let names: Vec<String> = strings.iter().skip(1).take(n).cloned().collect();
-    (names.len() == n).then_some(())?;
+    // A member of another form (a group without a name) keeps no name.
+    let names: Vec<String> = strings[1..].to_vec();
+    (names.len() == named).then_some(())?;
     (handles.last()? == &0).then_some(())?;
     let members = &handles[..handles.len() - 1];
     (members.len() == n && members.iter().all(|h| *h != 0)).then_some(())?;
