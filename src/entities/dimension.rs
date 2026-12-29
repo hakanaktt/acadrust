@@ -554,11 +554,12 @@ impl DimensionAngular3Pt {
         }
     }
 
-    /// Get the angle measurement in radians
+    /// Get the angle measurement in radians: from one ray to the other through
+    /// the arc location, so it is above half a turn for a reflex angle.
     pub fn measurement_radians(&self) -> f64 {
         let first_direction = self.first_point - self.angle_vertex;
         let second_direction = self.second_point - self.angle_vertex;
-        selected_line_sector_radians(
+        ray_sweep_radians(
             self.angle_vertex,
             first_direction,
             second_direction,
@@ -622,19 +623,40 @@ fn line_intersection(
         .then_some((first_point + second_point) * 0.5)
 }
 
-fn selected_line_sector_radians(
+/// The angle between two rays on the side `arc_point` lies on, from 0 to a
+/// whole turn. Unlike [`selected_line_sector_radians`] the rays do not go on
+/// behind the vertex.
+fn ray_sweep_radians(
     vertex: Vector3,
     first_direction: Vector3,
     second_direction: Vector3,
     arc_point: Vector3,
     preferred_normal: Vector3,
 ) -> Option<f64> {
+    let angle_from_first =
+        angle_from(first_direction, second_direction, arc_point - vertex, preferred_normal)?;
+    let sweep = angle_from_first(second_direction);
+    Some(if angle_from_first(arc_point - vertex) <= sweep {
+        sweep
+    } else {
+        std::f64::consts::TAU - sweep
+    })
+}
+
+/// The angle of a direction, counter-clockwise from the first one, in the
+/// plane of the two. `None` for a direction without a length, or directions
+/// in one line without a normal that tells the plane.
+fn angle_from(
+    first_direction: Vector3,
+    second_direction: Vector3,
+    arc_direction: Vector3,
+    preferred_normal: Vector3,
+) -> Option<impl Fn(Vector3) -> f64> {
     if first_direction.length_squared() <= f64::EPSILON
         || second_direction.length_squared() <= f64::EPSILON
     {
         return None;
     }
-    let arc_direction = arc_point - vertex;
     if arc_direction.length_squared() <= f64::EPSILON {
         return None;
     }
@@ -654,12 +676,24 @@ fn selected_line_sector_radians(
     };
     let axis_x = first_direction.normalize();
     let axis_y = normal.cross(&axis_x).normalize();
-    let normalize_angle = |vector: Vector3| {
+    Some(move |vector: Vector3| {
         vector
             .dot(&axis_y)
             .atan2(vector.dot(&axis_x))
             .rem_euclid(std::f64::consts::TAU)
-    };
+    })
+}
+
+fn selected_line_sector_radians(
+    vertex: Vector3,
+    first_direction: Vector3,
+    second_direction: Vector3,
+    arc_point: Vector3,
+    preferred_normal: Vector3,
+) -> Option<f64> {
+    let arc_direction = arc_point - vertex;
+    let normalize_angle =
+        angle_from(first_direction, second_direction, arc_direction, preferred_normal)?;
     let first = normalize_angle(first_direction);
     let second = normalize_angle(second_direction);
     let selected = normalize_angle(arc_direction);
