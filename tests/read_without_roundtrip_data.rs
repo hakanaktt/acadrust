@@ -67,3 +67,43 @@ fn skip_roundtrip_data_keeps_the_model_and_drops_the_verbatim_bytes() {
         );
     }
 }
+
+/// The lean read is for consumers that never write the document back: it does
+/// not decode the object EED into `object_xdata`, which can be seconds on a
+/// drawing whose non-entity objects carry large XDATA. The raw EED stays, so a
+/// DWG written from the lean document still carries the object XDATA.
+#[test]
+fn skip_roundtrip_data_leaves_object_xdata_empty_and_keeps_raw_eed_for_saving() {
+    use acadrust::xdata::{ExtendedDataRecord, XDataValue};
+
+    for version in [DxfVersion::AC1018, DxfVersion::AC1032] {
+        let mut source = CadDocument::with_version(version);
+        let layer = source.layers.get("0").unwrap().handle;
+        let mut record = ExtendedDataRecord::new("AcCmTransparency");
+        record.add_value(XDataValue::Integer32(0));
+        source.set_object_xdata_record(layer, record);
+        let dwg = DwgWriter::write_to_vec(&source).unwrap();
+
+        let full = read(&dwg, DwgReadOptions::default());
+        assert!(
+            full.object_xdata(layer).is_some(),
+            "default read should decode object XDATA {version:?}"
+        );
+        let expected = full.object_xdata(layer).unwrap().clone();
+
+        let lean = read(&dwg, DwgReadOptions::default().without_roundtrip_data());
+        assert!(
+            lean.object_xdata.is_empty(),
+            "lean read should not decode object XDATA {version:?}"
+        );
+        assert_eq!(lean.layers.iter().count(), full.layers.iter().count(), "{version:?}");
+        assert_eq!(lean.entities().count(), full.entities().count(), "{version:?}");
+
+        let resaved = read(&DwgWriter::write_to_vec(&lean).unwrap(), DwgReadOptions::default());
+        assert_eq!(
+            resaved.object_xdata(layer),
+            Some(&expected),
+            "DWG written from the lean document keeps the object XDATA {version:?}"
+        );
+    }
+}
