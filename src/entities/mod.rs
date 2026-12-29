@@ -872,7 +872,7 @@ impl Default for EntityCommon {
 impl serde::Serialize for EntityCommon {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut state = serializer.serialize_struct("EntityCommon", 25)?;
+        let mut state = serializer.serialize_struct("EntityCommon", 26)?;
         state.serialize_field("handle", &self.handle)?;
         state.serialize_field("layer", &self.layer)?;
         state.serialize_field("layer_handle", &self.layer_handle)?;
@@ -1243,6 +1243,28 @@ mod storage_data_tests {
         assert!(size <= 200, "EntityType is {size} bytes");
         let size = size_of::<EntityCommon>();
         assert!(size <= 112, "EntityCommon is {size} bytes");
+    }
+
+    #[test]
+    fn a_cleared_extras_block_equals_no_block_at_all() {
+        let bare = EntityCommon::new();
+        let mut cleared = EntityCommon::new();
+        cleared.extras_mut().reactors.push(Handle::new(0x10));
+        cleared.extras_mut().xdictionary_handle = Some(Handle::new(0x20));
+        assert_ne!(cleared, bare, "a set field must be seen by PartialEq");
+        {
+            let extras = cleared.extras_mut();
+            extras.reactors.clear();
+            extras.xdictionary_handle = None;
+        }
+        assert_eq!(cleared, bare, "cleared extras equal no extras");
+        assert_eq!(cleared.clone(), bare, "and so does a copy of it");
+        let mut allocated_empty = EntityCommon::new();
+        let _ = allocated_empty.extras_mut();
+        assert_eq!(
+            allocated_empty, bare,
+            "a block that was allocated and left at defaults is no block"
+        );
     }
 
     #[test]

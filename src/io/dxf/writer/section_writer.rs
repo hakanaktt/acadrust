@@ -2854,7 +2854,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_entity_type(e.class_name())?;
         if let ExtendedEntityData::Proxy(data) = &e.data {
             // The proxy graphics are written once, inside AcDbProxyEntity.
-            // `common.graphic_data` holds the same bytes read from the DWG
+            // `common.graphic_data()` holds the same bytes read from the DWG
             // entity preamble; writing them in AcDbEntity as well makes
             // ACAD reject the entity.
             let mut common = e.common.clone();
