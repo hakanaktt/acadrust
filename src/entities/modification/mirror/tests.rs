@@ -1151,9 +1151,9 @@ fn mirror_invalidates_verbatim_dwg_geometry_records() {
     };
     let mut entities = vec![
         EntityType::Arc(Arc::new()),
-        EntityType::Ellipse(Box::new(Ellipse::new())),
+        EntityType::Ellipse(Box::default()),
         EntityType::LwPolyline(LwPolyline::new()),
-        EntityType::Text(Box::new(Text::new())),
+        EntityType::Text(Box::default()),
         EntityType::MText(Box::default()),
         EntityType::Hatch(Box::default()),
         EntityType::Face3D(Box::new(Face3D::triangle(
@@ -1166,9 +1166,9 @@ fn mirror_invalidates_verbatim_dwg_geometry_records() {
             Vector3::UNIT_X,
             Vector3::UNIT_Y,
         ))),
-        EntityType::Mesh(Box::new(Mesh::new())),
-        EntityType::PolyfaceMesh(Box::new(PolyfaceMesh::new())),
-        EntityType::Shape(Box::new(Shape::new())),
+        EntityType::Mesh(Box::default()),
+        EntityType::PolyfaceMesh(Box::default()),
+        EntityType::Shape(Box::default()),
     ];
     for entity in &mut entities {
         entity.common_mut().raw_record = Some(raw.clone().into());

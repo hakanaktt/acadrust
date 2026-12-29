@@ -147,11 +147,10 @@ fn leader_annotation_link_vectors_and_color_survive_dxf_roundtrip() {
 
 #[test]
 fn view_border_and_section_symbol_keep_their_kind_in_dxf_entities_section() {
-    use acadrust::entities::{SectionSymbol, ViewBorder};
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::ViewBorder(Box::new(ViewBorder::default())))
+    doc.add_entity(EntityType::ViewBorder(Box::default()))
         .unwrap();
-    doc.add_entity(EntityType::SectionSymbol(Box::new(SectionSymbol::default())))
+    doc.add_entity(EntityType::SectionSymbol(Box::default()))
         .unwrap();
     let rt = dxf_roundtrip(&doc);
     assert!(rt

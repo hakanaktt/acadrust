@@ -407,7 +407,7 @@ pub(crate) fn split(doc: &mut CadDocument) {
         let mut lines = split_attdef(doc, &a).into_iter();
         let first = lines.next().expect("one line at least");
         if let Some(EntityType::AttributeDefinition(e)) = doc.get_entity_mut(a.common.handle) {
-            *e = Box::new(first);
+            **e = first;
         }
         let mut after = a.common.handle;
         for line in lines {

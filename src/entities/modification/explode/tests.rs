@@ -11,15 +11,15 @@ fn test_atomic_entities_return_empty() {
     let point = EntityType::Point(Point::new());
     assert!(point.flatten().is_empty());
 
-    let text = EntityType::Text(Box::new(Text::new()));
+    let text = EntityType::Text(Box::default());
     assert!(text.flatten().is_empty());
 }
 
 #[test]
 fn test_native_standalone_refusal_rules() {
     assert!(EntityType::Circle(Circle::new()).explode().is_empty());
-    assert!(EntityType::Ellipse(Box::new(Ellipse::new())).explode().is_empty());
-    assert!(EntityType::Spline(Box::new(Spline::new())).explode().is_empty());
+    assert!(EntityType::Ellipse(Box::default()).explode().is_empty());
+    assert!(EntityType::Spline(Box::default()).explode().is_empty());
     assert!(EntityType::Solid(Box::new(Solid::new(
         Vector3::ZERO,
         Vector3::UNIT_X,
