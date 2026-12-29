@@ -313,7 +313,7 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     // Written back as it was onto the records as its taking back left them
     // (nothing changed them since), those records go back as they were:
     // their own digits and stamps.
-    let restore: Vec<(Handle, Result<ObjectType, EntityType>)> = match (same.is_some(), handles.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy))) {
+    let mut restore: Vec<(Handle, Result<ObjectType, EntityType>)> = match (same.is_some(), handles.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy))) {
         (true, Some(r)) => r
             .objects
             .iter()
@@ -386,6 +386,12 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
             (copy, lines, doc.allocate_handle())
         }
     };
+    // The feature lines, the grading and the face it held name edges and
+    // faces by the container's ids. Those come out as they were only while
+    // the container is the one the taking back left: a feature line drawn
+    // since, or a neighbour not written again, shifts them.
+    let ids_kept = as_was.is_some() && restore.iter().any(|(h, _)| *h == container);
+    restore.retain(|(h, _)| ids_kept || as_was.is_some() && *h == g.criteria);
     // The container's references.
     let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
     // A closed footprint's inside face: the grading it holds (its graph
@@ -467,7 +473,7 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     }
     doc.civil_session_graded.extend(new.new_edges().into_iter().map(|e| (container.value(), e)));
     if let Some(as_was) = as_was {
-        for e in as_was.entities {
+        for e in as_was.entities.into_iter().filter(|_| ids_kept) {
             if let Some(at) = doc.get_entity_mut(e.common().handle) {
                 *at = e;
             }
@@ -4197,5 +4203,98 @@ mod tests {
         assert_eq!(count(|c| matches!(c, AsmClass::Coedge { partner, .. } if *partner >= 0)), shared);
         // Nothing to fill in a sliver.
         assert!(ear_clip(&[p(0.0, 0.0), p(1.0, 0.0), p(2.0, 0.0)]).is_none());
+    }
+
+    /// A grading taken back when a drawing is opened and written again on
+    /// save: as it was onto the same site, and with its new edges once a
+    /// feature line drawn in between took its old ones.
+    #[test]
+    fn a_grading_written_again_names_its_own_edges() {
+        use super::super::site::{add_feature_line, add_site};
+        use crate::types::Vector3;
+        let mut doc = CadDocument::new();
+        // The group's record is edited in place in the form the stages show:
+        // its class numbered below 0x2F0, its handles of two bytes.
+        doc.classes = Default::default();
+        while doc.allocate_handle().value() < 0x1000 {}
+        let site = add_site(&mut doc, "Site", "").unwrap();
+        let line = |doc: &mut CadDocument, name: &str, y: f64| add_feature_line(doc, site, name, &[Vector3::new(0.0, y, 10.0), Vector3::new(100.0, y, 10.0)], None).unwrap();
+        line(&mut doc, "First", -500.0);
+        let footprint = line(&mut doc, "Footprint", 0.0);
+        let [tree, group, style, criteria] = [0; 4].map(|_| doc.allocate_handle());
+        // The empty group as the application saves it.
+        put_object(&mut doc, "AECC_GRADING_GROUP", group, tree, Vec::new(), |w| {
+            for v in [0x8000_0007_u32 as i32, 0, 0, 0x40] {
+                w.write_bit_long(v);
+            }
+            bits(w, &"0".repeat(52));
+            bits(w, "10001000000001101011011101011011110111111001111101001110011101010101000111111");
+        }, Body { refs: vec![soft_pointer(site.value())], strings: vec!["Group".into(), String::new()] }).unwrap();
+        // No writer makes these two from nothing: their classes are the
+        // drawing's.
+        doc.classes.add_or_update(crate::classes::DxfClass::new("AECC_GRADING_STYLE", "AeccDbGradingStyle"));
+        doc.classes.add_or_update(crate::classes::DxfClass::new("AECC_GRADING_CRITERIA", "AeccDbGradingCriteria"));
+        put_object(&mut doc, "AECC_GRADING_STYLE", style, tree, Vec::new(), |w| w.write_bit_long(0), Body { refs: Vec::new(), strings: vec!["Style".into()] }).unwrap();
+        let target = GradeTarget::Distance { distance: 20.0, slope: 0.5 };
+        let mut keys = vec![(0x0D03_3001, KeyValue::Long(target.code()))];
+        keys.extend(target.copy_keys().iter().map(|&id| match id {
+            0x3004 | 0x3121 | 0x3122 => (0x0203_0000 | u32::from(id), KeyValue::Double(1.0)),
+            0x101E | 0x101F => (0x1303_0000 | u32::from(id), KeyValue::Raw(0)),
+            _ => (0x0D03_0000 | u32::from(id), KeyValue::Long(0)),
+        }));
+        let body = CriteriaBody { head: 1, first: Vec::new(), second: Vec::new(), tail_bit: true, tail: Vec::new(), keys };
+        put_object(&mut doc, "AECC_GRADING_CRITERIA", criteria, tree, Vec::new(), |w| body.write(w), Body { refs: vec![soft_pointer(0)], strings: vec!["Criteria".into(), String::new()] }).unwrap();
+        let g = GradeToDistance {
+            feature_line: footprint,
+            group,
+            criteria,
+            style,
+            fill_style: Handle::NULL,
+            left: true,
+            target,
+            daylight: vec![[0.0, 20.0, 20.0], [100.0, 20.0, 20.0]],
+            layer: "0".into(),
+            user: String::new(),
+            now: 1.7e9,
+            utc_offset: 0,
+            product: "acadrust".into(),
+            anchor: [50.0, 10.0, 15.0],
+            second_anchor: None,
+            range: None,
+        };
+        let grading = add_grading_to_distance(&mut doc, &g).unwrap();
+        let written = doc.clone();
+        let kept = remove_grading_to_distance_keeping(&mut doc, grading, &g).unwrap();
+        let edge = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Civil(a) => a.feature_line_edge(),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        let mut same = doc.clone();
+        assert_eq!(add_grading_to_distance_as(&mut same, &GradeToDistance { now: 1.8e9, ..g.clone() }, Some(&kept)).unwrap(), grading);
+        for h in kept.lines.iter().chain([&grading]) {
+            assert_eq!(same.get_entity(*h), written.get_entity(*h));
+        }
+        let container = Handle::new(match written.get_entity(footprint) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Civil(a) => a.feature_line_container().unwrap(),
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        });
+        for h in [container, criteria, kept.copy] {
+            assert_eq!(same.objects.get(&h), written.objects.get(&h));
+        }
+
+        let drawn = line(&mut doc, "Drawn since", 900.0);
+        assert_eq!(edge(&doc, drawn), edge(&written, kept.lines[0]), "the new line takes the edge id that came free");
+        assert_eq!(add_grading_to_distance_as(&mut doc, &g, Some(&kept)).unwrap(), grading);
+        let site_grading = super::super::site::site_gradings(&doc, container).into_iter().find(|x| x.grading == grading).unwrap();
+        let edges: Vec<_> = kept.lines.iter().map(|h| edge(&doc, *h).unwrap()).collect();
+        assert_eq!(edges, [site_grading.daylight_edge, site_grading.start_edge, site_grading.end_edge]);
+        assert!(!edges.contains(&edge(&doc, drawn).unwrap()));
     }
 }
