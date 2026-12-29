@@ -1143,6 +1143,50 @@ mod tests {
         assert_eq!(after.names, [Some("First".into()), None, Some(String::new()), Some("Added".into())]);
     }
 
+    /// A renamed group: its name and a fresh tag in both records, the rest
+    /// of them bit for bit, beside a member without a name.
+    #[test]
+    fn a_renamed_group_keeps_its_record_and_its_place() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let first = add_grading_group_named(&mut doc, "First").unwrap();
+        let second = add_grading_group_named(&mut doc, "Second").unwrap();
+        let tree = root_node(&doc, 259).unwrap();
+        let nameless = doc.allocate_handle().value();
+        rewrite_object(&mut doc, tree, |w| {
+            for v in [KEY_GRADING_GROUPS as u32, 3, 0x8000_0001, 3, 0x8000_0002, 0] {
+                w.write_bit_long(v as i32);
+            }
+            bits(w, TREE_TAIL);
+        }, Body {
+            refs: vec![soft_owner(first.value()), soft_owner(nameless), soft_owner(second.value()), soft_pointer(0)],
+            strings: vec![String::new(), "First".into(), "Second".into()],
+        }).unwrap();
+        let (group, listed) = (arch(&doc, first), arch(&doc, tree));
+
+        // Refused, and nothing is written: no name, a name in use, no group.
+        set_grading_group_name(&mut doc, first, "").unwrap_err();
+        set_grading_group_name(&mut doc, first, "Second").unwrap_err();
+        set_grading_group_name(&mut doc, tree, "Tree").unwrap_err();
+        set_grading_group_name(&mut doc, first, "First").unwrap();
+        assert_eq!((arch(&doc, first), arch(&doc, tree)), (group.clone(), listed));
+
+        // The names are compared as they are spelled.
+        set_grading_group_name(&mut doc, first, "SECOND").unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        for doc in [&doc, &back] {
+            let record = arch(doc, first);
+            let Some(GradingGroupRecord::Group(g)) = record.grading_group() else { panic!("not a group") };
+            assert_eq!((g.name.as_str(), g.name_tag), ("SECOND", 4));
+            assert_eq!(main_bits(&record), expected_group_bits(4));
+            assert_eq!((record.owner, record.typed_handles()), (group.owner, group.typed_handles()));
+            let t = tree_members(doc, tree).unwrap();
+            assert_eq!(t.members, [(4, first.value()), (3, nameless), (2, second.value())]);
+            assert_eq!(t.names, [Some("SECOND".into()), None, Some("Second".into())]);
+        }
+    }
+
     /// A written named group round-trips, and its saved bits — and the
     /// tree's — are the application's own fresh-creation records bit for
     /// bit (the named-group capture's 0x1e55 group and 0xc04 tree forms).
