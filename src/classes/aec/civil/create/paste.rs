@@ -202,6 +202,12 @@ pub fn set_tin_surface_definitions(doc: &mut CadDocument, surface: Handle, defin
 /// [`set_tin_surface_definitions`]).
 pub fn set_tin_surface_triangles(doc: &mut CadDocument, surface: Handle, geometry: &[TinDefinition]) -> Result<(), DxfError> {
     let (own, auto) = definitions_of(doc, surface).ok_or_else(|| invalid("not a TIN surface whose definitions are read"))?;
+    triangulate_as(doc, surface, geometry, &own, auto)
+}
+
+/// Writes a TIN surface with the triangles `geometry` builds and the
+/// definitions `own`; name, description, style and elevation ranges stay.
+fn triangulate_as(doc: &mut CadDocument, surface: Handle, geometry: &[TinDefinition], own: &[TinDefinition], auto: bool) -> Result<(), DxfError> {
     if !geometry.iter().all(|d| rebuildable(&d.operation)) || pasted(geometry).next().is_some() {
         return Err(invalid("the surface's geometry is not built from lines and boundaries kept in the drawing"));
     }
@@ -217,11 +223,28 @@ pub fn set_tin_surface_triangles(doc: &mut CadDocument, surface: Handle, geometr
     };
     let (tin, hidden, _) = rebuild(doc, geometry, TinCrossingElevation::UseNone)?;
     let ranges = kept_ranges(doc, surface);
-    write_surface(doc, common, &name, &description, &own, auto, &tin, &hidden, None, style, true)?;
+    write_surface(doc, common, &name, &description, own, auto, &tin, &hidden, None, style, true)?;
     if !ranges.is_empty() {
         put_ranges(doc, surface, &ranges)?;
     }
     Ok(())
+}
+
+/// Makes a TIN surface a grading group's automatic surface: its one
+/// definition becomes the grading group (source `group`), rebuilt
+/// automatically, as the application keeps the surface it makes for a
+/// group. The triangles stay those its present definitions build; name,
+/// description, style and elevation ranges stay. Refused when the surface
+/// is not a TIN surface whose definitions are read, when they cannot be
+/// built (see [`set_tin_surface_definitions`]), or when `group` is not a
+/// named grading group record.
+pub fn set_tin_surface_grading_group(doc: &mut CadDocument, surface: Handle, group: Handle) -> Result<(), DxfError> {
+    if !matches!(super::support::object(doc, group).and_then(|o| o.grading_group()), Some(crate::classes::aec::civil::GradingGroupRecord::Group(_))) {
+        return Err(invalid("not a named grading group record"));
+    }
+    let (geometry, _) = definitions_of(doc, surface).ok_or_else(|| invalid("not a TIN surface whose definitions are read"))?;
+    let own = TinDefinition { operation: TinOperation::GradingGroup, id: [0; 16], texts: vec![String::new()], sources: vec![group.value()] };
+    triangulate_as(doc, surface, &geometry, &[own], true)
 }
 
 /// Gives a TIN surface whose definitions are kept elsewhere (a corridor's

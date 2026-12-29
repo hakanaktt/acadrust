@@ -14,29 +14,26 @@
 //! members — and parse as no coded field; they are the class tail.
 //!
 //! A named grading group is the same class with the head `BL
-//! 0x80000000 | name tag`. The settings body a freshly created group
-//! stores decomposes (the 2026-11-29 named-group harvest: the capture's
-//! `NAMEDGROUP-CAPTURE-01` record, 203 main bits, against the short-layout
-//! tutorial records): after the head, everything is create-form constants
-//! —
+//! 0x80000000 | name tag`. An empty group is written in the short layout
+//! the application stores and resaves one in (the tutorial records, and
+//! its resave of a group written in the 2026-11-29 create form):
 //!
 //! ```text
 //! BS 0x04BE, BL 0x80000000 | name tag, BL 0, BL 0,
-//! BL 0x20 (byte form), BL 0x80 (four-byte form),
-//! 23 zero bits, BL 0, one 0 bit, the 77-bit class tail (203 bits)
-//! handles: the parcel (soft pointer; null when the group has no
-//!   gradings), then the member gradings (soft pointers)
+//! 010, BL 0, automatic surface bit, volume base bit,
+//! BD spacing, BD angle (195 bits)
+//! handles: the site (soft pointer; null for none), then the member
+//!   gradings (soft pointers)
 //! strings: [name, ""]
 //! ```
 //!
-//! The 77-bit tail ends every observed `AECC_GRADING_GROUP` record (the
-//! tree form's 139 bits carry it as their own tail). The other
-//! short-layout tutorial record stores the fourth word as a byte-form
-//! `BL 0x60` with a longer zero run — the same 137 bits after the two
-//! `BL 0`s, split differently — which stays outside the create form this
-//! module writes. The long layout (two constant words then a run that
-//! changes when the application recomputes the group) is per-record
-//! save-state and is not written.
+//! The `BL` after `010` is the number of member gradings: 0 in the short
+//! layout, a byte-form word in the long one (seen: 2 in the graded-site
+//! capture's group of two, 11 and 32 in larger groups; it grows by one
+//! with each grading added). The 2026-11-29 create form counted 1 with no
+//! member in its references. The 77-bit tail ending every observed record
+//! (the tree form's 139 bits carry it as their own tail) is the two
+//! doubles' last bits.
 //!
 //! A group WITH member gradings stores a different state region: the
 //! graded-site capture's fresh group (`Grading Group 1`, two member
@@ -121,12 +118,9 @@ const KEY_GRADING_GROUPS: i32 = 259;
 /// record of the samples.
 const TREE_TAIL: &str = "0101000000000000000000000000000000000000000000000000000000010010001000000001101011011101011011110111111001111101001110011101010101000111111";
 
-/// The named group's constant run after the `BL 0x80` word: 23 zero bits,
-/// a `BL 0` terminator, one 0 bit and the 77-bit class tail (103 bits).
-const GROUP_TAIL: &str = "0000000000000000000000010010001000000001101011011101011011110111111001111101001110011101010101000111111";
-
-/// The class tail every `AECC_GRADING_GROUP` form ends in (77 bits).
-const CLASS_TAIL: &str = "10001000000001101011011101011011110111111001111101001110011101010101000111111";
+/// A fresh group's tessellation spacing and angle (10, 3 degrees).
+const GROUP_SPACING: f64 = 10.0;
+const GROUP_ANGLE: f64 = 0.05235987755982989;
 
 // The with-members state region after the `BL 0x20` word: a byte-form
 // `BL 0`, a four-byte-form `BL 0` and the raw 16-bit word `0x00 04`
@@ -240,16 +234,37 @@ fn used_name_tags(doc: &CadDocument) -> Vec<u32> {
 /// given name, and lists it in the drawing's root group tree (adding the
 /// tree when the drawing has none). Returns the record's handle.
 ///
-/// The body is the application's own fresh-creation form: after the head
+/// The body is the application's own empty-group form: after the head
 /// name tag (chosen unused — the tree's member entry and the group head
-/// carry the same tag) the record is the create-form constants
-/// verbatim, the texts are `[name, ""]` and the handle stream is one
-/// null soft pointer (the parcel slot — the group has no gradings; no
+/// carry the same tag) the record is the short layout with both surface
+/// switches off, the texts are `[name, ""]` and the handle stream is one
+/// null soft pointer (the site slot — the group has no gradings; no
 /// writer of this crate produces a member grading with verified
 /// references, see `add_grading_minimal`). For a group whose member
 /// gradings exist, see [`add_grading_group_with_members`].
 pub fn add_grading_group_named(doc: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
     named_group(doc, name, &[], 0)
+}
+
+/// Whether `h` is a site record: an `AECC_PARCEL` that names itself and no
+/// site it lies in (a parcel is the same class and names its site).
+pub(super) fn is_site(doc: &CadDocument, h: Handle) -> bool {
+    matches!(
+        doc.get_entity(h),
+        Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Civil(a) if a.face_name().is_some() && a.parcel_site().is_none())
+    )
+}
+
+/// Writes a named grading group of the site `site` (an `AECC_PARCEL`
+/// site record): [`add_grading_group_named`] with the site in the record's
+/// first slot, as the application's own groups keep their site there and
+/// list a group under the site it names (a group without one is listed
+/// under none).
+pub fn add_grading_group_in_site(doc: &mut CadDocument, name: &str, site: Handle) -> Result<Handle, DxfError> {
+    if !is_site(doc, site) {
+        return Err(invalid("the grading group's site is not a site record"));
+    }
+    named_group(doc, name, &[], site.value())
 }
 
 /// Writes a named grading group listing existing member gradings: the
@@ -336,37 +351,21 @@ fn named_group(doc: &mut CadDocument, name: &str, gradings: &[u64], parcel: u64)
     let tag = (1u32..).find(|t| !used.contains(t)).ok_or_else(|| invalid("no free grading group name tag"))?;
     let handle = doc.allocate_handle();
     let tag_bits = (0x8000_0000u32 | tag) as i32;
-    let refs: Vec<Ref> = if gradings.is_empty() {
-        vec![soft_pointer(0)]
-    } else {
-        // The capture's fresh group: the parcel first, then each member
-        // grading, all soft pointers, no terminator.
-        let mut refs = vec![soft_pointer(parcel)];
-        refs.extend(gradings.iter().map(|g| soft_pointer(*g)));
-        refs
-    };
+    // The capture's fresh group: the parcel first, then each member
+    // grading, all soft pointers, no terminator.
+    let mut refs: Vec<Ref> = vec![soft_pointer(parcel)];
+    refs.extend(gradings.iter().map(|g| soft_pointer(*g)));
     put_object(doc, "AECC_GRADING_GROUP", handle, tree, Vec::new(), |w| {
         w.write_bit_long(tag_bits);
         w.write_bit_long(0);
         w.write_bit_long(0);
-        w.write_bit_long(0x20);
-        if gradings.is_empty() {
-            // 0x80 in the four-byte form the fresh-creation record stores
-            // (write_bit_long would pick the byte form for 128).
-            w.write_2bits(0);
-            w.write_raw_long(0x80);
-            bits(w, GROUP_TAIL);
-        } else {
-            // The with-members state region: byte-form 0, four-byte-form
-            // 0, the raw 16-bit word 0x00 04, the class tail.
-            w.write_2bits(1);
-            w.write_byte(0);
-            w.write_2bits(0);
-            w.write_raw_long(0);
-            w.write_byte(0x00);
-            w.write_byte(0x04);
-            bits(w, CLASS_TAIL);
-        }
+        // 010, the number of member gradings, both surface switches off,
+        // the default tessellation (see `GradingGroupSettings`).
+        bits(w, "010");
+        w.write_bit_long(gradings.len() as i32);
+        bits(w, "00");
+        w.write_bit_double(GROUP_SPACING);
+        w.write_bit_double(GROUP_ANGLE);
     }, Body { refs, strings: vec![name.to_string(), String::new()] })?;
     members.push((tag, handle.value()));
     names.push(Some(name.to_string()));
@@ -820,6 +819,9 @@ mod tests {
         (keys, tail)
     }
 
+    /// The class tail every `AECC_GRADING_GROUP` form ends in (77 bits).
+    const CLASS_TAIL: &str = "10001000000001101011011101011011110111111001111101001110011101010101000111111";
+
     #[test]
     fn sets_a_criterias_slopes_and_target_surface_in_place() {
         use crate::classes::aec::civil::alignment::KeyValue::{Double, Long, None as Valueless};
@@ -922,7 +924,7 @@ mod tests {
         format!("01{value:08b}")
     }
 
-    /// The named group's main stream as the application's fresh-creation
+    /// The named group's main stream as the application's short layout
     /// record stores it: version word, head tag, the constants, the tail.
     fn expected_group_bits(tag: u32) -> String {
         let mut bits = String::from("00");
@@ -932,12 +934,13 @@ mod tests {
         bits.push_str(&bl(0x8000_0000u32 | tag));
         bits.push_str("10");
         bits.push_str("10");
-        bits.push_str(&bl_byte(0x20));
-        bits.push_str("00");
-        for b in 0x80u32.to_le_bytes() {
-            write!(bits, "{b:08b}").unwrap();
+        bits.push_str("0101000");
+        for v in [GROUP_SPACING, GROUP_ANGLE] {
+            bits.push_str("00");
+            for b in v.to_le_bytes() {
+                write!(bits, "{b:08b}").unwrap();
+            }
         }
-        bits.push_str(GROUP_TAIL);
         bits
     }
 
@@ -1052,15 +1055,14 @@ mod tests {
         let class = back.classes.get_by_name("AECC_GRADING_GROUP").unwrap();
         assert_eq!(class.cpp_class_name, "AeccDbGradingGroup");
         assert_eq!(class.application_name, "AeccLand130");
-        // The group record: 203 main bits, the capture's fresh-creation
-        // form.
+        // The group record: 195 main bits, the application's short layout.
         let record = arch(&back, made);
         assert_eq!(record.cpp_class_name, "AeccDbGradingGroup");
         let Some(GradingGroupRecord::Group(group)) = record.grading_group() else { panic!("not a group") };
         assert_eq!(group.name, "PARITY-GGW-01");
         assert_eq!(group.name_tag, 1);
         assert_eq!(main_bits(&record), expected_group_bits(1));
-        assert_eq!(main_bits(&record).len(), 203);
+        assert_eq!(main_bits(&record).len(), 195);
         // The references: one null soft pointer (the parcel slot); the
         // texts: name, empty.
         assert_eq!(record.typed_handles(), [(0u64, 4u8)]);
@@ -1220,8 +1222,115 @@ mod tests {
 
     #[test]
     fn the_class_tails_agree() {
-        assert_eq!(&GROUP_TAIL[GROUP_TAIL.len() - 77..], CLASS_TAIL);
         assert!(TREE_TAIL.ends_with(CLASS_TAIL));
+    }
+
+    /// The word before the switches is the number of member gradings: a
+    /// group of one keeps it when its surfaces change, and the create form
+    /// that counted one without a member gets the short layout.
+    #[test]
+    fn a_groups_member_count_stays_when_its_surfaces_change() {
+        use super::super::{add_tin_surface, set_grading_group_surfaces};
+        use crate::types::Vector3;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let site = super::super::add_site(&mut doc, "GSite", "grading").unwrap();
+        let corners = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(10.0, 0.0, 2.0), Vector3::new(0.0, 10.0, 3.0)];
+        let [own, base] = ["Pad", "Ground"].map(|n| add_tin_surface(&mut doc, n, &corners, None).unwrap());
+        let grading = fresh_grading(&mut doc, site.value(), 9, [1, 1, 1], [1.0, 2.0, 3.0]);
+        let one = add_grading_group_with_members(&mut doc, "One", &[grading]).unwrap();
+        let at = 18 + 34 + 4;
+        let before = main_bits(&arch(&doc, one));
+        assert_eq!(&before[at..at + 15], "010010000000100", "010, one member, both switches off");
+        set_grading_group_surfaces(&mut doc, one, Some(own), Some(base)).unwrap();
+        let record = arch(&doc, one);
+        assert_eq!(&main_bits(&record)[at..at + 15], "010010000000111");
+        assert_eq!(record.typed_handles().iter().map(|r| r.0).collect::<Vec<_>>(), [site, grading, own, base].map(|h| h.value()));
+        set_grading_group_surfaces(&mut doc, one, None, None).unwrap();
+        assert_eq!(main_bits(&arch(&doc, one)), before);
+
+        // The 2026-11-29 create form of an empty group.
+        let old = add_grading_group_named(&mut doc, "Old").unwrap();
+        let short = main_bits(&arch(&doc, old));
+        rewrite_object(&mut doc, old, |w| {
+            for v in [0x8000_0002_u32 as i32, 0, 0] {
+                w.write_bit_long(v);
+            }
+            bits(w, "010010000000100");
+            w.write_bit_double(GROUP_SPACING);
+            w.write_bit_double(GROUP_ANGLE);
+        }, Body { refs: vec![soft_pointer(0)], strings: vec!["Old".into(), String::new()] }).unwrap();
+        assert_eq!(main_bits(&arch(&doc, old)).len(), 203);
+        set_grading_group_surfaces(&mut doc, old, Some(own), None).unwrap();
+        let record = arch(&doc, old);
+        assert_eq!(&main_bits(&record)[at..at + 7], "0101010");
+        set_grading_group_surfaces(&mut doc, old, None, None).unwrap();
+        assert_eq!(main_bits(&arch(&doc, old)), short);
+    }
+
+    /// A group names its site when it is written, or is given one later.
+    #[test]
+    fn a_group_names_its_site() {
+        use super::super::set_grading_group_site;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let site = super::super::add_site(&mut doc, "Site", "").unwrap();
+        let parcel = |doc: &CadDocument, h: Handle| match arch(doc, h).grading_group() {
+            Some(GradingGroupRecord::Group(g)) => g.parcel,
+            other => panic!("not a group: {other:?}"),
+        };
+        let made = add_grading_group_in_site(&mut doc, "Made", site).unwrap();
+        assert_eq!(parcel(&doc, made), Some(site.value()));
+        let bare = add_grading_group_named(&mut doc, "Bare").unwrap();
+        assert_eq!(parcel(&doc, bare), None);
+        let body = main_bits(&arch(&doc, bare));
+        // Only a site record is a site, and a refusal writes nothing.
+        set_grading_group_site(&mut doc, bare, made).unwrap_err();
+        add_grading_group_in_site(&mut doc, "Other", made).unwrap_err();
+        assert_eq!(parcel(&doc, bare), None);
+        set_grading_group_site(&mut doc, bare, site).unwrap();
+        assert_eq!((parcel(&doc, bare), main_bits(&arch(&doc, bare))), (Some(site.value()), body));
+        set_grading_group_site(&mut doc, bare, site).unwrap_err();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        assert_eq!([made, bare].map(|h| parcel(&back, h)), [Some(site.value()); 2]);
+    }
+
+    /// A surface made a group's own keeps its triangles, name and place;
+    /// its one definition is the group.
+    #[test]
+    fn a_surface_becomes_a_groups_automatic_surface() {
+        use super::super::{add_tin_surface, set_tin_surface_grading_group};
+        use crate::classes::aec::civil::TinOperation;
+        use crate::entities::{EntityType, ExtendedEntityData};
+        use crate::types::Vector3;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let group = add_grading_group_named(&mut doc, "Pad").unwrap();
+        let tree = arch(&doc, group).owner;
+        let points = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vector3::new(x, y, x));
+        let surface = add_tin_surface(&mut doc, "Pad", &points, None).unwrap();
+        let read = |doc: &CadDocument| match doc.get_entity(surface) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Civil(a) => (a.surface_name(), a.tin_surface().map(|t| t.triangles.len()), a.tin_definitions().unwrap()),
+                _ => panic!("not a civil record"),
+            },
+            _ => panic!("the surface is gone"),
+        };
+        let before = read(&doc);
+        assert!(before.1.is_some_and(|n| n > 0));
+        // The tree of the groups is no group.
+        set_tin_surface_grading_group(&mut doc, surface, tree).unwrap_err();
+        assert_eq!(read(&doc), before);
+        set_tin_surface_grading_group(&mut doc, surface, group).unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        for doc in [&doc, &back] {
+            let (name, triangles, (definitions, auto)) = read(doc);
+            assert_eq!((name, triangles, auto), (before.0.clone(), before.1, true));
+            assert_eq!(definitions.len(), 1);
+            assert_eq!((&definitions[0].operation, &definitions[0].sources), (&TinOperation::GradingGroup, &vec![group.value()]));
+        }
     }
 
     #[test]
