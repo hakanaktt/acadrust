@@ -367,9 +367,11 @@ pub struct DwgReadOptions {
     /// When `true`, entities are read without the verbatim bytes a DWG save
     /// copies for an unedited entity: `EntityCommon::raw_record`, and the raw
     /// EED of every XDATA block that decoded into a record. That saves memory
-    /// for read-only use. The model is the same; a DWG written from the
+    /// for read-only use. Entity records are the same; a DWG written from the
     /// document re-encodes those entities and their XDATA records instead of
-    /// copying the source bytes. Objects keep their raw data.
+    /// copying the source bytes. Objects keep their raw EED, but the decoded
+    /// `CadDocument::object_xdata` map is not built: the raw EED is still
+    /// written by a DWG save, while a DXF save leaves that object XDATA out.
     ///
     /// The default (`false`) keeps the bytes, so an unedited entity is saved
     /// byte for byte.
