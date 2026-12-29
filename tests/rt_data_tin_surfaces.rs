@@ -379,11 +379,57 @@ fn the_edit_refusals() {
     // the shell (a surface without a definitions block) is not updated
     let shell = add_empty_tin_surface(&mut doc, "Shell", None).unwrap();
     assert!(add_tin_surface_boundary(&mut doc, shell, TinBoundaryType::Outer, false, &[stray], 1.0, "B").is_err());
-    // at most 31 definitions: 30 appends fill the surface, the next refuses
-    for i in 0..30 {
-        let h = polyline(&mut doc, &[(50.0 + i as f64, 50.0), (60.0 + i as f64, 50.0), (60.0 + i as f64, 60.0), (50.0 + i as f64, 60.0)], true);
-        add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Hide, true, &[h], 1.0, &format!("B{i}")).unwrap();
+}
+
+/// Past 31 definitions the head packs the count in another way. The lines of
+/// a detached surface are kept as objects without a source.
+#[test]
+fn more_than_31_definitions_read_back_and_rebuild() {
+    surface_engine();
+    let line = |y: f64, z: f64| vec![Vector3::new(1.0, y, z), Vector3::new(99.0, y, z + 1.0)];
+    let mut definitions = vec![TinDefinition {
+        operation: TinOperation::AddPoints(vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(100.0, 0.0, 1.0),
+            Vector3::new(100.0, 100.0, 2.0),
+            Vector3::new(0.0, 100.0, 3.0),
+        ]),
+        id: [0; 16],
+        texts: vec![],
+        sources: vec![],
+    }];
+    for total in [31, 32, 33, 64, 154] {
+        while definitions.len() < total {
+            let k = definitions.len();
+            // Every other line as a detached surface keeps it.
+            let detached = k % 2 == 0;
+            let kept = TinLines { objects: u32::from(detached), polylines: vec![line(k as f64 * 0.5 + 1.0, k as f64)], mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
+            definitions.push(TinDefinition {
+                operation: TinOperation::Breaklines(TinBreaklineType::Standard, kept),
+                id: [0; 16],
+                texts: vec![format!("L{k}")],
+                sources: if detached { vec![0] } else { vec![] },
+            });
+        }
+        let mut doc = rt_data::rt_data_drawing();
+        let surface = add_tin_surface_with(&mut doc, "S", &definitions, true, None).unwrap();
+        let back = rt_data::rt_data_roundtrip(&doc);
+        let data = rt_data::rt_data_entities(&back, "AECC_TIN_SURFACE").into_iter().next().unwrap().1;
+        let (read, _) = data.tin_definitions().expect("definitions read back");
+        assert_eq!(read.len(), total);
+        for (got, want) in read.iter().zip(&definitions) {
+            assert_eq!((&got.operation, &got.texts, &got.sources), (&want.operation, &want.texts, &want.sources));
+        }
+        // One more is brought in, and the lines without a source stay.
+        let last = polyline(&mut doc, &[(1.0, 98.0), (99.0, 98.0)], false);
+        add_tin_surface_breakline(&mut doc, surface, TinBreaklineType::Standard, &[last], 1.0, 0.0, 0.0, 0.0, "one more").unwrap();
+        let (_, read, tin) = surface_of(&rt_data::rt_data_roundtrip(&doc));
+        assert_eq!(read.len(), total + 1);
+        for p in definitions.iter().flat_map(|d| match &d.operation {
+            TinOperation::Breaklines(_, l) => l.polylines.concat(),
+            _ => Vec::new(),
+        }) {
+            assert!(tin.vertices.iter().any(|v| v.position == p), "{total}: {p:?} is in the mesh");
+        }
     }
-    let h = polyline(&mut doc, &[(90.0, 90.0), (95.0, 90.0), (95.0, 95.0), (90.0, 95.0)], true);
-    assert!(add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Hide, true, &[h], 1.0, "B31").is_err());
 }
