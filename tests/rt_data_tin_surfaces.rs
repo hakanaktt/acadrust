@@ -12,7 +12,7 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::aec::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
+use acadrust::classes::aec::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, set_tin_surface_definitions, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
 use acadrust::entities::{EntityType, LwPolyline, LwVertex};
 use acadrust::types::{Handle, Vector2, Vector3};
 use acadrust::CadDocument;
@@ -379,11 +379,53 @@ fn the_edit_refusals() {
     // the shell (a surface without a definitions block) is not updated
     let shell = add_empty_tin_surface(&mut doc, "Shell", None).unwrap();
     assert!(add_tin_surface_boundary(&mut doc, shell, TinBoundaryType::Outer, false, &[stray], 1.0, "B").is_err());
-    // at most 31 definitions: 30 appends fill the surface, the next refuses
-    for i in 0..30 {
-        let h = polyline(&mut doc, &[(50.0 + i as f64, 50.0), (60.0 + i as f64, 50.0), (60.0 + i as f64, 60.0), (50.0 + i as f64, 60.0)], true);
+}
+
+/// The definitions head packs the count past 31: every one of them reads
+/// back, and the surface can be edited again.
+#[test]
+fn a_surface_holds_more_than_31_definitions() {
+    surface_engine();
+    let mut doc = rt_data::rt_data_drawing();
+    let (surface, _) = captured_surface(&mut doc);
+    let first = surface_of(&doc).1.len();
+    for i in 0..70 {
+        let x = 50.0 + i as f64;
+        let h = polyline(&mut doc, &[(x, 50.0), (x + 10.0, 50.0), (x + 10.0, 60.0), (x, 60.0)], true);
         add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Hide, true, &[h], 1.0, &format!("B{i}")).unwrap();
+        // Around both places where the count takes another whole 32.
+        if [30, 31, 32, 33, 63, 64, 65].contains(&(first + i + 1)) {
+            let back = rt_data::rt_data_roundtrip(&doc);
+            assert_eq!(surface_of(&back).1.len(), first + i + 1);
+        }
     }
-    let h = polyline(&mut doc, &[(90.0, 90.0), (95.0, 90.0), (95.0, 95.0), (90.0, 95.0)], true);
-    assert!(add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Hide, true, &[h], 1.0, "B31").is_err());
+    let back = rt_data::rt_data_roundtrip(&doc);
+    let (_, defs, tin) = surface_of(&back);
+    assert_eq!(defs.len(), first + 70);
+    for (i, d) in defs[first..].iter().enumerate() {
+        assert_eq!(d.texts, vec![format!("B{i}")]);
+    }
+    assert_eq!(tin.vertices.len(), surface_of(&doc).2.vertices.len());
+}
+
+/// A detached surface keeps each line as an object whose source is gone
+/// (null), the line itself with the definition: building it again uses it.
+#[test]
+fn a_line_whose_source_is_gone_is_built_from_the_definition() {
+    surface_engine();
+    let mut doc = rt_data::rt_data_drawing();
+    let (surface, _) = captured_surface(&mut doc);
+    let (mut defs, line) = (surface_of(&doc).1.clone(), vec![Vector3::new(31.25, 31.5, 7.0), Vector3::new(33.75, 32.5, 9.0)]);
+    let lines = TinLines { objects: 1, polylines: vec![line.clone()], mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
+    defs.push(TinDefinition { operation: TinOperation::Breaklines(TinBreaklineType::Standard, lines.clone()), id: [0; 16], texts: vec!["Legs".into()], sources: vec![0] });
+    set_tin_surface_definitions(&mut doc, surface, &defs, true).unwrap();
+    let back = rt_data::rt_data_roundtrip(&doc);
+    let (_, read, tin) = surface_of(&back);
+    assert_eq!(read.len(), defs.len());
+    let last = read.last().unwrap();
+    assert_eq!(last.operation, TinOperation::Breaklines(TinBreaklineType::Standard, lines));
+    assert_eq!(last.sources, vec![0]);
+    for p in &line {
+        assert!(tin.vertices.iter().any(|v| &v.position == p), "{p:?} in the mesh");
+    }
 }
