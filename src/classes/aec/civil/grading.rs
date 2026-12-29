@@ -276,19 +276,21 @@ pub struct GradingGroup {
     /// the surfaces, so the split is by class at the document level.
     pub references: Vec<u64>,
     /// The group's settings, when the body after the head reads as one
-    /// of the two observed layouts.
+    /// of the observed layouts.
     pub settings: Option<GradingGroupSettings>,
 }
 
 /// A named grading group's settings: its automatic surface's
-/// tessellation and, in the short layout, the two switches of the
-/// application's group dialog.
+/// tessellation and the two switches of the application's group dialog.
 ///
 /// ```text
-/// short layout: BL 0, BL 0, 5 constant bits (0 1 0 1 0),
+/// short layout:   BL 0, BL 0, 5 constant bits (0 1 0 1 0),
 ///   B automatic surface creation, B volume base surface,
 ///   BD spacing, BD angle
-/// long layout:  BL 0, BL 0, 7 bits, RC, BD spacing, BD angle
+/// long layout:    BL 0, BL 0, 13 bits, B automatic surface creation,
+///   B volume base surface, BD spacing, BD angle
+/// creator form:   BL 0, BL 0, BL 0, BL 0, two BD-coded words, 7 bits,
+///   then the long layout from its 13 bits
 /// ```
 ///
 /// The short layout is the application-saved form of every group of the
@@ -296,15 +298,25 @@ pub struct GradingGroup {
 /// descriptions, tessellations and switches: the spacing and angle
 /// follow the dialog's values with or without an automatic surface, the
 /// two bits follow the switches). The long layout is the one the
-/// crate's create writers store (the earlier captures' create form); its
-/// doubles read as the default tessellation (10 units, 3 degrees), its
-/// other bits carry no mapped field.
+/// crate's create writers store (the earlier captures' create form) and
+/// the one the application keeps for a group made with an automatic
+/// surface; its doubles read as the default tessellation (10 units, 3
+/// degrees) in the create form, and its two bits before the doubles
+/// follow the switches (both set on such a group; the base bit alone
+/// clears when the application turns the group's volume base surface
+/// off). The creator form is the one the application resaves a group in
+/// after an edit in its group dialog: the second word changes with each
+/// edit, the switches and doubles end the record as in the long layout
+/// (measured: the angle set to 6 degrees, then the spacing to 4, each read
+/// back from the doubles; the volume base surface turned off and on, read
+/// back from the base bit and the last reference).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradingGroupSettings {
-    /// Automatic surface creation (short layout only).
+    /// Automatic surface creation.
     pub automatic_surface: Option<bool>,
-    /// Volume base surface (short layout only).
+    /// Volume base surface: when set, the record's last reference is the
+    /// base surface.
     pub volume_base: Option<bool>,
     /// Tessellation spacing in drawing units.
     pub spacing: f64,
@@ -338,12 +350,26 @@ fn group_settings(data: &[u8], at: usize, start: usize, end: usize) -> Option<Gr
             return Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at });
         }
     }
-    // The long layout.
-    let mut long = Bits::new(data, after, end);
-    long.skip(7)?;
-    long.byte()?;
-    let (spacing, angle, doubles_at) = doubles(&mut long)?;
-    Some(GradingGroupSettings { automatic_surface: None, volume_base: None, spacing, angle, doubles_at })
+    // The long layout: 15 bits, the last two the switches.
+    let long = |pos: usize| -> Option<GradingGroupSettings> {
+        let mut long = Bits::new(data, pos, end);
+        long.skip(13)?;
+        let auto = long.bit()?;
+        let base = long.bit()?;
+        let (spacing, angle, doubles_at) = doubles(&mut long)?;
+        Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at })
+    };
+    // The creator form says so itself: two more BL 0 stand where the other
+    // layouts have the code 01 of their first word. Two BD-coded words and
+    // 7 bits follow, then the long layout.
+    let mut b = Bits::new(data, after, end);
+    if b.bit_long()? == 0 && b.bit_long()? == 0 {
+        b.bit_double()?;
+        b.bit_double()?;
+        b.skip(7)?;
+        return long(b.pos);
+    }
+    long(after)
 }
 
 /// Reads a grading group record: `data`/`start`/`end` is its class
@@ -564,6 +590,48 @@ mod tests {
         assert_eq!(group.creator.as_deref(), Some("user"));
         assert_eq!(group.parcel, None);
         assert_eq!(group.references, Vec::<u64>::new());
+    }
+
+    /// The bits of a `BD` in its full form.
+    fn bd(value: f64) -> String {
+        let mut bits = String::from("00");
+        for b in value.to_le_bytes() {
+            write!(bits, "{b:08b}").unwrap();
+        }
+        bits
+    }
+
+    /// The three layouts of a group's settings, each told by its own first
+    /// bits: the switches, the doubles and where the doubles stand.
+    #[test]
+    fn reads_a_groups_settings_in_every_layout() {
+        let read = |rest: &str| {
+            let b = bits_of(&format!("00 10111110 00000100 {} {rest}", bl(0x8000_0151)));
+            // The body ends with the angle, not with the padded byte.
+            let end = 18 + 34 + rest.chars().filter(|c| *c != ' ').count();
+            match group_record(&b, 0, end, &["Pad".to_string(), String::new()], &[0]) {
+                Some(GradingGroupRecord::Group(g)) => g.settings,
+                other => panic!("not a group: {other:?}"),
+            }
+        };
+        let (long, edited) = ("01 00100000 000", "10 10");
+        for (auto, base) in [(false, false), (true, false), (true, true)] {
+            let tail = format!("{}{} {} {}", u8::from(auto), u8::from(base), bd(4.0), bd(0.1));
+            // The words before the switches of the edited form change with
+            // each edit, in value and in length.
+            for (head, at) in [
+                (format!("10 10 01010 {tail}"), 7),
+                (format!("10 10 {long} {tail}"), 15),
+                (format!("10 10 {edited} {} {} 0100100 {long} {tail}", bd(2.5), bd(7.25)), 4 + 132 + 7 + 15),
+                (format!("10 10 {edited} 10 01 0100100 {long} {tail}"), 4 + 4 + 7 + 15),
+            ] {
+                let s = read(&head).unwrap_or_else(|| panic!("no settings: {head}"));
+                assert_eq!((s.automatic_surface, s.volume_base, s.spacing, s.angle), (Some(auto), Some(base), 4.0, 0.1), "{head}");
+                assert_eq!(s.doubles_at, 18 + 34 + 4 + at, "{head}");
+            }
+        }
+        // A body that ends elsewhere has no settings, not wrong ones.
+        assert_eq!(read(&format!("10 10 {edited} 10 01 0100100 {long} 11 {} {} 0", bd(4.0), bd(0.1))), None);
     }
 
     #[test]
