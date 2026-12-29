@@ -16,7 +16,6 @@ pub struct ExtendedEntity {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[expect(clippy::large_enum_variant, reason = "boxing a variant would change the public API of this enum")]
 pub enum ExtendedEntityData {
     Camera {
         view_handle: Handle,
