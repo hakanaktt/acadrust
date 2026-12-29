@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG read: an option to leave the object XDATA out** - `DwgReadOptions::skip_object_xdata` (`without_object_xdata()`) does not decode the extended data of objects and table records, for readers that only draw or query. On a drawing with 5.4 million such values that was 3 of 5 seconds. A DWG written from the document still carries it (#1997).
 - **DWG/DXF: rebuilding annotative objects leaves no data of what it removes** - the extended data of the scale layers stayed in `object_xdata` under handles the drawing no longer has, and the next save dropped it (#1988).
 - **DWG: the extended data of mesh vertices and faces is decoded** - it stayed as raw bytes, so a save across the text encodings (before R2007 and from R2007 on) lost it (#1895).
 - **An object added on reading leaves an attribute, a vertex or a face its handle** - an R12 drawing gets the default dictionaries when it is read, and one of them could take the handle of an attribute; a later save then lost one of the two (#1895).
