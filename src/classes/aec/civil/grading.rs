@@ -284,13 +284,12 @@ pub struct GradingGroup {
 /// tessellation and the two switches of the application's group dialog.
 ///
 /// ```text
-/// short layout:   BL 0, BL 0, 5 constant bits (0 1 0 1 0),
+/// BL 0, BL 0, 010, BL number of member gradings,
 ///   B automatic surface creation, B volume base surface,
 ///   BD spacing, BD angle
-/// long layout:    BL 0, BL 0, 13 bits, B automatic surface creation,
-///   B volume base surface, BD spacing, BD angle
+/// (short layout: no member, the BL is 10; long layout: its byte form)
 /// creator form:   BL 0, BL 0, BL 0, BL 0, two BD-coded words, 7 bits,
-///   then the long layout from its 13 bits
+///   then the same from its 010
 /// ```
 ///
 /// The short layout is the application-saved form of every group of the

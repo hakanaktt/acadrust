@@ -548,10 +548,7 @@ pub fn set_grading_group_site(doc: &mut CadDocument, group: Handle, site: Handle
     let Some(GradingGroupRecord::Group(_)) = a.grading_group() else {
         return Err(invalid("not a named grading group record"));
     };
-    if !matches!(
-        doc.get_entity(site),
-        Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(t) if t.dxf_name == "AECC_PARCEL")
-    ) {
+    if !super::grading::is_site(doc, site) {
         return Err(invalid("the grading group's site is not a site record"));
     }
     let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
@@ -609,11 +606,14 @@ pub fn set_grading_group_surfaces(doc: &mut CadDocument, group: Handle, surface:
     let from = b.pos;
     let mut kept: Vec<bool> = (from..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
     let mut d = start + s.doubles_at - from;
-    // The long layout's word 1 (the 2026-11-29 create form) is written as
-    // the short layout's BL 0, as the application resaves that form: with
-    // a switch on, the application does not load the group otherwise.
+    // The word before the switches counts the member gradings. The
+    // 2026-11-29 create form wrote 1 there for a group that lists none:
+    // that becomes BL 0, as the application resaves it (with a switch on
+    // it does not load the group otherwise). A group of one grading keeps
+    // its count.
     let one = [false, true, false, false, false, false, false, false, false, true];
-    if d >= 12 && kept[d - 12..d - 2] == one {
+    let empty = !g.references.iter().any(|h| is_grading_entity(doc, *h));
+    if empty && d >= 12 && kept[d - 12..d - 2] == one {
         kept.splice(d - 12..d - 2, [true, false]);
         d -= 8;
     }
