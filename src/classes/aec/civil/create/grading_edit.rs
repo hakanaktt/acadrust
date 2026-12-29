@@ -567,8 +567,17 @@ pub fn set_grading_group_surfaces(doc: &mut CadDocument, group: Handle, surface:
     b.bit_short().ok_or_else(|| invalid("the grading group's record does not read"))?;
     let from = b.pos;
     let mut kept: Vec<bool> = (from..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
-    kept[start + s.doubles_at - 2 - from] = surface.is_some();
-    kept[start + s.doubles_at - 1 - from] = base.is_some();
+    let mut d = start + s.doubles_at - from;
+    // The long layout's word 1 (the 2026-11-29 create form) is written as
+    // the short layout's BL 0, as the application resaves that form: with
+    // a switch on, the application does not load the group otherwise.
+    let one = [false, true, false, false, false, false, false, false, false, true];
+    if d >= 12 && kept[d - 12..d - 2] == one {
+        kept.splice(d - 12..d - 2, [true, false]);
+        d -= 8;
+    }
+    kept[d - 2] = surface.is_some();
+    kept[d - 1] = base.is_some();
     let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
     for on in [was, auto] {
         // Only a surface leaves the list: never a grading of the group.

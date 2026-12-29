@@ -14,29 +14,24 @@
 //! members — and parse as no coded field; they are the class tail.
 //!
 //! A named grading group is the same class with the head `BL
-//! 0x80000000 | name tag`. The settings body a freshly created group
-//! stores decomposes (the 2026-11-29 named-group harvest: the capture's
-//! `NAMEDGROUP-CAPTURE-01` record, 203 main bits, against the short-layout
-//! tutorial records): after the head, everything is create-form constants
-//! —
+//! 0x80000000 | name tag`. An empty group is written in the short layout
+//! the application stores and resaves one in (the tutorial records, and
+//! its resave of a group written in the 2026-11-29 create form):
 //!
 //! ```text
 //! BS 0x04BE, BL 0x80000000 | name tag, BL 0, BL 0,
-//! BL 0x20 (byte form), BL 0x80 (four-byte form),
-//! 23 zero bits, BL 0, one 0 bit, the 77-bit class tail (203 bits)
-//! handles: the parcel (soft pointer; null when the group has no
-//!   gradings), then the member gradings (soft pointers)
+//! 010, BL 0, automatic surface bit, volume base bit,
+//! BD spacing, BD angle (195 bits)
+//! handles: the site (soft pointer; null for none), then the member
+//!   gradings (soft pointers)
 //! strings: [name, ""]
 //! ```
 //!
-//! The 77-bit tail ends every observed `AECC_GRADING_GROUP` record (the
-//! tree form's 139 bits carry it as their own tail). The other
-//! short-layout tutorial record stores the fourth word as a byte-form
-//! `BL 0x60` with a longer zero run — the same 137 bits after the two
-//! `BL 0`s, split differently — which stays outside the create form this
-//! module writes. The long layout (two constant words then a run that
-//! changes when the application recomputes the group) is per-record
-//! save-state and is not written.
+//! The long layout stores a byte-form word where the short one has `BL 0`
+//! (seen: 1 in the 2026-11-29 create form, 11 and 32 in groups the
+//! application recomputed); it is per-record save-state and is not
+//! written. The 77-bit tail ending every observed record (the tree form's
+//! 139 bits carry it as their own tail) is the two doubles' last bits.
 //!
 //! A group WITH member gradings stores a different state region: the
 //! graded-site capture's fresh group (`Grading Group 1`, two member
@@ -121,9 +116,9 @@ const KEY_GRADING_GROUPS: i32 = 259;
 /// record of the samples.
 const TREE_TAIL: &str = "0101000000000000000000000000000000000000000000000000000000010010001000000001101011011101011011110111111001111101001110011101010101000111111";
 
-/// The named group's constant run after the `BL 0x80` word: 23 zero bits,
-/// a `BL 0` terminator, one 0 bit and the 77-bit class tail (103 bits).
-const GROUP_TAIL: &str = "0000000000000000000000010010001000000001101011011101011011110111111001111101001110011101010101000111111";
+/// A fresh group's tessellation spacing and angle (10, 3 degrees).
+const GROUP_SPACING: f64 = 10.0;
+const GROUP_ANGLE: f64 = 0.05235987755982989;
 
 /// The class tail every `AECC_GRADING_GROUP` form ends in (77 bits).
 const CLASS_TAIL: &str = "10001000000001101011011101011011110111111001111101001110011101010101000111111";
@@ -240,16 +235,31 @@ fn used_name_tags(doc: &CadDocument) -> Vec<u32> {
 /// given name, and lists it in the drawing's root group tree (adding the
 /// tree when the drawing has none). Returns the record's handle.
 ///
-/// The body is the application's own fresh-creation form: after the head
+/// The body is the application's own empty-group form: after the head
 /// name tag (chosen unused — the tree's member entry and the group head
-/// carry the same tag) the record is the create-form constants
-/// verbatim, the texts are `[name, ""]` and the handle stream is one
-/// null soft pointer (the parcel slot — the group has no gradings; no
+/// carry the same tag) the record is the short layout with both surface
+/// switches off, the texts are `[name, ""]` and the handle stream is one
+/// null soft pointer (the site slot — the group has no gradings; no
 /// writer of this crate produces a member grading with verified
 /// references, see `add_grading_minimal`). For a group whose member
 /// gradings exist, see [`add_grading_group_with_members`].
 pub fn add_grading_group_named(doc: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
     named_group(doc, name, &[], 0)
+}
+
+/// Writes a named grading group of the site `site` (an `AECC_PARCEL`
+/// site record): [`add_grading_group_named`] with the site in the record's
+/// first slot, as the application's own groups keep their site there and
+/// list a group under the site it names (a group without one is listed
+/// under none).
+pub fn add_grading_group_in_site(doc: &mut CadDocument, name: &str, site: Handle) -> Result<Handle, DxfError> {
+    if !matches!(
+        doc.get_entity(site),
+        Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PARCEL")
+    ) {
+        return Err(invalid("the grading group's site is not a site record"));
+    }
+    named_group(doc, name, &[], site.value())
 }
 
 /// Writes a named grading group listing existing member gradings: the
@@ -337,7 +347,7 @@ fn named_group(doc: &mut CadDocument, name: &str, gradings: &[u64], parcel: u64)
     let handle = doc.allocate_handle();
     let tag_bits = (0x8000_0000u32 | tag) as i32;
     let refs: Vec<Ref> = if gradings.is_empty() {
-        vec![soft_pointer(0)]
+        vec![soft_pointer(parcel)]
     } else {
         // The capture's fresh group: the parcel first, then each member
         // grading, all soft pointers, no terminator.
@@ -349,14 +359,15 @@ fn named_group(doc: &mut CadDocument, name: &str, gradings: &[u64], parcel: u64)
         w.write_bit_long(tag_bits);
         w.write_bit_long(0);
         w.write_bit_long(0);
-        w.write_bit_long(0x20);
         if gradings.is_empty() {
-            // 0x80 in the four-byte form the fresh-creation record stores
-            // (write_bit_long would pick the byte form for 128).
-            w.write_2bits(0);
-            w.write_raw_long(0x80);
-            bits(w, GROUP_TAIL);
+            // The short layout the application stores and resaves an empty
+            // group in: 010, BL 0, both surface switches off, the default
+            // tessellation (see `GradingGroupSettings`).
+            bits(w, "0101000");
+            w.write_bit_double(GROUP_SPACING);
+            w.write_bit_double(GROUP_ANGLE);
         } else {
+            w.write_bit_long(0x20);
             // The with-members state region: byte-form 0, four-byte-form
             // 0, the raw 16-bit word 0x00 04, the class tail.
             w.write_2bits(1);
@@ -922,7 +933,7 @@ mod tests {
         format!("01{value:08b}")
     }
 
-    /// The named group's main stream as the application's fresh-creation
+    /// The named group's main stream as the application's short layout
     /// record stores it: version word, head tag, the constants, the tail.
     fn expected_group_bits(tag: u32) -> String {
         let mut bits = String::from("00");
@@ -932,12 +943,13 @@ mod tests {
         bits.push_str(&bl(0x8000_0000u32 | tag));
         bits.push_str("10");
         bits.push_str("10");
-        bits.push_str(&bl_byte(0x20));
-        bits.push_str("00");
-        for b in 0x80u32.to_le_bytes() {
-            write!(bits, "{b:08b}").unwrap();
+        bits.push_str("0101000");
+        for v in [GROUP_SPACING, GROUP_ANGLE] {
+            bits.push_str("00");
+            for b in v.to_le_bytes() {
+                write!(bits, "{b:08b}").unwrap();
+            }
         }
-        bits.push_str(GROUP_TAIL);
         bits
     }
 
@@ -1220,7 +1232,6 @@ mod tests {
 
     #[test]
     fn the_class_tails_agree() {
-        assert_eq!(&GROUP_TAIL[GROUP_TAIL.len() - 77..], CLASS_TAIL);
         assert!(TREE_TAIL.ends_with(CLASS_TAIL));
     }
 
