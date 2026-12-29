@@ -278,14 +278,16 @@ pub struct GradingGroup {
 }
 
 /// A named grading group's settings: its automatic surface's
-/// tessellation and, in the short layout, the two switches of the
-/// application's group dialog.
+/// tessellation and the two switches of the application's group dialog.
 ///
 /// ```text
-/// short layout: BL 0, BL 0, 5 constant bits (0 1 0 1 0),
+/// short layout:   BL 0, BL 0, 5 constant bits (0 1 0 1 0),
 ///   B automatic surface creation, B volume base surface,
 ///   BD spacing, BD angle
-/// long layout:  BL 0, BL 0, 7 bits, RC, BD spacing, BD angle
+/// long layout:    BL 0, BL 0, 13 bits, B automatic surface creation,
+///   B volume base surface, BD spacing, BD angle
+/// creator form:   BL 0, BL 0, BL 0, BL 0, two BD-coded words, 7 bits,
+///   then the long layout from its 13 bits
 /// ```
 ///
 /// The short layout is the application-saved form of every group of the
@@ -293,15 +295,22 @@ pub struct GradingGroup {
 /// descriptions, tessellations and switches: the spacing and angle
 /// follow the dialog's values with or without an automatic surface, the
 /// two bits follow the switches). The long layout is the one the
-/// crate's create writers store (the earlier captures' create form); its
-/// doubles read as the default tessellation (10 units, 3 degrees), its
-/// other bits carry no mapped field.
+/// crate's create writers store (the earlier captures' create form) and
+/// the one the application keeps for a group made with an automatic
+/// surface; its doubles read as the default tessellation (10 units, 3
+/// degrees) in the create form, and its two bits before the doubles
+/// follow the switches (both set on such a group; the base bit alone
+/// clears when the application turns the group's volume base surface
+/// off). The creator form is the one the application resaves a group in
+/// after an edit in its group dialog: the second word changes with each
+/// edit, the switches and doubles end the record as in the long layout.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GradingGroupSettings {
-    /// Automatic surface creation (short layout only).
+    /// Automatic surface creation.
     pub automatic_surface: Option<bool>,
-    /// Volume base surface (short layout only).
+    /// Volume base surface: when set, the record's last reference is the
+    /// base surface.
     pub volume_base: Option<bool>,
     /// Tessellation spacing in drawing units.
     pub spacing: f64,
@@ -335,12 +344,26 @@ fn group_settings(data: &[u8], at: usize, start: usize, end: usize) -> Option<Gr
             return Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at });
         }
     }
-    // The long layout.
-    let mut long = Bits::new(data, after, end);
-    long.skip(7)?;
-    long.byte()?;
-    let (spacing, angle, doubles_at) = doubles(&mut long)?;
-    Some(GradingGroupSettings { automatic_surface: None, volume_base: None, spacing, angle, doubles_at })
+    // The long layout: 15 bits, the last two the switches.
+    let long = |pos: usize| -> Option<GradingGroupSettings> {
+        let mut long = Bits::new(data, pos, end);
+        long.skip(13)?;
+        let auto = long.bit()?;
+        let base = long.bit()?;
+        let (spacing, angle, doubles_at) = doubles(&mut long)?;
+        Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at })
+    };
+    long(after).or_else(|| {
+        // The creator form: BL 0, BL 0, two BD-coded words, 7 bits, then
+        // the long layout.
+        let mut b = Bits::new(data, after, end);
+        (b.bit_long()? == 0).then_some(())?;
+        (b.bit_long()? == 0).then_some(())?;
+        b.bit_double()?;
+        b.bit_double()?;
+        b.skip(7)?;
+        long(b.pos)
+    })
 }
 
 /// Reads a grading group record: `data`/`start`/`end` is its class

@@ -526,6 +526,71 @@ pub fn set_grading_group_settings(doc: &mut CadDocument, group: Handle, descript
     }
 }
 
+/// Turns a named grading group's volume base surface on (`Some`, the TIN
+/// surface the group's volumes are taken against) or off (`None`), or
+/// changes it; see [`GradingGroupSettings`].
+///
+/// The application's own edit (Grading Group Properties, the volume base
+/// surface switch on a group with an automatic surface) clears or sets
+/// the base bit before the doubles and drops or appends the base surface
+/// as the record's last reference; the rest of the body is carried over
+/// bit for bit. Refused, by name: a handle that is not a named grading
+/// group record; a group whose switches do not read; a base surface on a
+/// group without an automatic surface (the application's switch is off
+/// there); a base that is not a TIN surface; a rewritten record that
+/// does not read back to the base written.
+///
+/// [`GradingGroupSettings`]: crate::classes::aec::civil::GradingGroupSettings
+pub fn set_grading_group_base(doc: &mut CadDocument, group: Handle, base: Option<Handle>) -> Result<(), DxfError> {
+    let a = object(doc, group).ok_or_else(|| invalid("not a civil object"))?.clone();
+    let Some(GradingGroupRecord::Group(g)) = a.grading_group() else {
+        return Err(invalid("not a named grading group record"));
+    };
+    let s = g.settings.ok_or_else(|| invalid("the grading group's settings do not read"))?;
+    let (Some(auto), Some(was)) = (s.automatic_surface, s.volume_base) else {
+        return Err(invalid("the grading group's surface switches do not read"));
+    };
+    if let Some(b) = base {
+        if !auto {
+            return Err(invalid("a volume base surface needs the group's automatic surface"));
+        }
+        if !matches!(
+            doc.get_entity(b),
+            Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(t) if t.dxf_name == "AECC_TIN_SURFACE")
+        ) {
+            return Err(invalid("the volume base surface is not a TIN surface"));
+        }
+    }
+    let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the grading group's record does not read"))?;
+    let mut b = Bits::new(data, start, end);
+    b.bit_short().ok_or_else(|| invalid("the grading group's record does not read"))?;
+    let from = b.pos;
+    let mut kept: Vec<bool> = (from..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
+    kept[start + s.doubles_at - 1 - from] = base.is_some();
+    let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
+    if was && refs.pop().is_none_or(|r| r.1 == 0) {
+        return Err(invalid("the grading group's volume base surface reference does not read"));
+    }
+    if let Some(b) = base {
+        refs.push(soft_pointer(b.value()));
+    }
+    rewrite_object_keeping_handle_tail(doc, group, |w| {
+        for bit in &kept {
+            w.write_bit(*bit);
+        }
+    }, Body { refs, strings: a.decode().strings })?;
+    // The backstop: the written record reads back to the base.
+    match object(doc, group).and_then(|o| o.grading_group()) {
+        Some(GradingGroupRecord::Group(w))
+            if w.settings.is_some_and(|s| s.volume_base == Some(base.is_some()))
+                && (base.is_none() || w.references.last() == base.map(|b| b.value()).as_ref()) =>
+        {
+            Ok(())
+        }
+        _ => Err(invalid("the rewritten grading group does not read back to the base written")),
+    }
+}
+
 /// Deletes a grading (`grading`): removes its `AECC_GRADING` record and
 /// drops its 24-bit reference from the owning `AECC_GRADING_GROUP`'s
 /// handle stream — the application's grading deletes of the captured
@@ -950,7 +1015,7 @@ mod tests {
     }
 
     /// A created group reads in the long layout at the default
-    /// tessellation; the rewrite sets the description, spacing and angle,
+    /// tessellation, both switches off; the rewrite sets the description, spacing and angle,
     /// keeps the name and survives a DWG write and read.
     #[test]
     fn a_group_takes_a_description_and_tessellation() {
@@ -963,7 +1028,7 @@ mod tests {
         let g = group_of(&doc, h);
         assert_eq!(g.description, "");
         let s = g.settings.expect("the created group's settings read");
-        assert_eq!((s.automatic_surface, s.volume_base), (None, None));
+        assert_eq!((s.automatic_surface, s.volume_base), (Some(false), Some(false)));
         assert_eq!(s.spacing, 10.0);
         assert!((s.angle - 3f64.to_radians()).abs() < 1e-12, "{}", s.angle);
 
