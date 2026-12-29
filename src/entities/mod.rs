@@ -544,8 +544,11 @@ pub struct EntityCommon {
     /// byte-for-byte what the source file contained. The writer copies such
     /// records instead of re-encoding them (same target version only).
     pub raw_record: Option<std::sync::Arc<RawRecord>>,
-    /// The rarely set fields; `None` while all of them are empty.
-    pub(crate) extras: Option<Box<EntityExtras>>,
+    /// The box of the rarely set fields, `None` until one of them is written.
+    /// It is public so that code which accounts for every field can take this
+    /// struct and [`EntityExtras`] apart without `..`; to read or write one
+    /// field, use it as a field of this struct.
+    pub extras: Option<Box<EntityExtras>>,
 }
 
 /// The fields of [`EntityCommon`] that are empty on nearly every entity.
@@ -589,6 +592,12 @@ impl EntityExtras {
         plotstyle_handle: None,
         r12_metadata: None,
     };
+}
+
+impl Default for EntityExtras {
+    fn default() -> Self {
+        Self::EMPTY
+    }
 }
 
 impl std::ops::Deref for EntityCommon {
