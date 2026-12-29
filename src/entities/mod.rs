@@ -1146,6 +1146,16 @@ mod storage_data_tests {
     }
 
     #[test]
+    fn a_read_dwg_allocates_no_empty_extras() {
+        let mut document = crate::CadDocument::new();
+        document.add_entity(EntityType::Line(Line::new())).expect("line added");
+        let bytes = crate::DwgWriter::write_to_vec(&document).expect("write");
+        let read = crate::DwgReader::from_stream(std::io::Cursor::new(bytes)).read().expect("read");
+        assert!(read.entities().count() > 0);
+        assert!(read.entities().all(|entity| !entity.common().has_extras()));
+    }
+
+    #[test]
     fn entity_type_stays_narrow() {
         let size = size_of::<EntityType>();
         assert!(size <= 440, "EntityType is {size} bytes");
