@@ -479,6 +479,13 @@ impl SubentityData {
 
 /// Common entity data shared by all entities.
 ///
+/// The fields most entities leave empty (reactors, extension dictionary, style
+/// handles, proxy graphics, ...) live in [`EntityExtras`], which is only
+/// allocated once one of them is written. They read and write as if they were
+/// fields of this struct: `common.reactors.push(handle)`. Writing through a
+/// mutable borrow allocates even when the value stays empty, so a pass over
+/// many entities should look first (see [`has_extras`](Self::has_extras)).
+///
 /// With the `serde` feature, native references and flags are retained alongside
 /// the public appearance fields. Older field-named input (such as JSON) without
 /// these fields defaults optional references and `entity_mode` to `None`, and
@@ -486,6 +493,7 @@ impl SubentityData {
 /// Raw DWG records, graphic bytes and the derived data-store bit remain excluded.
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "wire::EntityCommon", into = "wire::EntityCommon"))]
 pub struct EntityCommon {
     /// Unique handle
     pub handle: Handle,
@@ -494,7 +502,6 @@ pub struct EntityCommon {
     /// DWG layer handle as read from the file. Preserved so consumers can tell
     /// an entity on layer "0" from one whose layer reference did not resolve
     /// (the DWG reader falls back to `layer = "0"` in that case).
-    #[cfg_attr(feature = "serde", serde(default))]
     pub layer_handle: Option<Handle>,
     /// Color
     pub color: Color,
@@ -504,69 +511,30 @@ pub struct EntityCommon {
     pub linetype: String,
     /// DWG linetype handle. Preserved so R13/R14 entities can round-trip
     /// non-ByLayer linetypes even when the table name cannot be resolved.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub linetype_handle: Option<Handle>,
     /// Linetype scale factor (default 1.0)
     pub linetype_scale: f64,
     /// Transparency
-    #[cfg_attr(feature = "serde", serde(default))]
     pub transparency: Transparency,
-    /// Named/color-book identity from DXF group code 430.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub color_name: Option<String>,
     /// Visibility flag
     pub invisible: bool,
     /// Extended data (XDATA)
     pub extended_data: crate::xdata::ExtendedData,
-    /// Raw entity graphic data bytes (stored for DWG round-trip; None otherwise).
-    #[cfg_attr(feature = "serde", serde(skip))]
-    pub graphic_data: Option<Vec<u8>>,
-    /// Reactor handles — objects attached as reactors ({ACAD_REACTORS})
-    pub reactors: Vec<Handle>,
-    /// Extended dictionary handle ({ACAD_XDICTIONARY}) — hard-owner handle to a Dictionary
-    pub xdictionary_handle: Option<Handle>,
     /// Owner handle (soft pointer, code 330)
     pub owner_handle: Handle,
-
-    // ── Native reference/round-trip fields ──
-    /// AcDbColor object handle for a color-book color — R2004+.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub color_book_handle: Option<Handle>,
-    /// Full visual-style override handle — R2010+; DXF code 348.
-    pub full_visual_style_handle: Option<Handle>,
-    /// Face visual-style override handle — R2010+.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub face_visual_style_handle: Option<Handle>,
-    /// Edge visual-style override handle — R2010+.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub edge_visual_style_handle: Option<Handle>,
     /// Material flags (BB: 00=bylayer, 01=byblock, 10=reserved, 11=handle) — R2007+
-    #[cfg_attr(feature = "serde", serde(default))]
     pub material_flags: u8,
-    /// Material handle (only valid when material_flags == 0b11) — R2007+; DXF code 347.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub material_handle: Option<Handle>,
     /// Shadow flags (RC) — R2007+
-    #[cfg_attr(feature = "serde", serde(default))]
     pub shadow_flags: u8,
     /// Plotstyle flags (BB: 00=bylayer, 01=byblock, 10=reserved, 11=handle) — R2000+
-    #[cfg_attr(feature = "serde", serde(default))]
     pub plotstyle_flags: u8,
-    /// Plotstyle handle (only valid when plotstyle_flags == 0b11) — R2000+
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub plotstyle_handle: Option<Handle>,
     /// Entity mode (0=owned, 1=paper, 2=model) — raw DWG value for round-trip
-    #[cfg_attr(feature = "serde", serde(default))]
     pub entity_mode: Option<u8>,
-    /// Native AC1009 viewport references retained across edits and DWG writes.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub r12_metadata: Option<R12EntityMetadata>,
     /// R2013+ `has_ds_data` bit: the entity's modeler geometry (3DSOLID/REGION/
     /// BODY/SURFACE) is stored as a SAB blob in the `AcDb:AcDsPrototype_1b`
     /// data-store section rather than inline. Set by the DWG reader; the writer
     /// re-derives it from the presence of ACIS data. Not part of the logical
     /// model, so skipped for serde.
-    #[cfg_attr(feature = "serde", serde(skip))]
     pub has_ds_data: bool,
     /// The exact merged-stream bytes this entity was decoded from (DWG only),
     /// with the framing the writer needs to re-emit them verbatim.
@@ -575,8 +543,192 @@ pub struct EntityCommon {
     /// the entity (`Clone`), so it is only ever present on an entity that is
     /// byte-for-byte what the source file contained. The writer copies such
     /// records instead of re-encoding them (same target version only).
-    #[cfg_attr(feature = "serde", serde(skip))]
     pub raw_record: Option<std::sync::Arc<RawRecord>>,
+    /// The rarely set fields; `None` while all of them are empty.
+    pub(crate) extras: Option<Box<EntityExtras>>,
+}
+
+/// The fields of [`EntityCommon`] that are empty on nearly every entity.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityExtras {
+    /// Named/color-book identity from DXF group code 430.
+    pub color_name: Option<String>,
+    /// Raw entity graphic data bytes (stored for DWG round-trip; None otherwise).
+    pub graphic_data: Option<Vec<u8>>,
+    /// Reactor handles — objects attached as reactors ({ACAD_REACTORS})
+    pub reactors: Vec<Handle>,
+    /// Extended dictionary handle ({ACAD_XDICTIONARY}) — hard-owner handle to a Dictionary
+    pub xdictionary_handle: Option<Handle>,
+    /// AcDbColor object handle for a color-book color — R2004+.
+    pub color_book_handle: Option<Handle>,
+    /// Full visual-style override handle — R2010+; DXF code 348.
+    pub full_visual_style_handle: Option<Handle>,
+    /// Face visual-style override handle — R2010+.
+    pub face_visual_style_handle: Option<Handle>,
+    /// Edge visual-style override handle — R2010+.
+    pub edge_visual_style_handle: Option<Handle>,
+    /// Material handle (only valid when material_flags == 0b11) — R2007+; DXF code 347.
+    pub material_handle: Option<Handle>,
+    /// Plotstyle handle (only valid when plotstyle_flags == 0b11) — R2000+
+    pub plotstyle_handle: Option<Handle>,
+    /// Native AC1009 viewport references retained across edits and DWG writes.
+    pub r12_metadata: Option<R12EntityMetadata>,
+}
+
+impl EntityExtras {
+    pub(crate) const EMPTY: Self = Self {
+        color_name: None,
+        graphic_data: None,
+        reactors: Vec::new(),
+        xdictionary_handle: None,
+        color_book_handle: None,
+        full_visual_style_handle: None,
+        face_visual_style_handle: None,
+        edge_visual_style_handle: None,
+        material_handle: None,
+        plotstyle_handle: None,
+        r12_metadata: None,
+    };
+}
+
+impl std::ops::Deref for EntityCommon {
+    type Target = EntityExtras;
+
+    fn deref(&self) -> &EntityExtras {
+        static EMPTY: EntityExtras = EntityExtras::EMPTY;
+        self.extras.as_deref().unwrap_or(&EMPTY)
+    }
+}
+
+impl std::ops::DerefMut for EntityCommon {
+    fn deref_mut(&mut self) -> &mut EntityExtras {
+        self.extras.get_or_insert_with(|| Box::new(EntityExtras::EMPTY))
+    }
+}
+
+/// The serialized form of [`super::EntityCommon`]: every field side by side.
+#[cfg(feature = "serde")]
+mod wire {
+    use super::{Color, Handle, LineWeight, R12EntityMetadata, Transparency};
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    pub(super) struct EntityCommon {
+        handle: Handle,
+        layer: String,
+        #[serde(default)]
+        layer_handle: Option<Handle>,
+        color: Color,
+        line_weight: LineWeight,
+        linetype: String,
+        #[serde(default)]
+        linetype_handle: Option<Handle>,
+        linetype_scale: f64,
+        #[serde(default)]
+        transparency: Transparency,
+        #[serde(default)]
+        color_name: Option<String>,
+        invisible: bool,
+        extended_data: crate::xdata::ExtendedData,
+        reactors: Vec<Handle>,
+        xdictionary_handle: Option<Handle>,
+        owner_handle: Handle,
+        #[serde(default)]
+        color_book_handle: Option<Handle>,
+        full_visual_style_handle: Option<Handle>,
+        #[serde(default)]
+        face_visual_style_handle: Option<Handle>,
+        #[serde(default)]
+        edge_visual_style_handle: Option<Handle>,
+        #[serde(default)]
+        material_flags: u8,
+        #[serde(default)]
+        material_handle: Option<Handle>,
+        #[serde(default)]
+        shadow_flags: u8,
+        #[serde(default)]
+        plotstyle_flags: u8,
+        #[serde(default)]
+        plotstyle_handle: Option<Handle>,
+        #[serde(default)]
+        entity_mode: Option<u8>,
+        #[serde(default)]
+        r12_metadata: Option<R12EntityMetadata>,
+    }
+
+    impl From<super::EntityCommon> for EntityCommon {
+        fn from(mut common: super::EntityCommon) -> Self {
+            let extras = common.extras.take().map_or(super::EntityExtras::EMPTY, |extras| *extras);
+            Self {
+                handle: common.handle,
+                layer: common.layer,
+                layer_handle: common.layer_handle,
+                color: common.color,
+                line_weight: common.line_weight,
+                linetype: common.linetype,
+                linetype_handle: common.linetype_handle,
+                linetype_scale: common.linetype_scale,
+                transparency: common.transparency,
+                color_name: extras.color_name,
+                invisible: common.invisible,
+                extended_data: common.extended_data,
+                reactors: extras.reactors,
+                xdictionary_handle: extras.xdictionary_handle,
+                owner_handle: common.owner_handle,
+                color_book_handle: extras.color_book_handle,
+                full_visual_style_handle: extras.full_visual_style_handle,
+                face_visual_style_handle: extras.face_visual_style_handle,
+                edge_visual_style_handle: extras.edge_visual_style_handle,
+                material_flags: common.material_flags,
+                material_handle: extras.material_handle,
+                shadow_flags: common.shadow_flags,
+                plotstyle_flags: common.plotstyle_flags,
+                plotstyle_handle: extras.plotstyle_handle,
+                entity_mode: common.entity_mode,
+                r12_metadata: extras.r12_metadata,
+            }
+        }
+    }
+
+    impl From<EntityCommon> for super::EntityCommon {
+        fn from(wire: EntityCommon) -> Self {
+            let extras = super::EntityExtras {
+                color_name: wire.color_name,
+                graphic_data: None,
+                reactors: wire.reactors,
+                xdictionary_handle: wire.xdictionary_handle,
+                color_book_handle: wire.color_book_handle,
+                full_visual_style_handle: wire.full_visual_style_handle,
+                face_visual_style_handle: wire.face_visual_style_handle,
+                edge_visual_style_handle: wire.edge_visual_style_handle,
+                material_handle: wire.material_handle,
+                plotstyle_handle: wire.plotstyle_handle,
+                r12_metadata: wire.r12_metadata,
+            };
+            let mut common = Self {
+                handle: wire.handle,
+                layer: wire.layer,
+                layer_handle: wire.layer_handle,
+                color: wire.color,
+                line_weight: wire.line_weight,
+                linetype: wire.linetype,
+                linetype_handle: wire.linetype_handle,
+                linetype_scale: wire.linetype_scale,
+                transparency: wire.transparency,
+                invisible: wire.invisible,
+                extended_data: wire.extended_data,
+                owner_handle: wire.owner_handle,
+                material_flags: wire.material_flags,
+                shadow_flags: wire.shadow_flags,
+                plotstyle_flags: wire.plotstyle_flags,
+                entity_mode: wire.entity_mode,
+                has_ds_data: false,
+                raw_record: None,
+                extras: Some(Box::new(extras)),
+            };
+            common.release_empty_extras();
+            common
+        }
+    }
 }
 
 impl Clone for EntityCommon {
@@ -598,26 +750,16 @@ impl Clone for EntityCommon {
             linetype_handle,
             linetype_scale,
             transparency,
-            color_name,
             invisible,
             extended_data,
-            graphic_data,
-            reactors,
-            xdictionary_handle,
             owner_handle,
-            color_book_handle,
-            full_visual_style_handle,
-            face_visual_style_handle,
-            edge_visual_style_handle,
             material_flags,
-            material_handle,
             shadow_flags,
             plotstyle_flags,
-            plotstyle_handle,
             entity_mode,
-            r12_metadata,
             has_ds_data,
             raw_record: _,
+            extras,
         } = self;
         Self {
             handle: *handle,
@@ -629,26 +771,16 @@ impl Clone for EntityCommon {
             linetype_handle: *linetype_handle,
             linetype_scale: *linetype_scale,
             transparency: *transparency,
-            color_name: color_name.clone(),
             invisible: *invisible,
             extended_data: extended_data.clone(),
-            graphic_data: graphic_data.clone(),
-            reactors: reactors.clone(),
-            xdictionary_handle: *xdictionary_handle,
             owner_handle: *owner_handle,
-            color_book_handle: *color_book_handle,
-            full_visual_style_handle: *full_visual_style_handle,
-            face_visual_style_handle: *face_visual_style_handle,
-            edge_visual_style_handle: *edge_visual_style_handle,
             material_flags: *material_flags,
-            material_handle: *material_handle,
             shadow_flags: *shadow_flags,
             plotstyle_flags: *plotstyle_flags,
-            plotstyle_handle: *plotstyle_handle,
             entity_mode: *entity_mode,
-            r12_metadata: r12_metadata.clone(),
             has_ds_data: *has_ds_data,
             raw_record: None,
+            extras: extras.clone(),
         }
     }
 }
@@ -668,26 +800,16 @@ impl PartialEq for EntityCommon {
             linetype_handle,
             linetype_scale,
             transparency,
-            color_name,
             invisible,
             extended_data,
-            graphic_data,
-            reactors,
-            xdictionary_handle,
             owner_handle,
-            color_book_handle,
-            full_visual_style_handle,
-            face_visual_style_handle,
-            edge_visual_style_handle,
             material_flags,
-            material_handle,
             shadow_flags,
             plotstyle_flags,
-            plotstyle_handle,
             entity_mode,
-            r12_metadata,
             has_ds_data,
             raw_record: _,
+            extras,
         } = self;
         *handle == other.handle
             && *layer == other.layer
@@ -698,32 +820,24 @@ impl PartialEq for EntityCommon {
             && *linetype_handle == other.linetype_handle
             && *linetype_scale == other.linetype_scale
             && *transparency == other.transparency
-            && *color_name == other.color_name
             && *invisible == other.invisible
             && *extended_data == other.extended_data
-            && *graphic_data == other.graphic_data
-            && *reactors == other.reactors
-            && *xdictionary_handle == other.xdictionary_handle
             && *owner_handle == other.owner_handle
-            && *color_book_handle == other.color_book_handle
-            && *full_visual_style_handle == other.full_visual_style_handle
-            && *face_visual_style_handle == other.face_visual_style_handle
-            && *edge_visual_style_handle == other.edge_visual_style_handle
             && *material_flags == other.material_flags
-            && *material_handle == other.material_handle
             && *shadow_flags == other.shadow_flags
             && *plotstyle_flags == other.plotstyle_flags
-            && *plotstyle_handle == other.plotstyle_handle
             && *entity_mode == other.entity_mode
-            && *r12_metadata == other.r12_metadata
             && *has_ds_data == other.has_ds_data
+            && (extras.is_none() && other.extras.is_none() || **self == **other)
     }
 }
 
 impl EntityCommon {
     fn preserve_storage_data_from(&mut self, source: &Self) {
-        self.graphic_data = source.graphic_data.clone();
-        self.r12_metadata = source.r12_metadata.clone();
+        if self.has_extras() || source.has_extras() {
+            self.graphic_data = source.graphic_data.clone();
+            self.r12_metadata = source.r12_metadata.clone();
+        }
         self.has_ds_data = source.has_ds_data;
     }
 
@@ -731,6 +845,7 @@ impl EntityCommon {
     pub fn new() -> Self {
         EntityCommon {
             raw_record: None,
+            extras: None,
             handle: Handle::NULL,
             layer: "0".to_string(),
             layer_handle: None,
@@ -740,25 +855,27 @@ impl EntityCommon {
             linetype_handle: None,
             linetype_scale: 1.0,
             transparency: Transparency::BY_LAYER,
-            color_name: None,
             invisible: false,
             extended_data: crate::xdata::ExtendedData::new(),
-            graphic_data: None,
-            reactors: Vec::new(),
-            xdictionary_handle: None,
             owner_handle: Handle::NULL,
-            color_book_handle: None,
-            full_visual_style_handle: None,
-            face_visual_style_handle: None,
-            edge_visual_style_handle: None,
             material_flags: 0,
-            material_handle: None,
             shadow_flags: 0,
             plotstyle_flags: 0,
-            plotstyle_handle: None,
             entity_mode: None,
-            r12_metadata: None,
             has_ds_data: false,
+        }
+    }
+
+    /// Whether the rarely set fields are allocated. `false` means that all of
+    /// them are empty.
+    pub fn has_extras(&self) -> bool {
+        self.extras.is_some()
+    }
+
+    /// Give the memory of the rarely set fields back when all of them are empty.
+    pub fn release_empty_extras(&mut self) {
+        if self.extras.as_deref().is_some_and(|extras| *extras == EntityExtras::EMPTY) {
+            self.extras = None;
         }
     }
 
@@ -999,10 +1116,30 @@ mod storage_data_tests {
     }
 
     #[test]
+    fn rare_fields_are_allocated_on_the_first_write_only() {
+        let untouched = EntityCommon::new();
+        assert!(untouched.reactors.is_empty() && untouched.xdictionary_handle.is_none());
+        assert!(!untouched.has_extras());
+
+        let mut common = EntityCommon::new();
+        common.reactors.push(Handle::new(0x2A));
+        assert_eq!(common.reactors, [Handle::new(0x2A)]);
+        assert_ne!(common, untouched);
+        assert_eq!(common.clone(), common);
+
+        // Written and cleared again is the same as never written.
+        common.reactors.clear();
+        assert!(common.has_extras());
+        assert_eq!(common, untouched);
+        common.release_empty_extras();
+        assert!(!common.has_extras());
+    }
+
+    #[test]
     fn entity_type_stays_narrow() {
         let size = size_of::<EntityType>();
-        assert!(size <= 592, "EntityType is {size} bytes");
+        assert!(size <= 440, "EntityType is {size} bytes");
         let size = size_of::<EntityCommon>();
-        assert!(size <= 328, "EntityCommon is {size} bytes");
+        assert!(size <= 176, "EntityCommon is {size} bytes");
     }
 }

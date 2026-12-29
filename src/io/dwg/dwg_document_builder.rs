@@ -470,13 +470,9 @@ enum PendingVertexCommon {
 }
 
 fn split_subentity_common(common: EntityCommon) -> (String, Option<Box<SubentityData>>) {
-    let EntityCommon {
-        layer,
-        extended_data,
-        reactors,
-        xdictionary_handle,
-        ..
-    } = common;
+    let EntityCommon { layer, extended_data, extras, .. } = common;
+    let (reactors, xdictionary_handle) =
+        extras.map_or((Vec::new(), None), |extras| (extras.reactors, extras.xdictionary_handle));
     let data = SubentityData {
         extended_data,
         reactors,
@@ -505,23 +501,23 @@ impl PendingVertexCommon {
             Self::Full(common) => *common,
             // A malformed file may give a VERTEX_3D to a mesh owner.
             Self::Layer(layer, appearance, data) => {
-                let SubentityData {
-                    extended_data,
-                    reactors,
-                    xdictionary_handle,
-                } = data.map(|data| *data).unwrap_or_default();
-                EntityCommon {
+                let mut common = EntityCommon {
                     handle,
                     layer,
                     color: appearance.color,
                     invisible: appearance.invisible,
                     line_weight: appearance.line_weight,
                     linetype_scale: appearance.linetype_scale,
-                    extended_data,
-                    reactors,
-                    xdictionary_handle,
                     ..EntityCommon::new()
+                };
+                if let Some(data) = data {
+                    common.extended_data = data.extended_data;
+                    if !data.reactors.is_empty() || data.xdictionary_handle.is_some() {
+                        common.reactors = data.reactors;
+                        common.xdictionary_handle = data.xdictionary_handle;
+                    }
                 }
+                common
             }
         }
     }
@@ -9719,14 +9715,24 @@ fn map_entity_common(
     common.layer_handle = (data.layer_handle != 0).then(|| Handle::from(data.layer_handle));
     // Line weight (raw DWG index byte → LineWeight)
     common.line_weight = LineWeight::from_dwg_index(data.line_weight);
-    // Reactors
-    common.reactors = data.reactors.iter().map(|&h| Handle::from(h)).collect();
-    // XDictionary handle
-    common.xdictionary_handle = data.xdictionary_handle.map(Handle::from);
-    common.color_book_handle = data.color_book_handle.map(Handle::from);
-    common.full_visual_style_handle = data.full_visual_style_handle.map(Handle::from);
-    common.face_visual_style_handle = data.face_visual_style_handle.map(Handle::from);
-    common.edge_visual_style_handle = data.edge_visual_style_handle.map(Handle::from);
+    // EED raw bytes for DWG round-trip
+    common.extended_data.raw_dwg_eed = data.common.eed_raw.clone();
+    // The rarely set fields are only allocated when the record carries one.
+    let extras = EntityExtras {
+        color_name: None,
+        // Graphic data for DWG round-trip
+        graphic_data: data.graphic_data.clone(),
+        reactors: data.reactors.iter().map(|&h| Handle::from(h)).collect(),
+        xdictionary_handle: data.xdictionary_handle.map(Handle::from),
+        color_book_handle: data.color_book_handle.map(Handle::from),
+        full_visual_style_handle: data.full_visual_style_handle.map(Handle::from),
+        face_visual_style_handle: data.face_visual_style_handle.map(Handle::from),
+        edge_visual_style_handle: data.edge_visual_style_handle.map(Handle::from),
+        material_handle: data.material_handle.map(Handle::from),
+        plotstyle_handle: data.plotstyle_handle.map(Handle::from),
+        r12_metadata: None,
+    };
+    common.extras = (extras != EntityExtras::EMPTY).then(|| Box::new(extras));
     // Linetype (from flags + optional handle)
     // EntityCommon uses empty string for "ByLayer" convention
     common.linetype = match data.linetype_flags {
@@ -9742,17 +9748,11 @@ fn map_entity_common(
     };
     common.linetype_handle =
         (data.linetype_handle != 0).then(|| Handle::from(data.linetype_handle));
-    // EED raw bytes for DWG round-trip
-    common.extended_data.raw_dwg_eed = data.common.eed_raw.clone();
-    // Graphic data for DWG round-trip
-    common.graphic_data = data.graphic_data.clone();
     // DWG round-trip: preserve entity_mode, material/plotstyle/shadow flags
     common.entity_mode = Some(data.entity_mode);
     common.material_flags = data.material_flags;
-    common.material_handle = data.material_handle.map(Handle::from);
     common.shadow_flags = data.shadow_flags;
     common.plotstyle_flags = data.plotstyle_flags;
-    common.plotstyle_handle = data.plotstyle_handle.map(Handle::from);
     // R2013+: geometry-in-AcDs flag, needed to pair AcDs SAB blobs with the
     // right modeler entity in object-stream order.
     common.has_ds_data = data.has_ds_data;

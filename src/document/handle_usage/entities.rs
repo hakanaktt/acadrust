@@ -43,27 +43,30 @@ fn common(c: &EntityCommon, u: &mut HandleUsage) -> Result<()> {
         linetype_handle: _,
         linetype_scale: _,
         transparency: _,
-        color_name: _,
         invisible: _,
         extended_data: _,
+        owner_handle: _,
+        material_flags: _,
+        shadow_flags: _,
+        plotstyle_flags: _,
+        entity_mode: _,
+        has_ds_data: _,
+        raw_record: _,
+        extras: _,
+    } = c;
+    let EntityExtras {
+        color_name: _,
         graphic_data: _,
         reactors: _,
         xdictionary_handle: _,
-        owner_handle: _,
         color_book_handle: _,
         full_visual_style_handle: _,
         face_visual_style_handle: _,
         edge_visual_style_handle: _,
-        material_flags: _,
         material_handle: _,
-        shadow_flags: _,
-        plotstyle_flags: _,
         plotstyle_handle: _,
-        entity_mode: _,
         r12_metadata: _,
-        has_ds_data: _,
-        raw_record: _,
-    } = c;
+    } = &**c;
 
     if c.raw_record.is_some() {
         return Err(u.unsupported("common.raw_record"));

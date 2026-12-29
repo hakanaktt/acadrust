@@ -13,42 +13,12 @@ use crate::entities::hatch::{
     BoundaryEdge, BoundaryPath, EllipticArcEdge, Hatch, HatchStyleType, LineEdge,
     PolylineEdge, SplineEdge,
 };
-use crate::entities::{EntityCommon, EntityType, Line, Point};
-use crate::types::{Handle, Matrix3, Vector2, Vector3};
+use super::inherit_common;
+use crate::entities::{EntityType, Line, Point};
+use crate::types::{Matrix3, Vector2, Vector3};
 
 const EPS: f64 = 1.0e-9;
 const INTERSECTION_EPS: f64 = 1.0e-7;
-
-// Kept local so this module remains independently testable while the parent
-// dispatch is being wired.  Its fields intentionally match explode.rs's
-// shared `inherit_common` helper.
-fn inherit_common(source: &EntityCommon) -> EntityCommon {
-    EntityCommon {
-        handle: Handle::NULL,
-        layer: source.layer.clone(),
-        layer_handle: source.layer_handle,
-        color: source.color,
-        line_weight: source.line_weight,
-        linetype: source.linetype.clone(),
-        linetype_scale: source.linetype_scale,
-        transparency: source.transparency,
-        color_name: source.color_name.clone(),
-        color_book_handle: source.color_book_handle,
-        linetype_handle: source.linetype_handle,
-        full_visual_style_handle: source.full_visual_style_handle,
-        face_visual_style_handle: source.face_visual_style_handle,
-        edge_visual_style_handle: source.edge_visual_style_handle,
-        material_flags: source.material_flags,
-        material_handle: source.material_handle,
-        shadow_flags: source.shadow_flags,
-        plotstyle_flags: source.plotstyle_flags,
-        plotstyle_handle: source.plotstyle_handle,
-        entity_mode: source.entity_mode,
-        invisible: source.invisible,
-        owner_handle: source.owner_handle,
-        ..EntityCommon::new()
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
