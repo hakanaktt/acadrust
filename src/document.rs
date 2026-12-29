@@ -3911,6 +3911,7 @@ impl CadDocument {
 
     /// [`add_entity`](Self::add_entity), without the `Result` it never fails with.
     pub(crate) fn push_entity(&mut self, mut entity: EntityType) -> Handle {
+        entity.common_mut().release_empty_extras();
         entity.common_mut().raw_record = None; // (re)placed in the document: owner/handle may differ from the source bytes
                                                // Allocate a handle if the entity doesn't have one
         let handle = if entity.common().handle.is_null() {
@@ -5771,7 +5772,7 @@ impl CadDocument {
             ));
         }
 
-        if let Some(e) = self.get_entity_mut(entity) {
+        if let Some(e) = self.get_entity_mut(entity).filter(|e| e.common().has_extras()) {
             e.common_mut().reactors.retain(|&r| r != group_handle);
         }
 
@@ -5796,7 +5797,7 @@ impl CadDocument {
         };
 
         for &e in &group.entities {
-            if let Some(entity) = self.get_entity_mut(e) {
+            if let Some(entity) = self.get_entity_mut(e).filter(|e| e.common().has_extras()) {
                 entity.common_mut().reactors.retain(|&r| r != group_handle);
             }
         }
@@ -7748,11 +7749,13 @@ impl CadDocument {
             // look the definition up by this handle to find the file path).
             for entity in self.entities.iter_mut() {
                 let entity = Arc::make_mut(entity);
-                if let Some(handle) = entity.common_mut().color_book_handle.as_mut() {
-                    remap_object_handle(handle);
-                }
-                if let Some(handle) = entity.common_mut().xdictionary_handle.as_mut() {
-                    remap_object_handle(handle);
+                if let Some(extras) = entity.common_mut().extras.as_deref_mut() {
+                    if let Some(handle) = &mut extras.color_book_handle {
+                        remap_object_handle(handle);
+                    }
+                    if let Some(handle) = &mut extras.xdictionary_handle {
+                        remap_object_handle(handle);
+                    }
                 }
                 match entity {
                     EntityType::Insert(insert) => {

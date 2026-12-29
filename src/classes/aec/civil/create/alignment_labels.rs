@@ -600,14 +600,14 @@ fn add_label_group(
     }
     let owner = doc.header.model_space_block_handle;
     let handle = doc.allocate_handle();
-    let common = EntityCommon {
+    let mut common = EntityCommon {
         handle,
         owner_handle: owner,
         layer: layer.into(),
         layer_handle: Some(layer_handle),
-        graphic_data: label_group_graphic(group.kind),
         ..EntityCommon::default()
     };
+    common.graphic_data = label_group_graphic(group.kind);
     let mut refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment.value()), hard_pointer(style.value())];
     for _ in &group.labels {
         refs.push(hard_pointer(alignment.value()));

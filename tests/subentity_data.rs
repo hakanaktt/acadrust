@@ -1888,7 +1888,8 @@ mod handle_sweep {
                 }
                 EntityType::PolygonMesh(p) => {
                     for v in &mut p.vertices {
-                        set(&mut v.common.reactors, &mut v.common.xdictionary_handle);
+                        let extras = &mut *v.common;
+                        set(&mut extras.reactors, &mut extras.xdictionary_handle);
                     }
                     &mut p.seqend_data
                 }
@@ -1899,13 +1900,15 @@ mod handle_sweep {
                         .map(|v| &mut v.common)
                         .chain(p.faces.iter_mut().map(|f| &mut f.common))
                     {
-                        set(&mut common.reactors, &mut common.xdictionary_handle);
+                        let extras = &mut **common;
+                        set(&mut extras.reactors, &mut extras.xdictionary_handle);
                     }
                     &mut p.seqend_data
                 }
                 EntityType::Insert(p) => {
                     for a in &mut p.attributes {
-                        set(&mut a.common.reactors, &mut a.common.xdictionary_handle);
+                        let extras = &mut *a.common;
+                        set(&mut extras.reactors, &mut extras.xdictionary_handle);
                     }
                     &mut p.seqend_data
                 }

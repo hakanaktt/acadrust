@@ -30,7 +30,7 @@ pub(crate) fn in_linetype(common: &mut EntityCommon, handle: Handle) {
 /// Create a new [`EntityCommon`] that inherits visual properties from *source*
 /// but has [`Handle::NULL`] (the caller must allocate a real handle later).
 pub(crate) fn inherit_common(source: &EntityCommon) -> EntityCommon {
-    EntityCommon {
+    let mut common = EntityCommon {
         handle: Handle::NULL,
         layer: source.layer.clone(),
         layer_handle: source.layer_handle,
@@ -39,22 +39,26 @@ pub(crate) fn inherit_common(source: &EntityCommon) -> EntityCommon {
         linetype: source.linetype.clone(),
         linetype_scale: source.linetype_scale,
         transparency: source.transparency,
-        color_name: source.color_name.clone(),
-        color_book_handle: source.color_book_handle,
         linetype_handle: source.linetype_handle,
-        full_visual_style_handle: source.full_visual_style_handle,
-        face_visual_style_handle: source.face_visual_style_handle,
-        edge_visual_style_handle: source.edge_visual_style_handle,
         material_flags: source.material_flags,
-        material_handle: source.material_handle,
         shadow_flags: source.shadow_flags,
         plotstyle_flags: source.plotstyle_flags,
-        plotstyle_handle: source.plotstyle_handle,
         entity_mode: source.entity_mode,
         invisible: source.invisible,
         owner_handle: source.owner_handle,
         ..EntityCommon::new()
+    };
+    if source.has_extras() {
+        common.color_name = source.color_name.clone();
+        common.color_book_handle = source.color_book_handle;
+        common.full_visual_style_handle = source.full_visual_style_handle;
+        common.face_visual_style_handle = source.face_visual_style_handle;
+        common.edge_visual_style_handle = source.edge_visual_style_handle;
+        common.material_handle = source.material_handle;
+        common.plotstyle_handle = source.plotstyle_handle;
+        common.release_empty_extras();
     }
+    common
 }
 
 /// Normalize an angle into the range [0, 2π).

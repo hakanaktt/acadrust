@@ -114,7 +114,7 @@ fn same_application(a: &str, b: &str) -> bool {
 
 impl ExtendedData {
     /// Create a new extended data collection
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             records: Vec::new(),
             raw_dwg_eed: Vec::new(),
