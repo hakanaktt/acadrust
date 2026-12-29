@@ -4359,12 +4359,12 @@ impl<'a> DwgObjectWriter<'a> {
         match e.clip_type {
             WipeoutClipType::Rectangular => {
                 let defaults = [Vector2::new(-0.5, -0.5), Vector2::new(0.5, 0.5)];
-                for index in 0..2 {
+                for (index, &default) in defaults.iter().enumerate() {
                     self.writer.write_2raw_double(
                         e.clip_boundary_vertices
                             .get(index)
                             .copied()
-                            .unwrap_or(defaults[index]),
+                            .unwrap_or(default),
                     );
                 }
             }
@@ -4784,8 +4784,8 @@ impl<'a> DwgObjectWriter<'a> {
                 self.writer.write_cm_color(&ctx.block_content_color);
 
                 // BD (16) 47 - 16 doubles for transformation matrix
-                for i in 0..16 {
-                    self.writer.write_bit_double(ctx.transform_matrix[i]);
+                for &value in &ctx.transform_matrix {
+                    self.writer.write_bit_double(value);
                 }
             }
         }

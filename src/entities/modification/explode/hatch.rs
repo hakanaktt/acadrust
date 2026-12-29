@@ -274,6 +274,7 @@ fn emit_line(result: &mut Vec<EntityType>, a: Vector2, b: Vector2, hatch: &Hatch
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the output list, one pattern line's span and dash lengths, and the hatch the dashes inherit from")]
 fn emit_dashes(
     result: &mut Vec<EntityType>,
     origin: Vector2,
@@ -655,6 +656,7 @@ fn intersect_line_segment(p: Vector2, d: Vector2, e: &LineEdge, out: &mut Vec<f6
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the ray and the arc it intersects, plus the output list")]
 fn intersect_circle_arc(
     p: Vector2,
     d: Vector2,
@@ -1032,7 +1034,7 @@ fn interior_point(poly: &[Vector2]) -> Vector2 {
     let mut xs: Vec<f64> = (0..poly.len())
         .filter_map(|i| {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-            ((a.y > y) != (b.y > y)).then(|| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+            ((a.y > y) != (b.y > y)).then_some(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
         })
         .collect();
     xs.sort_by(f64::total_cmp);

@@ -538,8 +538,10 @@ fn render_mode_and_named_style_both_resolve() {
     assert_eq!(resolved.edges, EdgeMode::Facet);
     assert_eq!(resolved.face_color, FaceColorMode::Mono);
 
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::RenderMode(ViewportRenderMode::HiddenLine);
+    let mut options = CompileOptions {
+        visual_style: VisualStyleRequest::RenderMode(ViewportRenderMode::HiddenLine),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.visual_style.kind, StandardVisualStyle::Hidden);
 
@@ -569,8 +571,10 @@ fn conceptual_keeps_entity_and_layer_colors() {
     };
     doc.add_entity(EntityType::Solid(Box::new(solid))).unwrap();
 
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
 
     let line = scene
@@ -602,8 +606,10 @@ fn conceptual_faces_use_the_entity_palette_color() {
     solid.common.color = Color::Index(3);
     doc.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
 
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let image = match pollster::block_on(super::render_rgba(
         &doc,
         &View {
@@ -2703,9 +2709,10 @@ fn shaded_box_has_outward_normals_and_shared_edges() {
         crate::entities::acis::primitives::build_box([0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
     ))))
     .unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style =
-        VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.fallbacks.is_empty());
     assert!(!super::FALLBACK_KINDS.contains(&"Solid3D"));
@@ -3270,8 +3277,10 @@ fn closed_spheres_and_tori_get_a_gpu_analytic_surface() {
             crate::entities::acis::primitives::build_torus([0.0; 3], 6.0, 1.5),
         ))))
         .unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let scene = compile(&document, &options);
     assert_eq!(scene.fills.len(), 2);
     assert!(matches!(
@@ -3307,8 +3316,10 @@ fn analytic_sphere_silhouette_stays_on_the_circle() {
         crate::entities::acis::primitives::build_sphere([0.0; 3], 5.0),
     ))))
     .unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let width = 512u32;
     let height = 512u32;
     let view_height = 12.0;
@@ -3606,9 +3617,11 @@ fn trimmed_torus_fillet_has_shaded_faces_in_sat_and_sab_entities() {
                 EntityType::Solid3D(Box::new(entity))
             };
             doc.add_entity(entity).unwrap();
-            let mut options = CompileOptions::default();
-            options.visual_style =
-                VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges);
+            let options = CompileOptions {
+                visual_style:
+                    VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges),
+                ..CompileOptions::default()
+            };
             let scene = compile(&doc, &options);
             assert!(scene.fallbacks.is_empty());
             assert_eq!(
@@ -3685,8 +3698,10 @@ fn wireframe_style_draws_isolines_instead_of_faces() {
         crate::entities::acis::primitives::build_sphere([0.0, 0.0, 0.0], 5.0),
     ))))
     .unwrap();
-    let mut options = CompileOptions::default();
-    options.solid_style = SolidStyle::Wireframe;
+    let options = CompileOptions {
+        solid_style: SolidStyle::Wireframe,
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.fills.is_empty());
     assert!(scene.strokes.len() > 6, "isolines {}", scene.strokes.len());
@@ -3722,8 +3737,10 @@ fn shaded_style_draws_no_facet_edges() {
     ];
     mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
     doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     assert!(scene.strokes.is_empty(), "plain shaded style has no edges");
@@ -3741,8 +3758,10 @@ fn hidden_style_uses_background_faces_as_occluders() {
     ];
     mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
     doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Hidden);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Hidden),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     assert!(
@@ -3770,9 +3789,10 @@ fn mesh_and_light_have_dedicated_pictures() {
     light.position = Vector3::new(5.0, 5.0, 5.0);
     light.target = Vector3::new(0.0, 0.0, 0.0);
     doc.add_entity(EntityType::Light(Box::new(light))).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style =
-        VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.fallbacks.is_empty());
     assert!(!super::FALLBACK_KINDS
@@ -3810,8 +3830,10 @@ fn closer_face_wins_the_depth_test() {
     far.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
     doc.add_entity(EntityType::Mesh(Box::new(near))).unwrap();
     doc.add_entity(EntityType::Mesh(Box::new(far))).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded),
+        ..CompileOptions::default()
+    };
     let image = match pollster::block_on(super::render_rgba(
         &doc,
         &View {

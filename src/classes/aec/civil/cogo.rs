@@ -397,6 +397,9 @@ fn numbers(bits: &mut Bits<'_>) -> Option<Vec<u32>> {
     (0..n).map(|_| u32::try_from(bits.bit_long()?).ok()).collect()
 }
 
+/// A property's values by point number (text values `None`).
+type ValuesByNumber = Vec<(u32, Option<PropertyValue>)>;
+
 /// The fields of a point database (see the module docs).
 struct PointDatabase {
     records: Vec<(u32, Vector3, u16)>,
@@ -410,7 +413,7 @@ struct PointDatabase {
     again: Vec<i32>,
     described: Vec<(u32, i32)>,
     /// Property values: (key, values by number; text values `None`).
-    values: Vec<(i32, Vec<(u32, Option<PropertyValue>)>)>,
+    values: Vec<(i32, ValuesByNumber)>,
     /// Override slots: (slot, number, value).
     overrides: Vec<(usize, u32, f64)>,
     /// Slot 8: (number, dragged label components).

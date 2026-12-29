@@ -223,13 +223,13 @@ fn hand_built_body() -> SatDocument {
             SatPointer::new(face_base + fi as i32),
         );
     }
-    for fi in 0..FACES.len() {
+    for (fi, &surface) in surfaces.iter().enumerate() {
         let next_face = if fi + 1 < FACES.len() { SatPointer::new(face_base + fi as i32 + 1) } else { SatPointer::NULL };
         doc.add_face(
             next_face,
             SatPointer::new(loop_base + fi as i32),
             SatPointer::new(shell_idx),
-            SatPointer::new(surfaces[fi]),
+            SatPointer::new(surface),
             Sense::Forward,
             Sidedness::Single,
         );

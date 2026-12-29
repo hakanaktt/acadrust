@@ -313,6 +313,7 @@ pub fn balance_display_curve(
 /// not written, the application draws it when it regenerates the display.
 /// `group` must be a sample line group and `style` a mass haul line style
 /// this crate reads; `layer` (layer "0" when `None`) must exist.
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_mass_haul_line(
     doc: &mut CadDocument,
     group: Handle,

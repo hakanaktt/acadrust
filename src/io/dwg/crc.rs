@@ -1236,14 +1236,14 @@ pub fn dwg_ac21_page_checksum(seed: u32, data: &[u8]) -> u32 {
             sum1 += r[1] as u32;
             sum2 += sum1;
             // Remaining bytes (if 5, 6, or 7): sequential
-            for j in 4..remaining {
-                sum1 += r[j] as u32;
+            for &byte in &r[4..] {
+                sum1 += byte as u32;
                 sum2 += sum1;
             }
         } else {
             // 1–3 remaining bytes: sequential
-            for j in 0..remaining {
-                sum1 += r[j] as u32;
+            for &byte in r {
+                sum1 += byte as u32;
                 sum2 += sum1;
             }
         }

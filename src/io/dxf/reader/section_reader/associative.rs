@@ -1023,8 +1023,8 @@ fn read_surface(record: &AssocDxfRecord, kind: AssocSurfaceActionKind) -> AssocS
             value.distance = record.f64(section, 40, 0);
         }
         AssocSurfaceActionKind::Blend => {
-            for index in 0..5 {
-                value.flags[index] = record.bool(section, 290 + index as i32, 0);
+            for (index, flag) in value.flags.iter_mut().enumerate() {
+                *flag = record.bool(section, 290 + index as i32, 0);
             }
             value.status = record.i16(section, 72, 0);
             value.secondary_status = record.i16(section, 73, 0);
@@ -1118,7 +1118,7 @@ fn read_dimension_association_dxf(record: &AssocDxfRecord) -> AssocDimensionAsso
     let rotated_type = cursor.i32(71) as u8;
     let mut references: [Vec<AssocDimensionReference>; 4] = std::array::from_fn(|_| Vec::new());
     let mut total_references = 0usize;
-    'slots: for slot in 0..4 {
+    'slots: for (slot, slot_references) in references.iter_mut().enumerate() {
         if associativity & (1 << slot) == 0 {
             continue;
         }
@@ -1153,7 +1153,7 @@ fn read_dimension_association_dxf(record: &AssocDxfRecord) -> AssocDimensionAsso
                 (Vec::new(), 0, 0, Vec::new())
             };
             let has_last_point_reference = cursor.bool(75);
-            references[slot].push(AssocDimensionReference {
+            slot_references.push(AssocDimensionReference {
                 class_name,
                 osnap_type,
                 xrefs,

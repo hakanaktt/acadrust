@@ -195,9 +195,11 @@ fn test_collada_multi_material() {
 
 #[test]
 fn test_collada_scale_factor() {
-    let mut config = ImportConfig::default();
-    config.scale_factor = 100.0;
-    config.merge_vertices = false;
+    let config = ImportConfig {
+        scale_factor: 100.0,
+        merge_vertices: false,
+        ..ImportConfig::default()
+    };
 
     let importer =
         ColladaImporter::from_bytes(TRIANGLE_DAE.as_bytes().to_vec()).with_config(config);

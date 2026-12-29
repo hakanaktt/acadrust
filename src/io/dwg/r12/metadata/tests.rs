@@ -92,8 +92,10 @@ fn native_fixture(entity_bytes: &[u8], table_records: &[Vec<EntityRecord>; 10]) 
         table_bytes.extend(tables::TABLE_END[index]);
         address += payload.len() as u32 + 32;
     }
-    let mut variables = crate::document::HeaderVariables::default();
-    variables.handle_seed = 0x1000;
+    let variables = crate::document::HeaderVariables {
+        handle_seed: 0x1000,
+        ..Default::default()
+    };
     let mut bytes = header::write_header(
         &variables,
         layout,
@@ -371,8 +373,10 @@ fn new_insert_attributes_keep_viewports_without_allocated_child_handles() {
     block.handle = document.allocate_handle();
     document.block_records.add(block).unwrap();
     let mut insert = Insert::new("PART", Vector3::ZERO);
-    let mut attribute = AttributeEntity::default();
-    attribute.tag = "NEW".into();
+    let mut attribute = AttributeEntity {
+        tag: "NEW".into(),
+        ..AttributeEntity::default()
+    };
     attribute.common.r12_metadata = Some(R12EntityMetadata {
         viewport: Some(65535),
         child_viewports: Vec::new(),

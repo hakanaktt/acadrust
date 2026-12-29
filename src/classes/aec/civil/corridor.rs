@@ -19,7 +19,9 @@ use crate::types::Vector3;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-type Groups = Vec<Vec<Vec<(f64, Vector3)>>>;
+/// A baseline's feature line groups by point code: each group's pieces,
+/// each piece its (station, point) pairs.
+pub(super) type Groups = Vec<Vec<Vec<(f64, Vector3)>>>;
 
 /// How a region places stations along horizontal curves (region flags
 /// 0x1000 and 0x400; a region written before its corridor was ever saved
@@ -457,6 +459,10 @@ pub(super) const KEY_ALONG_TARGET_CURVES: u32 = 0x0C04_A621;
 pub(super) const KEY_CURVE_MID_ORDINATE: u32 = 0x0C04_A61E;
 pub(super) const KEY_TARGET_CURVE_MID_ORDINATE: u32 = 0x0C04_A620;
 
+/// One target entry of a region: (list, object count, farthest) per target
+/// item, `None` for an item that holds no object.
+type TargetEntry = Vec<Option<(usize, usize, bool)>>;
+
 /// What [`walk`] reads: the feature line groups of each baseline, the
 /// definition, and the counts naming it needs.
 #[derive(Default)]
@@ -481,7 +487,7 @@ struct Walked {
     region_stations: Vec<[(usize, u8); 2]>,
     /// Per region: its target entries, each a list of (list, object count)
     /// per target item, `None` for an item that holds no object.
-    region_items: Vec<Vec<Vec<Option<(usize, usize, bool)>>>>,
+    region_items: Vec<Vec<TargetEntry>>,
     /// The built stations in record order (see [`station`]).
     sections: Vec<RawSection>,
     /// The head's older form (`RC 32, RC, 2 bits`).

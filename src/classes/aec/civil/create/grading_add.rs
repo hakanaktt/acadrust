@@ -367,7 +367,7 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     // The handles, in the application's order: the copy, the daylight,
     // start and end feature lines (a closed footprint's daylight alone),
     // the grading.
-    let free = |h: &Handle| *h != Handle::NULL && doc.objects.get(h).is_none() && doc.get_entity(*h).is_none();
+    let free = |h: &Handle| *h != Handle::NULL && !doc.objects.contains_key(h) && doc.get_entity(*h).is_none();
     let kept = handles.filter(|k| {
         let mut all: Vec<Handle> = k.lines.iter().copied().chain([k.copy, k.grading]).collect();
         let n = all.len();
@@ -2222,7 +2222,7 @@ impl Container {
                 // The daylight's point strictly inside the straight segment
                 // from the point to its neighbour `k`.
                 let lies = |k: Option<usize>, from: usize| {
-                    k.and_then(&at).is_some_and(|q| {
+                    k.and_then(at).is_some_and(|q| {
                         let (u, w) = ([q[0] - p[0], q[1] - p[1]], [day[0] - p[0], day[1] - p[1]]);
                         let len2 = u[0] * u[0] + u[1] * u[1];
                         let t = (u[0] * w[0] + u[1] * w[1]) / len2;
@@ -3217,6 +3217,8 @@ fn face_solid(n: &Graded, g: &GradeToDistance, quads: &[[P3; 4]]) -> Vec<u8> {
 }
 
 type P3 = [f64; 3];
+/// A graph face's ring as `face_ring` builds it: its points and its segments.
+type FaceRing = (Vec<P3>, Vec<[P3; 2]>);
 
 fn sub(p: P3, q: P3) -> P3 {
     [p[0] - q[0], p[1] - q[1], p[2] - q[2]]
@@ -3369,6 +3371,7 @@ impl Solid {
 
     /// An outside corner's cone lump: about the corner `at`, the daylight's
     /// arc from `q1` to `q2` sweeping `sweep` counter-clockwise.
+    #[expect(clippy::too_many_arguments, reason = "the lump ids and the corner geometry of the cone lump it writes")]
     fn cone(&mut self, lump: i32, next_lump: i32, at: P3, q1: P3, q2: P3, sweep: f64, up: f64) {
         let centre = [at[0], at[1], q1[2]];
         let major = sub(q2, centre);
@@ -3565,8 +3568,8 @@ pub struct GradeInfill {
 /// inside face whose edge a feature line runs into):
 ///
 /// - The container: a group element (kind 2, word 0x300, its seventh word
-///   the face element) and a face element (kind 1, word 0x300, last word
-///   1) whose solid is the face cut in triangles between its nodes (a line
+///   the face element) and a face element (kind 1, word 0x300, last
+///   word 1) whose solid is the face cut in triangles between its nodes (a line
 ///   into the face among them), its tail the group element's; no keys,
 ///   nodes, edges or graph faces change.
 /// - The references: the group's block (two nulls, the style, a null, the
@@ -3597,7 +3600,7 @@ pub fn add_grading_infill(doc: &mut CadDocument, g: &GradeInfill) -> Result<Hand
         _ => 10.0,
     };
     // The face round the pick: the smallest ring holding it.
-    let mut best: Option<(f64, usize, (Vec<P3>, Vec<[P3; 2]>))> = None;
+    let mut best: Option<(f64, usize, FaceRing)> = None;
     for (k, f) in s.faces.iter().enumerate().skip(1) {
         let Some(ring) = face_ring(&s, f.id, spacing) else { continue };
         let area = ring_area(&ring.0);
@@ -3814,7 +3817,7 @@ fn head_words(bits: &[bool]) -> Option<[i32; 7]> {
 /// out and back, and each other ring of the face (a line inside it
 /// touching no edge, an island) joined to it by a line there and back to
 /// its nearest point in sight. `None` for a face whose sides do not close.
-fn face_ring(s: &Container, face: i32, spacing: f64) -> Option<(Vec<P3>, Vec<[P3; 2]>)> {
+fn face_ring(s: &Container, face: i32, spacing: f64) -> Option<FaceRing> {
     let mut sides: Vec<(i32, i32, f64)> = Vec::new();
     for e in &s.edges {
         // A closed edge's last point runs to its first.

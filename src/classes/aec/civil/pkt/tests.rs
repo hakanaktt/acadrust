@@ -4,6 +4,7 @@ fn common(id: i32, name: &str) -> PktCommon {
     PktCommon { activity_id: id, display_name: name.into(), show_errors: true, hint_size: Some("200,22.4".into()), view: None }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the point activity the tests build")]
 fn point(id: i32, name: &str, from: Option<&str>, link: Option<&str>, positioning: &str, args: &[(&str, &str, &str)], codes: &[&str], link_codes: &[&str]) -> PktActivity {
     let list = |c: &[&str]| (!c.is_empty()).then(|| c.iter().map(|s| s.to_string()).collect());
     PktActivity::Point(PktPoint {

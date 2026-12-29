@@ -60,8 +60,10 @@ fn drawing() -> (CadDocument, Handle) {
     data.dwg_handle_bits = handle_bits;
     data.dwg_type_code = class_number;
     data.dwg_source_version = Some(doc.version);
-    let mut common = EntityCommon::default();
-    common.handle = original;
+    let common = EntityCommon {
+        handle: original,
+        ..EntityCommon::default()
+    };
     let handle = doc
         .add_entity(EntityType::Extended(Box::new(ExtendedEntity {
             common,

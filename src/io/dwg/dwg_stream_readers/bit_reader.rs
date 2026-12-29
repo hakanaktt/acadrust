@@ -1361,10 +1361,10 @@ impl DwgBitReader {
         }
 
         let shift = 8 - self.bit_shift;
-        for i in 0..available {
+        for byte in &mut arr[..available] {
             let last_value = (self.last_byte as u32) << self.bit_shift;
-            self.last_byte = arr[i];
-            arr[i] = (last_value | ((self.last_byte as u32) >> shift)) as u8;
+            self.last_byte = *byte;
+            *byte = (last_value | ((self.last_byte as u32) >> shift)) as u8;
         }
     }
 

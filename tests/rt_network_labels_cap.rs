@@ -602,8 +602,8 @@ fn compare_lines(
             };
             out.push(format!(
                 "  reference {i}: crate ({cv:X},{cc}) target {} | app ({av:X},{ac}) target {} | {verdict}",
-                crate_targets.get(i).map(&target).unwrap_or_else(|| "-".into()),
-                app_targets.get(i).map(&target).unwrap_or_else(|| "-".into()),
+                crate_targets.get(i).map(target).unwrap_or_else(|| "-".into()),
+                app_targets.get(i).map(target).unwrap_or_else(|| "-".into()),
             ));
         }
     } else {

@@ -583,9 +583,11 @@ mod tests {
 
     #[test]
     fn test_attrib_translate() {
-        let mut attrib = AttributeEntity::default();
-        attrib.insertion_point = Vector3::new(10.0, 20.0, 0.0);
-        attrib.alignment_point = Vector3::new(10.0, 20.0, 0.0);
+        let mut attrib = AttributeEntity {
+            insertion_point: Vector3::new(10.0, 20.0, 0.0),
+            alignment_point: Vector3::new(10.0, 20.0, 0.0),
+            ..AttributeEntity::default()
+        };
 
         attrib.translate(Vector3::new(5.0, 5.0, 0.0));
 

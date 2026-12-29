@@ -35,14 +35,16 @@ fn fixture() -> CadDocument {
         .get_mut("Standard")
         .expect("style")
         .annotative = true;
-    let mut arc = DimensionArc::default();
-    arc.first_extension_point = Vector3::new(10.0, 0.0, 0.0);
-    arc.second_extension_point = Vector3::new(0.0, 10.0, 0.0);
-    arc.definition_point = Vector3::new(12.0, 12.0, 0.0);
-    arc.arc_end_parameter = std::f64::consts::FRAC_PI_2;
-    arc.has_leader = true;
-    arc.first_leader_point = Vector3::new(13.0, 13.0, 0.0);
-    arc.second_leader_point = Vector3::new(15.0, 15.0, 0.0);
+    let arc = DimensionArc {
+        first_extension_point: Vector3::new(10.0, 0.0, 0.0),
+        second_extension_point: Vector3::new(0.0, 10.0, 0.0),
+        definition_point: Vector3::new(12.0, 12.0, 0.0),
+        arc_end_parameter: std::f64::consts::FRAC_PI_2,
+        has_leader: true,
+        first_leader_point: Vector3::new(13.0, 13.0, 0.0),
+        second_leader_point: Vector3::new(15.0, 15.0, 0.0),
+        ..DimensionArc::default()
+    };
     let owner = document
         .add_entity(EntityType::Dimension(Box::new(Dimension::Arc(arc))))
         .expect("arc");

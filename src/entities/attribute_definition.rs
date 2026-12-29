@@ -556,9 +556,11 @@ mod tests {
 
     #[test]
     fn test_attdef_translate() {
-        let mut attdef = AttributeDefinition::default();
-        attdef.insertion_point = Vector3::new(10.0, 20.0, 0.0);
-        attdef.alignment_point = Vector3::new(10.0, 20.0, 0.0);
+        let mut attdef = AttributeDefinition {
+            insertion_point: Vector3::new(10.0, 20.0, 0.0),
+            alignment_point: Vector3::new(10.0, 20.0, 0.0),
+            ..AttributeDefinition::default()
+        };
 
         attdef.translate(Vector3::new(5.0, 5.0, 0.0));
 

@@ -510,6 +510,7 @@ impl DwgObjectWriter<'_> {
     /// record the application saved with a relative owner chunk, and the
     /// chunk is part of the bytes the captures prove.
     #[cfg(feature = "civil")]
+    #[expect(clippy::too_many_arguments, reason = "one argument per field of the object header it writes, plus the body writer")]
     pub(crate) fn encode_civil_object_with_owner_form(
         &mut self,
         type_code: i16,

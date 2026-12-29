@@ -101,7 +101,7 @@ fn parabola_a(param: i32, value: f64, sag: bool) -> Option<f64> {
         0x2002 => value / 100.0,
         _ => return None,
     };
-    (k > 0.0 && k.is_finite()).then(|| if sag { 1.0 } else { -1.0 } / (200.0 * k))
+    (k > 0.0 && k.is_finite()).then_some(if sag { 1.0 } else { -1.0 } / (200.0 * k))
 }
 
 fn sag_or_crest(flag: i32) -> Option<bool> {
@@ -792,6 +792,10 @@ pub struct OffsetProfile {
     pub anchors: Vec<(f64, [u8; 16])>,
 }
 
+/// An offset profile's data as [`after_entities`] reads it: its slope,
+/// its entity map and its parent anchors (see [`OffsetProfile`]).
+type OffsetData = (f64, Vec<(i32, Vec<i32>)>, Vec<(f64, [u8; 16])>);
+
 /// After a design profile's entity list: `2 bits 10`, its identifier (16
 /// bytes), then (`OFFSET_PRE`, `BD slope`, `OFFSET_MID`)
 ///
@@ -806,7 +810,7 @@ pub struct OffsetProfile {
 ///
 /// (a layout profile: slope 0 and every list empty). Returns the
 /// identifier and the offset data (`None` without regions).
-pub(super) fn after_entities(data: &[u8], start: usize, end: usize) -> Option<([u8; 16], Option<(f64, Vec<(i32, Vec<i32>)>, Vec<(f64, [u8; 16])>)>)> {
+pub(super) fn after_entities(data: &[u8], start: usize, end: usize) -> Option<([u8; 16], Option<OffsetData>)> {
     let (_, list) = section(data, start, end)?;
     let (_, at) = record_list_at(data, list, end)?;
     let mut bits = Bits::new(data, at, end);
@@ -881,9 +885,13 @@ pub(super) fn offset_profile(data: &[u8], start: usize, end: usize) -> Option<Of
     Some(OffsetProfile { source: 0, slope: slope?, offset: own[4], parent_length, entity_map, anchors })
 }
 
+/// A design profile's entity: id, kind, the points at its start, middle
+/// station and end, and its curve.
+type EntityPoints = (i32, ProfilePiece, [Vector2; 3], ProfileCurve);
+
 /// A design profile's entities in link order, run after run: id, kind, the
 /// points at its start, middle station and end, and its curve.
-pub(super) fn entity_points(data: &[u8], start: usize, end: usize) -> Option<Vec<(i32, ProfilePiece, [Vector2; 3], ProfileCurve)>> {
+pub(super) fn entity_points(data: &[u8], start: usize, end: usize) -> Option<Vec<EntityPoints>> {
     let mut out = Vec::new();
     for run in runs(data, start, end) {
         let segments = solve(&run)?;

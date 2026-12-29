@@ -1690,7 +1690,9 @@ pub fn set_profile_view_style(doc: &mut CadDocument, view: Handle, style: Handle
     // The record re-encoded: the untouched spans verbatim, the style
     // fields from the new style's values. The edits are disjoint; one
     // pass writes them in order.
-    let mut edits: Vec<((usize, usize), Box<dyn Fn(&mut DwgMergedWriter)>)> = vec![
+    /// Writes one field's new value over its span.
+    type FieldWrite = Box<dyn Fn(&mut DwgMergedWriter)>;
+    let mut edits: Vec<((usize, usize), FieldWrite)> = vec![
         (rel(spans.half_width), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double((hi.x - lo.x) / 2.0))),
         (rel(spans.height), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(hi.y - lo.y))),
         (rel(spans.title_offset), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(offset_y))),

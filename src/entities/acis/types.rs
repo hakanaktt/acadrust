@@ -1424,7 +1424,7 @@ impl<'a> SatIntCurve<'a> {
     pub fn support_in(
         &self,
         document: &SatDocument,
-    ) -> Option<(SatBSplineSurface, (usize, Vec<f64>, Vec<[f64; 3]>), f64)> {
+    ) -> Option<(SatBSplineSurface, PCurveSpline, f64)> {
         let open = self
             .record
             .tokens
@@ -1569,6 +1569,14 @@ fn read_knots(tokens: &[SatToken], position: &mut usize, count: i64, degree: usi
     }
     Some(knots)
 }
+
+/// A B-spline curve as decoded: degree, knots and homogeneous control
+/// points.
+type CurveSpline = (usize, Vec<f64>, Vec<[f64; 4]>);
+
+/// A parameter-space B-spline curve: degree, knots and homogeneous
+/// `(u, v, w)` control points.
+type PCurveSpline = (usize, Vec<f64>, Vec<[f64; 3]>);
 
 fn decode_bspline_curve(t: &[SatToken]) -> Option<(usize, Vec<f64>, Vec<[f64; 4]>)> {
     // An intcurve saves its spline ahead of its support surfaces and their
@@ -1738,7 +1746,7 @@ impl<'a> SatPCurve<'a> {
     fn referenced_bspline(
         &self,
         document: &SatDocument,
-    ) -> Option<((usize, Vec<f64>, Vec<[f64; 4]>), bool)> {
+    ) -> Option<(CurveSpline, bool)> {
         let selector = self
             .record
             .tokens
@@ -1967,7 +1975,7 @@ impl<'a> SatSplineSurface<'a> {
     pub fn revolution_in(
         &self,
         document: &SatDocument,
-    ) -> Option<((usize, Vec<f64>, Vec<[f64; 4]>), [f64; 3], [f64; 3])> {
+    ) -> Option<(CurveSpline, [f64; 3], [f64; 3])> {
         let tokens = scalar_tokens(self.definition_tokens(document)?);
         let name = tokens
             .iter()

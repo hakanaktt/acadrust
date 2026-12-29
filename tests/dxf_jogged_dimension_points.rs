@@ -7,11 +7,12 @@ use acadrust::{CadDocument, DxfReader, DxfWriter};
 use std::io::Cursor;
 
 fn jogged() -> DimensionLargeRadial {
-    let mut jogged = DimensionLargeRadial::default();
-    jogged.override_center = Vector3::new(1.0, 2.0, 0.0);
-    jogged.jog_point = Vector3::new(3.0, 4.0, 0.0);
-    jogged.chord_point = Vector3::new(10.0, 0.0, 0.0);
-    jogged
+    DimensionLargeRadial {
+        override_center: Vector3::new(1.0, 2.0, 0.0),
+        jog_point: Vector3::new(3.0, 4.0, 0.0),
+        chord_point: Vector3::new(10.0, 0.0, 0.0),
+        ..DimensionLargeRadial::default()
+    }
 }
 
 fn text_of(bytes: &[u8]) -> Vec<String> {

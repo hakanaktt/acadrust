@@ -35,6 +35,7 @@ pub(crate) use self::tables::TableRecovery;
 use self::traversal::{reassemble_sections, SectionRecords};
 use std::fmt::Write as _;
 
+#[expect(clippy::too_many_arguments, reason = "the section's location fields from the header and the context its records decode in")]
 fn section_records(
     data: &[u8],
     field_start: u32,

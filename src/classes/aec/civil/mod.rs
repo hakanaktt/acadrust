@@ -2649,7 +2649,7 @@ impl ToolsetEntity {
     /// Feature lines per baseline aligned to the corridor's point-code
     /// catalog. Groups for codes the baseline does not use are empty.
     /// Returns empty when the stored code association cannot be verified.
-    pub fn corridor_baselines(&self) -> Vec<Vec<Vec<Vec<(f64, crate::types::Vector3)>>>> {
+    pub fn corridor_baselines(&self) -> Vec<corridor::Groups> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
         }

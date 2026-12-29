@@ -209,9 +209,13 @@ pub(super) fn code_set_entries(data: &[u8], start: usize, end: usize) -> Option<
     Some((6, codes))
 }
 
+/// A display component as stored: visibility, color, lineweight and
+/// linetype scale.
+type ComponentRecord = (bool, Color, i16, f64);
+
 /// `BL 32`, 3 bits, then the component lists; the components and the bit
 /// after them.
-fn component_lists(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(bool, Color, i16, f64)>, usize)> {
+fn component_lists(data: &[u8], pos: usize, end: usize) -> Option<(Vec<ComponentRecord>, usize)> {
     let mut bits = Bits::new(data, pos, end);
     (bits.bit_long()? == 32).then_some(())?;
     bits.pos += 3;

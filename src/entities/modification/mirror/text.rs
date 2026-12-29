@@ -145,6 +145,7 @@ pub(crate) fn mirror_mtext_with_options(
     e.common.raw_record = None;
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the text it builds")]
 fn attribute_text(
     value: &str,
     insertion: Vector3,

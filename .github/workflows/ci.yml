@@ -62,10 +62,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: clippy
-      # Fails on the lints Clippy denies by default (the correctness group);
-      # its warnings are reported but do not fail the job yet.
+      # Fails on any warning, rustc's and Clippy's: a lint that has a reason
+      # to stay is silenced on its item with `#[expect(.., reason = "..")]`.
       - name: Clippy all targets and features
-        run: cargo clippy --all-targets --all-features
+        run: cargo clippy --all-targets --all-features -- -D warnings
 
   wasm:
     name: Check WebAssembly

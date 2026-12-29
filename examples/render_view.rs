@@ -61,8 +61,10 @@ fn load_document(path: Option<&Path>) -> Result<CadDocument, Box<dyn Error>> {
 }
 
 fn compile_options(path: Option<&Path>) -> CompileOptions {
-    let mut options = CompileOptions::default();
-    options.font_dirs = font_directories();
+    let mut options = CompileOptions {
+        font_dirs: font_directories(),
+        ..CompileOptions::default()
+    };
     if let Some(path) = path {
         if let Some(parent) = path.parent() {
             options.resource_dirs.push(parent.to_path_buf());

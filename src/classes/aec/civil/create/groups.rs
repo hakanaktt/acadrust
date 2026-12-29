@@ -866,9 +866,13 @@ fn query_part(nodes: &[&str]) -> Option<(Comparison, Vec<Kind>, usize)> {
     Some((comparison.unwrap_or(Comparison::Equal), kinds, at))
 }
 
+/// A statement's part: excluded or not, its comparison and its constant
+/// kinds.
+type QueryPart = (bool, Comparison, Vec<Kind>);
+
 /// A statement's node texts: `AND part NOT part`, `NOT part` or `part`
 /// (excluded or not, comparison, constant kinds) and the texts used.
-fn query_parts(nodes: &[&str]) -> Option<(Vec<(bool, Comparison, Vec<Kind>)>, usize)> {
+fn query_parts(nodes: &[&str]) -> Option<(Vec<QueryPart>, usize)> {
     let mut parts = Vec::new();
     let both = nodes.first() == Some(&"AeccQueryNodeAND");
     let mut at = usize::from(both);

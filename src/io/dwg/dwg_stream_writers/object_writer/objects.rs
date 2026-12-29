@@ -271,12 +271,8 @@ fn encode_xrecord_entries(
 /// dropped.
 fn matrix_to_dxf_4x3(m: &crate::types::Matrix4) -> [f64; 12] {
     let mut out = [0.0; 12];
-    let mut i = 0;
-    for row in 0..3 {
-        for col in 0..4 {
-            out[i] = m.m[row][col];
-            i += 1;
-        }
+    for (chunk, row) in out.as_chunks_mut::<4>().0.iter_mut().zip(&m.m) {
+        *chunk = *row;
     }
     out
 }

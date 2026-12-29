@@ -131,6 +131,7 @@ pub struct ReadStats {
 }
 
 impl ReadStats {
+    #[expect(clippy::too_many_arguments, reason = "one argument per source-side count of the stats; the output counts come from the document")]
     pub(crate) fn from_document(
         document: &CadDocument,
         source_format: SourceFormat,

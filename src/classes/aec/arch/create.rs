@@ -247,6 +247,7 @@ fn rectangle(width: f64, depth: f64) -> Vec<Vector3> {
     ]
 }
 
+#[expect(clippy::too_many_arguments, reason = "the shared body of the public wall, door and window constructors, which pass their arguments through")]
 fn construct(
     kind: ArchKind,
     location: Vector3,

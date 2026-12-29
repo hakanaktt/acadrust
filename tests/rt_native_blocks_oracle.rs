@@ -51,8 +51,12 @@ fn record_snapshot(doc: &CadDocument) -> Vec<(String, usize, u64, u64, u64)> {
     v
 }
 
+/// An insert as compared: handle, block name, then the bits of its insertion
+/// point (x, y, z), rotation and scales (x, y, z).
+type InsertBits = (u64, String, u64, u64, u64, u64, u64, u64, u64);
+
 /// Inserts: handle, block, placement and scale bits — as stored, sorted.
-fn insert_snapshot(doc: &CadDocument) -> Vec<(u64, String, u64, u64, u64, u64, u64, u64, u64)> {
+fn insert_snapshot(doc: &CadDocument) -> Vec<InsertBits> {
     let mut v: Vec<_> = doc
         .entities()
         .filter_map(|e| match e {

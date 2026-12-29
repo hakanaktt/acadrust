@@ -434,8 +434,8 @@ impl DwgBitWriter {
 
         self.write_3bits(size);
         let bytes = (value as u64).to_le_bytes();
-        for i in 0..size as usize {
-            self.write_byte(bytes[i]);
+        for &byte in &bytes[..size as usize] {
+            self.write_byte(byte);
         }
     }
 
@@ -648,8 +648,8 @@ impl DwgBitWriter {
         // Write handle bytes in big-endian order
         let bytes = handle.to_be_bytes();
         let start = (8 - byte_count) as usize;
-        for i in start..8 {
-            self.write_byte(bytes[i]);
+        for &byte in &bytes[start..] {
+            self.write_byte(byte);
         }
     }
 
@@ -674,8 +674,8 @@ impl DwgBitWriter {
         self.write_byte(code | byte_count);
         let bytes = offset.to_be_bytes();
         let start = (8 - byte_count) as usize;
-        for i in start..8 {
-            self.write_byte(bytes[i]);
+        for &byte in &bytes[start..] {
+            self.write_byte(byte);
         }
     }
 
@@ -748,8 +748,8 @@ impl DwgBitWriter {
                 self.write_byte((form.code << 4) | byte_count);
                 let bytes = offset.to_be_bytes();
                 let start = 8 - byte_count as usize;
-                for i in start..8 {
-                    self.write_byte(bytes[i]);
+                for &byte in &bytes[start..] {
+                    self.write_byte(byte);
                 }
             }
             _ => {
@@ -758,8 +758,8 @@ impl DwgBitWriter {
                 self.write_byte((form.code << 4) | byte_count);
                 let bytes = handle.to_be_bytes();
                 let start = 8 - byte_count as usize;
-                for i in start..8 {
-                    self.write_byte(bytes[i]);
+                for &byte in &bytes[start..] {
+                    self.write_byte(byte);
                 }
             }
         }

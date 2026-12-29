@@ -73,6 +73,7 @@ fn normalize_angle(a: f64) -> f64 {
 /// Given two 2-D points and a DXF *bulge* value, produce an [`Arc`] entity.
 ///
 /// `elevation` is the Z coordinate shared by both points (OCS).
+#[expect(clippy::too_many_arguments, reason = "the bulge segment's coordinates and the entity fields the arc inherits")]
 fn arc_from_bulge(
     p1x: f64,
     p1y: f64,

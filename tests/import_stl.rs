@@ -116,8 +116,10 @@ fn test_import_ascii_stl_cube() {
 
 #[test]
 fn test_import_ascii_stl_no_merge() {
-    let mut config = ImportConfig::default();
-    config.merge_vertices = false;
+    let config = ImportConfig {
+        merge_vertices: false,
+        ..ImportConfig::default()
+    };
 
     let importer = StlImporter::from_bytes(ASCII_CUBE_STL.as_bytes().to_vec()).with_config(config);
     let doc = importer.import().unwrap();
@@ -136,9 +138,11 @@ fn test_import_ascii_stl_no_merge() {
 fn test_import_stl_with_scale() {
     let stl = b"solid s\nfacet normal 0 0 1\nouter loop\nvertex 1 2 3\nvertex 4 5 6\nvertex 7 8 9\nendloop\nendfacet\nendsolid s\n";
 
-    let mut config = ImportConfig::default();
-    config.scale_factor = 2.5;
-    config.merge_vertices = false;
+    let config = ImportConfig {
+        scale_factor: 2.5,
+        merge_vertices: false,
+        ..ImportConfig::default()
+    };
 
     let importer = StlImporter::from_bytes(stl.to_vec()).with_config(config);
     let doc = importer.import().unwrap();

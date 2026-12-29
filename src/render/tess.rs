@@ -992,6 +992,10 @@ fn loop_polyline(
 /// parameter triangulator. This keeps every trimmed spline face on the exact
 /// same sampled boundary as adjacent faces, while the p-curves provide the
 /// surface parameters needed to evaluate the interior.
+/// One coedge's p-curve: its parameter samples, its 3-D samples and whether
+/// the coedge is reversed.
+type PCurveSegment = (Vec<(f64, f64)>, Vec<Vector3>, bool);
+
 /// Which p-curve segments of one loop to reverse so that each starts where
 /// the previous one ends. `segments` holds each coedge's p-curve samples in
 /// stored order and whether the coedge is reversed.
@@ -1000,7 +1004,7 @@ fn loop_polyline(
 /// loop. Otherwise the first segment is tried both ways and each following
 /// segment takes the orientation whose start is nearest the previous end;
 /// the choice with the smaller total gap wins.
-fn parameter_segment_flips(segments: &[(Vec<(f64, f64)>, Vec<Vector3>, bool)]) -> Vec<bool> {
+fn parameter_segment_flips(segments: &[PCurveSegment]) -> Vec<bool> {
     let ends = |index: usize, flip: bool| {
         let uv = &segments[index].0;
         let (first, last) = (uv[0], uv[uv.len() - 1]);
@@ -1052,11 +1056,14 @@ fn parameter_segment_flips(segments: &[(Vec<(f64, f64)>, Vec<Vector3>, bool)]) -
     }
 }
 
+/// A loop in parameter space: its `(u, v)` points.
+type ParameterLoop = Vec<(f64, f64)>;
+
 fn spline_face_parameters(
     document: &SatDocument,
     face: &SatFace<'_>,
     edges: &HashMap<usize, Vec<Vector3>>,
-) -> Option<(Vec<Vec<(f64, f64)>>, Vec<Vec<Vector3>>)> {
+) -> Option<(Vec<ParameterLoop>, Vec<Vec<Vector3>>)> {
     let mut parameters = Vec::new();
     let mut boundaries = Vec::new();
     for loop_pointer in face_loops(document, face) {
@@ -1064,7 +1071,7 @@ fn spline_face_parameters(
         let loop_ = SatLoop::from_record(loop_record)?;
         let start = loop_.first_coedge();
         let mut cursor = start;
-        let mut segments: Vec<(Vec<(f64, f64)>, Vec<Vector3>, bool)> = Vec::new();
+        let mut segments: Vec<PCurveSegment> = Vec::new();
         let mut guard = 0;
         while !cursor.is_null() && guard < 256 {
             let coedge_record = document.resolve(cursor)?;
@@ -1375,6 +1382,11 @@ fn restore_dropped_ring_points(
     result
 }
 
+/// A triangulation in parameter space: the `(u, v)` points, the triangles
+/// by point index and each boundary point's source sample (`None` for an
+/// inserted point or a loop without sources).
+type ParameterMesh = (Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>);
+
 /// [`triangulate_parameters`] on a surface whose parameters are far from
 /// lengths: a patch ten times longer in 3-D along u than along v, say. The
 /// loops are scaled by the surface's mean speed along each parameter before
@@ -1386,7 +1398,7 @@ fn triangulate_in_lengths(
     point_at: &dyn Fn(f64, f64) -> Vector3,
     tolerance: f64,
     source_loops: &[Vec<Vector3>],
-) -> Option<(Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>)> {
+) -> Option<ParameterMesh> {
     let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     for &(u, v) in loops.iter().flatten() {
         low = (low.0.min(u), low.1.min(v));
@@ -1437,7 +1449,7 @@ fn triangulate_parameters(
     point_at: impl Fn(f64, f64) -> Vector3,
     tolerance: f64,
     source_loops: Option<&[Vec<Vector3>]>,
-) -> Option<(Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>)> {
+) -> Option<ParameterMesh> {
     let area = |ring: &Vec<(f64, f64)>| {
         (0..ring.len())
             .map(|index| {
@@ -3293,6 +3305,7 @@ fn facet_trimmed_spline(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes: the surface, the parameter point, its domain and the face's sense and placement")]
 fn spline_normal_at(
     patch: &SatBSplineSurface,
     u: f64,
@@ -3413,6 +3426,9 @@ fn facet_spline(
     }
 }
 
+/// A rational NURBS curve: degree, control points, weights and knots.
+type NurbsCurve = (usize, Vec<Vector3>, Vec<f64>, Vec<f64>);
+
 /// Extract one parameter line of a tensor-product B-spline surface as a
 /// rational NURBS curve in world space. `along_u` selects a curve that varies
 /// with U at fixed V; otherwise it varies with V at fixed U.
@@ -3421,7 +3437,7 @@ fn spline_isocurve(
     fixed: f64,
     along_u: bool,
     place: &Placement,
-) -> Option<(usize, Vec<Vector3>, Vec<f64>, Vec<f64>)> {
+) -> Option<NurbsCurve> {
     let columns = patch.control_count_u.max(1);
     let rows = patch.control_count_v.max(1);
     let (degree, knots, count) = if along_u {
