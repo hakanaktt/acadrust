@@ -397,6 +397,110 @@ fn named_group(doc: &mut CadDocument, name: &str, gradings: &[u64], parcel: u64)
     Ok(handle)
 }
 
+/// Renames a named grading group: the name in the group's record and in
+/// the tree record that lists it (the application's rename from the
+/// group's properties).
+///
+/// The application's rename gives the group a fresh name tag, in its
+/// record's head and in its tree entry alike; every other bit of the
+/// group record, the tree's member order, the other members' tags and
+/// names, a member without a name and the references are carried over.
+/// The fresh tag is the smallest positive one no grading-group record
+/// uses (as for a new group). The name is taken as given (the
+/// application trims it and replaces some characters before it gets
+/// here); renaming a group to its own name writes nothing.
+///
+/// Refused, by name: an empty name; a handle that is not a named grading
+/// group record; a group whose tree does not read or does not list it;
+/// a name another group of the same tree already has (the comparison is
+/// case-sensitive, as the application's); a rewritten pair that does not
+/// read back to the name.
+pub fn set_grading_group_name(doc: &mut CadDocument, group: Handle, name: &str) -> Result<(), DxfError> {
+    if name.is_empty() {
+        return Err(invalid("the grading group needs a name"));
+    }
+    let a = object(doc, group).ok_or_else(|| invalid("not a civil object"))?.clone();
+    let Some(GradingGroupRecord::Group(g)) = a.grading_group() else {
+        return Err(invalid("not a named grading group record"));
+    };
+    if g.name == name {
+        return Ok(());
+    }
+    let tree = a.owner;
+    let t = tree_members(doc, tree).ok_or_else(|| invalid("the grading group's tree record cannot be read"))?;
+    let at = t.members.iter().position(|m| m.1 == group.value()).ok_or_else(|| invalid("the grading group's tree does not list it"))?;
+    if t.names.iter().enumerate().any(|(i, n)| i != at && n.as_deref() == Some(name)) {
+        return Err(invalid("another grading group already has this name"));
+    }
+    let used = used_name_tags(doc);
+    let tag = (1u32..).find(|t| !used.contains(t)).ok_or_else(|| invalid("no free grading group name tag"))?;
+    let tag_bits = (0x8000_0000u32 | tag) as i32;
+    let bits_of = |data: &[u8], from: usize, to: usize| -> Vec<bool> { (from..to).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect() };
+    // The group record: the fresh head tag, the rest of the body verbatim.
+    let kept = {
+        let (data, start, end) = fields_of(&a).ok_or_else(|| invalid("the grading group's record does not read"))?;
+        let mut b = Bits::new(data, start, end);
+        b.bit_long().ok_or_else(|| invalid("the grading group's record does not read"))?;
+        bits_of(data, b.pos, end)
+    };
+    let mut strings = a.decode().strings;
+    if strings.is_empty() {
+        return Err(invalid("the grading group's record carries no name"));
+    }
+    strings[0] = name.to_string();
+    let refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
+    // The tree record: its member words with the group's tag swapped,
+    // then the bits after them verbatim.
+    let o = object(doc, tree).ok_or_else(|| invalid("the grading group's tree record cannot be read"))?.clone();
+    let tail = {
+        let (data, start, end) = fields_of(&o).ok_or_else(|| invalid("the grading group's tree record cannot be read"))?;
+        let mut b = Bits::new(data, start, end);
+        for _ in 0..t.members.len() + 3 {
+            b.bit_long().ok_or_else(|| invalid("the grading group's tree record cannot be read"))?;
+        }
+        bits_of(data, b.pos, end)
+    };
+    let tags: Vec<i32> = t
+        .members
+        .iter()
+        .zip(&t.names)
+        .enumerate()
+        .map(|(i, (m, n))| match (i == at, n.is_some()) {
+            (true, _) => tag_bits,
+            (false, true) => (0x8000_0000 | m.0) as i32,
+            (false, false) => m.0 as i32,
+        })
+        .collect();
+    let mut tree_strings = vec![String::new()];
+    tree_strings.extend(t.names.iter().enumerate().filter_map(|(i, n)| if i == at { Some(name.to_string()) } else { n.clone() }));
+    let tree_refs = refs_of(&o).ok_or_else(|| invalid("the grading group's tree references do not read"))?;
+    rewrite_object_keeping_handle_tail(doc, group, |w| {
+        w.write_bit_long(tag_bits);
+        for bit in &kept {
+            w.write_bit(*bit);
+        }
+    }, Body { refs, strings })?;
+    rewrite_object_keeping_handle_tail(doc, tree, |w| {
+        w.write_bit_long(KEY_GRADING_GROUPS);
+        w.write_bit_long(tags.len() as i32);
+        for t in &tags {
+            w.write_bit_long(*t);
+        }
+        w.write_bit_long(0);
+        for bit in &tail {
+            w.write_bit(*bit);
+        }
+    }, Body { refs: tree_refs, strings: tree_strings })?;
+    // The backstop: both records read back to the name.
+    let named = matches!(object(doc, group).and_then(|o| o.grading_group()), Some(GradingGroupRecord::Group(w)) if w.name == name && w.description == g.description);
+    let listed = tree_members(doc, tree).is_some_and(|t| t.members.get(at) == Some(&(tag, group.value())) && t.names.get(at).and_then(|n| n.as_deref()) == Some(name));
+    if named && listed {
+        Ok(())
+    } else {
+        Err(invalid("the renamed grading group does not read back to the name"))
+    }
+}
+
 // ---- the criteria-set carrier (see the module notes above) ----
 
 /// The wrapper record's opening id word (byte-form `BL`), the same in
@@ -1037,6 +1141,50 @@ mod tests {
         let after = tree_members(&doc, tree).unwrap();
         assert_eq!(after.members, [(1, first), (2, nameless), (3, blank), (4, added)], "a tag in use is not taken again");
         assert_eq!(after.names, [Some("First".into()), None, Some(String::new()), Some("Added".into())]);
+    }
+
+    /// A renamed group: its name and a fresh tag in both records, the rest
+    /// of them bit for bit, beside a member without a name.
+    #[test]
+    fn a_renamed_group_keeps_its_record_and_its_place() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let first = add_grading_group_named(&mut doc, "First").unwrap();
+        let second = add_grading_group_named(&mut doc, "Second").unwrap();
+        let tree = root_node(&doc, 259).unwrap();
+        let nameless = doc.allocate_handle().value();
+        rewrite_object(&mut doc, tree, |w| {
+            for v in [KEY_GRADING_GROUPS as u32, 3, 0x8000_0001, 3, 0x8000_0002, 0] {
+                w.write_bit_long(v as i32);
+            }
+            bits(w, TREE_TAIL);
+        }, Body {
+            refs: vec![soft_owner(first.value()), soft_owner(nameless), soft_owner(second.value()), soft_pointer(0)],
+            strings: vec![String::new(), "First".into(), "Second".into()],
+        }).unwrap();
+        let (group, listed) = (arch(&doc, first), arch(&doc, tree));
+
+        // Refused, and nothing is written: no name, a name in use, no group.
+        set_grading_group_name(&mut doc, first, "").unwrap_err();
+        set_grading_group_name(&mut doc, first, "Second").unwrap_err();
+        set_grading_group_name(&mut doc, tree, "Tree").unwrap_err();
+        set_grading_group_name(&mut doc, first, "First").unwrap();
+        assert_eq!((arch(&doc, first), arch(&doc, tree)), (group.clone(), listed));
+
+        // The names are compared as they are spelled.
+        set_grading_group_name(&mut doc, first, "SECOND").unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        for doc in [&doc, &back] {
+            let record = arch(doc, first);
+            let Some(GradingGroupRecord::Group(g)) = record.grading_group() else { panic!("not a group") };
+            assert_eq!((g.name.as_str(), g.name_tag), ("SECOND", 4));
+            assert_eq!(main_bits(&record), expected_group_bits(4));
+            assert_eq!((record.owner, record.typed_handles()), (group.owner, group.typed_handles()));
+            let t = tree_members(doc, tree).unwrap();
+            assert_eq!(t.members, [(4, first.value()), (3, nameless), (2, second.value())]);
+            assert_eq!(t.names, [Some("SECOND".into()), None, Some("Second".into())]);
+        }
     }
 
     /// A written named group round-trips, and its saved bits — and the
