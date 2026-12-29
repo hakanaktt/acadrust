@@ -112,7 +112,7 @@ fn a_silhouette_only_cache_does_not_require_the_isoline_gate() {
             has_wires: false,
             wires: Vec::new(),
         });
-        let handle = document.add_entity(EntityType::Region(region)).unwrap();
+        let handle = document.add_entity(EntityType::Region(Box::new(region))).unwrap();
         let bytes = DwgWriter::write_to_vec(&document).unwrap();
         let restored = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
         let EntityType::Region(region) = restored.get_entity(handle).unwrap() else {
@@ -303,9 +303,9 @@ fn acds_material_bindings_survive_modeler_entity_roundtrips() {
         let mut surface = Surface::new(SurfaceKind::Plane);
         surface.acis_data = data.clone();
         let handles: Vec<_> = [
-            EntityType::Solid3D(solid),
-            EntityType::Region(region),
-            EntityType::Body(body),
+            EntityType::Solid3D(Box::new(solid)),
+            EntityType::Region(Box::new(region)),
+            EntityType::Body(Box::new(body)),
             EntityType::Surface(Box::new(surface)),
         ]
         .into_iter()
@@ -348,9 +348,9 @@ fn acds_wireframe_without_isolines_keeps_the_silhouette_count() {
         let mut surface = Surface::new(SurfaceKind::Plane);
         surface.acis_data = data.clone();
         let handles: Vec<_> = [
-            EntityType::Solid3D(solid),
-            EntityType::Region(region),
-            EntityType::Body(body),
+            EntityType::Solid3D(Box::new(solid)),
+            EntityType::Region(Box::new(region)),
+            EntityType::Body(Box::new(body)),
             EntityType::Surface(Box::new(surface)),
         ]
         .into_iter()

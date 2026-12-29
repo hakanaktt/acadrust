@@ -38,12 +38,12 @@ fn attdef_text_and_attribute_fields_survive_dxf_roundtrip() {
     a.normal = Vector3::new(0.0, 0.0, -1.0);
 
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::AttributeDefinition(a)).unwrap();
+    doc.add_entity(EntityType::AttributeDefinition(Box::new(a))).unwrap();
     let rt = dxf_roundtrip(&doc);
     let b = rt
         .entities()
         .find_map(|e| match e {
-            EntityType::AttributeDefinition(a) => Some(a.clone()),
+            EntityType::AttributeDefinition(a) => Some(a.as_ref().clone()),
             _ => None,
         })
         .expect("ATTDEF missing");
@@ -105,12 +105,12 @@ fn underlay_rotation_is_degrees_on_the_wire() {
     let mut u = Underlay::new(UnderlayType::Pdf);
     u.rotation = 0.5; // radians
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Underlay(u)).unwrap();
+    doc.add_entity(EntityType::Underlay(Box::new(u))).unwrap();
     let rt = dxf_roundtrip(&doc);
     let u = rt
         .entities()
         .find_map(|e| match e {
-            EntityType::Underlay(u) => Some(u.clone()),
+            EntityType::Underlay(u) => Some(u.as_ref().clone()),
             _ => None,
         })
         .expect("UNDERLAY missing");
@@ -129,12 +129,12 @@ fn leader_annotation_link_vectors_and_color_survive_dxf_roundtrip() {
     l.annotation_offset = Vector3::new(4.0, 5.0, 6.0);
     l.override_color = Color::from_index(3);
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Leader(l)).unwrap();
+    doc.add_entity(EntityType::Leader(Box::new(l))).unwrap();
     let rt = dxf_roundtrip(&doc);
     let l = rt
         .entities()
         .find_map(|e| match e {
-            EntityType::Leader(l) => Some(l.clone()),
+            EntityType::Leader(l) => Some(l.as_ref().clone()),
             _ => None,
         })
         .expect("LEADER missing");
@@ -147,11 +147,10 @@ fn leader_annotation_link_vectors_and_color_survive_dxf_roundtrip() {
 
 #[test]
 fn view_border_and_section_symbol_keep_their_kind_in_dxf_entities_section() {
-    use acadrust::entities::{SectionSymbol, ViewBorder};
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::ViewBorder(ViewBorder::default()))
+    doc.add_entity(EntityType::ViewBorder(Box::default()))
         .unwrap();
-    doc.add_entity(EntityType::SectionSymbol(SectionSymbol::default()))
+    doc.add_entity(EntityType::SectionSymbol(Box::default()))
         .unwrap();
     let rt = dxf_roundtrip(&doc);
     assert!(rt

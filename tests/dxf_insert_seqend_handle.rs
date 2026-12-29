@@ -24,7 +24,7 @@ fn drawing() -> (CadDocument, Handle, Handle) {
     insert.attributes.push(attribute);
     let seqend = doc.allocate_handle();
     insert.seqend_handle = Some(seqend);
-    let insert_handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert_handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     (doc, insert_handle, seqend)
 }
 

@@ -10,7 +10,7 @@ fn old(pts: &[(f64, f64)], closed: bool) -> EntityType {
     if closed {
         pl.close();
     }
-    EntityType::Polyline2D(pl)
+    EntityType::Polyline2D(Box::new(pl))
 }
 
 fn light(pts: &[(f64, f64)], closed: bool) -> EntityType {

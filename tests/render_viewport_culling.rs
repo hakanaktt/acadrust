@@ -114,7 +114,7 @@ fn detail_sheet(in_one_insert: bool) -> CadDocument {
         }
     }
     if in_one_insert {
-        doc.add_entity(EntityType::Insert(Insert::new("REFERENCE", Vector3::ZERO)))
+        doc.add_entity(EntityType::Insert(Box::new(Insert::new("REFERENCE", Vector3::ZERO))))
             .unwrap();
     }
     for k in 0..100 {
@@ -295,8 +295,8 @@ fn attribute_of_a_nested_insert_shows_when_its_block_is_outside() {
     let mut nested = Insert::new("INNER", Vector3::ZERO);
     nested.common.owner_handle = outer;
     nested.attributes.push(attribute);
-    doc.add_entity(EntityType::Insert(nested)).unwrap();
-    doc.add_entity(EntityType::Insert(Insert::new("OUTER", Vector3::ZERO)))
+    doc.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(Insert::new("OUTER", Vector3::ZERO))))
         .unwrap();
     // Window: model x in [-5.5, 9.5], y in [-5, 5].
     sheet(
@@ -324,7 +324,7 @@ fn shaded_viewport_shows_a_face_measured_in_wireframe() {
         Vector3::new(0.0, 4.0, 0.0),
     )
     .with_invisible_edges(InvisibleEdgeFlags::from_bits(2 | 4 | 8));
-    let face = doc.add_entity(EntityType::Face3D(face)).unwrap();
+    let face = doc.add_entity(EntityType::Face3D(Box::new(face))).unwrap();
     // The second viewport, in wireframe, measures; the third, shaded, looks
     // at the inside of the face only: model x in [1, 3], y in [2.5, 3.5].
     let mut wire = window(
@@ -446,7 +446,7 @@ fn arc_extremum_between_samples_shows() {
         }
         let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
         if in_insert {
-            doc.add_entity(EntityType::Insert(Insert::new("ARC", Vector3::ZERO)))
+            doc.add_entity(EntityType::Insert(Box::new(Insert::new("ARC", Vector3::ZERO))))
                 .unwrap();
         }
         let model = compile(&doc, &CompileOptions::default());

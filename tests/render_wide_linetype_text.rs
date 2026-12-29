@@ -55,7 +55,7 @@ fn heavy(bulge: f64, width: f64) -> EntityType {
     poly.start_width = width;
     poly.end_width = width;
     poly.common.linetype = "MAIN".to_string();
-    EntityType::Polyline2D(poly)
+    EntityType::Polyline2D(Box::new(poly))
 }
 
 fn scene(entity: EntityType, fill_mode: bool) -> Scene {
@@ -207,7 +207,7 @@ fn a_heavy_polyline_tapers_along_a_dash() {
     poly.vertices[0].start_width = 1.0;
     poly.vertices[0].end_width = 5.7;
     poly.common.linetype = "MAIN".to_string();
-    let wide = scene(EntityType::Polyline2D(poly), true);
+    let wide = scene(EntityType::Polyline2D(Box::new(poly)), true);
     // Both on the dash from 40 to 46, 5.1 and 5.5 wide there.
     assert!(covered(&wide, Vector3::new(45.0, 2.65, 0.0)));
     assert!(!covered(&wide, Vector3::new(41.0, 2.65, 0.0)));

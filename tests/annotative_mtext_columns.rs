@@ -432,7 +432,7 @@ fn a_sharded_read_keeps_what_is_no_column() {
     title
         .attributes
         .push(AttributeEntity::new("BY".into(), "JD".into()));
-    let title = doc.add_entity(EntityType::Insert(title)).unwrap();
+    let title = doc.add_entity(EntityType::Insert(Box::new(title))).unwrap();
     let mut text = MText::with_value("ONE", Vector3::ZERO);
     let mut record = ExtendedDataRecord::new("ACAD");
     record.add_value(XDataValue::String("ACAD_MTEXT_COLUMNS_BEGIN".into()));

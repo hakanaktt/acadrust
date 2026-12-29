@@ -33,7 +33,7 @@ fn document(version: DxfVersion, widths: &[(f64, f64)], spline: bool) -> CadDocu
         polyline.vertices.push(vertex);
     }
     let mut doc = CadDocument::with_version(version);
-    doc.add_entity(EntityType::Polyline2D(polyline))
+    doc.add_entity(EntityType::Polyline2D(Box::new(polyline)))
         .expect("add the polyline");
     doc
 }

@@ -536,6 +536,7 @@ impl<'a> DxfWriter<'a> {
         // DXF and DWG share the same ownership graph. Repair table-backed
         // entities before either writer snapshots handles, otherwise an
         // ACAD_TABLE can emit a null/nonexistent block-record pointer.
+        crate::io::dwg::dwg_writer::prepare_unique_parts(&mut prepared);
         crate::io::dwg::dwg_writer::prepare_database_references(&mut prepared);
         crate::io::dwg::dwg_writer::prepare_xdata_apps(&mut prepared);
         // An in-place table rename leaves the entry keyed under its old name,

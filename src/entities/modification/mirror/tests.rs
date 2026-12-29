@@ -213,9 +213,9 @@ fn all_acis_solid_family_entities_mirror_without_losing_brep_topology() {
     surface.point_of_reference = Vector3::new(1.0, 2.0, 3.0);
     surface.wires.push(wire());
     let mut entities = vec![
-        EntityType::Solid3D(solid),
-        EntityType::Region(region),
-        EntityType::Body(body),
+        EntityType::Solid3D(Box::new(solid)),
+        EntityType::Region(Box::new(region)),
+        EntityType::Body(Box::new(body)),
         EntityType::Surface(Box::new(surface)),
     ];
     for entity in &mut entities {
@@ -261,7 +261,7 @@ fn solid_and_trace_mirror_preserve_the_entity_family_and_storage_flags() {
     solid.is_trace = false;
     let mut trace = Solid::new(corners[0], corners[1], corners[2], corners[3]);
     trace.is_trace = true;
-    let mut entities = [EntityType::Solid(solid), EntityType::Solid(trace)];
+    let mut entities = [EntityType::Solid(Box::new(solid)), EntityType::Solid(Box::new(trace))];
     if let EntityType::Solid(value) = &mut entities[0] {
         value.mirror_x();
     }
@@ -401,16 +401,16 @@ fn mirrored_dwg_entities_persist_after_raw_record_invalidation() {
                 0.3,
                 2.1,
             )),
-            EntityType::Text(Text::with_value("Persist", Vector3::new(2.0, 4.0, 0.0))),
+            EntityType::Text(Box::new(Text::with_value("Persist", Vector3::new(2.0, 4.0, 0.0)))),
             EntityType::MText(Box::new(MText::with_value(
                 "First\\PSecond",
                 Vector3::new(6.0, 8.0, 1.0),
             ))),
-            EntityType::Solid(Solid::triangle(
+            EntityType::Solid(Box::new(Solid::triangle(
                 Vector3::new(1.0, 2.0, 0.0),
                 Vector3::new(3.0, 2.0, 0.0),
                 Vector3::new(1.0, 5.0, 0.0),
-            )),
+            ))),
         ];
         let handles: Vec<_> = entities
             .into_iter()
@@ -452,8 +452,8 @@ fn mirrored_dwg_entities_persist_after_raw_record_invalidation() {
 fn flattening_a_mirrored_native_triangle_preserves_visible_edges() {
     for bits in 0..16 {
         let mut entity = EntityType::Face3D(
-            Face3D::triangle(Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y)
-                .with_invisible_edges(InvisibleEdgeFlags::from_bits(bits)),
+            Box::new(Face3D::triangle(Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y)
+                .with_invisible_edges(InvisibleEdgeFlags::from_bits(bits))),
         );
         let expected: Vec<_> = entity
             .flatten()
@@ -544,10 +544,10 @@ mod leaders_regressions {
             Vector3::new(10.0, 20.0, 30.0),
             Vector3::new(1.0, 2.0, 3.0),
         );
-        let mut dispatched = EntityType::Leader(leader.clone());
+        let mut dispatched = EntityType::Leader(Box::new(leader.clone()));
         dispatched.apply_mirror(&mirror);
         leader.apply_mirror(&mirror);
-        assert_eq!(dispatched, EntityType::Leader(leader.clone()));
+        assert_eq!(dispatched, EntityType::Leader(Box::new(leader.clone())));
         assert!((leader.origin - mirror.apply(original.origin)).length() < 1e-12);
         assert!(
             (leader.block_offset - mirror.apply_rotation(original.block_offset)).length() < 1e-12
@@ -660,10 +660,10 @@ mod blocks_regressions {
                         .into_iter()
                         .map(|point| mirror.apply(old_ocs * point))
                         .collect();
-                    let mut dispatched = EntityType::Insert(insert.clone());
+                    let mut dispatched = EntityType::Insert(Box::new(insert.clone()));
                     dispatched.apply_mirror(&mirror);
                     insert.apply_mirror(&mirror);
-                    assert_eq!(dispatched, EntityType::Insert(insert.clone()));
+                    assert_eq!(dispatched, EntityType::Insert(Box::new(insert.clone())));
                     let new_ocs = Matrix3::arbitrary_axis(insert.normal);
                     for (actual, expected) in insert.array_points().into_iter().zip(expected) {
                         assert!((new_ocs * actual - expected).length() < 1e-10);
@@ -705,10 +705,10 @@ mod blocks_regressions {
                 Vector3::new(-2.0, 1.0, 3.0),
                 Vector3::new(1.0, 3.0, -2.0),
             );
-            let mut dispatched = EntityType::Underlay(underlay.clone());
+            let mut dispatched = EntityType::Underlay(Box::new(underlay.clone()));
             dispatched.apply_mirror(&mirror);
             underlay.apply_mirror(&mirror);
-            assert_eq!(dispatched, EntityType::Underlay(underlay.clone()));
+            assert_eq!(dispatched, EntityType::Underlay(Box::new(underlay.clone())));
             for (actual, source) in underlay.world_clip_boundary().into_iter().zip(&original) {
                 assert!((actual - mirror.apply(*source)).length() < 1e-10);
             }
@@ -1151,24 +1151,24 @@ fn mirror_invalidates_verbatim_dwg_geometry_records() {
     };
     let mut entities = vec![
         EntityType::Arc(Arc::new()),
-        EntityType::Ellipse(Ellipse::new()),
+        EntityType::Ellipse(Box::default()),
         EntityType::LwPolyline(LwPolyline::new()),
-        EntityType::Text(Text::new()),
+        EntityType::Text(Box::default()),
         EntityType::MText(Box::default()),
         EntityType::Hatch(Box::default()),
-        EntityType::Face3D(Face3D::triangle(
+        EntityType::Face3D(Box::new(Face3D::triangle(
             Vector3::ZERO,
             Vector3::UNIT_X,
             Vector3::UNIT_Y,
-        )),
-        EntityType::Solid(Solid::triangle(
+        ))),
+        EntityType::Solid(Box::new(Solid::triangle(
             Vector3::ZERO,
             Vector3::UNIT_X,
             Vector3::UNIT_Y,
-        )),
-        EntityType::Mesh(Mesh::new()),
-        EntityType::PolyfaceMesh(PolyfaceMesh::new()),
-        EntityType::Shape(Shape::new()),
+        ))),
+        EntityType::Mesh(Box::default()),
+        EntityType::PolyfaceMesh(Box::default()),
+        EntityType::Shape(Box::default()),
     ];
     for entity in &mut entities {
         entity.common_mut().raw_record = Some(raw.clone().into());
@@ -1186,7 +1186,7 @@ fn shape_axis_mirror_methods_match_entity_dispatch() {
     for mirror_x in [true, false] {
         let mut shape = Shape::with_name(Vector3::new(3.0, 4.0, 5.0), "BOX", 2.0);
         shape.rotation = 0.4;
-        let mut entity = EntityType::Shape(shape.clone());
+        let mut entity = EntityType::Shape(Box::new(shape.clone()));
         if mirror_x {
             shape.mirror_x();
             entity.mirror_x();
@@ -1205,11 +1205,11 @@ fn shape_axis_mirror_methods_match_entity_dispatch() {
 
 #[test]
 fn invalid_mirror_axes_leave_entities_unchanged() {
-    let original = EntityType::Solid(Solid::triangle(
+    let original = EntityType::Solid(Box::new(Solid::triangle(
         Vector3::ZERO,
         Vector3::UNIT_X,
         Vector3::UNIT_Y,
-    ));
+    )));
     let mut entity = original.clone();
     entity.mirror_about_plane(Vector3::ZERO, Vector3::ZERO);
     assert_eq!(entity, original);
@@ -1304,11 +1304,11 @@ fn policy_entities() -> Vec<EntityType> {
         dash_lengths: vec![2.0, -1.0],
     });
     vec![
-        EntityType::Text(text),
+        EntityType::Text(Box::new(text)),
         EntityType::MText(Box::new(mtext)),
-        EntityType::AttributeEntity(attribute),
-        EntityType::AttributeDefinition(definition),
-        EntityType::Insert(insert),
+        EntityType::AttributeEntity(Box::new(attribute)),
+        EntityType::AttributeDefinition(Box::new(definition)),
+        EntityType::Insert(Box::new(insert)),
         EntityType::Hatch(Box::new(Hatch::with_pattern(pattern))),
     ]
 }
@@ -1398,10 +1398,10 @@ fn document_mirror_uses_mirrtext_and_preserves_entity_identity() {
             let mut document = CadDocument::new();
             document.header.mirror_text = mirror_text;
             let handle = document
-                .add_entity(EntityType::Text(Text::with_value(
+                .add_entity(EntityType::Text(Box::new(Text::with_value(
                     "Label",
                     Vector3::new(5.0, 2.0, 3.0),
-                )))
+                ))))
                 .unwrap();
             let mut expected = document.get_entity(handle).unwrap().clone();
             let original_owner = expected.common().owner_handle;
@@ -1437,10 +1437,10 @@ fn document_explicit_options_override_header_and_accept_exact_width() {
     let mut document = CadDocument::new();
     document.header.mirror_text = true;
     let handle = document
-        .add_entity(EntityType::Text(Text::with_value(
+        .add_entity(EntityType::Text(Box::new(Text::with_value(
             "Label",
             Vector3::new(5.0, 2.0, 3.0),
-        )))
+        ))))
         .unwrap();
     assert!(document.mirror_entity_with_options(
         handle,
@@ -1551,7 +1551,7 @@ fn invalid_document_mirrors_leave_the_entity_untouched() {
 
     let mut unknown = UnknownEntity::new("CUSTOM_ENTITY");
     unknown.raw_dxf_codes = Some(vec![(10, "2.5".to_owned())]);
-    let handle = document.add_entity(EntityType::Unknown(unknown)).unwrap();
+    let handle = document.add_entity(EntityType::Unknown(Box::new(unknown))).unwrap();
     let original = document.get_entity(handle).unwrap().clone();
     assert!(!document.mirror_entity(handle, Vector3::ZERO, Vector3::UNIT_Y));
     assert_eq!(document.get_entity(handle), Some(&original));

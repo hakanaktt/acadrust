@@ -470,13 +470,9 @@ enum PendingVertexCommon {
 }
 
 fn split_subentity_common(common: EntityCommon) -> (String, Option<Box<SubentityData>>) {
-    let EntityCommon {
-        layer,
-        extended_data,
-        reactors,
-        xdictionary_handle,
-        ..
-    } = common;
+    let EntityCommon { layer, extended_data, extras, .. } = common;
+    let (reactors, xdictionary_handle) =
+        extras.map_or((Vec::new(), None), |extras| (extras.reactors, extras.xdictionary_handle));
     let data = SubentityData {
         extended_data,
         reactors,
@@ -505,23 +501,23 @@ impl PendingVertexCommon {
             Self::Full(common) => *common,
             // A malformed file may give a VERTEX_3D to a mesh owner.
             Self::Layer(layer, appearance, data) => {
-                let SubentityData {
-                    extended_data,
-                    reactors,
-                    xdictionary_handle,
-                } = data.map(|data| *data).unwrap_or_default();
-                EntityCommon {
+                let mut common = EntityCommon {
                     handle,
                     layer,
                     color: appearance.color,
                     invisible: appearance.invisible,
                     line_weight: appearance.line_weight,
                     linetype_scale: appearance.linetype_scale,
-                    extended_data,
-                    reactors,
-                    xdictionary_handle,
                     ..EntityCommon::new()
+                };
+                if let Some(data) = data {
+                    common.extended_data = data.extended_data;
+                    if !data.reactors.is_empty() || data.xdictionary_handle.is_some() {
+                        common.reactors = data.reactors;
+                        common.xdictionary_handle = data.xdictionary_handle;
+                    }
                 }
+                common
             }
         }
     }
@@ -3792,16 +3788,15 @@ impl DwgDocumentBuilder {
                     if !records.is_empty() {
                         attach(&mut std::sync::Arc::make_mut(entity).common_mut().extended_data, records);
                     }
-                    // An INSERT holds its attributes itself: they are not among the entities.
-                    let has_eed = |a: &AttributeEntity| !a.common.extended_data.raw_dwg_eed.is_empty();
-                    if matches!(entity.as_ref(), EntityType::Insert(i) if i.attributes.iter().any(has_eed)) {
-                        if let EntityType::Insert(insert) = std::sync::Arc::make_mut(entity) {
-                            for attribute in &mut insert.attributes {
-                                let xd = &mut attribute.common.extended_data;
-                                let records = decoded(xd);
-                                attach(xd, records);
-                            }
-                        }
+                    // An INSERT holds its attributes itself, a mesh its vertices and faces:
+                    // they are not among the entities.
+                    if crate::document::part_commons(entity)
+                        .any(|part| !part.extended_data.raw_dwg_eed.is_empty())
+                    {
+                        crate::document::for_each_part_common(std::sync::Arc::make_mut(entity), &mut |part| {
+                            let records = decoded(&part.extended_data);
+                            attach(&mut part.extended_data, records);
+                        });
                     }
                     // Nor are the VERTEX and SEQEND records an entity holds itself.
                     if crate::document::subentity_records(entity)
@@ -4830,7 +4825,7 @@ impl DwgDocumentBuilder {
                     e.start_parameter = data.start_parameter;
                     e.end_parameter = data.end_parameter;
                     e.normal = data.normal;
-                    document.push_entity(EntityType::Ellipse(e));
+                    document.push_entity(EntityType::Ellipse(Box::new(e)));
                 }
                 OBJ_RAY => {
                     let data = entities::read_ray(reader);
@@ -4857,7 +4852,7 @@ impl DwgDocumentBuilder {
                     e.thickness = data.thickness;
                     e.normal = data.normal;
                     e.is_trace = type_code == OBJ_TRACE;
-                    document.push_entity(EntityType::Solid(e));
+                    document.push_entity(EntityType::Solid(Box::new(e)));
                 }
                 OBJ_3DFACE => {
                     let data = entities::read_face3d(reader, self.obj_reader.version());
@@ -4874,7 +4869,7 @@ impl DwgDocumentBuilder {
                         data.invisible_edges as u8,
                     );
                     e.common = entity_common;
-                    document.push_entity(EntityType::Face3D(e));
+                    document.push_entity(EntityType::Face3D(Box::new(e)));
                 }
                 OBJ_SHAPE => {
                     let data = entities::read_shape(reader);
@@ -4889,7 +4884,7 @@ impl DwgDocumentBuilder {
                     e.shape_number = data.shape_number as i32;
                     e.normal = data.normal;
                     e.style_handle = Some(Handle::from(data.style_handle));
-                    document.push_entity(EntityType::Shape(e));
+                    document.push_entity(EntityType::Shape(Box::new(e)));
                 }
 
                 // ── Moderate entities ──────────────────────────────
@@ -4915,7 +4910,7 @@ impl DwgDocumentBuilder {
                     e.rotation = data.rotation;
                     e.normal = data.normal;
                     e.view_rep_handle = view_rep_handle;
-                    document.push_entity(EntityType::Insert(e));
+                    document.push_entity(EntityType::Insert(Box::new(e)));
                 }
                 OBJ_MINSERT => {
                     let data = entities::read_minsert(reader, self.obj_reader.version());
@@ -4934,7 +4929,7 @@ impl DwgDocumentBuilder {
                     e.column_spacing = data.column_spacing;
                     e.row_spacing = data.row_spacing;
                     e.mark_as_minsert();
-                    document.push_entity(EntityType::Insert(e));
+                    document.push_entity(EntityType::Insert(Box::new(e)));
                 }
                 OBJ_TABLE => {
                     // ACAD_TABLE is INSERT-derived: the insert base positions the
@@ -5048,7 +5043,7 @@ impl DwgDocumentBuilder {
                     e.cv_frame_visible = data.flags1 & 2 != 0;
                     e.dwg_flags1 = data.flags1;
                     e.dwg_scenario = Some(data.scenario);
-                    document.push_entity(EntityType::Spline(e));
+                    document.push_entity(EntityType::Spline(Box::new(e)));
                 }
                 OBJ_HELIX => {
                     // HELIX = full spline record + helix parameters.
@@ -5121,7 +5116,7 @@ impl DwgDocumentBuilder {
                     e.style = maps.style_name(data.style_handle);
                     e.thickness = data.thickness;
                     e.generation_flags = data.generation;
-                    document.push_entity(EntityType::Text(e));
+                    document.push_entity(EntityType::Text(Box::new(e)));
                 }
                 OBJ_MTEXT => {
                     let data = entities::read_mtext(
@@ -5176,7 +5171,7 @@ impl DwgDocumentBuilder {
                     // it (AutoCAD saves 8 there for a spline leader, which
                     // has no hook, and 0 for a hooked text leader).
                     e.hookline_enabled = e.derived_hookline_enabled();
-                    document.push_entity(EntityType::Leader(e));
+                    document.push_entity(EntityType::Leader(Box::new(e)));
                 }
                 OBJ_TOLERANCE => {
                     let data = entities::read_tolerance(reader, self.obj_reader.version());
@@ -5191,7 +5186,7 @@ impl DwgDocumentBuilder {
                     e.dwg_unknown_short = data.unknown_short;
                     e.text_height = data.text_height;
                     e.dimension_gap = data.dimgap;
-                    document.push_entity(EntityType::Tolerance(e));
+                    document.push_entity(EntityType::Tolerance(Box::new(e)));
                 }
 
                 // ── Complex entities ───────────────────────────────
@@ -5406,7 +5401,7 @@ impl DwgDocumentBuilder {
                     let h = e.common.handle.value();
                     let order = read_owned_vertex_handles(reader, data.owned_count);
                     pending.vertex_order.insert(h, order);
-                    pending.polylines.push((h, EntityType::Polyline2D(e)));
+                    pending.polylines.push((h, EntityType::Polyline2D(Box::new(e))));
                 }
                 OBJ_POLYLINE_3D => {
                     let data = entities::read_polyline3d(reader, self.obj_reader.version());
@@ -5422,7 +5417,7 @@ impl DwgDocumentBuilder {
                     let h = e.common.handle.value();
                     let order = read_owned_vertex_handles(reader, data.owned_count);
                     pending.vertex_order.insert(h, order);
-                    pending.polylines.push((h, EntityType::Polyline3D(e)));
+                    pending.polylines.push((h, EntityType::Polyline3D(Box::new(e))));
                 }
 
                 // ── Dimension types ────────────────────────────────
@@ -5639,7 +5634,7 @@ impl DwgDocumentBuilder {
                             mv
                         })
                         .collect();
-                    document.push_entity(EntityType::MLine(e));
+                    document.push_entity(EntityType::MLine(Box::new(e)));
                 }
 
                 OBJ_POLYLINE_PFACE => {
@@ -5650,7 +5645,7 @@ impl DwgDocumentBuilder {
                     let h = e.common.handle.value();
                     let order = read_owned_vertex_handles(reader, owned_count);
                     pending.vertex_order.insert(h, order);
-                    pending.polylines.push((h, EntityType::PolyfaceMesh(e)));
+                    pending.polylines.push((h, EntityType::PolyfaceMesh(Box::new(e))));
                 }
 
                 OBJ_MESH => {
@@ -5692,7 +5687,7 @@ impl DwgDocumentBuilder {
                         })
                         .collect();
                     e.override_option = data.override_option;
-                    document.push_entity(EntityType::Mesh(e));
+                    document.push_entity(EntityType::Mesh(Box::new(e)));
                 }
 
                 OBJ_MULTILEADER => {
@@ -5815,7 +5810,7 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), maps))
                     });
-                    document.push_entity(EntityType::AttributeDefinition(e));
+                    document.push_entity(EntityType::AttributeDefinition(Box::new(e)));
                 }
                 OBJ_ATTRIB => {
                     let data = entities::read_attribute_entity(
@@ -5895,7 +5890,7 @@ impl DwgDocumentBuilder {
                     let name = reader.read_variable_text();
                     let mut b = Block::new(name, crate::types::Vector3::ZERO);
                     b.common = entity_common;
-                    document.push_entity(EntityType::Block(b));
+                    document.push_entity(EntityType::Block(Box::new(b)));
                 }
                 OBJ_ENDBLK => {
                     // ENDBLK marks the end of a block definition.
@@ -6004,14 +5999,14 @@ impl DwgDocumentBuilder {
                         e.definition_handle = Handle::from(data.definition_handle);
                     }
                     e.clip_boundary_vertices = data.clip_boundary_vertices;
-                    document.push_entity(EntityType::Underlay(e));
+                    document.push_entity(EntityType::Underlay(Box::new(e)));
                 }
 
                 // ── Raster image / Wipeout ─────────────────────────
                 OBJ_IMAGE => {
                     let data = entities::read_raster_image(reader, self.obj_reader.version());
                     let e = data.into_image(entity_common);
-                    document.push_entity(EntityType::RasterImage(e));
+                    document.push_entity(EntityType::RasterImage(Box::new(e)));
                 }
                 OBJ_WIPEOUT => {
                     let data = entities::read_wipeout(reader, self.obj_reader.version());
@@ -6044,7 +6039,7 @@ impl DwgDocumentBuilder {
                     if data.reactor_handle != 0 {
                         e.definition_reactor_handle = Some(Handle::from(data.reactor_handle));
                     }
-                    document.push_entity(EntityType::Wipeout(e));
+                    document.push_entity(EntityType::Wipeout(Box::new(e)));
                 }
 
                 // ── OLE2 Frame ──────────────────────────────────────
@@ -6136,7 +6131,7 @@ impl DwgDocumentBuilder {
                             e.history_handle = Some(Handle::new(h));
                         }
                     }
-                    document.push_entity(EntityType::Solid3D(e));
+                    document.push_entity(EntityType::Solid3D(Box::new(e)));
                 }
                 OBJ_REGION => {
                     let data = entities::read_acis_entity(
@@ -6177,7 +6172,7 @@ impl DwgDocumentBuilder {
                     };
                     e.wires = data.wires;
                     e.silhouettes = data.silhouettes;
-                    document.push_entity(EntityType::Region(e));
+                    document.push_entity(EntityType::Region(Box::new(e)));
                 }
                 OBJ_BODY => {
                     let data = entities::read_acis_entity(
@@ -6229,7 +6224,7 @@ impl DwgDocumentBuilder {
                             e.history_handle = Some(Handle::new(h));
                         }
                     }
-                    document.push_entity(EntityType::Body(e));
+                    document.push_entity(EntityType::Body(Box::new(e)));
                 }
 
                 // ── ACAD_SURFACE family (ACIS-backed) ───────────────
@@ -6417,7 +6412,7 @@ impl DwgDocumentBuilder {
                             let mut e = decode_section_symbol(reader)
                                 .unwrap_or_default();
                             e.common = entity_common;
-                            document.push_entity(EntityType::SectionSymbol(e));
+                            document.push_entity(EntityType::SectionSymbol(Box::new(e)));
                         }
                         // AcDbViewBorder ("DRAWINGVIEW"): the view's paper
                         // rectangle / scale, and — as the first object-specific
@@ -6444,7 +6439,7 @@ impl DwgDocumentBuilder {
                                 reader.read_raw_double(),
                                 reader.read_raw_double(),
                             ];
-                            document.push_entity(EntityType::ViewBorder(e));
+                            document.push_entity(EntityType::ViewBorder(Box::new(e)));
                         }
                         _ => {
                             // Keep the class's real DXF name (e.g. an AEC
@@ -6481,7 +6476,7 @@ impl DwgDocumentBuilder {
                                 #[cfg(not(feature = "raster"))]
                                 let image: Option<RasterImage> = None;
                                 if let Some(image) = image {
-                                    document.push_entity(EntityType::RasterImage(image));
+                                    document.push_entity(EntityType::RasterImage(Box::new(image)));
                                 } else {
                                     match ExtendedEntityData::from_toolset(toolset, data) {
                                         Ok(data) => {
@@ -6501,7 +6496,7 @@ impl DwgDocumentBuilder {
                                             e.dwg_handle_bits = data.dwg_handle_bits;
                                             e.raw_dwg_data = data.raw_dwg_data;
                                             e.dwg_source_version = data.dwg_source_version;
-                                            document.push_entity(EntityType::Unknown(e));
+                                            document.push_entity(EntityType::Unknown(Box::new(e)));
                                         }
                                     }
                                 }
@@ -6518,7 +6513,7 @@ impl DwgDocumentBuilder {
                                     })
                                     .flatten();
                                 if let Some(map) = map {
-                                    document.push_entity(EntityType::RasterImage(map));
+                                    document.push_entity(EntityType::RasterImage(Box::new(map)));
                                 } else {
                                     let mut e = UnknownEntity::new(name);
                                     e.common = entity_common;
@@ -6526,7 +6521,7 @@ impl DwgDocumentBuilder {
                                     e.dwg_handle_bits = reader.get_handle_bits();
                                     e.raw_dwg_data = Some(reader.raw_merged_data());
                                     e.dwg_source_version = Some(document.version);
-                                    document.push_entity(EntityType::Unknown(e));
+                                    document.push_entity(EntityType::Unknown(Box::new(e)));
                                 }
                             }
                         }
@@ -9720,14 +9715,24 @@ fn map_entity_common(
     common.layer_handle = (data.layer_handle != 0).then(|| Handle::from(data.layer_handle));
     // Line weight (raw DWG index byte → LineWeight)
     common.line_weight = LineWeight::from_dwg_index(data.line_weight);
-    // Reactors
-    common.reactors = data.reactors.iter().map(|&h| Handle::from(h)).collect();
-    // XDictionary handle
-    common.xdictionary_handle = data.xdictionary_handle.map(Handle::from);
-    common.color_book_handle = data.color_book_handle.map(Handle::from);
-    common.full_visual_style_handle = data.full_visual_style_handle.map(Handle::from);
-    common.face_visual_style_handle = data.face_visual_style_handle.map(Handle::from);
-    common.edge_visual_style_handle = data.edge_visual_style_handle.map(Handle::from);
+    // EED raw bytes for DWG round-trip
+    common.extended_data.raw_dwg_eed = data.common.eed_raw.clone();
+    // The rarely set fields are only allocated when the record carries one.
+    let extras = EntityExtras {
+        color_name: None,
+        // Graphic data for DWG round-trip
+        graphic_data: data.graphic_data.clone(),
+        reactors: data.reactors.iter().map(|&h| Handle::from(h)).collect(),
+        xdictionary_handle: data.xdictionary_handle.map(Handle::from),
+        color_book_handle: data.color_book_handle.map(Handle::from),
+        full_visual_style_handle: data.full_visual_style_handle.map(Handle::from),
+        face_visual_style_handle: data.face_visual_style_handle.map(Handle::from),
+        edge_visual_style_handle: data.edge_visual_style_handle.map(Handle::from),
+        material_handle: data.material_handle.map(Handle::from),
+        plotstyle_handle: data.plotstyle_handle.map(Handle::from),
+        r12_metadata: None,
+    };
+    common.extras = (extras != EntityExtras::EMPTY).then(|| Box::new(extras));
     // Linetype (from flags + optional handle)
     // EntityCommon uses empty string for "ByLayer" convention
     common.linetype = match data.linetype_flags {
@@ -9743,17 +9748,11 @@ fn map_entity_common(
     };
     common.linetype_handle =
         (data.linetype_handle != 0).then(|| Handle::from(data.linetype_handle));
-    // EED raw bytes for DWG round-trip
-    common.extended_data.raw_dwg_eed = data.common.eed_raw.clone();
-    // Graphic data for DWG round-trip
-    common.graphic_data = data.graphic_data.clone();
     // DWG round-trip: preserve entity_mode, material/plotstyle/shadow flags
     common.entity_mode = Some(data.entity_mode);
     common.material_flags = data.material_flags;
-    common.material_handle = data.material_handle.map(Handle::from);
     common.shadow_flags = data.shadow_flags;
     common.plotstyle_flags = data.plotstyle_flags;
-    common.plotstyle_handle = data.plotstyle_handle.map(Handle::from);
     // R2013+: geometry-in-AcDs flag, needed to pair AcDs SAB blobs with the
     // right modeler entity in object-stream order.
     common.has_ds_data = data.has_ds_data;

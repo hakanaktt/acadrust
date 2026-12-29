@@ -183,7 +183,7 @@ fn typed_shape_identity_survives_writes_and_edits() {
     let mut source = Shape::with_number(Vector3::ZERO, 255, 2.0);
     source.shape_name = "ARROW".into();
     source.style_name = "FIRST".into();
-    let handle = document.add_entity(EntityType::Shape(source)).unwrap();
+    let handle = document.add_entity(EntityType::Shape(Box::new(source))).unwrap();
     let mut restored = roundtrip(&document);
     assert_eq!(shape(&restored).shape_number, 255);
     assert_eq!(shape(&restored).style_name, "FIRST");
@@ -210,7 +210,7 @@ fn new_named_shape_file_style_does_not_require_an_allocated_handle() {
     document.text_styles.add(style).unwrap();
     let mut source = Shape::with_number(Vector3::ZERO, 132, 2.0);
     source.style_name = "SHAPES".into();
-    document.add_entity(EntityType::Shape(source)).unwrap();
+    document.add_entity(EntityType::Shape(Box::new(source))).unwrap();
     let restored = roundtrip(&document);
     let imported = shape(&restored);
     assert_eq!(imported.style_name, "SHAPES");
@@ -226,22 +226,22 @@ fn shape_writer_rejects_out_of_range_and_unresolved_named_identity() {
     for number in [-1, 256] {
         let mut document = CadDocument::with_version(DxfVersion::AC1009);
         document
-            .add_entity(EntityType::Shape(Shape::with_number(
+            .add_entity(EntityType::Shape(Box::new(Shape::with_number(
                 Vector3::ZERO,
                 number,
                 1.0,
-            )))
+            ))))
             .unwrap();
         let error = DwgWriter::write_to_vec(&document).unwrap_err().to_string();
         assert!(error.contains("between 0 and 255"), "{error}");
     }
     let mut document = CadDocument::with_version(DxfVersion::AC1009);
     document
-        .add_entity(EntityType::Shape(Shape::with_name(
+        .add_entity(EntityType::Shape(Box::new(Shape::with_name(
             Vector3::ZERO,
             "ARROW",
             1.0,
-        )))
+        ))))
         .unwrap();
     assert!(DwgWriter::write_to_vec(&document)
         .unwrap_err()
@@ -249,11 +249,11 @@ fn shape_writer_rejects_out_of_range_and_unresolved_named_identity() {
         .contains("numeric shape_number"));
     let mut document = CadDocument::with_version(DxfVersion::AC1009);
     document
-        .add_entity(EntityType::Shape(Shape::with_name(
+        .add_entity(EntityType::Shape(Box::new(Shape::with_name(
             Vector3::ZERO,
             "233",
             1.0,
-        )))
+        ))))
         .unwrap();
     assert_eq!(shape(&roundtrip(&document)).shape_number, 233);
 }
@@ -275,7 +275,7 @@ fn native_viewports_survive_top_level_edits_and_polyline_vertex_addition() {
         child_viewports: vec![Some(2), None, Some(65535)],
     });
     let handle = document
-        .add_entity(EntityType::Polyline2D(polyline))
+        .add_entity(EntityType::Polyline2D(Box::new(polyline)))
         .unwrap();
     let mut restored = roundtrip(&document);
     let EntityType::Line(line) = restored.get_entity_mut(line_handle).unwrap() else {
@@ -330,7 +330,7 @@ fn insert_attributes_keep_viewports_when_reordered() {
         viewport: Some(42),
         child_viewports: vec![Some(0), Some(65535), Some(32768)],
     });
-    let handle = document.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let mut restored = roundtrip(&document);
     let EntityType::Insert(insert) = restored.get_entity_mut(handle).unwrap() else {
         panic!("INSERT");
@@ -378,7 +378,7 @@ fn new_insert_attributes_keep_viewports_without_allocated_child_handles() {
         child_viewports: Vec::new(),
     });
     insert.attributes.push(attribute);
-    let handle = document.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let restored = roundtrip(&document);
     let EntityType::Insert(insert) = restored.get_entity(handle).unwrap() else {
         panic!("INSERT");

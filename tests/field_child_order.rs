@@ -58,7 +58,7 @@ fn turn_handles(doc: &mut CadDocument, parent: Handle) {
 fn text_with_turned_handles(cached: [&str; 2]) -> (CadDocument, Handle) {
     let mut doc = CadDocument::new();
     let host = doc
-        .add_entity(EntityType::Text(Text::with_value("", Vector3::ZERO)))
+        .add_entity(EntityType::Text(Box::new(Text::with_value("", Vector3::ZERO))))
         .unwrap();
     let container = doc
         .set_text_field(
@@ -112,7 +112,7 @@ fn a_formula_takes_its_operands_in_the_order_of_their_list() {
     let code = "\\AcExpr (%<\\AcDiesel 10>%-%<\\AcDiesel 4>%) \\f \"%lu2%pr1\"";
     let mut doc = CadDocument::new();
     let host = doc
-        .add_entity(EntityType::Text(Text::with_value("", Vector3::ZERO)))
+        .add_entity(EntityType::Text(Box::new(Text::with_value("", Vector3::ZERO))))
         .unwrap();
     let container = doc
         .set_text_field(host, "%<\\_FldIdx 0>%", vec![NewField::new(code, "6.0")])
@@ -152,7 +152,7 @@ fn a_new_attribute_gets_the_fields_of_its_definition_in_order() {
     let mut definition = AttributeDefinition::new("BY".into(), "By".into(), String::new());
     definition.common.owner_handle = owner;
     let definition = doc
-        .add_entity(EntityType::AttributeDefinition(definition))
+        .add_entity(EntityType::AttributeDefinition(Box::new(definition)))
         .unwrap();
     let container = doc
         .set_text_field(
@@ -167,7 +167,7 @@ fn a_new_attribute_gets_the_fields_of_its_definition_in_order() {
     title
         .attributes
         .push(AttributeEntity::new("BY".into(), String::new()));
-    let title = doc.add_entity(EntityType::Insert(title)).unwrap();
+    let title = doc.add_entity(EntityType::Insert(Box::new(title))).unwrap();
     doc.attach_attribute_fields(title, &Context);
     let Some(EntityType::Insert(title)) = doc.get_entity(title) else {
         panic!("the block reference stays");

@@ -374,7 +374,7 @@ fn the_edit_refusals() {
     // the boundary's source must be a line, polyline or feature line
     let mut text = acadrust::entities::Text::new();
     text.value = "not a line".into();
-    let text = doc.add_entity(EntityType::Text(text)).unwrap();
+    let text = doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     assert!(add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Outer, false, &[text], 1.0, "B").is_err());
     // the shell (a surface without a definitions block) is not updated
     let shell = add_empty_tin_surface(&mut doc, "Shell", None).unwrap();

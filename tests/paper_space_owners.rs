@@ -74,10 +74,10 @@ fn paper_space_insert_attributes_survive_dxf_to_dwg() {
         AttributeEntity::new("B".into(), "two".into()),
     ];
     let model = source
-        .add_entity(EntityType::Insert(insert.clone()))
+        .add_entity(EntityType::Insert(Box::new(insert.clone())))
         .unwrap();
     let paper = source
-        .add_entity_to_layout(EntityType::Insert(insert), "Layout1")
+        .add_entity_to_layout(EntityType::Insert(Box::new(insert)), "Layout1")
         .unwrap();
 
     let from_dxf = via_dxf(&source);

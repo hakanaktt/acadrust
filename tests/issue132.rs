@@ -36,7 +36,7 @@ fn dxf_only_custom_entities_and_objects_return_actionable_errors() {
         let mut document = CadDocument::with_version(version);
         let mut custom = UnknownEntity::new("MYENTITY");
         custom.raw_dxf_codes = Some(vec![(100, "MyEntityData".into()), (1, "payload".into())]);
-        let handle = document.add_entity(EntityType::Unknown(custom)).unwrap();
+        let handle = document.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
         let mut output = Cursor::new(vec![0xA5; 8]);
         let error = DwgWriter::write_to_writer(&mut output, &document)
             .unwrap_err()
@@ -77,7 +77,7 @@ fn custom_raw_dwg_data_cannot_silently_disappear_on_version_change() {
     let mut custom = UnknownEntity::new("MYENTITY");
     custom.raw_dwg_data = Some(vec![1]);
     custom.dwg_source_version = Some(DxfVersion::AC1018);
-    document.add_entity(EntityType::Unknown(custom)).unwrap();
+    document.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
     assert!(DwgWriter::write_to_vec(&document)
         .unwrap_err()
         .to_string()

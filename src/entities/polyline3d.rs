@@ -566,7 +566,7 @@ mod tests {
                 subentity: None,
             })
             .collect();
-        let h = doc.add_entity(EntityType::Polyline3D(polyline)).unwrap();
+        let h = doc.add_entity(EntityType::Polyline3D(Box::new(polyline))).unwrap();
         let path = std::env::temp_dir().join(format!("polyline3d-closed-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();

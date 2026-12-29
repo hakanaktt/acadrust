@@ -1801,7 +1801,7 @@ fn hatch_entities(hatch: &Hatch) -> Vec<EntityType> {
             xs.sort_by(|a, b| a.0.total_cmp(&b.0));
             for pair in xs.as_chunks::<2>().0 {
                 let (l, r) = (pair[0], pair[1]);
-                out.push(EntityType::Solid(Solid {
+                out.push(EntityType::Solid(Box::new(Solid {
                     common: common.clone(),
                     // SOLID corner order: 1-2 bottom, 3-4 top (3 below 1, 4 below 2 in drawing order)
                     first_corner: Vector3::new(l.1, y0, z),
@@ -1811,7 +1811,7 @@ fn hatch_entities(hatch: &Hatch) -> Vec<EntityType> {
                     normal,
                     thickness: 0.0,
                     is_trace: false,
-                }));
+                })));
             }
         }
         return out;

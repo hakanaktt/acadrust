@@ -346,14 +346,14 @@ fn construct(
     }
     .encode();
     let (layer, layer_handle) = ensure_entity_layer(&mut document, kind, layer)?;
-    let common = EntityCommon {
+    let mut common = EntityCommon {
         handle: document.allocate_handle(),
         owner_handle: document.header.model_space_block_handle,
         layer,
         layer_handle: Some(layer_handle),
-        graphic_data,
         ..EntityCommon::default()
     };
+    common.graphic_data = graphic_data;
     let mut writer = DwgObjectWriter::new(&document)?;
     let (raw, handle_bits) = writer.encode_aec_entity(type_code, &common, |w| {
         entity_prefix(w, schema, location, direction);

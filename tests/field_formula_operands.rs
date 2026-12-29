@@ -145,7 +145,7 @@ fn a_block_attribute_formula_is_copied_with_its_operands() {
     let mut def = AttributeDefinition::new("AREA".into(), "Area".into(), String::new());
     def.common.owner_handle = owner;
     let def = doc
-        .add_entity(EntityType::AttributeDefinition(def))
+        .add_entity(EntityType::AttributeDefinition(Box::new(def)))
         .unwrap();
     let mut sum = NewField::new(
         "\\AcExpr (%<\\AcObjProp Object(%<\\_ObjIdx 0>%).Area>%+%<\\AcObjProp Object(%<\\_ObjIdx 1>%).Area>%) \\f \"%lu2%pr2\"",
@@ -158,7 +158,7 @@ fn a_block_attribute_formula_is_copied_with_its_operands() {
     let mut room = Insert::new("ROOM", Vector3::ZERO);
     room.attributes
         .push(AttributeEntity::new("AREA".into(), String::new()));
-    let room = doc.add_entity(EntityType::Insert(room)).unwrap();
+    let room = doc.add_entity(EntityType::Insert(Box::new(room))).unwrap();
     doc.attach_attribute_fields(room, &Context);
 
     let Some(EntityType::Insert(room)) = doc.get_entity(room) else {
