@@ -26,7 +26,7 @@ fn drawing(objects: usize) -> CadDocument {
     doc.add_entity(EntityType::Line(line)).unwrap();
     for i in 0..INSERTS {
         let insert = Insert::new("MARK", Vector3::new(i as f64, 0.0, 0.0));
-        doc.add_entity(EntityType::Insert(insert)).unwrap();
+        doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     }
     for _ in 0..objects {
         let mut object = ImageDefinition::with_dimensions("photo.png", 8, 8);

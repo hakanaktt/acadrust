@@ -114,7 +114,7 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
     let own_fields = leaf.is_default && level.is_none();
     let mut drawn = match (entity, &leaf.kind) {
         (EntityType::Text(t), ObjectContextKind::Text { rotation, insertion, alignment, .. }) if !own_fields => {
-            EntityType::Text(text(t, factor, level.unwrap_or(*rotation), leaf.is_default, *insertion, *alignment))
+            EntityType::Text(Box::new(text(t, factor, level.unwrap_or(*rotation), leaf.is_default, *insertion, *alignment)))
         }
         (EntityType::MText(t), ObjectContextKind::MText(context)) if !own_fields => {
             let mut m: MText = (**t).clone();

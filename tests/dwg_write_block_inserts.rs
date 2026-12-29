@@ -26,7 +26,7 @@ fn drawing(n: usize) -> CadDocument {
     doc.add_entity(EntityType::Line(line)).unwrap();
     for i in 0..n {
         let insert = Insert::new("B", Vector3::new(i as f64, 0.0, 0.0));
-        doc.add_entity(EntityType::Insert(insert)).unwrap();
+        doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     }
     doc
 }

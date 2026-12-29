@@ -164,3 +164,37 @@ fn status_68_zero_is_off_only_without_the_on_bit() {
         assert_eq!(view.is_on(), on, "bits={bits:x}: DWG readback");
     }
 }
+
+/// AutoCAD writes 68 = 0 and 69 = 0 for the viewports of a layout that was never displayed, and may
+/// leave 0x8000 clear there. Only 0x20000 turns such a viewport off (#1985).
+#[test]
+fn a_viewport_of_a_layout_never_displayed_is_off_only_by_its_off_bit() {
+    for (number, flags, on) in [
+        (0, 0x8060, true),
+        (0, 0x60, true),
+        (0, 0x20060, false),
+        (2, 0x60, false),
+    ] {
+        let what = format!("69 = {number}, 90 = {flags:x}");
+        let dxf = format!(
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1032\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n\
+             0\nVIEWPORT\n5\n2A\n100\nAcDbEntity\n67\n1\n8\n0\n100\nAcDbViewport\n\
+             10\n150\n20\n100\n30\n0\n40\n160\n41\n150\n68\n0\n69\n{number}\n12\n50\n22\n50\n\
+             45\n120\n90\n{flags}\n0\nENDSEC\n0\nEOF\n"
+        );
+        let doc = DxfReader::from_reader(Cursor::new(dxf.into_bytes()))
+            .unwrap()
+            .read()
+            .unwrap();
+        assert_eq!(viewport(&doc).is_on(), on, "{what}: DXF");
+        let dwg = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
+            .read()
+            .unwrap();
+        assert_eq!(viewport(&dwg).is_on(), on, "{what}: DWG");
+        let again = DxfReader::from_reader(Cursor::new(DxfWriter::new(&doc).write_to_vec().unwrap()))
+            .unwrap()
+            .read()
+            .unwrap();
+        assert_eq!(viewport(&again).is_on(), on, "{what}: DXF again");
+    }
+}

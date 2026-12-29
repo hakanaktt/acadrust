@@ -33,7 +33,7 @@ fn document(version: DxfVersion, mesh: bool) -> CadDocument {
         let mut polyline = Polyline3D::from_points(points[..2].to_vec());
         polyline.add_vertex(points[2]);
         polyline.add_vertex_full(Vertex3DPolyline::from_xyz(1., 1., 0.));
-        EntityType::Polyline3D(polyline)
+        EntityType::Polyline3D(Box::new(polyline))
     };
     doc.add_entity(entity).unwrap();
     doc

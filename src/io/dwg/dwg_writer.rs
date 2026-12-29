@@ -73,7 +73,7 @@ impl DwgWriter {
         prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
-        prepare_unique_seqends(&mut prepared);
+        prepare_unique_parts(&mut prepared);
         prepare_references(
             &mut prepared,
             document.dwg_source_version == Some(document.version),
@@ -179,7 +179,7 @@ impl DwgWriter {
         prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
-        prepare_unique_seqends(&mut prepared);
+        prepare_unique_parts(&mut prepared);
         prepare_references(
             &mut prepared,
             document.dwg_source_version == Some(document.version),
@@ -511,14 +511,8 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
             _ => false,
         };
         check(common.handle, &common.extended_data, marked)?;
-        if let crate::entities::EntityType::Insert(insert) = entity {
-            for attribute in &insert.attributes {
-                check(
-                    attribute.common.handle,
-                    &attribute.common.extended_data,
-                    false,
-                )?;
-            }
+        for part in crate::document::part_commons(entity) {
+            check(part.handle, &part.extended_data, false)?;
         }
         for (handle, data) in crate::document::subentity_records(entity) {
             if let Some(data) = data {
@@ -1174,15 +1168,14 @@ fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>
     crate::io::dxf::multiline_attributes::drop_line_dictionaries(document);
 }
 
-/// An INSERT's SEQEND is written under a handle no other record of the drawing has.
-/// A block reference copied within or between drawings keeps the SEQEND handle it had (the
-/// copy paths renew its ATTRIB handles only), so two records were written under one handle:
-/// another INSERT's SEQEND, or whatever entity, ATTRIB or object of the target drawing holds
-/// that handle; the reader keeps one, and an ATTRIB lost that way was gone from the saved
-/// drawing. On the output copy, a SEQEND handle already in use is cleared, so the writer
-/// allocates a fresh one; the first claimant keeps it.
-fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
-    use crate::document::clear_subentity_links;
+/// The records inside a compound entity (attributes, vertices, faces, the SEQEND) are written
+/// under handles no other record of the drawing has. An entity copied within or between drawings
+/// can keep the handles its source's records had, so two records were written under one handle;
+/// the reader keeps one, and the copy was without its vertices or attributes, or the source was.
+/// On the output copy, a handle already in use is cleared, so the writer allocates a fresh one;
+/// the first claimant keeps it. The reactors and the extension dictionary stay with it too.
+pub(crate) fn prepare_unique_parts(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    use crate::document::{clear_subentity_links, for_each_part_common, part_commons};
     use crate::entities::EntityType;
     use crate::tables::TableEntry;
     let doc = document.as_ref();
@@ -1210,20 +1203,24 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
         ]);
     }
     used.extend(doc.objects.keys().map(|h| h.value()));
+    used.extend(doc.entities().map(|e| e.common().handle.value()));
+    let mut claims = |h: Handle| h.is_null() || used.insert(h.value());
+    // Vertices, faces and attributes claim before any SEQEND.
+    let mut parts: std::collections::HashSet<(Handle, usize)> = Default::default();
     for entity in doc.entities() {
-        used.insert(entity.common().handle.value());
+        let owner = entity.common().handle;
+        let mut claim = |n: usize, h: Handle| {
+            if !claims(h) {
+                parts.insert((owner, n));
+            }
+        };
         match entity {
-            EntityType::Insert(i) => {
-                used.extend(i.attributes.iter().map(|a| a.common.handle.value()))
+            EntityType::Polyline3D(p) => {
+                p.vertices.iter().enumerate().for_each(|(n, v)| claim(n, v.handle))
             }
-            EntityType::PolygonMesh(mesh) => {
-                used.extend(mesh.vertices.iter().map(|v| v.common.handle.value()))
-            }
-            EntityType::Polyline3D(p) => used.extend(p.vertices.iter().map(|v| v.handle.value())),
-            _ => {}
+            _ => part_commons(entity).enumerate().for_each(|(n, c)| claim(n, c.handle)),
         }
     }
-    let mut claims = |h: Handle| h.is_null() || used.insert(h.value());
     let clashes: Vec<Handle> = doc
         .entities()
         .filter(|e| match e {
@@ -1241,10 +1238,37 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
         })
         .map(|e| e.common().handle)
         .collect();
-    if clashes.is_empty() {
+    if clashes.is_empty() && parts.is_empty() {
         return;
     }
     let output = document.to_mut();
+    let mut owners: Vec<Handle> = parts.iter().map(|(owner, _)| *owner).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    for owner in owners {
+        let Some(entity) = output.get_entity_mut(owner) else {
+            continue;
+        };
+        if let EntityType::Polyline3D(p) = entity {
+            for (n, v) in p.vertices.iter_mut().enumerate() {
+                if parts.contains(&(owner, n)) {
+                    v.handle = Handle::NULL;
+                    clear_subentity_links(&mut v.subentity);
+                }
+            }
+            continue;
+        }
+        let mut n = 0;
+        for_each_part_common(entity, &mut |part| {
+            if parts.contains(&(owner, n)) {
+                part.handle = Handle::NULL;
+                part.raw_record = None;
+                part.reactors.clear();
+                part.xdictionary_handle = None;
+            }
+            n += 1;
+        });
+    }
     for handle in clashes {
         match output.get_entity_mut(handle) {
             Some(EntityType::Polyline3D(p)) => {
@@ -1444,10 +1468,10 @@ fn entity_class_name(entity: &crate::entities::EntityType) -> &str {
         crate::entities::EntityType::Insert(insert) if insert.view_rep_handle.is_some() => {
             "ACDBVIEWREPBLOCKREFERENCE"
         }
-        crate::entities::EntityType::RasterImage(crate::entities::RasterImage {
-            stored_class: Some(class),
-            ..
-        }) => &class.dxf_name,
+        crate::entities::EntityType::RasterImage(image) => match &image.stored_class {
+            Some(class) => &class.dxf_name,
+            None => entity.as_entity().entity_type(),
+        },
         _ => entity.as_entity().entity_type(),
     }
 }
@@ -3771,11 +3795,11 @@ mod tests {
             ))))
             .unwrap();
         document
-            .add_entity(EntityType::Wipeout(Wipeout::rectangular(
+            .add_entity(EntityType::Wipeout(Box::new(Wipeout::rectangular(
                 Vector3::ZERO,
                 10.0,
                 5.0,
-            )))
+            ))))
             .unwrap();
 
         let bytes = DwgWriter::write_to_vec(&document).unwrap();
@@ -4461,7 +4485,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1015;
         let solid = Solid3D::from_sat(make_sat_sample());
-        doc.push_entity(EntityType::Solid3D(solid));
+        doc.push_entity(EntityType::Solid3D(Box::new(solid)));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
         assert!(bytes.len() > 200);
@@ -4473,7 +4497,7 @@ mod tests {
             .entities()
             .filter_map(|e| {
                 if let EntityType::Solid3D(s) = e {
-                    Some(s)
+                    Some(s.as_ref())
                 } else {
                     None
                 }
@@ -4501,7 +4525,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1018;
         let solid = Solid3D::from_sat(make_sat_sample());
-        doc.push_entity(EntityType::Solid3D(solid));
+        doc.push_entity(EntityType::Solid3D(Box::new(solid)));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
         assert!(bytes.len() > 200);
@@ -4513,7 +4537,7 @@ mod tests {
             .entities()
             .filter_map(|e| {
                 if let EntityType::Solid3D(s) = e {
-                    Some(s)
+                    Some(s.as_ref())
                 } else {
                     None
                 }
@@ -4534,7 +4558,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1021;
         let solid = Solid3D::from_sat(make_sat_sample());
-        doc.push_entity(EntityType::Solid3D(solid));
+        doc.push_entity(EntityType::Solid3D(Box::new(solid)));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2007 should succeed");
         assert!(bytes.len() > 200);
@@ -4546,7 +4570,7 @@ mod tests {
             .entities()
             .filter_map(|e| {
                 if let EntityType::Solid3D(s) = e {
-                    Some(s)
+                    Some(s.as_ref())
                 } else {
                     None
                 }
@@ -4568,7 +4592,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1015;
         let region = Region::from_sat(make_sat_sample());
-        doc.push_entity(EntityType::Region(region));
+        doc.push_entity(EntityType::Region(Box::new(region)));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
 
@@ -4579,7 +4603,7 @@ mod tests {
             .entities()
             .filter_map(|e| {
                 if let EntityType::Region(r) = e {
-                    Some(r)
+                    Some(r.as_ref())
                 } else {
                     None
                 }
@@ -4599,7 +4623,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1018;
         let body = Body::from_sat(make_sat_sample());
-        doc.push_entity(EntityType::Body(body));
+        doc.push_entity(EntityType::Body(Box::new(body)));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
 
@@ -4610,7 +4634,7 @@ mod tests {
             .entities()
             .filter_map(|e| {
                 if let EntityType::Body(b) = e {
-                    Some(b)
+                    Some(b.as_ref())
                 } else {
                     None
                 }
@@ -4630,9 +4654,9 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1024;
 
-        doc.push_entity(EntityType::Solid3D(Solid3D::from_sat(make_sat_sample())));
-        doc.push_entity(EntityType::Region(Region::from_sat(make_sat_sample())));
-        doc.push_entity(EntityType::Body(Body::from_sat(make_sat_sample())));
+        doc.push_entity(EntityType::Solid3D(Box::new(Solid3D::from_sat(make_sat_sample()))));
+        doc.push_entity(EntityType::Region(Box::new(Region::from_sat(make_sat_sample()))));
+        doc.push_entity(EntityType::Body(Box::new(Body::from_sat(make_sat_sample()))));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2010 should succeed");
 

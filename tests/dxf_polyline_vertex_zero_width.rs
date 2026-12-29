@@ -26,7 +26,7 @@ fn tapered(start: f64, end: f64) -> (CadDocument, Handle) {
         vertex.handle = doc.allocate_handle();
         polyline.add_vertex(vertex);
     }
-    let handle = doc.add_entity(EntityType::Polyline2D(polyline)).unwrap();
+    let handle = doc.add_entity(EntityType::Polyline2D(Box::new(polyline))).unwrap();
     (doc, handle)
 }
 

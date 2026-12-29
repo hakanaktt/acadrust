@@ -32,7 +32,7 @@ fn attrib_field_length_survives_dxf() {
     let mut attrib = AttributeEntity::new("TAG".into(), "value".into());
     attrib.field_length = 5;
     insert.attributes.push(attrib);
-    let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     match round_trip(&doc).get_entity(handle) {
         Some(EntityType::Insert(insert)) => {
             assert_eq!(insert.attributes.len(), 1);

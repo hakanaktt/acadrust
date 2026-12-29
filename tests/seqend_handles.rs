@@ -30,7 +30,7 @@ fn drawing() -> Result<CadDocument, Box<dyn std::error::Error>> {
     for tag in TAGS {
         let mut def = AttributeDefinition::new(tag.into(), tag.into(), String::new());
         def.common.owner_handle = owner;
-        doc.add_entity(EntityType::AttributeDefinition(def))?;
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(def)))?;
     }
     Ok(doc)
 }
@@ -51,7 +51,7 @@ fn title_block(
         insert.attributes.push(att);
     }
     insert.seqend_handle = seqend;
-    Ok((doc.add_entity(EntityType::Insert(insert))?, handles))
+    Ok((doc.add_entity(EntityType::Insert(Box::new(insert)))?, handles))
 }
 
 fn values(doc: &CadDocument, insert: Handle) -> Vec<String> {
@@ -210,11 +210,11 @@ fn an_empty_attribute_sequence_keeps_its_end_without_other_attributes() -> Res {
     let mut empty = Insert::new("TITLE", Vector3::ZERO);
     let end = doc.allocate_handle();
     empty.seqend_handle = Some(end);
-    let owner = doc.add_entity(EntityType::Insert(empty))?;
-    let plain = doc.add_entity(EntityType::Insert(Insert::new("TITLE", Vector3::ZERO)))?;
+    let owner = doc.add_entity(EntityType::Insert(Box::new(empty)))?;
+    let plain = doc.add_entity(EntityType::Insert(Box::new(Insert::new("TITLE", Vector3::ZERO))))?;
     let mut null = Insert::new("TITLE", Vector3::ZERO);
     null.seqend_handle = Some(Handle::NULL);
-    let null_owner = doc.add_entity(EntityType::Insert(null))?;
+    let null_owner = doc.add_entity(EntityType::Insert(Box::new(null)))?;
 
     for _ in 0..2 {
         let bytes = DwgWriter::write_to_vec(&doc)?;

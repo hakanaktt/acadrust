@@ -125,7 +125,7 @@ fn size(doc: &CadDocument, definition: Handle, insert: Option<Handle>) -> BlockE
 fn definition_values_select_the_table_row_without_a_cache() {
     let (mut doc, definition) = lookup_block(10.0);
     let insert = doc
-        .add_entity(EntityType::Insert(Insert::new("Nut", Vector3::ZERO)))
+        .add_entity(EntityType::Insert(Box::new(Insert::new("Nut", Vector3::ZERO))))
         .unwrap();
     assert_eq!(
         size(&doc, definition, None),

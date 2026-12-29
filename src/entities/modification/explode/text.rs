@@ -127,7 +127,7 @@ pub(super) fn explode_mtext(mtext: &MText) -> Vec<EntityType> {
             let y = first - spacing * row_index as f64;
             let column_offset = x_axis * (column_width * column_index as f64);
             let point = to_object * (mtext.insertion_point + column_offset + y_axis * y);
-            EntityType::Text(Text {
+            EntityType::Text(Box::new(Text {
                 common: inherit_common(&mtext.common),
                 value: line,
                 insertion_point: point,
@@ -142,7 +142,7 @@ pub(super) fn explode_mtext(mtext: &MText) -> Vec<EntityType> {
                 normal: mtext.normal,
                 thickness: 0.0,
                 generation_flags: 0,
-            })
+            }))
         })
         .collect()
 }
@@ -211,7 +211,7 @@ pub(super) fn explode_formatted_mtext(
             if let Some((r, g, b)) = span.properties.color_rgb {
                 text.common.color = Color::Rgb { r, g, b };
             }
-            result.push(EntityType::Text(text));
+            result.push(EntityType::Text(Box::new(text)));
         }
     }
     result

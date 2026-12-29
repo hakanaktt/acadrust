@@ -194,7 +194,7 @@ fn dwg_with_solid(zeros: usize) -> (Vec<u8>, Handle, Vec<u8>) {
     solid.acis_data.is_binary = true;
     solid.acis_data.version = AcisVersion::Version2;
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
-    let handle = document.add_entity(EntityType::Solid3D(solid)).unwrap();
+    let handle = document.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
     (DwgWriter::write_to_vec(&document).unwrap(), handle, sab)
 }
 

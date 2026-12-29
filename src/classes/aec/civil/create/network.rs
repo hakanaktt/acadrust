@@ -222,13 +222,13 @@ fn body_block(doc: &mut CadDocument, body: Option<crate::entities::acis::SatDocu
     let mut marker = Block::new(&name, Vector3::ZERO);
     marker.common.handle = start;
     marker.common.owner_handle = record;
-    doc.add_entity(EntityType::Block(marker))?;
+    doc.add_entity(EntityType::Block(Box::new(marker)))?;
     let mut solid = Solid3D::new();
     solid.common.owner_handle = record;
     if let Some(body) = body {
         solid.set_sat_document(&body);
     }
-    doc.add_entity(EntityType::Solid3D(solid))?;
+    doc.add_entity(EntityType::Solid3D(Box::new(solid)))?;
     let mut tail = BlockEnd::new();
     tail.common.handle = end;
     tail.common.owner_handle = record;

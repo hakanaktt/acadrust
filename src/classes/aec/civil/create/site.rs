@@ -2890,7 +2890,8 @@ fn grading_faces(doc: &CadDocument, container: Handle) -> Vec<(SiteGrading, Vec<
 /// of 3D points bounding it: of the faces beside its daylight line, the
 /// ones whose every boundary segment lies on the grading's own edges (its
 /// daylight line, footprint and end projections; see [`SiteGrading`]) or
-/// between two such faces.
+/// between two such faces. An infill's (a grading naming no edge): the
+/// face it fills.
 /// Read from the container's
 /// topology, so it holds for any form a grading takes, the ones
 /// [`super::grade_to_distance_of`] does not read too. `None` when the
@@ -2910,6 +2911,8 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
     let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return None };
     let t = o.topology()?;
     let own: Vec<i32> = [site.daylight_edge, site.footprint_edge, site.start_edge, site.end_edge].into_iter().filter(|e| *e != 0).collect();
+    // An infill names no edge: it fills the face its record names.
+    let filled = own.is_empty();
     // Every segment: its edge, its end nodes and points, its two faces.
     let mut segments = Vec::new();
     for (k, edge) in t.edges.iter().enumerate() {
@@ -2927,7 +2930,10 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
         0 => [site.start_edge, site.end_edge].into_iter().filter(|e| *e != 0).collect(),
         d => vec![d],
     };
-    let mut faces: Vec<i32> = segments.iter().filter(|s| seeds.contains(&s.0)).flat_map(|s| [s.3 .0, s.3 .1]).filter(|f| *f > 1).collect();
+    let mut faces: Vec<i32> = match filled {
+        true => super::grading_entity::grading_faces(doc, grading)?.into_iter().map(i32::from).collect(),
+        false => segments.iter().filter(|s| seeds.contains(&s.0)).flat_map(|s| [s.3 .0, s.3 .1]).filter(|f| *f > 1).collect(),
+    };
     faces.sort_unstable();
     faces.dedup();
     let mut rings = Vec::new();
@@ -2943,7 +2949,7 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
     // (measured: one graded onto another feature line, its far side that
     // line's edge) keeps the face between them, whatever else bounds it.
     let between = |f: i32| site.daylight_edge == 0 && seeds.len() == 2 && seeds.iter().all(|e| segments.iter().any(|s| s.0 == *e && on(f, s)));
-    for f in faces.iter().copied().filter(|f| between(*f) || segments.iter().filter(|s| on(*f, s)).all(kept)) {
+    for f in faces.iter().copied().filter(|f| filled || between(*f) || segments.iter().filter(|s| on(*f, s)).all(kept)) {
         // Each segment run with the face on its same side, so a node many
         // segments meet at (a zero length projection's) is left the right
         // way.
@@ -2953,6 +2959,11 @@ pub fn grading_face_rings(doc: &CadDocument, grading: Handle) -> Option<Vec<Vec<
             if !sides.iter().any(|t| (t.0 .0, t.1 .0) == (side.0 .0, side.1 .0)) {
                 sides.push(side);
             }
+        }
+        // A line inside the face it fills (the face on both its sides) is
+        // walked there and back, so the ring goes round it.
+        if filled {
+            sides.extend(segments.iter().filter(|s| s.3 == (f, f)).map(|s| (s.2, s.1, -s.4)));
         }
         rings.extend(joined(sides));
     }

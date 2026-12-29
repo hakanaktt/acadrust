@@ -32,7 +32,7 @@ fn edited() -> Result<CadDocument, Box<dyn std::error::Error>> {
     doc.block_records.add(record)?;
     let mut insert = Insert::new("TITLE".to_string(), Vector3::ZERO);
     insert.attributes.push(notes("1. Old"));
-    let h = doc.add_entity(EntityType::Insert(insert))?;
+    let h = doc.add_entity(EntityType::Insert(Box::new(insert)))?;
     if let Some(EntityType::Insert(i)) = doc.get_entity_mut(h) {
         for a in i.attributes.iter_mut() {
             a.set_value("1. RD New\\P2. NAP");

@@ -27,7 +27,7 @@ fn modern_box() -> SatDocument {
 fn document(version: DxfVersion) -> (CadDocument, Handle) {
     let mut doc = CadDocument::with_version(version);
     let solid = Solid3D::from_sab(SabWriter::write(&modern_box()));
-    let handle = doc.add_entity(EntityType::Solid3D(solid)).unwrap();
+    let handle = doc.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
     (doc, handle)
 }
 
@@ -115,6 +115,6 @@ fn older_data_is_left_alone() {
     body.header.version = SatVersion::new(208, 0, 0);
     let mut doc = CadDocument::with_version(DxfVersion::AC1024);
     let solid = Solid3D::from_sab(SabWriter::write(&body));
-    let handle = doc.add_entity(EntityType::Solid3D(solid)).unwrap();
+    let handle = doc.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
     assert_eq!(form(&through_dwg(&doc), handle), (208, 8, 3));
 }

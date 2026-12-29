@@ -519,14 +519,14 @@ fn write_figure_record(
     );
     let graphic = bbox_graphic(min_x, min_y, max_x, max_y, 0.0, 0.0);
 
-    let common = EntityCommon {
+    let mut common = EntityCommon {
         handle,
         owner_handle: doc.header.model_space_block_handle,
         layer: layer.into(),
         layer_handle: Some(layer_handle),
-        graphic_data: Some(graphic),
         ..EntityCommon::default()
     };
+    common.graphic_data = Some(graphic);
     put_entity(
         doc,
         "AECC_SVFIGURE",
@@ -1023,7 +1023,7 @@ pub fn set_survey_figure_elevation(
     };
     let refs: Vec<(u64, u8)> = a.typed_handles();
     let strings: Vec<String> = a.decode().strings.clone();
-    let common = x.common.clone();
+    let mut common = x.common.clone();
     // the recorded association: the figure's two display-style slots name
     // its class-739 satellite, whose first reference names the figure
     let display = match (refs.get(1), refs.get(2)) {
@@ -1116,13 +1116,11 @@ pub fn set_survey_figure_elevation(
         |(a, b, c, d), p| (a.min(p.x), b.min(p.y), c.max(p.x), d.max(p.y)),
     );
     let graphic = bbox_graphic(min_x, min_y, max_x, max_y, lo, hi);
+    common.graphic_data = Some(graphic);
     put_entity(
         doc,
         "AECC_SVFIGURE",
-        EntityCommon {
-            graphic_data: Some(graphic),
-            ..common
-        },
+        common,
         |w| bits(w, &class_bits),
         Body {
             refs: refs
@@ -1246,7 +1244,7 @@ pub fn delete_survey_figure_point(
     };
     let refs: Vec<(u64, u8)> = a.typed_handles();
     let strings: Vec<String> = a.decode().strings.clone();
-    let common = x.common.clone();
+    let mut common = x.common.clone();
     // the recorded association: the figure's two display-style slots name
     // its class-739 satellite, whose first reference names the figure
     let display = match (refs.get(1), refs.get(2)) {
@@ -1458,13 +1456,11 @@ pub fn delete_survey_figure_point(
             (a.min(p.z), b.max(p.z))
         });
     let graphic = bbox_graphic(min_x, min_y, max_x, max_y, lo, hi);
+    common.graphic_data = Some(graphic);
     let written = put_entity(
         doc,
         "AECC_SVFIGURE",
-        EntityCommon {
-            graphic_data: Some(graphic),
-            ..common
-        },
+        common,
         |w| bits(w, &class_bits),
         Body {
             refs: refs
@@ -2466,7 +2462,7 @@ pub fn move_survey_figure_vertex(
         .vertices;
     let refs: Vec<(u64, u8)> = a.typed_handles();
     let strings: Vec<String> = a.decode().strings.clone();
-    let common = xe.common.clone();
+    let mut common = xe.common.clone();
     // the recorded association: the figure's two display-style slots name
     // its class-739 satellite, whose first reference names the figure
     let display = match (refs.get(1), refs.get(2)) {
@@ -2607,13 +2603,11 @@ pub fn move_survey_figure_vertex(
     let graphic = bbox_graphic(min_x, min_y, max_x, max_y, lo, hi);
     // the figure record second: a failure here restores the satellite's
     // own bits (all-or-nothing past the first write)
+    common.graphic_data = Some(graphic);
     let written = put_entity(
         doc,
         "AECC_SVFIGURE",
-        EntityCommon {
-            graphic_data: Some(graphic),
-            ..common
-        },
+        common,
         |w| bits(w, &new_class),
         Body {
             refs: refs
@@ -2791,14 +2785,14 @@ mod tests {
             Vector3::new(lo_x + GRAPHIC_INSET, lo_y + GRAPHIC_INSET, 0.0),
             &[ring],
         );
-        let common = EntityCommon {
+        let mut common = EntityCommon {
             handle,
             owner_handle: doc.header.model_space_block_handle,
             layer: "0".into(),
             layer_handle: doc.layers.get("0").map(|l| l.handle),
-            graphic_data: Some(graphic),
             ..EntityCommon::default()
         };
+        common.graphic_data = Some(graphic);
         put_entity(
             doc,
             "AECC_SVFIGURE",
@@ -3017,14 +3011,14 @@ mod tests {
         ];
         let graphic = graphic_image(GRAPHIC_KIND, GRAPHIC_WORD, 2,
             Vector3::new(lo_x + GRAPHIC_INSET, lo_y + GRAPHIC_INSET, 0.0), &[ring]);
-        let common = EntityCommon {
+        let mut common = EntityCommon {
             handle,
             owner_handle: doc.header.model_space_block_handle,
             layer: "0".into(),
             layer_handle: doc.layers.get("0").map(|l| l.handle),
-            graphic_data: Some(graphic),
             ..EntityCommon::default()
         };
+        common.graphic_data = Some(graphic);
         put_entity(&mut doc, "AECC_SVFIGURE", common,
             |w| bits(w, SYNTH_LONGNAME_STREAM),
             Body {

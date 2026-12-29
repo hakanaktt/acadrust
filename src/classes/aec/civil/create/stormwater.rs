@@ -257,14 +257,14 @@ fn add_stormwater(
     if points[0] != points[points.len() - 1] {
         points.push(points[0]);
     }
-    let common = EntityCommon {
+    let mut common = EntityCommon {
         handle: doc.allocate_handle(),
         owner_handle: doc.header.model_space_block_handle,
         layer: layer.into(),
         layer_handle: Some(layer_handle),
-        graphic_data: Some(graphic_image(image_kind, image_word, 1, origin, &[points])),
         ..EntityCommon::default()
     };
+    common.graphic_data = Some(graphic_image(image_kind, image_word, 1, origin, &[points]));
     let refs: Vec<Ref> = vec![hard_pointer(style.map(|h| h.value()).unwrap_or(0)), soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0)];
     let strings = vec![imp.to_string(), String::new(), String::new(), "1.0.0".to_string()];
     put_entity(

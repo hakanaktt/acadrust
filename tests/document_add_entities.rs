@@ -64,7 +64,7 @@ fn add_mixed(doc: &mut CadDocument, a: Handle, b: Handle, range: Range<usize>) -
             _ => {
                 let attribute = AttributeEntity::new(format!("T{i}"), "v".to_string());
                 handles.push(
-                    doc.add_entity(EntityType::AttributeEntity(attribute))
+                    doc.add_entity(EntityType::AttributeEntity(Box::new(attribute)))
                         .unwrap(),
                 );
                 continue;
@@ -111,7 +111,7 @@ fn add_entity_lists_each_entity_under_its_owner() {
     let stray = doc.add_entity(EntityType::Line(stray)).unwrap();
     let attribute = AttributeEntity::new("TAG".to_string(), "v".to_string());
     let attribute = doc
-        .add_entity(EntityType::AttributeEntity(attribute))
+        .add_entity(EntityType::AttributeEntity(Box::new(attribute)))
         .unwrap();
 
     let owner = |h| doc.get_entity(h).unwrap().common().owner_handle;

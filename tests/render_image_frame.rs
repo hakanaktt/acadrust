@@ -18,7 +18,7 @@ fn frame_strokes(mode: i16, on_sheet: bool) -> usize {
     settings.display_image_frame = mode;
     doc.objects
         .insert(settings.handle, ObjectType::RasterVariables(settings));
-    let image = EntityType::RasterImage(RasterImage::new("photo.png", Vector3::ZERO, 64.0, 32.0));
+    let image = EntityType::RasterImage(Box::new(RasterImage::new("photo.png", Vector3::ZERO, 64.0, 32.0)));
     let mut options = CompileOptions::default();
     if on_sheet {
         doc.add_entity_to_layout(image, "Layout1").unwrap();

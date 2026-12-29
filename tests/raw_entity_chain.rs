@@ -69,7 +69,7 @@ fn entities_kept_as_bytes_join_the_chain_they_are_written_into() {
             entity.common.raw_record = None;
             entity.raw_dwg_data = Some(record.raw);
             entity.dwg_source_version = Some(version);
-            doc.replace_entity_arc(*handle, std::sync::Arc::new(EntityType::Unknown(entity)));
+            doc.replace_entity_arc(*handle, std::sync::Arc::new(EntityType::Unknown(Box::new(entity))));
         }
         doc.remove_entity(lines[1]);
         let added = doc.add_entity(line(9.0)).unwrap();

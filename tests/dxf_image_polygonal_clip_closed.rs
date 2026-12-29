@@ -57,7 +57,7 @@ fn clipped(vertices: Vec<Vector2>) -> (CadDocument, Handle) {
     let mut image = RasterImage::new("photo.png", Vector3::ZERO, 64.0, 32.0);
     image.clipping_enabled = true;
     image.clip_boundary = ClipBoundary::polygonal(vertices);
-    let handle = doc.add_entity(EntityType::RasterImage(image)).unwrap();
+    let handle = doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
     (doc, handle)
 }
 

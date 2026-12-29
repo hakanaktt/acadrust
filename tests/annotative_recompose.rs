@@ -20,6 +20,8 @@
 //! - `annotative-mixed-2007.dwg`: an ANSI31 hatch, a solid hatch, a text and a
 //!   linear dimension at 1:20 (default), 1:50 and 1:100, with four viewports at
 //!   1:20, 1:50 turned 6.5° with its own UCS, 1:100, and 1:10.
+//! - `annotative-mixed-2010.dwg`: the same drawing saved as 2010, which stores
+//!   the text itself.
 
 use acadrust::entities::EntityType;
 use acadrust::objects::{ObjectContextKind, ObjectType, XRecordValue};
@@ -28,6 +30,7 @@ use acadrust::xdata::XDataValue;
 use acadrust::{
     CadDocument, DwgReadOptions, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter,
 };
+use std::collections::HashSet;
 use std::io::Cursor;
 
 const DIR: &str = "tests/fixtures/issue1583";
@@ -344,6 +347,39 @@ fn no_copy_or_scale_layer_is_left() {
     }
 }
 
+/// Extended data is looked up by handle: what is left under the handle of a removed layer,
+/// block or object is written nowhere (#1988).
+#[test]
+fn no_extended_data_of_a_removed_record_is_left() {
+    for doc in [
+        fixture("annotative_2007.dwg"),
+        fixture("annotative-mixed-2007.dwg"),
+        read_dxf("annotative_2007.dxf"),
+    ] {
+        let removed = doc.recomposed_layer_handles();
+        assert!(!removed.is_empty(), "the drawing had scale layers");
+        for handle in removed {
+            assert!(!doc.object_xdata.contains_key(handle), "extended data of the layer {handle}");
+        }
+        let mut held: HashSet<Handle> = doc.objects.keys().copied().collect();
+        held.extend(doc.entities().map(|e| e.common().handle));
+        macro_rules! table {
+            ($($table:ident)*) => {$(
+                held.insert(doc.$table.handle());
+                held.extend(doc.$table.iter().map(|e| e.handle));
+            )*};
+        }
+        table!(layers line_types text_styles dim_styles app_ids views vports ucss vx_table);
+        held.insert(doc.block_records.handle());
+        for block in doc.block_records.iter() {
+            held.extend([block.handle, block.block_entity_handle, block.block_end_handle]);
+        }
+        let mut dead: Vec<_> = doc.object_xdata.keys().filter(|h| !held.contains(h)).collect();
+        dead.sort_unstable();
+        assert!(dead.is_empty(), "extended data of nothing: {dead:?}");
+    }
+}
+
 #[test]
 fn the_dxf_reader_rebuilds_them_too() {
     let doc = read_dxf("annotative_2007.dxf");
@@ -649,15 +685,49 @@ fn a_multi_scale_dimension_does_not_inherit_the_first_copys_scale() {
     }
 }
 
-#[test]
-fn decomposed_text_uses_paper_height_when_default_scale_is_not_one() {
-    let doc = fixture("annotative-mixed-2007.dwg");
-    let EntityType::Text(text) = entity(&doc, 0x2EE) else {
-        panic!("missing recomposed TEXT");
+/// The height of the text at 1:20 (default), 1:50 and 1:100, 50 at 1:20.
+fn mixed_text_height(doc: &CadDocument) -> f64 {
+    let object = entity(doc, 0x2EE);
+    assert_eq!(scales(doc, object).len(), 3);
+    let EntityType::Text(text) = object else {
+        panic!("2EE is not a TEXT");
     };
-    assert_eq!(scales(&doc, entity(&doc, 0x2EE)).len(), 3);
-    // The three model representations measure 50/20, 125/50 and 250/100.
-    assert_eq!(text.height, 2.5);
+    text.height
+}
+
+#[test]
+fn a_rebuilt_text_has_the_height_of_the_native_one() {
+    assert_eq!(mixed_text_height(&fixture("annotative-mixed-2010.dwg")), 50.0);
+    assert_eq!(mixed_text_height(&fixture("annotative-mixed-2007.dwg")), 50.0);
+}
+
+#[test]
+fn a_rebuilt_text_keeps_its_height_in_a_newer_save() {
+    let mut doc = fixture("annotative-mixed-2007.dwg");
+    doc.version = DxfVersion::AC1032;
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let doc = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    assert_eq!(mixed_text_height(&doc), 50.0);
+}
+
+#[cfg(feature = "render-compile")]
+#[test]
+fn a_rebuilt_text_is_drawn_as_high_as_the_native_one() {
+    let drawn = |name: &str| {
+        let scene = acadrust::render::compile(&fixture(name), &Default::default());
+        let ys = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == Handle::new(0x2EE))
+            .flat_map(|stroke| stroke.points.iter().map(|point| point.y));
+        let (low, high) = ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), y| {
+            (low.min(y), high.max(y))
+        });
+        high - low
+    };
+    let native = drawn("annotative-mixed-2010.dwg");
+    assert!(native > 50.0, "{native}");
+    assert!((drawn("annotative-mixed-2007.dwg") - native).abs() < 1e-6);
 }
 
 #[test]

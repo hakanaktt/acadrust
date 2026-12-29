@@ -14,7 +14,7 @@ fn doc_with_arial_text() -> CadDocument {
     let mut doc = CadDocument::new();
     doc.text_styles.get_mut("Standard").unwrap().font_file = "arial.ttf".to_string();
     let text = Text::with_value("AB", Vector3::new(5.0, 3.0, 0.0)).with_height(10.0);
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     doc
 }
 

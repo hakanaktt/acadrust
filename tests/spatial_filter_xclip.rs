@@ -43,7 +43,7 @@ fn clipped(version: DxfVersion, edit: impl FnOnce(&mut SpatialFilter)) -> (CadDo
     insert.rotation = 30.0_f64.to_radians();
     insert.set_x_scale(2.0);
     insert.set_y_scale(3.0);
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let extension = doc.ensure_extension_dictionary(insert);
     let mut filters = Dictionary::new();

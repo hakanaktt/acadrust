@@ -407,11 +407,11 @@ pub(crate) fn split(doc: &mut CadDocument) {
         let mut lines = split_attdef(doc, &a).into_iter();
         let first = lines.next().expect("one line at least");
         if let Some(EntityType::AttributeDefinition(e)) = doc.get_entity_mut(a.common.handle) {
-            *e = first;
+            **e = first;
         }
         let mut after = a.common.handle;
         for line in lines {
-            let Ok(handle) = doc.add_entity(EntityType::AttributeDefinition(line)) else {
+            let Ok(handle) = doc.add_entity(EntityType::AttributeDefinition(Box::new(line))) else {
                 continue;
             };
             // Keep the lines together in the block, in order.
@@ -921,7 +921,7 @@ mod dwg_tests {
         mtext.height = 0.5;
         mtext.attachment_point = AttachmentPoint::MiddleLeft;
         def.embedded_mtext = Some(Box::new(mtext));
-        doc.add_entity(EntityType::AttributeDefinition(def)).unwrap();
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(def))).unwrap();
         split(&mut doc);
         let dwg = DwgWriter::write_to_vec(&doc).unwrap();
         let back = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
@@ -961,7 +961,7 @@ mod dwg_tests {
         att.embedded_mtext = Some(Box::new(mtext));
         let mut insert = crate::entities::Insert::new("LABML", Vector3::new(10.0, 10.0, 0.0));
         insert.attributes.push(att);
-        let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+        let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
         // the way AutoCAD stores it before R2018
         split(&mut doc);
         match doc.get_entity(handle) {

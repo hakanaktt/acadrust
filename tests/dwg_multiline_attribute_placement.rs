@@ -30,7 +30,7 @@ fn r2018_insert_attribute_keeps_its_own_placement_beside_embedded_mtext() {
     attr.embedded_mtext = Some(Box::new(MText::with_value("Room\\PSecond line", INNER)));
     let mut insert = Insert::new("Door", Vector3::new(100.0, 200.0, 0.0));
     insert.attributes.push(attr);
-    let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let loaded = roundtrip(&doc);
     let EntityType::Insert(insert) = loaded.get_entity(handle).unwrap() else {
@@ -52,7 +52,7 @@ fn r2018_attribute_definition_keeps_its_own_placement_beside_embedded_mtext() {
     def.is_multiline = true;
     def.embedded_mtext = Some(Box::new(MText::with_value("Room\\PSecond line", INNER)));
     let handle = doc
-        .add_entity(EntityType::AttributeDefinition(def))
+        .add_entity(EntityType::AttributeDefinition(Box::new(def)))
         .unwrap();
 
     let loaded = roundtrip(&doc);

@@ -43,27 +43,30 @@ fn common(c: &EntityCommon, u: &mut HandleUsage) -> Result<()> {
         linetype_handle: _,
         linetype_scale: _,
         transparency: _,
-        color_name: _,
         invisible: _,
         extended_data: _,
+        owner_handle: _,
+        material_flags: _,
+        shadow_flags: _,
+        plotstyle_flags: _,
+        entity_mode: _,
+        has_ds_data: _,
+        raw_record: _,
+        extras: _,
+    } = c;
+    let EntityExtras {
+        color_name: _,
         graphic_data: _,
         reactors: _,
         xdictionary_handle: _,
-        owner_handle: _,
         color_book_handle: _,
         full_visual_style_handle: _,
         face_visual_style_handle: _,
         edge_visual_style_handle: _,
-        material_flags: _,
         material_handle: _,
-        shadow_flags: _,
-        plotstyle_flags: _,
         plotstyle_handle: _,
-        entity_mode: _,
         r12_metadata: _,
-        has_ds_data: _,
-        raw_record: _,
-    } = c;
+    } = &**c;
 
     if c.raw_record.is_some() {
         return Err(u.unsupported("common.raw_record"));
@@ -411,7 +414,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 start_parameter: _,
                 end_parameter: _,
                 normal: _,
-            } = v;
+            } = v.as_ref();
         }
         EntityType::Polyline(v) => {
             let Polyline {
@@ -434,7 +437,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 seqend_handle: _,
                 seqend_data: _,
                 seqend_line_weight: _,
-            } = v;
+            } = v.as_ref();
             for (index, p) in v.vertices.iter().enumerate() {
                 if !p.handle.is_null() {
                     u.primary(p.handle, &format!("polyline2d.vertices[{index}].handle"))?;
@@ -464,7 +467,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 vertices: _,
                 seqend_handle: _,
                 seqend_data: _,
-            } = v;
+            } = v.as_ref();
             if let Some(h) = v.seqend_handle.filter(|h| !h.is_null()) {
                 u.primary(h, "polyline3d.seqend_handle")?;
             }
@@ -511,7 +514,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 normal: _,
                 thickness: _,
                 generation_flags: _,
-            } = v;
+            } = v.as_ref();
             u.text(&v.value, "Text.value")?;
         }
         EntityType::MText(v) => {
@@ -556,7 +559,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 normal: _,
                 thickness: _,
                 is_trace: _,
-            } = v;
+            } = v.as_ref();
         }
         EntityType::Insert(v) => {
             v.reservation_fields();
@@ -581,7 +584,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 base_point: _,
                 description: _,
                 xref_path: _,
-            } = v;
+            } = v.as_ref();
         }
         EntityType::BlockEnd(v) => {
             let BlockEnd { common: _ } = v;
@@ -672,7 +675,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 embedded_mtext: _,
                 single_line_value: _,
                 lock_position: _,
-            } = v;
+            } = v.as_ref();
             multiline_attribute(
                 v.embedded_mtext.as_deref(),
                 v.is_multiline,
@@ -700,7 +703,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 style_name: _,
                 style_element_count: _,
                 vertices: _,
-            } = v;
+            } = v.as_ref();
             u.optional(v.style_handle);
         }
         EntityType::Seqend(v) => {
@@ -726,7 +729,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 dwg_flags1: _,
                 dwg_scenario: _,
                 dxf_flags: _,
-            } = v;
+            } = v.as_ref();
         }
         EntityType::Helix(_) => return Err(u.unsupported("entity.Helix")),
         EntityType::Face3D(_) => return Err(u.unsupported("entity.Face3D")),
@@ -1073,42 +1076,42 @@ mod refusal_tests {
     fn every_excluded_entity_family_refuses() {
         let values = vec![
             EntityType::Helix(Box::default()),
-            EntityType::Face3D(Face3D::new(
+            EntityType::Face3D(Box::new(Face3D::new(
                 crate::types::Vector3::ZERO,
                 crate::types::Vector3::ZERO,
                 crate::types::Vector3::ZERO,
                 crate::types::Vector3::ZERO,
-            )),
-            EntityType::Leader(Leader::default()),
+            ))),
+            EntityType::Leader(Box::default()),
             EntityType::MultiLeader(Box::default()),
-            EntityType::Mesh(Mesh::default()),
-            EntityType::RasterImage(RasterImage::default()),
-            EntityType::Solid3D(Solid3D::default()),
-            EntityType::Region(Region::default()),
-            EntityType::Body(Body::default()),
+            EntityType::Mesh(Box::default()),
+            EntityType::RasterImage(Box::default()),
+            EntityType::Solid3D(Box::default()),
+            EntityType::Region(Box::default()),
+            EntityType::Body(Box::default()),
             EntityType::Surface(Box::new(Surface::new(SurfaceKind::Generic))),
             EntityType::Table(Box::new(Table::new(
                 crate::types::Vector3::ZERO,
                 1,
                 1,
             ))),
-            EntityType::Tolerance(Tolerance::default()),
-            EntityType::PolyfaceMesh(PolyfaceMesh::default()),
-            EntityType::Wipeout(Wipeout::default()),
-            EntityType::Shape(Shape::default()),
-            EntityType::Underlay(Underlay::default()),
+            EntityType::Tolerance(Box::default()),
+            EntityType::PolyfaceMesh(Box::default()),
+            EntityType::Wipeout(Box::default()),
+            EntityType::Shape(Box::default()),
+            EntityType::Underlay(Box::default()),
             EntityType::Ole2Frame(Box::default()),
             EntityType::PolygonMesh(polygon_mesh::PolygonMesh::default()),
             EntityType::Light(Box::default()),
-            EntityType::SectionSymbol(SectionSymbol::default()),
-            EntityType::ViewBorder(ViewBorder::default()),
+            EntityType::SectionSymbol(Box::default()),
+            EntityType::ViewBorder(Box::default()),
             EntityType::Extended(Box::new(ExtendedEntity {
                 common: EntityCommon::default(),
                 data: ExtendedEntityData::Camera {
                     view_handle: Handle::NULL,
                 },
             })),
-            EntityType::Unknown(UnknownEntity::new("PROBE")),
+            EntityType::Unknown(Box::new(UnknownEntity::new("PROBE"))),
         ];
         for e in values {
             let mut u = HandleUsage::new();
@@ -1138,25 +1141,25 @@ mod positive_tests {
             EntityType::Line(Line::default()),
             EntityType::Circle(Circle::default()),
             EntityType::Arc(Arc::default()),
-            EntityType::Ellipse(Ellipse::default()),
+            EntityType::Ellipse(Box::default()),
             EntityType::Polyline(Polyline::default()),
-            EntityType::Polyline2D(Polyline2D::default()),
-            EntityType::Polyline3D(Polyline3D::default()),
+            EntityType::Polyline2D(Box::default()),
+            EntityType::Polyline3D(Box::default()),
             EntityType::LwPolyline(LwPolyline::default()),
-            EntityType::Spline(Spline::default()),
+            EntityType::Spline(Box::default()),
             EntityType::Ray(Ray::default()),
             EntityType::XLine(XLine::default()),
-            EntityType::Text(Text::default()),
+            EntityType::Text(Box::default()),
             EntityType::MText(Box::default()),
             EntityType::Hatch(Box::default()),
-            EntityType::Solid(Solid::new(z, z, z, z)),
-            EntityType::Insert(Insert::new("B", z)),
-            EntityType::Block(Block::new("B", z)),
+            EntityType::Solid(Box::new(Solid::new(z, z, z, z))),
+            EntityType::Insert(Box::new(Insert::new("B", z))),
+            EntityType::Block(Box::new(Block::new("B", z))),
             EntityType::BlockEnd(BlockEnd::default()),
             EntityType::Viewport(Box::default()),
-            EntityType::AttributeDefinition(AttributeDefinition::default()),
-            EntityType::AttributeEntity(AttributeEntity::default()),
-            EntityType::MLine(MLine::default()),
+            EntityType::AttributeDefinition(Box::default()),
+            EntityType::AttributeEntity(Box::default()),
+            EntityType::MLine(Box::default()),
             EntityType::Seqend(Seqend::default()),
             EntityType::Dimension(Box::new(Dimension::Aligned(DimensionAligned::default()))),
             EntityType::Dimension(Box::new(Dimension::Linear(DimensionLinear::default()))),
@@ -1189,26 +1192,26 @@ mod positive_tests {
         let mut v = MLine::new();
         v.style_handle = Some(high);
         let mut u = HandleUsage::new();
-        visit(&EntityType::MLine(v), &mut u).unwrap();
+        visit(&EntityType::MLine(Box::new(v)), &mut u).unwrap();
         assert_eq!(u.max, high.value());
         let mut v = AttributeEntity::default();
         v.attdef_handle = high;
         let mut u = HandleUsage::new();
-        visit(&EntityType::AttributeEntity(v), &mut u).unwrap();
+        visit(&EntityType::AttributeEntity(Box::new(v)), &mut u).unwrap();
         assert_eq!(u.max, high.value());
         let mut v = Insert::new("B", crate::types::Vector3::ZERO);
         v.seqend_handle = Some(high);
         let mut u = HandleUsage::new();
-        visit(&EntityType::Insert(v), &mut u).unwrap();
+        visit(&EntityType::Insert(Box::new(v)), &mut u).unwrap();
         assert_eq!(u.max, high.value());
         let mut v = Polyline3D::from_points(vec![crate::types::Vector3::ZERO]);
         v.vertices[0].handle = high;
         let mut u = HandleUsage::new();
-        visit(&EntityType::Polyline3D(v.clone()), &mut u).unwrap();
+        visit(&EntityType::Polyline3D(Box::new(v.clone())), &mut u).unwrap();
         assert_eq!(u.max, high.value());
         v.vertices.push(v.vertices[0].clone());
         assert!(matches!(
-            visit(&EntityType::Polyline3D(v), &mut HandleUsage::new()),
+            visit(&EntityType::Polyline3D(Box::new(v)), &mut HandleUsage::new()),
             Err(HandleReservationError::InconsistentDocument { .. })
         ));
     }
@@ -1216,10 +1219,10 @@ mod positive_tests {
     fn fields_and_multiline_attributes_are_conservative_refusals() {
         let mut t = Text::new();
         t.value = "%<literal>".into();
-        assert!(visit(&EntityType::Text(t), &mut HandleUsage::new()).is_err());
+        assert!(visit(&EntityType::Text(Box::new(t)), &mut HandleUsage::new()).is_err());
         let mut a = AttributeEntity::default();
         a.is_multiline = true;
-        assert!(visit(&EntityType::AttributeEntity(a), &mut HandleUsage::new()).is_err());
+        assert!(visit(&EntityType::AttributeEntity(Box::new(a)), &mut HandleUsage::new()).is_err());
         let mut d = DimensionAligned::default();
         d.base.user_text = Some("%<field>".into());
         assert!(visit(
@@ -1243,14 +1246,14 @@ mod remaining_slot_tests {
             let mut v = Insert::new("B", crate::types::Vector3::ZERO);
             v.view_rep_handle = Some(Handle::new(9000));
             let mut u = HandleUsage::new();
-            visit(&EntityType::Insert(v), &mut u).unwrap();
+            visit(&EntityType::Insert(Box::new(v)), &mut u).unwrap();
             assert_eq!(u.max, 9000, "Insert.view_rep_handle");
         }
         {
             let mut v = Insert::new("B", crate::types::Vector3::ZERO);
             v.seqend_handle = Some(Handle::new(9000));
             let mut u = HandleUsage::new();
-            visit(&EntityType::Insert(v), &mut u).unwrap();
+            visit(&EntityType::Insert(Box::new(v)), &mut u).unwrap();
             assert_eq!(u.max, 9000, "Insert.seqend_handle");
         }
         {
@@ -1313,14 +1316,14 @@ mod remaining_slot_tests {
             let mut v = AttributeEntity::default();
             v.attdef_handle = Handle::new(9000);
             let mut u = HandleUsage::new();
-            visit(&EntityType::AttributeEntity(v), &mut u).unwrap();
+            visit(&EntityType::AttributeEntity(Box::new(v)), &mut u).unwrap();
             assert_eq!(u.max, 9000, "AttributeEntity.attdef_handle");
         }
         {
             let mut v = MLine::default();
             v.style_handle = Some(Handle::new(9000));
             let mut u = HandleUsage::new();
-            visit(&EntityType::MLine(v), &mut u).unwrap();
+            visit(&EntityType::MLine(Box::new(v)), &mut u).unwrap();
             assert_eq!(u.max, 9000, "MLine.style_handle");
         }
     }
