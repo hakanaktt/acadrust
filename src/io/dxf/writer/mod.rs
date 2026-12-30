@@ -15,6 +15,8 @@ use crate::document::CadDocument;
 use crate::entities::EntityType;
 use crate::error::Result;
 use crate::objects::ObjectType;
+use crate::types::Handle;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -29,8 +31,8 @@ pub(crate) struct ToolsetStreams {
     pub object_ids: Vec<crate::objects::ProxyObjectReference>,
     /// Reactors and extension dictionary in the record's own header (of an
     /// object; empty for an entity, whose common data holds them).
-    pub reactors: Vec<crate::types::Handle>,
-    pub xdictionary_handle: Option<crate::types::Handle>,
+    pub reactors: Vec<Handle>,
+    pub xdictionary_handle: Option<Handle>,
 }
 
 /// The streams of a toolset record's DWG body after its common data. `None`
@@ -41,7 +43,7 @@ pub(crate) fn toolset_streams(
     raw: Option<&[u8]>,
     handle_bits: i64,
     source: Option<crate::types::DxfVersion>,
-    handle: crate::types::Handle,
+    handle: Handle,
     entity: bool,
     target: crate::types::DxfVersion,
 ) -> Option<ToolsetStreams> {
@@ -58,8 +60,8 @@ pub(crate) fn toolset_streams(
         objects.read_common_entity_data(&mut reader, type_code).common.handle
     } else {
         let header = objects.read_common_non_entity_data(&mut reader, type_code);
-        reactors = header.reactors.iter().copied().map(crate::types::Handle::from).collect();
-        xdictionary_handle = header.xdictionary_handle.map(crate::types::Handle::from);
+        reactors = header.reactors.iter().copied().map(Handle::from).collect();
+        xdictionary_handle = header.xdictionary_handle.map(Handle::from);
         header.common.handle
     };
     reader.check_error().ok()?;
@@ -194,7 +196,7 @@ impl DxfStreamWriter for ClassCountWriter {
     fn write_bool(&mut self, _: i32, _: bool) -> Result<()> {
         Ok(())
     }
-    fn write_handle(&mut self, _: i32, _: crate::types::Handle) -> Result<()> {
+    fn write_handle(&mut self, _: i32, _: Handle) -> Result<()> {
         Ok(())
     }
     fn write_binary(&mut self, _: i32, _: &[u8]) -> Result<()> {
@@ -209,7 +211,7 @@ impl DxfStreamWriter for ClassCountWriter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DxfOmission {
     /// Handle of the skipped record.
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     /// DXF class name, such as `AEC_WALL` or `AEC_WALL_STYLE`.
     pub name: String,
     /// Why the record was left out.
@@ -747,11 +749,17 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
         }
     }
 
-    // Count SortEntitiesTable sort entries (allocate_handle used for each)
+    // Count SortEntitiesTable sort entries (allocate_handle used for each),
+    // and the entities of its block it does not list: they get one as well.
     #[expect(clippy::iter_over_hash_type, reason = "a sum")]
     for obj in document.objects.values() {
         if let ObjectType::SortEntitiesTable(table) = obj {
             count += table.len() as u64;
+            let block = document.block_records.iter().find(|r| r.handle == table.block_owner_handle);
+            if let Some(block) = block {
+                let listed: HashSet<Handle> = table.entries().map(|entry| entry.entity_handle).collect();
+                count += block.entity_handles.iter().filter(|&handle| !listed.contains(handle)).count() as u64;
+            }
         }
     }
 

@@ -876,9 +876,7 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
             .unwrap_or_else(|| NameMap::sanitize(name))
     }
 
-    fn common(&mut self, c: &EntityCommon, paper: bool) -> Result<()> {
-        let layer = self.layer(&c.layer);
-        self.writer.write_string(8, &layer)?;
+    fn linetype(&mut self, c: &EntityCommon) -> Result<()> {
         if c.has_linetype() {
             if c.linetype.eq_ignore_ascii_case("ByBlock") {
                 self.writer.write_string(6, "BYBLOCK")?;
@@ -886,6 +884,13 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                 self.writer.write_string(6, &lt)?;
             }
         }
+        Ok(())
+    }
+
+    fn common(&mut self, c: &EntityCommon, paper: bool) -> Result<()> {
+        let layer = self.layer(&c.layer);
+        self.writer.write_string(8, &layer)?;
+        self.linetype(c)?;
         if !matches!(c.color, Color::ByLayer | Color::None) {
             self.writer.write_color(62, c.color)?;
         }
@@ -1297,6 +1302,9 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
         self.writer.write_entity_type("VERTEX")?;
         let layer = self.layer(&c.layer);
         self.writer.write_string(8, &layer)?;
+        // The reference application's audit reports a vertex whose linetype
+        // is not its polyline's.
+        self.linetype(c)?;
         if paper {
             self.writer.write_i16(67, 1)?;
         }
