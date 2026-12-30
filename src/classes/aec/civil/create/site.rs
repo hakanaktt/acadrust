@@ -3827,6 +3827,15 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         a
     });
     let old = &members[i];
+    // A closed line's inside face grading lies over the line as it was.
+    let old_points: Vec<(Vector3, f64)> = old.path.iter().zip(&old.elevations).map(|(p, z)| (Vector3::new(p.0.x, p.0.y, *z), p.1.unwrap_or(0.0))).collect();
+    let inside = match closed {
+        true => {
+            let (lo, hi) = super::box_graphic::feature_line_box(&old_points, true, false);
+            super::box_graphic::face_gradings_over(doc, site, lo, hi)
+        }
+        false => Vec::new(),
+    };
     // A line keeping its number of points keeps their ids in order (a
     // moved line: measured), else a point at the place of one keeps its.
     let same_count = old.path.len() == vertices.len();
@@ -3972,6 +3981,11 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         if let Some((lo, hi)) = super::box_graphic::extents(daylight.iter().map(|p| Vector3::new(p[0], p[1], p[2])).chain([lo, hi])) {
             super::box_graphic::draw_box(doc, g.grading, lo, hi);
         }
+    }
+    // Its inside face's grading takes the line's box (measured: a closed
+    // footprint's PI raised 2, its face grading's box 100..102).
+    for h in inside {
+        super::box_graphic::draw_box(doc, h, lo, hi);
     }
     Ok(())
 }

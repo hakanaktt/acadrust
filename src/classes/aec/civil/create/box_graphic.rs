@@ -16,8 +16,10 @@ use crate::types::{Handle, Vector2, Vector3};
 
 const AXES: [f64; 9] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0];
 
-/// A feature line's box: its points' extents and where its arcs reach;
-/// with `pad`, a line straight along x (else y) given 0.4 in y (else 6.4
+/// A feature line's box: its points' extents and, for each arc, its
+/// chord's ends moved out by the arc's sagitta (measured: every arc line
+/// of the grading samples, a quarter arc of radius 10 reaching 2.071 past
+/// its points each way, one of 135 degrees 5.703); with `pad`, a line straight along x (else y) given 0.4 in y (else 6.4
 /// in x) past its points, as a feature line's own box (measured: every
 /// straight line of the grading samples, a line along x of any length
 /// 0.4, one along y 6.4).
@@ -34,9 +36,9 @@ pub(super) fn feature_line_box(points: &[(Vector3, f64)], closed: bool, pad: boo
         take(Vector2::new(p.x, p.y), Some(p.z));
         let next = if i + 1 < n { Some(i + 1) } else if closed { Some(0) } else { None };
         if let Some(q) = next.filter(|_| *bulge != 0.0).map(|k| points[k].0) {
-            for a in super::arrangement::arc_points(Vector2::new(p.x, p.y), Vector2::new(q.x, q.y), *bulge, 1, true).into_iter().skip(1) {
-                take(a, None);
-            }
+            let out = Vector2::new(bulge * (q.y - p.y) / 2.0, -bulge * (q.x - p.x) / 2.0);
+            take(Vector2::new(p.x + out.x, p.y + out.y), None);
+            take(Vector2::new(q.x + out.x, q.y + out.y), None);
         }
     }
     if pad && hi.y == lo.y {
@@ -72,6 +74,25 @@ fn read_box(g: &[u8]) -> Option<((Vector3, Vector3), &[u8])> {
     }
     (u(at)? == 8 && u(at + 4)? == 21).then_some(())?;
     Some((extents(points)?, word))
+}
+
+/// The face gradings of `site` (the region records of closed lines'
+/// insides, see `refit_face_grading`) whose box lies over `lo`..`hi` in
+/// plan.
+pub(super) fn face_gradings_over(doc: &CadDocument, site: Handle, lo: Vector3, hi: Vector3) -> Vec<Handle> {
+    let near = |a: f64, b: f64| (a - b).abs() <= 1e-6;
+    doc.entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" && a.typed_handles().len() == 5 && a.typed_handles().iter().take(4).map(|r| r.0).eq([0, site.value(), 0, 0]) => {
+                    let ((l, h), _) = x.common.graphic_data.as_deref().and_then(read_box)?;
+                    (near(l.x, lo.x) && near(l.y, lo.y) && near(h.x, hi.x) && near(h.y, hi.y)).then_some(x.common.handle)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// Draws entity `h` as the box `lo`..`hi`, in the image form its own
