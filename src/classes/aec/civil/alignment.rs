@@ -1754,7 +1754,6 @@ type RunPieces = Vec<(usize, usize, Piece, f64)>;
 /// walked (a fixed or floating line, a moved copy) keeps the kind its
 /// points show.
 fn solved_pieces(elements: &[AlignmentElement]) -> (Vec<Vec<Vector2>>, Vec<RunPieces>) {
-    WALKED.with(|w| w.borrow_mut().clear());
     let raw = raw_polylines(elements);
     let walked = WALKED.with(|w| std::mem::take(&mut *w.borrow_mut()));
     let same = same_solved_point;
@@ -1847,6 +1846,9 @@ pub(super) fn geometry_points(elements: &[AlignmentElement]) -> Vec<GeometryPoin
 }
 
 fn raw_polylines(elements: &[AlignmentElement]) -> Vec<Vec<Vector2>> {
+    // Without it the notes of every alignment solved before stay, and each
+    // curve fitted between two lines goes through all of them.
+    WALKED.with(|w| w.borrow_mut().clear());
     let mut out = Vec::new();
     for run in chains(elements) {
         let placed = fixed_from_next(lines_at_open_circles(&run));
@@ -5506,6 +5508,24 @@ mod tests {
             assert!(middles[1..].iter().all(|m| m.distance(&middles[0]) > 1e-4), "drawn as a clothoid");
             assert!(raw_polylines(&chain(vec![into.clone(), group(SpiralShape::Other(264)), out.clone()])).len() == 2);
         }
+    }
+
+    /// Solving notes what each element was made of; the notes of one alignment do not stay for the next.
+    #[test]
+    fn solving_again_keeps_no_more_notes() {
+        use AlignmentElementKind as K;
+        let elements = chain(vec![
+            K::FixedLine { start: v(0.0, 0.0), end: v(400.0, 0.0) },
+            K::FreeSpiralCurveSpiral { spiral_in: 60.0, radius: 300.0, spiral_out: 40.0, shape: DRAWN[0] },
+            K::FixedLine { start: v(500.0, 0.0) + direction(0.4) * 100.0, end: v(500.0, 0.0) + direction(0.4) * 400.0 },
+        ]);
+        let notes = || {
+            raw_polylines(&elements);
+            WALKED.with(|w| w.borrow().len())
+        };
+        let first = notes();
+        assert!(first > 0);
+        assert_eq!(notes(), first);
     }
 
     /// A clothoid, whose groups were right already, and each other shape

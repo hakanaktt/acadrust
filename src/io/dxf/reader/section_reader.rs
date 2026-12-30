@@ -3651,18 +3651,7 @@ impl<'a> SectionReader<'a> {
                     // Read table name (code 2)
                     if let Some(name_pair) = self.reader.read_pair()? {
                         if name_pair.code == 2 {
-                            match name_pair.value_string.as_str() {
-                                "LAYER" => self.read_layer_table(document)?,
-                                "LTYPE" => self.read_linetype_table(document)?,
-                                "STYLE" => self.read_textstyle_table(document)?,
-                                "BLOCK_RECORD" => self.read_block_record_table(document)?,
-                                "DIMSTYLE" => self.read_dimstyle_table(document)?,
-                                "APPID" => self.read_appid_table(document)?,
-                                "VIEW" => self.read_view_table(document)?,
-                                "VPORT" => self.read_vport_table(document)?,
-                                "UCS" => self.read_ucs_table(document)?,
-                                _ => self.skip_to_endtab()?,
-                            }
+                            self.read_named_table(document, name_pair.value_string.as_str())?;
                         }
                     }
                     Ok(())
@@ -3674,10 +3663,52 @@ impl<'a> SectionReader<'a> {
                         return Err(error);
                     }
                 }
+            } else if pair.code == 0 && Self::is_headless_table_record(&pair.value_string) {
+                // Some writers (and damaged files) drop the `0 TABLE / 2 <name>` head
+                // and emit the records of a table straight after the previous ENDTAB.
+                // ezdxf's recover mode and AutoCAD's RECOVER still read those rows;
+                // skipping them loses e.g. every BLOCK_RECORD, which re-binds the
+                // layouts to fresh block records and drops the active paper space.
+                // The table head is absent, so the first record is handed back to
+                // the table reader, which then consumes rows until the ENDTAB.
+                let table = pair.value_string.clone();
+                self.reader.push_back(pair);
+                let result = self.read_named_table(document, &table);
+                if let Err(error) = result {
+                    if self.failsafe {
+                        self.recover_record(error)?;
+                    } else {
+                        return Err(error);
+                    }
+                }
             }
         }
 
         Ok(())
+    }
+
+    /// Dispatch one symbol table by its name to the matching table reader.
+    fn read_named_table(&mut self, document: &mut CadDocument, name: &str) -> Result<()> {
+        match name {
+            "LAYER" => self.read_layer_table(document),
+            "LTYPE" => self.read_linetype_table(document),
+            "STYLE" => self.read_textstyle_table(document),
+            "BLOCK_RECORD" => self.read_block_record_table(document),
+            "DIMSTYLE" => self.read_dimstyle_table(document),
+            "APPID" => self.read_appid_table(document),
+            "VIEW" => self.read_view_table(document),
+            "VPORT" => self.read_vport_table(document),
+            "UCS" => self.read_ucs_table(document),
+            _ => self.skip_to_endtab(),
+        }
+    }
+
+    /// Record types that may appear without their `0 TABLE` head in the TABLES section.
+    fn is_headless_table_record(record: &str) -> bool {
+        matches!(
+            record,
+            "LAYER" | "LTYPE" | "STYLE" | "BLOCK_RECORD" | "DIMSTYLE" | "APPID" | "VIEW" | "VPORT" | "UCS"
+        )
     }
 
     /// Read the BLOCKS section

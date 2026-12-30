@@ -84,6 +84,7 @@ pub(crate) fn convert_r14_hatches(document: &mut CadDocument) {
             continue;
         };
         let block_name = insert.block_name.clone();
+        connect_promoted_hatch(document, &hatch);
         document.replace_entity_arc(handle, Arc::new(EntityType::Hatch(Box::new(hatch))));
         // The block goes once nothing else draws it.
         let key = block_name.to_ascii_uppercase();
@@ -97,6 +98,56 @@ pub(crate) fn convert_r14_hatches(document: &mut CadDocument) {
                 document.remove_entities(members);
             }
             document.block_records.remove(&block_name);
+        }
+    }
+}
+
+/// A legacy INSERT did not need HATCH reactors. Its native replacement does,
+/// even if a boundary handle points to a child folded into a POLYLINE on read.
+fn connect_promoted_hatch(document: &mut CadDocument, hatch: &Hatch) {
+    use crate::io::dwg::dwg_stream_writers::object_writer::common::{OBJ_SEQEND, OBJ_VERTEX_2D};
+
+    if !hatch.is_associative {
+        return;
+    }
+    let id = hatch.common.handle;
+    for &handle in hatch.paths.iter().flat_map(|p| &p.boundary_handles) {
+        if handle.is_null() || handle == id {
+            continue;
+        }
+        if let Some(boundary) = document.get_entity_mut(handle) {
+            let common = boundary.common_mut();
+            if !common.reactors.contains(&id) {
+                common.reactors.push(id);
+                common.raw_record = None;
+            }
+            continue;
+        }
+        let Some((owner_handle, kind)) = document
+            .folded_records
+            .get(&handle)
+            .map(|r| (r.owner, r.kind))
+        else {
+            continue;
+        };
+        let Some(EntityType::Polyline2D(owner)) = document.get_entity_mut(owner_handle) else {
+            continue;
+        };
+        let slot = match kind {
+            OBJ_SEQEND if owner.seqend_handle == Some(handle) => Some(&mut owner.seqend_data),
+            OBJ_VERTEX_2D => owner
+                .vertices
+                .iter_mut()
+                .find(|v| v.handle == handle)
+                .map(|v| &mut v.subentity),
+            _ => None,
+        };
+        if let Some(sub) = slot {
+            let data = sub.get_or_insert_with(Default::default);
+            if !data.reactors.contains(&id) {
+                data.reactors.push(id);
+                owner.common.raw_record = None;
+            }
         }
     }
 }
@@ -401,5 +452,79 @@ mod tests {
         assert!(hatch.common.extended_data.get_record("ACAD").is_none());
         assert!(hatch.common.extended_data.get_record("AcDbBlockRepETag").is_none());
         assert!(document.block_records.get("*X309").is_none(), "the block goes");
+    }
+
+    #[test]
+    fn promoted_hatch_installs_boundary_and_folded_child_reactors_once() {
+        use crate::document::FoldedRecord;
+        use crate::entities::{Polyline2D, Vertex2D};
+        use crate::io::dwg::dwg_stream_writers::object_writer::common::{OBJ_SEQEND, OBJ_VERTEX_2D};
+        use XDataValue::{Handle as Ref, Integer16 as I, Integer32 as L, Point3D, Real as R};
+
+        let mut doc = CadDocument::new();
+        let end = doc.allocate_handle();
+        let vtx = doc.allocate_handle();
+        let mut poly = Polyline2D::new();
+        let mut vertex = Vertex2D::new(Vector3::ZERO);
+        vertex.handle = vtx;
+        poly.vertices.push(vertex);
+        poly.seqend_handle = Some(end);
+        let owner = doc.add_entity(EntityType::Polyline2D(Box::new(poly))).unwrap();
+        for (h, kind) in [(end, OBJ_SEQEND), (vtx, OBJ_VERTEX_2D)] {
+            doc.folded_records.insert(
+                h,
+                FoldedRecord {
+                    owner,
+                    kind,
+                    color: None,
+                    invisible: None,
+                    linetype_scale: None,
+                    line_weight: None,
+                    linetype: None,
+                },
+            );
+        }
+        let mut insert = Insert::new("*X1", Vector3::ZERO);
+        let mut data = ExtendedDataRecord::new("ACAD");
+        data.values = vec![
+            XDataValue::String(MARKER.into()),
+            Point3D(Vector3::ZERO),
+            Point3D(Vector3::UNIT_X),
+            Point3D(Vector3::UNIT_Y),
+            R(0.0),
+            Point3D(Vector3::UNIT_Z),
+            XDataValue::String("SOLID".into()),
+            I(1),
+            I(1),
+            L(1),
+            L(2),
+            I(0),
+            I(1),
+            L(3),
+            R(0.0),
+            R(0.0),
+            R(1.0),
+            R(0.0),
+            R(0.0),
+            R(1.0),
+            L(4),
+            Ref(owner),
+            Ref(end),
+            Ref(end),
+            Ref(vtx),
+            I(0),
+            I(1),
+            L(0),
+        ];
+        insert.common.extended_data.add_record(data);
+        let id = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
+        convert_r14_hatches(&mut doc);
+        assert!(matches!(doc.get_entity(id), Some(EntityType::Hatch(_))));
+        let Some(EntityType::Polyline2D(poly)) = doc.get_entity(owner) else {
+            panic!("owner remains a Polyline2D");
+        };
+        assert_eq!(poly.common.reactors, [id]);
+        assert_eq!(poly.seqend_data.as_deref().unwrap().reactors, [id]);
+        assert_eq!(poly.vertices[0].subentity.as_deref().unwrap().reactors, [id]);
     }
 }
