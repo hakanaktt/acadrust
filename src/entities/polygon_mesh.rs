@@ -58,6 +58,8 @@ impl PolygonMeshVertex {
             common.color = parent.color;
             common.color_name = parent.color_name.clone();
             common.color_book_handle = parent.color_book_handle;
+            common.linetype = parent.linetype.clone();
+            common.linetype_handle = parent.linetype_handle;
         }
         common
     }

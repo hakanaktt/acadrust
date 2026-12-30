@@ -4673,6 +4673,26 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    /// The linetype and the colour of a polyline on one of its vertices: the
+    /// reference application's audit reports a vertex that differs in them.
+    fn write_owner_display(&mut self, owner: &EntityCommon) -> Result<()> {
+        if owner.has_linetype() {
+            self.writer.write_string(6, &owner.linetype)?;
+        }
+        if owner.color != Color::ByLayer {
+            self.writer.write_color(62, owner.color)?;
+        }
+        if self.dxf_version >= DxfVersion::AC1018 {
+            if let Some(tc) = owner.color.to_true_color_value() {
+                self.writer.write_i32(420, tc)?;
+            }
+            if let Some(name) = &owner.color_name {
+                self.writer.write_string(430, name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Write POLYLINE entity (3D polyline)
     fn write_polyline(&mut self, polyline: &Polyline, owner: Handle) -> Result<()> {
         self.writer.write_entity_type("POLYLINE")?;
@@ -4707,10 +4727,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_handle(330, polyline_handle)?;
             self.writer.write_subclass("AcDbEntity")?;
             self.writer.write_string(8, &polyline.common.layer)?;
-            // Propagate parent color to vertex so CAD doesn't flag mismatch
-            if polyline.common.color != Color::ByLayer {
-                self.writer.write_color(62, polyline.common.color)?;
-            }
+            self.write_owner_display(&polyline.common)?;
             self.writer.write_subclass("AcDbVertex")?;
             self.writer.write_subclass("AcDb3dPolylineVertex")?;
             self.writer.write_point3d(10, vertex.location)?;
@@ -4786,10 +4803,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_handle(330, polyline_handle)?;
             self.writer.write_subclass("AcDbEntity")?;
             self.writer.write_string(8, &polyline.common.layer)?;
-            // Propagate parent color to vertex so CAD doesn't flag mismatch
-            if polyline.common.color != Color::ByLayer {
-                self.writer.write_color(62, polyline.common.color)?;
-            }
+            self.write_owner_display(&polyline.common)?;
             if vertex.line_weight != LineWeight::ByLayer && self.dxf_version >= DxfVersion::AC1015 {
                 self.writer.write_i16(370, vertex.line_weight.value())?;
             }
@@ -5002,6 +5016,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Background fill — only when enabled by the flags.
         if mtext.background_fill_flags != 0 {
             self.writer.write_i32(90, mtext.background_fill_flags)?;
+        }
+        // The rest goes only with a fill (1) or a frame (16): behind the
+        // drawing window colour (2) alone the reference application refuses
+        // the file.
+        if mtext.background_fill_flags & 0x11 != 0 {
             self.writer.write_double(45, mtext.background_scale)?;
             // A true colour still needs its nearest index in 63: the reference
             // application refuses the file when 421 comes without 63.
@@ -5975,10 +5994,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_subclass("AcDbEntity")?;
             self.writer
                 .write_string(8, vertex.layer_for_write(&polyline.common.layer))?;
-            // Propagate parent color to vertex so CAD doesn't flag mismatch
-            if polyline.common.color != Color::ByLayer {
-                self.writer.write_color(62, polyline.common.color)?;
-            }
+            self.write_owner_display(&polyline.common)?;
             self.writer.write_subclass("AcDbVertex")?;
             self.writer.write_subclass("AcDb3dPolylineVertex")?;
             self.writer.write_point3d(10, vertex.position)?;
