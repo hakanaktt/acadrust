@@ -472,6 +472,21 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
         return Err(invalid("the graded container does not read back with the new grading"));
     }
     doc.civil_session_graded.extend(new.new_edges().into_iter().map(|e| (container.value(), e)));
+    // The drawn boxes of the lines and the grading written: each line's
+    // own, the grading's over its footprint and its daylight (measured).
+    let points = |doc: &CadDocument, h: Handle| super::site::feature_line_vertices(doc, h).map(|v| v.iter().map(|x| (x.point, x.bulge)).collect::<Vec<_>>());
+    for h in &lines {
+        if let Some(p) = points(doc, *h) {
+            let (lo, hi) = super::box_graphic::feature_line_box(&p, false, true);
+            super::box_graphic::draw_box(doc, *h, lo, hi);
+        }
+    }
+    if let Some(p) = points(doc, g.feature_line) {
+        let (lo, hi) = super::box_graphic::feature_line_box(&p, false, false);
+        if let Some((lo, hi)) = super::box_graphic::extents(g.daylight.iter().map(|p| crate::types::Vector3::new(p[0], p[1], p[2])).chain([lo, hi])) {
+            super::box_graphic::draw_box(doc, grading, lo, hi);
+        }
+    }
     if let Some(as_was) = as_was {
         for e in as_was.entities.into_iter().filter(|_| ids_kept) {
             if let Some(at) = doc.get_entity_mut(e.common().handle) {

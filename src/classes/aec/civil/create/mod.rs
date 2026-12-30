@@ -11,6 +11,7 @@ mod assembly;
 mod assoc;
 mod band_styles;
 mod bands;
+mod box_graphic;
 mod catchment;
 mod catchment_label;
 mod catchment_label_edit;

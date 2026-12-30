@@ -3809,6 +3809,7 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         return Err(invalid("the record is not a feature line"));
     }
     let container = a.typed_handles().get(1).map(|r| Handle::new(r.0)).ok_or_else(|| invalid("the feature line has no container"))?;
+    let edge = a.feature_line_edge();
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the feature line's container is missing"))?;
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
     let i = members.iter().position(|m| m.handle == feature_line.value()).ok_or_else(|| invalid("the site does not list the feature line"))?;
@@ -3959,6 +3960,19 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         next.gradings = gradings;
     }
     write_container(doc, container, site, &members, &parcels, line_style, next)?;
+    // Its drawn box, and that of each grading on it (its daylight's
+    // points with its own), are drawn again (measured: a footprint's new
+    // elevations redraw the line's box and its face grading's).
+    let points: Vec<(Vector3, f64)> = vertices.iter().map(|v| (v.point, v.bulge)).collect();
+    let (lo, hi) = super::box_graphic::feature_line_box(&points, closed, true);
+    super::box_graphic::draw_box(doc, feature_line, lo, hi);
+    let (lo, hi) = super::box_graphic::feature_line_box(&points, closed, false);
+    for g in site_gradings(doc, container).into_iter().filter(|g| g.grading != Handle::NULL && Some(g.footprint_edge) == edge) {
+        let daylight = super::grading_add::grade_to_distance_of(doc, g.grading).map(|x| x.daylight).unwrap_or_default();
+        if let Some((lo, hi)) = super::box_graphic::extents(daylight.iter().map(|p| Vector3::new(p[0], p[1], p[2])).chain([lo, hi])) {
+            super::box_graphic::draw_box(doc, g.grading, lo, hi);
+        }
+    }
     Ok(())
 }
 

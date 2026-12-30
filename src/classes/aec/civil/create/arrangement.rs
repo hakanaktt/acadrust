@@ -1085,7 +1085,7 @@ pub(super) fn drawn_rings(inputs: &[Input<'_>]) -> Result<Arrangement, &'static 
 /// The points of a segment from `p` to `q` with `bulge` other than `q`:
 /// `p` and, along an arc, `n - 1` more points; with `extremes`, also where
 /// the arc reaches its extents.
-fn arc_points(p: Vector2, q: Vector2, bulge: f64, n: usize, extremes: bool) -> Vec<Vector2> {
+pub(super) fn arc_points(p: Vector2, q: Vector2, bulge: f64, n: usize, extremes: bool) -> Vec<Vector2> {
     if bulge == 0.0 {
         return vec![p];
     }

@@ -227,6 +227,11 @@ fn triangulate_as(doc: &mut CadDocument, surface: Handle, geometry: &[TinDefinit
     if !ranges.is_empty() {
         put_ranges(doc, surface, &ranges)?;
     }
+    // Its drawn box: its shown triangles' extents (measured).
+    let shown = tin.triangles.iter().zip(hidden.iter().chain(std::iter::repeat(&false))).filter(|(_, h)| !**h).flat_map(|(t, _)| t.iter().map(|k| tin.vertices[*k]));
+    if let Some((lo, hi)) = super::box_graphic::extents(shown) {
+        super::box_graphic::draw_box(doc, surface, lo, hi);
+    }
     Ok(())
 }
 
