@@ -294,6 +294,8 @@ pub(super) struct NextIds {
     /// removed members left (a lone `BL 2` each): written back where they
     /// were while the members stay the ones read.
     vacant: Vec<usize>,
+    /// The buckets of the node table read (0 for a new container).
+    node_buckets: usize,
     next_edge: i32,
     /// The lot lines the layout tools attached and the next free id of
     /// their records (see [`crate::classes::aec::civil::LotLineAttachment`]).
@@ -711,10 +713,33 @@ impl Member {
 /// elevation points and 132 nodes in 17 buckets, 32 64 96 128 first and
 /// 16 48 80 112 last).
 fn hash_order(count: usize) -> impl Fn(i32) -> i32 {
+    hash_order_of(hash_buckets(count))
+}
+
+/// The buckets of a table holding `count` entries.
+fn hash_buckets(count: usize) -> usize {
     let mut buckets = 8;
     while count > 8 * buckets {
         buckets += 1;
     }
+    buckets
+}
+
+/// The buckets of the table that lists `ids` in this order: a table keeps
+/// the size it grew to (measured: gradings erased from a site, its nodes
+/// listed in the buckets of the table before).
+fn read_buckets(ids: &[i32]) -> usize {
+    let base = hash_buckets(ids.len());
+    (base..base + 64)
+        .find(|b| {
+            let bucket = hash_order_of(*b);
+            ids.windows(2).all(|w| (bucket(w[0]), w[0]) < (bucket(w[1]), w[1]))
+        })
+        .unwrap_or(base)
+}
+
+/// The order of a table of `buckets` buckets.
+fn hash_order_of(buckets: usize) -> impl Fn(i32) -> i32 {
     let level = 1 << buckets.ilog2();
     let split = (buckets - level) as i32;
     let level = level as i32;
@@ -1029,9 +1054,9 @@ fn arrangement_keeping(members: &[Member], outside: i32, keep: &[(usize, Vector2
 }
 
 /// The positions of the faces with these ids in the hash order a
-/// container lists them in ([`hash_order`]).
-fn id_slot_order(ids: &[i32]) -> Vec<usize> {
-    let bucket = hash_order(ids.len());
+/// container lists them in ([`hash_order`]), its table holding `slots`.
+fn id_slot_order(ids: &[i32], slots: usize) -> Vec<usize> {
+    let bucket = hash_order(slots);
     let mut order: Vec<usize> = (0..ids.len()).collect();
     order.sort_by_key(|i| (bucket(ids[*i]), ids[*i]));
     order
@@ -1363,7 +1388,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     if let Some((_, carried, _)) = &next.elements {
         refs.extend(carried.iter().copied());
     }
-    let edge_slots = id_slot_order(&edge_ids);
+    // The table keeps the size it grew to: the removed members' slots
+    // count (measured: gradings erased from a site, its members listed
+    // in the buckets of the table before).
+    let edge_slots = id_slot_order(&edge_ids, edge_ids.len() + next.vacant.len());
     let face_slots = {
         let bucket = hash_order(arrangement.face_ids.len());
         let ids = &arrangement.face_ids;
@@ -1596,7 +1624,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             // The node records in the application's hash order: eight
             // buckets by id mod 8, each in id order.
             let nodes = a.nodes.len();
-            let bucket = hash_order(nodes);
+            let bucket = hash_order_of(hash_buckets(nodes).max(next.node_buckets));
             let mut order: Vec<usize> = (0..nodes).collect();
             order.sort_by_key(|i| (bucket(node_ids[*i]), node_ids[*i]));
             let ids: Vec<i32> = order.iter().map(|i| node_ids[*i]).collect();
@@ -2169,7 +2197,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             // with the automatic counter at 12 is listed as 12).
             let (manual, auto) = next.counters.unwrap_or((1, p + 1));
             let numbers: Vec<i32> = if next.numbers.len() == p as usize { next.numbers.clone() } else { (1..=p).collect() };
-            let listed = id_slot_order(&numbers).into_iter().map(|i| numbers[i]);
+            let listed = id_slot_order(&numbers, numbers.len()).into_iter().map(|i| numbers[i]);
             if next.companion.is_some() {
                 // A siteless feature line's container ends as the siteless
                 // alignments' companions do (FW02, FW03: `BL 0, 6 x {BL 1,
@@ -2355,7 +2383,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<SiteMembers, DxfErr
             seen
         };
         let closing = t.edge_ids.iter().copied().zip(t.closing_lists).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { vacant: t.vacant_slots, elements: None, closing, companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { vacant: t.vacant_slots, node_buckets: read_buckets(&t.node_order), elements: None, closing, companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
