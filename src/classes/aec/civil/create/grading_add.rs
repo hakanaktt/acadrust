@@ -480,9 +480,14 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     }
     doc.civil_session_graded.extend(new.new_edges().into_iter().map(|e| (container.value(), e)));
     if let Some(as_was) = as_was {
-        for e in as_was.entities.into_iter().filter(|_| ids_kept) {
+        for e in as_was.entities {
             if let Some(at) = doc.get_entity_mut(e.common().handle) {
-                *at = e;
+                // On a container changed since, its ids are written anew,
+                // its drawn image (the same lines) kept.
+                match ids_kept {
+                    true => *at = e,
+                    false => at.common_mut().graphic_data.clone_from(&e.common().graphic_data),
+                }
             }
         }
         doc.objects.insert(as_was.copy.0, as_was.copy.1);
