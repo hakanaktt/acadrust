@@ -5,7 +5,7 @@
 use acadrust::entities::{EntityType, Line, MText, PolygonMeshEntity, PolygonMeshVertex, Polyline3D};
 use acadrust::objects::{ObjectType, SortEntitiesTable};
 use acadrust::types::{Color, DxfVersion, Vector3};
-use acadrust::{CadDocument, DxfWriter};
+use acadrust::{CadDocument, DxfReader, DxfWriter};
 
 /// The (code, value) pairs of `doc` as DXF.
 fn pairs(doc: &CadDocument) -> Vec<(i32, String)> {
@@ -35,8 +35,22 @@ fn value(groups: &[(i32, String)], code: i32) -> Option<&str> {
 
 #[test]
 fn background_groups_follow_only_a_fill_or_a_frame() {
-    for (flags, more) in [(0, false), (1, true), (2, false), (3, true), (16, true), (18, true)] {
-        let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let (new, old) = (DxfVersion::AC1032, DxfVersion::AC1027);
+    for (flags, version, more) in [
+        (0, new, false),
+        (1, new, true),
+        (2, new, false),
+        (3, new, true),
+        (16, new, true),
+        (18, new, true),
+        // Before 2018 a frame alone has no groups behind it.
+        (1, old, true),
+        (2, old, false),
+        (16, old, false),
+        (18, old, false),
+        (19, old, true),
+    ] {
+        let mut doc = CadDocument::with_version(version);
         let mut note = MText::new();
         note.value = "NOTE".into();
         note.background_fill_flags = flags;
@@ -68,13 +82,28 @@ fn vertices_have_the_linetype_and_true_color_of_their_polyline() {
     mesh.common.color = color;
     doc.add_entity(EntityType::PolygonMesh(mesh)).unwrap();
 
-    let pairs = pairs(&doc);
+    let check = |doc: &CadDocument| {
+        let pairs = pairs(doc);
+        let vertices = records(&pairs, "VERTEX");
+        assert_eq!(vertices.len(), 7);
+        for vertex in &vertices {
+            assert_eq!(value(vertex, 6), Some("Continuous"), "{vertex:?}");
+            assert_eq!(value(vertex, 420), Some("706590"), "{vertex:?}");
+            assert!(value(vertex, 62).is_some());
+        }
+    };
+    check(&doc);
+    // Read back from a DXF, they still do.
+    let dxf = DxfWriter::new(&doc).write_to_vec().unwrap();
+    let mut again = DxfReader::from_reader(std::io::Cursor::new(dxf)).unwrap().read().unwrap();
+    check(&again);
+    // An R12 file has no true colour, but the linetype.
+    again.version = DxfVersion::AC1009;
+    let pairs = pairs(&again);
     let vertices = records(&pairs, "VERTEX");
     assert_eq!(vertices.len(), 7);
     for vertex in &vertices {
-        assert_eq!(value(vertex, 6), Some("Continuous"), "{vertex:?}");
-        assert_eq!(value(vertex, 420), Some("706590"), "{vertex:?}");
-        assert!(value(vertex, 62).is_some());
+        assert!(value(vertex, 6).is_some_and(|name| name.eq_ignore_ascii_case("Continuous")), "{vertex:?}");
     }
 }
 
