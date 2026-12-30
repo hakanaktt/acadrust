@@ -916,21 +916,17 @@ pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle
         0
     };
     // Fewer nodes, fewer buckets: the list ordered as at its size again
-    // (the inverse of the order grading puts it in when it adds one). A
-    // bucket the grading split is one again, its ids in the order they
-    // were given (measured: a site with 64 edge slots lists 24 32 40 48
-    // 56 in its first bucket, at 67 slots 32 48 first and 24 40 56 in the
-    // ninth). The faces' ids are given again, so theirs keep their order.
+    // (the inverse of the order grading puts it in when it adds one).
     let bucket = hash_bucket(back.nodes.len());
-    back.nodes.sort_by_key(|n| (bucket(n.id), n.id));
+    back.nodes.sort_by_key(|n| bucket(n.id));
     let bucket = hash_bucket(back.keys.len());
-    back.keys.sort_by_key(|k| (bucket(k.key), k.key));
+    back.keys.sort_by_key(|k| bucket(k.key));
     let bucket = hash_bucket(back.edges.len());
-    back.edges.sort_by_key(|e| (bucket(e.id), e.id));
+    back.edges.sort_by_key(|e| bucket(e.id));
     let bucket = hash_bucket(back.faces.len());
     back.faces.sort_by_key(|x| bucket(x.id));
     let bucket = hash_bucket(back.elements.len());
-    back.elements.sort_by_key(|e| (bucket(e.id), e.id));
+    back.elements.sort_by_key(|e| bucket(e.id));
     let node_ids: Vec<i32> = back.nodes.iter().map(|n| n.id).collect();
     for (i, n) in back.nodes.iter_mut().enumerate() {
         n.next = node_ids.get(i + 1).copied().unwrap_or(0);
