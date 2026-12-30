@@ -204,7 +204,9 @@ fn block_arrowhead(
     name: String,
 ) -> Option<(EntityType, Vector3)> {
     let (tip, direction, base) = arrowhead_place(path, size)?;
-    let runs_through = RUN_THROUGH.iter().any(|arrow| arrow.eq_ignore_ascii_case(&name));
+    // A block of an external reference is `xref|name`.
+    let own = name.rsplit('|').next().unwrap_or(&name);
+    let runs_through = RUN_THROUGH.iter().any(|arrow| arrow.eq_ignore_ascii_case(own));
     let to_object = Matrix3::arbitrary_axis(normal).transpose();
     let along = to_object * direction;
     let mut insert = Insert::new(name, to_object * tip)

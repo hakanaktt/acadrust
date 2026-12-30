@@ -2871,6 +2871,14 @@ pub fn site_grading_faces(doc: &CadDocument, container: Handle) -> Vec<SiteGradi
         .collect()
 }
 
+/// `grading`'s first face in the gradings site container `container`:
+/// its footprint edge and its opening key (the face's first word), `None`
+/// when the container does not list the grading.
+pub(super) fn grading_face_key(doc: &CadDocument, container: Handle, grading: Handle) -> Option<(i32, i32)> {
+    let (_, faces) = grading_faces(doc, container).into_iter().find(|(g, _)| g.grading == grading)?;
+    faces.first().map(|f| (f.words[3], f.words[0]))
+}
+
 /// Each grading of a site (its edges left 0) with its faces' heads.
 fn grading_faces(doc: &CadDocument, container: Handle) -> Vec<(SiteGrading, Vec<crate::classes::aec::civil::ElementHead>)> {
     let Some(crate::objects::ObjectType::Civil(o)) = doc.objects.get(&container) else { return Vec::new() };

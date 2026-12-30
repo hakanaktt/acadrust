@@ -288,7 +288,7 @@ fn table_handles(document: &CadDocument) -> Vec<Handle> {
 /// Key of the root dictionary's recompose record.
 const RECOMPOSE_KEY: &str = "ACDB_RECOMPOSE_DATA";
 
-/// Before a DXF write, after the table styles' cell style maps and the
+/// Before a DXF or R2000 DWG write, after the table styles' cell style maps and the
 /// tables' roundtrip records are in place: the root dictionary's recompose
 /// record lists the table styles and tables that keep their R2010+ data in
 /// those records. A reader rebuilds only the objects listed there; a table
@@ -732,7 +732,7 @@ fn copy_field(
     Some(handle)
 }
 
-/// Before a DXF write: every table record gets its content object and its
+/// Before a DXF or R2000 DWG write: every table record gets its content object and its
 /// geometry object (where each cell's content sits), written from the
 /// table as it is now (objects read from a file are brought up to date with
 /// edits made since).

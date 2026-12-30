@@ -131,6 +131,15 @@ impl DwgWriter {
                 crate::objects::store_table_style_roundtrip(&mut owned);
                 crate::objects::store_visual_style_roundtrip(&mut owned);
             }
+            // AutoCAD rebuilds the tables of an R2000 drawing from their
+            // roundtrip records, for the objects the recompose record lists;
+            // `entget` on a table left out of it ends in an access violation.
+            if owned.version == DxfVersion::AC1015 {
+                let mut listed = std::borrow::Cow::Owned(owned);
+                crate::objects::prepare_table_entity_roundtrip(&mut listed);
+                crate::objects::prepare_table_recompose_data(&mut listed);
+                owned = listed.into_owned();
+            }
             &owned
         } else {
             document
