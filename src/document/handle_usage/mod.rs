@@ -116,6 +116,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         r12_header_raw: _,
         r12_table_usage: _,
         r12_block_tags: _,
+        dwg_mixed_cells: _,
         r12_paper_markers: _,
         raw_records: _,
         original_objects: _,
@@ -205,6 +206,22 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     }
     for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for (table, cells) in &d.dwg_mixed_cells {
+        u.protect(*table);
+        // The stand-in and the items read, with every handle each names.
+        for item in cells.iter().flat_map(|cell| cell.2.iter().chain(&cell.3)) {
+            let attributes = item.attributes.iter().map(|a| a.definition_handle);
+            for handle in [item.block_handle, item.field_handle, item.text_style_handle]
+                .into_iter()
+                .chain([item.value.handle_value])
+                .flatten()
+                .chain(attributes)
+            {
+                u.protect(handle);
+            }
+        }
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for ((owner, _), (_, target)) in &d.unresolved_dictionary_slots {

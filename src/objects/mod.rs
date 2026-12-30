@@ -25,8 +25,8 @@ mod stub_objects;
 mod table_style;
 mod table_entity_roundtrip;
 pub(crate) use table_entity_roundtrip::{
-    prepare_table_entity_roundtrip, prepare_table_recompose_data, restore_dwg_mixed_cells,
-    restore_table_entity_roundtrip,
+    prepare_dwg_mixed_cells, prepare_table_entity_roundtrip, prepare_table_recompose_data,
+    restore_dwg_mixed_cells, restore_table_entity_roundtrip, validate_dwg_mixed_cells, ReadCell,
 };
 mod xrecord;
 

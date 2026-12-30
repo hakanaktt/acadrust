@@ -1641,6 +1641,11 @@ pub struct CadDocument {
     /// synthetic handle assigned to each imported row.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_block_tags: HashMap<Handle, u32>,
+    /// Table cells of several items as the DWG reader found them, by table.
+    /// Kept in a saved session, since a note without items marks a table read
+    /// over a shared content record; a session saved without them loads empty.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub(crate) dwg_mixed_cells: HashMap<Handle, Vec<crate::objects::ReadCell>>,
     /// Original paper-space marker and table names keyed by the imported definition.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) r12_paper_markers: HashMap<Handle, (String, String)>,
@@ -1877,6 +1882,7 @@ impl CadDocument {
             r12_header_raw: None,
             r12_table_usage: HashMap::new(),
             r12_block_tags: HashMap::new(),
+            dwg_mixed_cells: HashMap::new(),
             r12_paper_markers: HashMap::new(),
             raw_records: SeededMap::default(),
             original_objects: SeededMap::default(),

@@ -8,7 +8,7 @@
 use crate::document::CadDocument;
 use crate::entities::table::{
     BreakFlowDirection, BreakOptionFlags, CellStylePropertyFlags as P, CellType, CellValueType,
-    Table, TableCellContentType,
+    Table, TableCell, TableCellContentType,
 };
 use crate::entities::{EntityType, TableBreakData, TableBreakRange};
 use crate::io::read::{push_read_diagnostic, ReadDiagnostic, ReadStage};
@@ -36,7 +36,11 @@ fn table_section(record: &XRecord) -> Option<std::ops::Range<usize>> {
 
 /// A table's roundtrip record.
 fn roundtrip_record(document: &CadDocument, table: Handle) -> Option<Handle> {
-    let dictionary = document.extension_dictionary_handle(table)?;
+    record_in(document, document.extension_dictionary_handle(table)?)
+}
+
+/// The roundtrip record of extension dictionary `dictionary`.
+fn record_in(document: &CadDocument, dictionary: Handle) -> Option<Handle> {
     let Some(ObjectType::Dictionary(entries)) = document.objects.get(&dictionary) else {
         return None;
     };
@@ -47,9 +51,12 @@ fn roundtrip_record(document: &CadDocument, table: Handle) -> Option<Handle> {
 /// The handle a table's roundtrip record keeps under `code` (360 the
 /// content object, 361 the geometry object).
 fn roundtrip_entry(document: &CadDocument, table: Handle, code: i32) -> Option<Handle> {
-    let Some(ObjectType::XRecord(record)) =
-        document.objects.get(&roundtrip_record(document, table)?)
-    else {
+    entry_in(document, roundtrip_record(document, table)?, code)
+}
+
+/// The handle roundtrip record `record` keeps under `code`.
+fn entry_in(document: &CadDocument, record: Handle, code: i32) -> Option<Handle> {
+    let Some(ObjectType::XRecord(record)) = document.objects.get(&record) else {
         return None;
     };
     record.entries[table_section(record)?]
@@ -514,57 +521,341 @@ fn same_shape(table: &Table, content: &Table) -> bool {
             .all(|(source, target)| source.cells.len() == target.cells.len())
 }
 
+/// The anonymous block a cell shows in place of its items: its only block,
+/// beside nothing but the empty text R2007 adds; any other item, a number
+/// included, belongs to the cell.
+fn stand_in_of(cell: &TableCell, anonymous: impl Fn(Handle) -> bool) -> Option<Handle> {
+    let items: Vec<_> = cell.contents.iter().map(plain).collect();
+    let only_stand_in = items
+        .iter()
+        .all(|item| item.block_handle.is_some() || is_empty_value(item));
+    let mut blocks = items.iter().filter_map(|item| item.block_handle);
+    match (blocks.next(), blocks.next()) {
+        (Some(block), None) if only_stand_in && anonymous(block) => Some(block),
+        _ => None,
+    }
+}
+
+/// A table cell of several items as the DWG reader found it: row, column, the
+/// stand-in item the entity showed for a cell filled in from the table's
+/// content record (`None` for a cell that held its items and agreed with the
+/// record), and the items read. Kept in a saved session: changing its shape
+/// stops older sessions that hold notes from loading.
+pub(crate) type ReadCell = (
+    usize,
+    usize,
+    Option<crate::entities::CellContent>,
+    Vec<crate::entities::CellContent>,
+);
+
+/// An empty text, as R2007 adds beside a block: not an item of the cell.
+fn is_empty_value(item: &crate::entities::CellContent) -> bool {
+    item.block_handle.is_none()
+        && item.content_type == TableCellContentType::Value
+        && item.field_handle.is_none()
+        && matches!(
+            item.value.value_type,
+            CellValueType::Unknown | CellValueType::String
+        )
+        && item.value.display().is_empty()
+}
+
+/// A value with nothing to show: an empty text of no particular type.
+fn no_value(value: &crate::entities::CellValue) -> bool {
+    matches!(
+        value.value_type,
+        CellValueType::Unknown | CellValueType::String | CellValueType::General
+    ) && value.display().is_empty()
+}
+
+/// Whether R2007's writer keeps something of `value` to show: its body,
+/// unless flagged 1 (text only for a String or General value, a Date or
+/// Handle only with a payload, nothing for an Unknown, Buffer or
+/// ResultBuffer one), or its formatted text, unless its unit code is 12.
+fn kept_in_r2007(value: &crate::entities::CellValue) -> bool {
+    let body = value.flags & 1 == 0
+        && match value.type_code() {
+            4 | 0x200 => !value.text.is_empty(),
+            8 => !value.binary_value.is_empty(),
+            0x40 => value.handle_value.is_some_and(|handle| !handle.is_null()),
+            1 | 2 | 0x10 | 0x20 => true,
+            _ => false,
+        };
+    let formatted = value.unit_type_code() != 12 && !value.formatted_value.is_empty();
+    !no_value(value) && (body || formatted)
+}
+
+/// `item` with null block and FIELD handles as none: the writer writes a
+/// null handle as 0, which reads back as none.
+fn plain(item: &crate::entities::CellContent) -> crate::entities::CellContent {
+    crate::entities::CellContent {
+        block_handle: item.block_handle.filter(|handle| !handle.is_null()),
+        field_handle: item.field_handle.filter(|handle| !handle.is_null()),
+        ..item.clone()
+    }
+}
+
+/// An item with nothing to show, whatever its type.
+fn blank(item: &crate::entities::CellContent) -> bool {
+    let item = plain(item);
+    item.block_handle.is_none() && item.field_handle.is_none() && no_value(&item.value)
+}
+
+/// Whether a cell holds one anonymous block beside blank padding of any type:
+/// the shape an older save writes, and the next read may take, as a stand-in.
+fn lone_anonymous(cell: &TableCell, anonymous: impl Fn(Handle) -> bool) -> bool {
+    let mut blocks = cell
+        .contents
+        .iter()
+        .filter_map(|item| plain(item).block_handle);
+    let only = cell
+        .contents
+        .iter()
+        .all(|item| plain(item).block_handle.is_some() || blank(item));
+    only && matches!((blocks.next(), blocks.next()), (Some(block), None) if anonymous(block))
+}
+
+/// How many items of `cell` a DWG of `version` (R13 to R2007) shows, as the
+/// legacy writer takes them: the block or FIELD of
+/// [`TableCell::legacy_layout`], else the text of the first item; from R2007
+/// also the first value (else the first item's). `None` when it writes a
+/// block or FIELD that none of the items holds.
+fn shown_in_legacy(
+    blocks: &std::collections::HashSet<Handle>,
+    cell: &TableCell,
+    version: crate::types::DxfVersion,
+) -> Option<usize> {
+    use crate::types::DxfVersion;
+    let layout = cell.legacy_layout();
+    let pick = cell
+        .contents
+        .iter()
+        .find(|item| item.content_type == TableCellContentType::Value)
+        .or_else(|| cell.contents.first())
+        // A Block item's value is no item of its own, unless it has no block.
+        .filter(|item| {
+            item.content_type != TableCellContentType::Block || plain(item).block_handle.is_none()
+        });
+    let value = pick.is_some_and(|item| kept_in_r2007(&item.value));
+    let r2007 = version >= DxfVersion::AC1021;
+    // The writer writes a null handle as none.
+    let handle = layout.value_handle.filter(|handle| !handle.is_null());
+    Some(match (layout.cell_type, handle) {
+        (CellType::Block, handle) => {
+            // A block the cell kept from an older file but no item holds is stale.
+            let own = |handle: Handle| {
+                cell.contents
+                    .iter()
+                    .any(|item| item.block_handle == Some(handle))
+            };
+            if handle.is_some_and(|handle| !own(handle)) {
+                return None;
+            }
+            let drawn = handle.is_some_and(|handle| blocks.contains(&handle));
+            usize::from(drawn) + usize::from(r2007 && value)
+        }
+        // A FIELD, from R2004, shows when it is one of the items.
+        (CellType::Text, Some(handle)) => {
+            if !cell
+                .contents
+                .iter()
+                .any(|item| item.field_handle == Some(handle))
+            {
+                return None;
+            }
+            usize::from(version >= DxfVersion::AC1018)
+        }
+        (CellType::Text, None) if r2007 => usize::from(value),
+        (CellType::Text, None) => usize::from(
+            cell.contents
+                .first()
+                .is_some_and(|item| !item.value.display().is_empty()),
+        ),
+    })
+}
+
+/// Whether two lists hold the same items. Which FIELD an item holds is not
+/// compared, since an entity and its content record each own a copy; whether
+/// it holds one is.
+fn same_items(a: &[crate::entities::CellContent], b: &[crate::entities::CellContent]) -> bool {
+    let unowned = |item: &crate::entities::CellContent| {
+        let item = plain(item);
+        crate::entities::CellContent {
+            field_handle: item.field_handle.map(|_| Handle::default()),
+            ..item
+        }
+    };
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| unowned(a) == unowned(b))
+}
+
+/// Each table with the content record its roundtrip record names, for a pass
+/// over every table: the dictionaries are found in one walk over the objects
+/// and each roundtrip record is read once, however many tables name it.
+fn content_records(document: &CadDocument) -> Vec<(Handle, Option<Handle>)> {
+    let owned = document.owned_dictionaries();
+    let mut targets = HashMap::new();
+    table_handles(document)
+        .into_iter()
+        .map(|table| {
+            let record = document
+                .extension_dictionary_handle_in(table, &owned)
+                .and_then(|dictionary| record_in(document, dictionary));
+            let target = record.and_then(|record| {
+                *targets
+                    .entry(record)
+                    .or_insert_with(|| entry_in(document, record, 360))
+            });
+            (table, target)
+        })
+        .collect()
+}
+
+/// The tables that name each content record. AutoCAD gives each table its
+/// own; a shared one (a copy that keeps the original's extension dictionary, or
+/// a crafted file) lists no table's own items, so it neither fills in a table
+/// nor takes a table's items, and [`validate_dwg_mixed_cells`] refuses a DWG
+/// save while it lists a cell of several items.
+fn sharers(records: &[(Handle, Option<Handle>)]) -> HashMap<Handle, Vec<Handle>> {
+    let mut sharers: HashMap<Handle, Vec<Handle>> = HashMap::new();
+    for (table, target) in records {
+        if let Some(target) = target {
+            sharers.entry(*target).or_default().push(*table);
+        }
+    }
+    sharers
+}
+
+/// Whether more than one table names content record `target`.
+fn is_shared(sharers: &HashMap<Handle, Vec<Handle>>, target: Option<Handle>) -> bool {
+    target.is_some_and(|target| sharers.get(&target).is_some_and(|tables| tables.len() > 1))
+}
+
+/// Whether a content record lists a cell of several items.
+fn lists_several(content: &Table) -> bool {
+    content
+        .rows
+        .iter()
+        .flat_map(|row| &row.cells)
+        .any(|cell| cell.contents.len() > 1)
+}
+
+/// The drawing's anonymous blocks, looked up once per pass.
+fn anonymous_blocks(document: &CadDocument) -> std::collections::HashSet<Handle> {
+    document
+        .block_records
+        .iter()
+        .filter(|record| record.is_anonymous())
+        .map(|record| record.handle)
+        .collect()
+}
+
+/// A table's noted cells by row and column.
+fn noted_cells(document: &CadDocument, table: Handle) -> HashMap<(usize, usize), &ReadCell> {
+    document
+        .dwg_mixed_cells
+        .get(&table)
+        .into_iter()
+        .flatten()
+        .map(|cell| ((cell.0, cell.1), cell))
+        .collect()
+}
+
+/// The stand-in a cell was read with, while it still draws the cell: the
+/// cell holds exactly the items read, FIELDs included, and its anonymous
+/// block is still there.
+fn stand_in_still_shows<'a>(
+    anonymous: &std::collections::HashSet<Handle>,
+    cell: &TableCell,
+    noted: Option<&'a ReadCell>,
+) -> Option<&'a crate::entities::CellContent> {
+    let (_, _, stand_in, items) = noted?;
+    let stand_in = stand_in.as_ref()?;
+    (cell.contents.len() > 1
+        && cell.contents.iter().map(plain).eq(items.iter().map(plain))
+        && stand_in
+            .block_handle
+            .is_some_and(|block| anonymous.contains(&block)))
+    .then_some(stand_in)
+}
+
 /// A DWG table entity shows a cell with several items as one anonymous
 /// stand-in block; the items are in the table's TABLECONTENT record. Put them
-/// back in those cells only, and leave the rest of the entity as it is.
+/// back in those cells only, leave the rest of the entity as it is, and note
+/// the cells in [`CadDocument::dwg_mixed_cells`] for the next DWG save. A
+/// record another table also names fills in no cell: the table is noted
+/// without items at the record's first cell of several items, so
+/// [`validate_dwg_mixed_cells`] refuses every DWG save of the table, even once
+/// the record is no longer shared.
 pub(crate) fn restore_dwg_mixed_cells(document: &mut CadDocument) {
-    for handle in table_handles(document) {
+    let records = content_records(document);
+    let sharers = sharers(&records);
+    let anonymous = anonymous_blocks(document);
+    let mut first_several = HashMap::new();
+    for (handle, target) in records {
+        let own = !is_shared(&sharers, target);
         let Some(ObjectType::TableContent(content)) =
-            roundtrip_entry(document, handle, 360).and_then(|target| document.objects.get(&target))
+            target.and_then(|target| document.objects.get(&target))
         else {
             continue;
         };
+        if !own {
+            // Fills in no cell; the table is marked at the record's first
+            // cell of several items, found once per record, so every save is
+            // refused.
+            let first = *first_several.entry(target).or_insert_with(|| {
+                content.rows.iter().enumerate().find_map(|(r, row)| {
+                    let c = row.cells.iter().position(|cell| cell.contents.len() > 1);
+                    c.map(|c| (r, c))
+                })
+            });
+            if let Some((r, c)) = first {
+                let marked = vec![(r, c, None, Vec::new())];
+                document.dwg_mixed_cells.insert(handle, marked);
+            }
+            continue;
+        }
         let Some(EntityType::Table(table)) = document.get_entity(handle) else {
             continue;
         };
         if !same_shape(table, content) {
             continue;
         }
-        let anonymous = |block: Handle| {
-            document
-                .block_records
-                .iter()
-                .any(|record| record.handle == block && record.is_anonymous())
-        };
         let mut restored = Vec::new();
+        let mut agreeing = Vec::new();
         for (r, (row, source_row)) in table.rows.iter().zip(&content.rows).enumerate() {
             for (c, (cell, source)) in row.cells.iter().zip(&source_row.cells).enumerate() {
-                let mut blocks = cell.contents.iter().filter_map(|item| item.block_handle);
-                // R2007 adds an empty text beside the stand-in; any other item,
-                // a number included, belongs to the cell.
-                let stand_in_only = cell.contents.iter().all(|item| {
-                    item.block_handle.is_some()
-                        || (item.content_type == TableCellContentType::Value
-                            && item.field_handle.is_none()
-                            && matches!(
-                                item.value.value_type,
-                                CellValueType::Unknown | CellValueType::String
-                            )
-                            && item.value.display().is_empty())
-                });
-                if source.contents.len() > 1
-                    && stand_in_only
-                    && blocks.next().is_some_and(anonymous)
-                    && blocks.next().is_none()
-                {
-                    restored.push((r, c, source.contents.clone()));
+                if source.contents.len() < 2 {
+                    continue;
+                }
+                let stand_in =
+                    stand_in_of(cell, |block| anonymous.contains(&block)).and_then(|stand_in| {
+                        cell.contents
+                            .iter()
+                            .find(|item| item.block_handle == Some(stand_in))
+                    });
+                if stand_in.is_some() {
+                    restored.push((r, c, stand_in.cloned(), source.contents.clone()));
+                } else if same_items(&cell.contents, &source.contents) {
+                    // Saved by acadrust as R2010+: a later edit takes its record along.
+                    agreeing.push((r, c, None, cell.contents.clone()));
                 }
             }
         }
+        if restored.is_empty() {
+            if !agreeing.is_empty() {
+                document.dwg_mixed_cells.insert(handle, agreeing);
+            }
+            continue;
+        }
+        // The read bytes still say what the file says (stand-in plus record), so
+        // an unedited table keeps them; any later edit drops them as usual.
+        let raw = table.common.raw_record.clone();
         let Some(EntityType::Table(table)) = document.get_entity_mut(handle) else {
             continue;
         };
-        for (r, c, contents) in restored {
+        table.common.raw_record = raw;
+        let mut cells = agreeing;
+        for (r, c, stand_in, contents) in restored {
             let cell = &mut table.rows[r].cells[c];
             // As the DWG reader types a cell: a block item makes a block cell.
             cell.cell_type = if contents
@@ -575,9 +866,246 @@ pub(crate) fn restore_dwg_mixed_cells(document: &mut CadDocument) {
             } else {
                 CellType::Text
             };
+            // Below R2010 the reader names the stand-in here; a text cell's is its
+            // FIELD, and a block cell's is its first block.
+            cell.value_handle = None;
+            cells.push((r, c, stand_in, contents.clone()));
             cell.contents = contents;
         }
+        document.dwg_mixed_cells.insert(handle, cells);
     }
+}
+
+/// Before a DWG save, for a cell whose content record lists several items.
+/// A cell [`restore_dwg_mixed_cells`] filled in shows its stand-in again, as
+/// in AutoCAD's own files, so the next read fills it in from the record; once
+/// edited, it is written with its items and its record takes them, as does
+/// that of a cell read with its items ([`validate_dwg_mixed_cells`] refuses a
+/// save older than R2010 that cannot show them, and any save of a record
+/// shared now or when read).
+pub(crate) fn prepare_dwg_mixed_cells(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    // R2010 and later write a cell's items; older versions only its first block.
+    let older = document.version < crate::types::DxfVersion::AC1024;
+    let records = content_records(document);
+    let sharers = sharers(&records);
+    let anonymous_blocks = anonymous_blocks(document);
+    for (handle, target) in records {
+        let Some(EntityType::Table(table)) = document.get_entity(handle) else {
+            continue;
+        };
+        let target = target.filter(|_| !is_shared(&sharers, target));
+        let content = match target.and_then(|target| document.objects.get(&target)) {
+            Some(ObjectType::TableContent(content)) if same_shape(table, content) => content,
+            _ => {
+                // Read bytes that show a stand-in need the record that lists its
+                // items: without it the entity is written from the cells.
+                if document.dwg_mixed_cells.contains_key(&handle)
+                    && table.common.raw_record.is_some()
+                {
+                    // Taking the entity mutably drops its read bytes.
+                    document.to_mut().get_entity_mut(handle);
+                }
+                continue;
+            }
+        };
+        let Some(target) = target else {
+            continue;
+        };
+        let anonymous = |block: Handle| anonymous_blocks.contains(&block);
+        let read = noted_cells(document, handle);
+        // (row, column, stand-in to show, items the record takes)
+        let mut cells = Vec::new();
+        for (r, (row, source_row)) in table.rows.iter().zip(&content.rows).enumerate() {
+            for (c, (cell, source)) in row.cells.iter().zip(&source_row.cells).enumerate() {
+                let noted = read.get(&(r, c)).copied();
+                // A noted cell, even with its record cut down since the read.
+                if source.contents.len() < 2 && noted.is_none() {
+                    continue;
+                }
+                let differs = !same_items(&cell.contents, &source.contents);
+                // The stand-in draws the items read: shown again while they stay.
+                let show = stand_in_still_shows(&anonymous_blocks, cell, noted).cloned();
+                // Read bytes that show a stand-in no longer valid are not kept.
+                let lost = show.is_none() && noted.is_some_and(|noted| noted.2.is_some());
+                // Saved older, a lone anonymous block beside padding of any
+                // type is written as a stand-in too. One from DXF is AutoCAD's
+                // own; any other is an edit. Un-noted from DWG, one is refused
+                // before this.
+                let sync = differs
+                    && (noted.is_some()
+                        || older
+                            && stand_in_of(cell, anonymous).is_none()
+                            && lone_anonymous(cell, anonymous));
+                if sync || show.is_some() || lost {
+                    cells.push((r, c, show, sync.then(|| cell.contents.clone())));
+                }
+            }
+        }
+        if cells.is_empty() {
+            continue;
+        }
+        // The read bytes stay valid only while every such cell shows its
+        // stand-in again over an unchanged record.
+        let keep_raw = cells
+            .iter()
+            .all(|(_, _, show, record)| show.is_some() && record.is_none());
+        let raw = table.common.raw_record.clone();
+        let document = document.to_mut();
+        if let Some(ObjectType::TableContent(content)) = document.objects.get_mut(&target) {
+            for (r, c, _, record) in &mut cells {
+                if let Some(record) = record.take() {
+                    content.rows[*r].cells[*c].contents = record;
+                }
+            }
+        }
+        // On the copy being written: bytes read with the record as it was
+        // stay valid as the table shows its stand-ins again; otherwise the
+        // entity is written from what it holds.
+        let Some(EntityType::Table(table)) = document.get_entity_mut(handle) else {
+            continue;
+        };
+        if keep_raw {
+            table.common.raw_record = raw;
+        }
+        for (r, c, show, _) in cells {
+            let cell = &mut table.rows[r].cells[c];
+            if let Some(stand_in) = show {
+                cell.cell_type = CellType::Block;
+                cell.contents = vec![stand_in];
+            } else if cell.contents.is_empty() {
+                // An emptied block cell has no block.
+                cell.cell_type = CellType::Text;
+            }
+        }
+    }
+}
+
+/// A DWG of R13 to R2007 holds one block in a cell, and from R2007 one value
+/// beside it: AutoCAD shows a cell of more items there as an anonymous block
+/// that draws them, which acadrust does not draw. Refuses such a save when a
+/// table cell would show fewer items than it holds, unless it shows again,
+/// over a fitting content record, the stand-in it was read with.
+///
+/// In every version, also refuses a save of a table whose content record of
+/// several items another table names, or did when read: the record lists one
+/// table's items at most, so writing it loses or mixes them. A cell of a
+/// drawing read from DWG that shows a stand-in over a record of several items
+/// without having been noted is taken for such a table, since the reader notes
+/// every one (only a session saved before notes were kept lacks them).
+pub(crate) fn validate_dwg_mixed_cells(document: &CadDocument) -> crate::error::Result<()> {
+    use crate::types::DxfVersion;
+    let version = document.version;
+    // R12 is written by its own writer, without ACAD_TABLE.
+    if version < DxfVersion::AC1012 {
+        return Ok(());
+    }
+    // R2010 and later write every item of a cell.
+    let legacy = version < DxfVersion::AC1024;
+    let from_dwg = document.dwg_source_version.is_some();
+    // Read from a DWG older than R2010, whose cells hold one block: a lone
+    // anonymous block there is a stand-in, whatever its padding.
+    let from_legacy = document
+        .dwg_source_version
+        .is_some_and(|source| source < DxfVersion::AC1024);
+    let refuse = |message: String| {
+        Err(crate::error::DxfError::NotImplemented(format!(
+            "{message}; acadrust cannot tell whose items the record lists, so a DWG save \
+             could lose or mix them"
+        )))
+    };
+    let records = content_records(document);
+    let sharers = sharers(&records);
+    let mut several_items = HashMap::new();
+    let anonymous = anonymous_blocks(document);
+    let blocks: std::collections::HashSet<Handle> =
+        document.block_records.iter().map(|b| b.handle).collect();
+    for (handle, target) in records {
+        let Some(EntityType::Table(table)) = document.get_entity(handle) else {
+            continue;
+        };
+        let content = match target.and_then(|target| document.objects.get(&target)) {
+            Some(ObjectType::TableContent(content)) => Some(content),
+            _ => None,
+        };
+        let sharing = is_shared(&sharers, target);
+        if sharing
+            && *several_items
+                .entry(target)
+                .or_insert_with(|| content.is_some_and(|content| lists_several(content)))
+        {
+            let other = target
+                .and_then(|target| sharers[&target].iter().find(|t| **t != handle).copied())
+                .unwrap_or_default();
+            return refuse(format!(
+                "Table {handle}: its content record, which lists cells of several items, is \
+                 shared with table {other}"
+            ));
+        }
+        let mut notes = document.dwg_mixed_cells.get(&handle).into_iter().flatten();
+        if let Some((r, c, _, _)) = notes.find(|cell| cell.3.is_empty()) {
+            return refuse(format!(
+                "Table {handle}: its content record, which lists several items for row {r}, \
+                 column {c}, was shared with another table when read"
+            ));
+        }
+        let fitting = content.filter(|content| !sharing && same_shape(table, content));
+        let read = noted_cells(document, handle);
+        for (r, row) in table.rows.iter().enumerate() {
+            for (c, cell) in row.cells.iter().enumerate() {
+                let noted = read.get(&(r, c)).copied();
+                // Its stand-in, shown again, draws the items read; without a
+                // fitting record it is not shown again.
+                if fitting.is_some() && stand_in_still_shows(&anonymous, cell, noted).is_some() {
+                    continue;
+                }
+                let source = fitting.map(|content| &content.rows[r].cells[c].contents);
+                let several = source.is_some_and(|source| source.len() > 1);
+                let shown = |block: Handle| anonymous.contains(&block);
+                if from_dwg
+                    && noted.is_none()
+                    && several
+                    && source.is_some_and(|source| !same_items(&cell.contents, source))
+                    && (stand_in_of(cell, shown).is_some()
+                        || from_legacy && lone_anonymous(cell, shown))
+                {
+                    return refuse(format!(
+                        "Table {handle}, row {r}, column {c}: the cell shows one anonymous \
+                         block over a content record of several items but was not noted when \
+                         read (its record was shared with another table then and the session \
+                         was saved without its notes, the block's padding is of a type the \
+                         reader does not take for a stand-in's, or the cell was set to an \
+                         anonymous block since)"
+                    ));
+                }
+                if !legacy {
+                    continue;
+                }
+                // A cell of one item is written as it always was.
+                if cell.contents.len() < 2 {
+                    continue;
+                }
+                let items = cell.contents.iter().filter(|item| !blank(item)).count();
+                let reason = match shown_in_legacy(&blocks, cell, version) {
+                    None => "keeps an old block or FIELD none of its items holds".to_string(),
+                    Some(shown) if items > shown => {
+                        format!("of {items} items shows only {shown}")
+                    }
+                    Some(_) => continue,
+                };
+                let shared = if sharing {
+                    " (its content record is shared with another table)"
+                } else {
+                    ""
+                };
+                return Err(crate::error::DxfError::NotImplemented(format!(
+                    "Table {handle}, row {r}, column {c}: a cell {reason}{shared} in DWG \
+                     {version:?}, which keeps no current drawing of its items; save as DWG \
+                     R2010 or later"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn diagnose(diagnostics: &mut Vec<ReadDiagnostic>, table: Handle, message: impl Into<String>) {
@@ -921,6 +1449,475 @@ pub(crate) fn prepare_table_entity_roundtrip(document: &mut std::borrow::Cow<'_,
                         entry.value = XRecordValue::Int32(last_row);
                     }
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities::CellContent;
+    use crate::tables::BlockRecord;
+    use crate::types::DxfVersion;
+    use crate::{DwgReader, DwgWriter, DxfReader, DxfWriter};
+    use std::borrow::Cow;
+    use std::io::Cursor;
+
+    fn add_block(doc: &mut CadDocument, name: &str) -> Handle {
+        let mut block = BlockRecord::new(name);
+        block.handle = doc.allocate_handle();
+        block.block_entity_handle = doc.allocate_handle();
+        block.block_end_handle = doc.allocate_handle();
+        let handle = block.handle;
+        doc.block_records.add(block).unwrap();
+        handle
+    }
+
+    fn table_of(doc: &CadDocument) -> &Table {
+        doc.entities()
+            .find_map(|e| match e {
+                EntityType::Table(t) => Some(t.as_ref()),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// A table whose first cell lists two symbols and a label, read from a
+    /// DWG of `version` that shows the cell as a stand-in, as AutoCAD does.
+    fn opened(version: DxfVersion) -> CadDocument {
+        let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+        let symbol = add_block(&mut doc, "symbol");
+        let mut table = Table::new(Vector3::ZERO, 1, 2);
+        table.rows[0].cells[0] = TableCell::block(symbol);
+        table.rows[0].cells[0]
+            .contents
+            .extend([CellContent::block(symbol), CellContent::text("FD60")]);
+        doc.add_entity(EntityType::Table(Box::new(table))).unwrap();
+        let dxf = DxfWriter::new(&doc).write_to_vec().unwrap();
+        let mut doc = DxfReader::from_reader(Cursor::new(dxf))
+            .unwrap()
+            .read()
+            .unwrap();
+        let stand_in = add_block(&mut doc, "*U90");
+        let handle = table_of(&doc).common.handle;
+        if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+            t.rows[0].cells[0] = TableCell::block(stand_in);
+            let item = &mut t.rows[0].cells[0].contents[0];
+            (item.scale, item.rotation) = (2.0, 0.5);
+            item.format_property_flags = (P::BLOCK_SCALE | P::ROTATION).bits() as i32;
+        }
+        doc.version = version;
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        DwgReader::from_stream(Cursor::new(bytes)).read().unwrap()
+    }
+
+    /// The first cell's items as written: block names and texts.
+    fn written(doc: &CadDocument) -> Vec<String> {
+        let mut prepared = Cow::Borrowed(doc);
+        prepare_dwg_mixed_cells(&mut prepared);
+        table_of(&prepared).rows[0].cells[0]
+            .contents
+            .iter()
+            .map(|item| match item.block_handle {
+                Some(block) => prepared
+                    .block_records
+                    .iter()
+                    .find(|record| record.handle == block)
+                    .map_or(String::new(), |record| record.name.clone()),
+                None => item.value.text.clone(),
+            })
+            .collect()
+    }
+
+    /// Saved as R2010+, an unedited mixed cell is written as AutoCAD wrote it,
+    /// its stand-in; an edited one with its items, which R2010+ holds.
+    #[test]
+    fn r2010_saves_write_edited_mixed_cells_with_their_items() {
+        for version in [DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032] {
+            let mut doc = opened(version);
+            assert_eq!(written(&doc), ["*U90"], "{version:?} unedited");
+            let handle = table_of(&doc).common.handle;
+            if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+                t.rows[0].cells[0].contents[2] = CellContent::text("FD90");
+            }
+            assert_eq!(
+                written(&doc),
+                ["symbol", "symbol", "FD90"],
+                "{version:?} edited"
+            );
+        }
+    }
+
+    /// Edited and saved as R2010+, the entity itself holds the items: read
+    /// again, the cell is noted with no stand-in, the items in place.
+    #[test]
+    fn an_edited_r2010_save_writes_the_items_not_the_stand_in() {
+        for version in [DxfVersion::AC1015, DxfVersion::AC1021, DxfVersion::AC1032] {
+            let mut doc = opened(version);
+            let handle = table_of(&doc).common.handle;
+            if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+                t.rows[0].cells[0].contents[2] = CellContent::text("FD90");
+            }
+            for up in [DxfVersion::AC1024, DxfVersion::AC1032] {
+                let mut copy = doc.clone();
+                copy.version = up;
+                let bytes = DwgWriter::write_to_vec(&copy).unwrap();
+                let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+                let noted = read.dwg_mixed_cells.get(&handle).and_then(|cells| {
+                    cells
+                        .iter()
+                        .find(|cell| (cell.0, cell.1) == (0, 0))
+                        .cloned()
+                });
+                let noted = noted.map(|cell| (cell.2.is_none(), cell.3.len()));
+                assert_eq!(noted, Some((true, 3)), "{version:?} to {up:?}");
+            }
+        }
+    }
+
+    /// The stand-in shown again keeps the scale and rotation it was read with,
+    /// also when an edit elsewhere has the table written from the model.
+    #[test]
+    fn a_shown_stand_in_keeps_its_placement() {
+        for version in [
+            DxfVersion::AC1015,
+            DxfVersion::AC1018,
+            DxfVersion::AC1021,
+            DxfVersion::AC1024,
+            DxfVersion::AC1032,
+        ] {
+            let mut doc = opened(version);
+            let handle = table_of(&doc).common.handle;
+            if let Some(EntityType::Table(t)) = doc.get_entity_mut(handle) {
+                t.rows[0].height += 1.0;
+            }
+            let mut prepared = Cow::Borrowed(&doc);
+            prepare_dwg_mixed_cells(&mut prepared);
+            let cell = table_of(&prepared).rows[0].cells[0]
+                .legacy_layout()
+                .into_owned();
+            let placement = if version < DxfVersion::AC1024 {
+                (cell.block_scale, cell.rotation)
+            } else {
+                (cell.contents[0].scale, cell.contents[0].rotation)
+            };
+            assert_eq!(placement, (2.0, 0.5), "{version:?}");
+        }
+    }
+
+    const SOURCES: [DxfVersion; 6] = [
+        DxfVersion::AC1015,
+        DxfVersion::AC1018,
+        DxfVersion::AC1021,
+        DxfVersion::AC1024,
+        DxfVersion::AC1027,
+        DxfVersion::AC1032,
+    ];
+
+    const EVERY: [DxfVersion; 7] = [
+        DxfVersion::AC1012,
+        DxfVersion::AC1014,
+        DxfVersion::AC1015,
+        DxfVersion::AC1018,
+        DxfVersion::AC1021,
+        DxfVersion::AC1024,
+        DxfVersion::AC1032,
+    ];
+
+    /// `opened(version)` as read from a file (acadrust writes none) in which a
+    /// copy of the table, keeping its extension dictionary, shares its content
+    /// record: both show the stand-in when the reader runs. Returns the
+    /// drawing, the original's handle and the copy's.
+    fn read_shared(version: DxfVersion) -> (CadDocument, Handle, Handle) {
+        let mut doc = opened(version);
+        let original = table_of(&doc).common.handle;
+        let stand_in = doc.dwg_mixed_cells[&original][0].2.clone().unwrap();
+        if let Some(EntityType::Table(t)) = doc.get_entity_mut(original) {
+            t.rows[0].cells[0] = TableCell::block(stand_in.block_handle.unwrap());
+            t.rows[0].cells[0].contents = vec![stand_in];
+        }
+        let mut copy = table_of(&doc).clone();
+        copy.common.handle = Handle::NULL;
+        let copy = doc.add_entity(EntityType::Table(Box::new(copy))).unwrap();
+        doc.dwg_mixed_cells.clear();
+        restore_dwg_mixed_cells(&mut doc);
+        (doc, original, copy)
+    }
+
+    /// The first cell of table `handle`: block names and texts.
+    fn cell_of(doc: &CadDocument, handle: Handle) -> Vec<String> {
+        let Some(EntityType::Table(t)) = doc.get_entity(handle) else {
+            return vec!["no table".into()];
+        };
+        t.rows[0].cells[0]
+            .contents
+            .iter()
+            .map(|item| match item.block_handle {
+                Some(block) => doc
+                    .block_records
+                    .iter()
+                    .find(|record| record.handle == block)
+                    .map_or(String::new(), |record| record.name.clone()),
+                None => item.value.text.clone(),
+            })
+            .collect()
+    }
+
+    /// A record two tables name fills in neither when read, so its items are
+    /// not copied into each; both are noted as read over a shared record.
+    #[test]
+    fn a_record_shared_when_read_fills_in_no_table() {
+        for version in SOURCES {
+            let (doc, original, copy) = read_shared(version);
+            for table in [original, copy] {
+                assert_eq!(cell_of(&doc, table), ["*U90"], "{version:?}");
+                let notes = doc.dwg_mixed_cells.get(&table);
+                assert!(
+                    notes.is_some_and(
+                        |notes| !notes.is_empty() && notes.iter().all(|cell| cell.3.is_empty())
+                    ),
+                    "{version:?}: {notes:?}"
+                );
+            }
+        }
+    }
+
+    /// Each table read over a shared record is noted once, at the record's
+    /// first cell of several items, however many it lists: the notes grow
+    /// with the tables, not with tables times cells.
+    #[test]
+    fn a_shared_record_is_noted_once_per_table() {
+        for version in SOURCES {
+            let mut doc = opened(version);
+            let original = table_of(&doc).common.handle;
+            let target = content_records(&doc)
+                .into_iter()
+                .find(|(table, _)| *table == original)
+                .and_then(|(_, target)| target)
+                .unwrap();
+            if let Some(ObjectType::TableContent(content)) = doc.objects.get_mut(&target) {
+                content.rows[0].cells[1].contents = content.rows[0].cells[0].contents.clone();
+            }
+            let mut copies = Vec::new();
+            for _ in 0..3 {
+                let mut copy = table_of(&doc).clone();
+                copy.common.handle = Handle::NULL;
+                copies.push(doc.add_entity(EntityType::Table(Box::new(copy))).unwrap());
+            }
+            doc.dwg_mixed_cells.clear();
+            restore_dwg_mixed_cells(&mut doc);
+            for table in copies.into_iter().chain([original]) {
+                let notes = doc.dwg_mixed_cells.get(&table);
+                assert_eq!(notes, Some(&vec![(0, 0, None, Vec::new())]), "{version:?}");
+            }
+        }
+    }
+
+    /// `doc` through a session save and load (serde); without serde, as it is.
+    fn reloaded(doc: &CadDocument) -> CadDocument {
+        #[cfg(feature = "serde")]
+        return serde_json::from_str(&serde_json::to_string(doc).unwrap()).unwrap();
+        #[cfg(not(feature = "serde"))]
+        doc.clone()
+    }
+
+    /// Every DWG save of `doc` is refused, naming `table` and the sharing.
+    fn refused_everywhere(doc: &CadDocument, table: Handle, case: &str) {
+        for to in EVERY {
+            let mut d = doc.clone();
+            d.version = to;
+            let message = DwgWriter::write_to_vec(&d).err().map(|e| e.to_string());
+            let names = message.as_ref().is_some_and(|message| {
+                message.contains(&format!("Table {table}")) && message.contains("shared")
+            });
+            assert!(names, "{case} to {to:?}: {message:?}");
+        }
+    }
+
+    /// A table read over a shared record is refused every DWG save, which
+    /// names it and the sharing, while the copy is there.
+    #[test]
+    fn a_table_read_over_a_shared_record_is_refused_every_save() {
+        for version in SOURCES {
+            let (doc, original, _) = read_shared(version);
+            refused_everywhere(&doc, original, &format!("{version:?}"));
+        }
+    }
+
+    /// The sharing is remembered whichever table is deleted, before or after
+    /// a session reload, with the other left as read or edited into text, a
+    /// named block or another anonymous block, and for a save tried again
+    /// after a refusal or after another reload.
+    #[test]
+    fn sharing_when_read_survives_deletion_edits_and_reloads() {
+        for version in SOURCES {
+            let (mut doc, original, copy) = read_shared(version);
+            let named = add_block(&mut doc, "named");
+            let other = add_block(&mut doc, "*U91");
+            let edits = [
+                ("as read", vec![]),
+                ("text", vec![CellContent::text("Edited")]),
+                ("named block", vec![CellContent::block(named)]),
+                ("anonymous block", vec![CellContent::block(other)]),
+            ];
+            for (gone, kept) in [(copy, original), (original, copy)] {
+                for reload_first in [false, true] {
+                    for (edit, contents) in &edits {
+                        let mut d = if reload_first {
+                            reloaded(&doc)
+                        } else {
+                            doc.clone()
+                        };
+                        d.remove_entity(gone);
+                        if !reload_first {
+                            d = reloaded(&d);
+                        }
+                        if !contents.is_empty() {
+                            if let Some(EntityType::Table(t)) = d.get_entity_mut(kept) {
+                                t.rows[0].cells[0].contents = contents.clone();
+                            }
+                        }
+                        let case = format!(
+                            "{version:?}, {} deleted, reload first {reload_first}, {edit}",
+                            if gone == copy { "copy" } else { "original" }
+                        );
+                        refused_everywhere(&d, kept, &case);
+                        refused_everywhere(&d, kept, &format!("{case}, tried again"));
+                        refused_everywhere(&reloaded(&d), kept, &format!("{case}, reloaded again"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A session saved before the notes were kept loads without them. A
+    /// stand-in over a record of several items is still refused; a cell
+    /// edited away from it cannot be told from an ordinary edit, so its
+    /// sharing is lost: such a save goes through.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn an_older_session_without_the_notes_loads() {
+        for version in SOURCES {
+            let (mut doc, original, copy) = read_shared(version);
+            doc.remove_entity(copy);
+            let mut json = serde_json::to_value(&doc).unwrap();
+            let fields = json.as_object_mut().unwrap();
+            assert!(fields.remove("dwg_mixed_cells").is_some(), "{version:?}");
+            let mut older: CadDocument = serde_json::from_value(json).unwrap();
+            assert!(older.dwg_mixed_cells.is_empty(), "{version:?}");
+            refused_everywhere(&older, original, &format!("{version:?} older"));
+            if let Some(EntityType::Table(t)) = older.get_entity_mut(original) {
+                t.rows[0].cells[0].contents = vec![CellContent::text("Edited")];
+            }
+            older.version = DxfVersion::AC1032;
+            assert!(DwgWriter::write_to_vec(&older).is_ok(), "{version:?}");
+        }
+    }
+
+    /// Read from a DWG older than R2010, a stand-in beside empty padding of
+    /// the General type, which the R2007 reader gives a type code 0x200 value,
+    /// is not filled in; its record is not overwritten either: every save is
+    /// refused, also over a record shared when read, after a reload and the
+    /// copy's deletion.
+    #[test]
+    fn a_stand_in_beside_general_padding_is_refused() {
+        let padded = |doc: &mut CadDocument, table: Handle| {
+            let stand_in = doc.dwg_mixed_cells[&table][0].2.clone().unwrap();
+            let mut padding = CellContent::text("");
+            padding.value.value_type = CellValueType::General;
+            if let Some(EntityType::Table(t)) = doc.get_entity_mut(table) {
+                t.rows[0].cells[0] = TableCell::block(stand_in.block_handle.unwrap());
+                t.rows[0].cells[0].contents = vec![stand_in, padding];
+            }
+        };
+        for version in [DxfVersion::AC1015, DxfVersion::AC1018, DxfVersion::AC1021] {
+            let mut doc = opened(version);
+            let original = table_of(&doc).common.handle;
+            padded(&mut doc, original);
+            let mut own = doc.clone();
+            own.dwg_mixed_cells.clear();
+            restore_dwg_mixed_cells(&mut own);
+            for to in EVERY {
+                own.version = to;
+                let message = DwgWriter::write_to_vec(&own).err().map(|e| e.to_string());
+                let names = message.as_ref().is_some_and(|message| {
+                    message.contains(&format!("Table {original}, row 0, column 0"))
+                });
+                assert!(names, "{version:?} own to {to:?}: {message:?}");
+            }
+            let mut copy = table_of(&doc).clone();
+            copy.common.handle = Handle::NULL;
+            let copy = doc.add_entity(EntityType::Table(Box::new(copy))).unwrap();
+            doc.dwg_mixed_cells.clear();
+            restore_dwg_mixed_cells(&mut doc);
+            // As a session saved before the notes were kept.
+            doc.dwg_mixed_cells.clear();
+            doc.remove_entity(copy);
+            for to in EVERY {
+                let mut d = doc.clone();
+                d.version = to;
+                let message = DwgWriter::write_to_vec(&d).err().map(|e| e.to_string());
+                let names = message.as_ref().is_some_and(|message| {
+                    message.contains(&format!("Table {original}")) && message.contains("shared")
+                });
+                assert!(names, "{version:?} to {to:?}: {message:?}");
+            }
+        }
+    }
+
+    /// A table of other dimensions over a record shared when read is refused
+    /// too, also once the table that fits the record is deleted, before or
+    /// after a session reload, and edited.
+    #[test]
+    fn a_table_of_other_dimensions_read_over_a_shared_record_is_refused() {
+        for version in SOURCES {
+            let mut doc = opened(version);
+            let original = table_of(&doc).common.handle;
+            let mut copy = table_of(&doc).clone();
+            copy.common.handle = Handle::NULL;
+            let row = copy.rows[0].clone();
+            copy.rows.push(row);
+            let copy = doc.add_entity(EntityType::Table(Box::new(copy))).unwrap();
+            doc.dwg_mixed_cells.clear();
+            restore_dwg_mixed_cells(&mut doc);
+            let mut before = reloaded(&doc);
+            before.remove_entity(original);
+            let mut after = doc.clone();
+            after.remove_entity(original);
+            let mut edited = reloaded(&after);
+            if let Some(EntityType::Table(t)) = edited.get_entity_mut(copy) {
+                t.rows[0].cells[0].contents = vec![CellContent::text("Edited")];
+            }
+            for (case, d) in [
+                ("deleted", &after),
+                ("reloaded, then deleted", &before),
+                ("deleted, reloaded, edited", &edited),
+            ] {
+                refused_everywhere(d, copy, &format!("{version:?} {case}"));
+            }
+        }
+    }
+
+    /// Control: a session reload of a table with a record of its own keeps
+    /// its note, and an R2010+ save writes the items it holds.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_reloaded_table_with_its_own_record_saves_as_r2010() {
+        for version in SOURCES {
+            let doc = opened(version);
+            let handle = table_of(&doc).common.handle;
+            let mut reloaded: CadDocument =
+                serde_json::from_str(&serde_json::to_string(&doc).unwrap()).unwrap();
+            for to in [DxfVersion::AC1024, DxfVersion::AC1032] {
+                reloaded.version = to;
+                let bytes = DwgWriter::write_to_vec(&reloaded).unwrap();
+                let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+                assert_eq!(
+                    cell_of(&read, handle),
+                    ["symbol", "symbol", "FD60"],
+                    "{version:?} to {to:?}"
+                );
             }
         }
     }
