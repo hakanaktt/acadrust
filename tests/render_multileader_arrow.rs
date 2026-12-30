@@ -79,3 +79,22 @@ fn a_block_arrowhead_is_drawn() {
     });
     assert!(around_tip, "the arrowhead block is not at the tip");
 }
+
+/// An external reference's `_None` arrow is named `xref|_None`: the line still runs to its point.
+#[test]
+fn a_line_runs_to_the_point_of_an_xrefs_none_arrowhead() {
+    let mut document = CadDocument::new();
+    let mut record = BlockRecord::new("XR|_None");
+    record.handle = document.allocate_handle();
+    let arrow = record.handle;
+    document.block_records.add(record).unwrap();
+
+    let mut with_block = leader();
+    with_block.arrowhead_handle = Some(arrow);
+    let scene = draw(&mut document, with_block);
+    let reaches = scene
+        .strokes
+        .iter()
+        .any(|stroke| stroke.points.iter().any(|p| p.length() < 1e-6));
+    assert!(reaches, "the line stops short of its point");
+}
