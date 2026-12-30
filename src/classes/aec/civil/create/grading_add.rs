@@ -378,6 +378,13 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     // The record as it was taken back, when written again from the same.
     let taken = kept.and_then(|k| doc.civil_kept_records.iter().find(|r| r.copy.0 == k.copy).cloned());
     let as_was = taken.clone().filter(|r| same_record(&r.record, g));
+    // Written again under its handles with its criteria and target as
+    // they were (its footprint or daylight changed): its criteria copy
+    // goes back as it was, and so does the criteria listing it while
+    // nothing changed it since (measured: a footprint's new elevations
+    // leave both records as they were).
+    let criteria_as_was = taken.clone().filter(|r| as_was.is_none() && r.record.criteria == g.criteria && r.record.target == g.target);
+    let criteria_back = criteria_as_was.as_ref().and_then(|r| r.objects.iter().find(|(h, _, after)| *h == g.criteria && doc.objects.get(h) == Some(after))).map(|(h, was, _)| (*h, was.clone()));
     let (copy, lines, grading) = match kept {
         Some(k) => (k.copy, k.lines.clone(), k.grading),
         None => {
@@ -473,12 +480,23 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
     }
     doc.civil_session_graded.extend(new.new_edges().into_iter().map(|e| (container.value(), e)));
     if let Some(as_was) = as_was {
-        for e in as_was.entities.into_iter().filter(|_| ids_kept) {
+        for e in as_was.entities {
             if let Some(at) = doc.get_entity_mut(e.common().handle) {
-                *at = e;
+                // On a container changed since, its ids are written anew,
+                // its drawn image (the same lines) kept.
+                match ids_kept {
+                    true => *at = e,
+                    false => at.common_mut().graphic_data.clone_from(&e.common().graphic_data),
+                }
             }
         }
         doc.objects.insert(as_was.copy.0, as_was.copy.1);
+    }
+    if let Some(r) = criteria_as_was {
+        doc.objects.insert(r.copy.0, r.copy.1);
+        if let Some((h, was)) = criteria_back {
+            doc.objects.insert(h, was);
+        }
     }
     for (h, was) in restore {
         match was {
