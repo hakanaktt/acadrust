@@ -1098,6 +1098,13 @@ impl DwgFileHeaderWriterAC21 {
             }
         }
 
+        // The header counts one descriptor more than the named sections: an
+        // empty, unnamed one ends the map. Without it AutoCAD reads past the
+        // end and aborts on some sizes.
+        for field in [0, 0xF800, 0, 0, 0, 0, 4, 0] {
+            stream.write_u64::<LittleEndian>(field)?;
+        }
+
         Ok(stream)
     }
 
@@ -1597,8 +1604,13 @@ mod tests {
         // Should have: 0x40 header + UTF-16LE name + null term + page records
         // "AcDb:Header" = 11 chars → (11 + 1) × 2 = 24 bytes for name data
         // 1 page → 7 × 8 = 56 bytes
-        // Total: 0x40 + 24 + 56 = 144 bytes
-        assert_eq!(map_data.len(), 0x40 + 24 + 56);
+        // The empty descriptor that ends the map → 0x40 bytes
+        assert_eq!(map_data.len(), 0x40 + 24 + 56 + 0x40);
+        let last: Vec<u64> = map_data[0x40 + 24 + 56..]
+            .as_chunks::<8>().0.iter()
+            .map(|field| u64::from_le_bytes(*field))
+            .collect();
+        assert_eq!(last, [0, 0xF800, 0, 0, 0, 0, 4, 0]);
 
         // Verify hash code at offset 0x18
         let hash = u64::from_le_bytes(map_data[0x18..0x20].try_into().unwrap());
