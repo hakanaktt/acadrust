@@ -758,3 +758,59 @@ fn unrelated_recompose_entries_do_not_consume_handles_on_each_read() {
     assert_eq!(second.header.handle_seed, first.header.handle_seed);
     assert_eq!(second.next_handle(), first.next_handle());
 }
+
+#[test]
+fn copy_handle_metadata_from_restores_recomposed_scale_layer_metadata() {
+    let path = format!("{DIR}/annotative-single-2007.dwg");
+    let recomposed = DwgReader::from_file(&path).unwrap().read().unwrap();
+    let layers: HashSet<Handle> = recomposed.recomposed_layer_handles().iter().copied().collect();
+    assert!(!layers.is_empty());
+
+    let stored = DwgReader::from_file(&path)
+        .unwrap()
+        .read_visiting(|_, entity| {
+            if entity.common().layer_handle.is_some_and(|h| layers.contains(&h)) {
+                None
+            } else {
+                Some(entity)
+            }
+        })
+        .unwrap();
+    assert!(stored.recomposed_layer_handles().is_empty());
+
+    let mut restored = recomposed.clone();
+    restored.layers = stored.layers.clone();
+    restored.objects.retain(|handle, _| stored.objects.contains_key(handle));
+    for (&handle, object) in &stored.objects {
+        if restored.objects.get(&handle) != Some(object) {
+            restored.objects.insert(handle, object.clone());
+            restored.copy_handle_metadata_from(&stored, handle);
+        }
+    }
+    for &layer in &layers {
+        assert!(!recomposed.object_xdata.contains_key(&layer));
+        restored.copy_handle_metadata_from(&stored, layer);
+    }
+
+    // Re-attach the original in-place entities from a fresh visiting read.
+    let mut copies = Vec::new();
+    let _ = DwgReader::from_file(&path)
+        .unwrap()
+        .read_visiting(|_, entity| {
+            if entity.common().layer_handle.is_some_and(|h| layers.contains(&h)) {
+                copies.push(entity);
+                None
+            } else {
+                Some(entity)
+            }
+        })
+        .unwrap();
+    for copy in copies {
+        let handle = copy.common().handle;
+        let _ = restored.replace_entity_arc(handle, copy.into());
+    }
+
+    let bytes = DwgWriter::write_to_vec(&restored).unwrap();
+    let reopened = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    assert_eq!(reopened.recomposed_layer_handles(), recomposed.recomposed_layer_handles());
+}

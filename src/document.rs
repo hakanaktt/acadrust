@@ -5174,6 +5174,49 @@ impl CadDocument {
         raw || record
     }
 
+    /// Copy the non-entity metadata stored by handle (`object_xdata`, raw DWG
+    /// EED, extension-dictionary link, and reactors) for `handle` from `source`
+    /// into `self`. Entries absent in `source` are removed from `self`.
+    ///
+    /// Useful when restoring records that an earlier read pass removed (for
+    /// example, annotation scale layers restored from a `read_visiting` view
+    /// of the same drawing after annotative recomposition cleared their
+    /// metadata).
+    pub fn copy_handle_metadata_from(&mut self, source: &CadDocument, handle: Handle) {
+        match source.object_xdata.get(&handle) {
+            Some(value) => {
+                self.object_xdata.insert(handle, value.clone());
+            }
+            None => {
+                self.object_xdata.remove(&handle);
+            }
+        }
+        match source.eed_by_handle.get(&handle) {
+            Some(value) => {
+                self.eed_by_handle.insert(handle, value.clone());
+            }
+            None => {
+                self.eed_by_handle.remove(&handle);
+            }
+        }
+        match source.xdic_by_handle.get(&handle) {
+            Some(value) => {
+                self.xdic_by_handle.insert(handle, *value);
+            }
+            None => {
+                self.xdic_by_handle.remove(&handle);
+            }
+        }
+        match source.reactors_by_handle.get(&handle) {
+            Some(value) => {
+                self.reactors_by_handle.insert(handle, value.clone());
+            }
+            None => {
+                self.reactors_by_handle.remove(&handle);
+            }
+        }
+    }
+
     fn drop_object_raw_eed(&mut self, handle: Handle, app: &str) -> bool {
         let Some(app_handle) = self.app_ids.get(app).map(|entry| entry.handle.value()) else {
             return false;
