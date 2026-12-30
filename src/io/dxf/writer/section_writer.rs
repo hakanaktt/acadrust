@@ -5017,10 +5017,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         if mtext.background_fill_flags != 0 {
             self.writer.write_i32(90, mtext.background_fill_flags)?;
         }
-        // The rest goes only with a fill (1) or a frame (16): behind the
-        // drawing window colour (2) alone the reference application refuses
-        // the file.
-        if mtext.background_fill_flags & 0x11 != 0 {
+        // The rest goes only with a fill (1), or from 2018 on a frame (16):
+        // behind the drawing window colour (2) alone, or a frame alone in an
+        // older version, the reference application refuses the file.
+        let selectors = if self.dxf_version >= DxfVersion::AC1032 { 0x11 } else { 0x01 };
+        if mtext.background_fill_flags & selectors != 0 {
             self.writer.write_double(45, mtext.background_scale)?;
             // A true colour still needs its nearest index in 63: the reference
             // application refuses the file when 421 comes without 63.

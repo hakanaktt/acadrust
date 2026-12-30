@@ -13546,14 +13546,21 @@ impl<'a> SectionReader<'a> {
             mesh.smooth_type = SurfaceSmoothType::from_i16(smooth);
             mesh.elevation = elevation;
             mesh.normal = normal_v;
+            // The vertices show as the mesh does, in linetype and colour too.
+            let mut look = EntityCommon {
+                owner_handle: mesh.common.handle,
+                color: mesh.common.color,
+                linetype: mesh.common.linetype.clone(),
+                ..EntityCommon::default()
+            };
+            look.color_name = mesh.common.color_name.clone();
             mesh.vertices = geom_vertices
                 .iter()
                 .map(|rv| PolygonMeshVertex {
                     common: EntityCommon {
                         handle: Handle::new(rv.handle),
                         layer: rv.layer.clone(),
-                        owner_handle: mesh.common.handle,
-                        ..EntityCommon::default()
+                        ..look.clone()
                     },
                     location: rv.loc,
                     flags: rv.vflags,
