@@ -2371,7 +2371,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<SiteMembers, DxfErr
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
         let face_entries: Vec<(i32, Vec<(i32, i32)>)> = t.face_ids.iter().copied().zip(t.face_entries.iter().cloned()).collect();
-        let face_rank = if doc.civil_session_edges.iter().any(|(c, _)| *c == container.value()) {
+        let face_rank = if doc.civil_session_edges.iter().any(|(c, _)| *c == container.value()) || doc.civil_session_faces.contains(&container.value()) {
             t.face_ids.clone()
         } else {
             let mut seen: Vec<i32> = Vec::new();

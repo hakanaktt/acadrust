@@ -215,6 +215,7 @@ impl<'a> SemanticInventoryV1<'a> {
             civil_session_edges: _,
             civil_session_graded: _,
             civil_session_crossed: _,
+            civil_session_faces: _,
             #[cfg(feature = "civil")]
             civil_kept_records: _,
             section_view_style: _,
