@@ -656,7 +656,7 @@ fn shared_daylight(doc: &CadDocument, container: Handle, grading: Handle, topolo
     let shared = |d: i32| all.iter().any(|f| f.grading != grading && f.daylight_edge == d);
     let mut pieces: Vec<Vec<&crate::classes::aec::civil::TopologyVertex>> = Vec::new();
     let mut reached = Vec::new();
-    let mut own = Vec::new();
+    let mut taken = Vec::new();
     for f in &faces {
         for p in [f.start_edge, f.end_edge] {
             if let Some(v) = edge(p).and_then(|e| e.last()) {
@@ -664,14 +664,18 @@ fn shared_daylight(doc: &CadDocument, container: Handle, grading: Handle, topolo
             }
         }
         // Its faces round a crossing keep one daylight line: taken once.
-        if f.daylight_edge != 0 && !shared(f.daylight_edge) && !own.contains(&f.daylight_edge) {
-            own.push(f.daylight_edge);
+        if f.daylight_edge != 0 && !shared(f.daylight_edge) && !taken.contains(&f.daylight_edge) {
+            taken.push(f.daylight_edge);
             let e = edge(f.daylight_edge)?;
             reached.extend([e.first()?.node, e.last()?.node]);
             pieces.push(e.iter().collect());
         }
     }
     for f in faces.iter().filter(|f| f.daylight_edge != 0 && shared(f.daylight_edge)) {
+        if taken.contains(&f.daylight_edge) {
+            continue;
+        }
+        taken.push(f.daylight_edge);
         let e = edge(f.daylight_edge)?;
         let at: Vec<usize> = e.iter().enumerate().filter(|(_, v)| reached.contains(&v.node)).map(|(i, _)| i).collect();
         let (from, to) = (*at.iter().min()?, *at.iter().max()?);
