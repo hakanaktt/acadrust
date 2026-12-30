@@ -795,6 +795,7 @@ pub(super) fn build_keeping(members: &[Input<'_>], keep: &[(usize, Vector2)], re
             let left = s.cycle(&segments, ab.twin());
             let (ar, al) = (s.area(&right), s.area(&left));
             let new_entry;
+            let mut free_loop = false;
             let through = |c: &[Half], p: Vector2| c.iter().any(|h| near(s.nodes[h.0].0, p));
             let kept_left = keep
                 .iter()
@@ -853,6 +854,7 @@ pub(super) fn build_keeping(members: &[Input<'_>], keep: &[(usize, Vector2)], re
             } else {
                 // A loop closed inside the face: its inside is the new face.
                 let (inner, outer, inner_half) = if ar < 0.0 { (&right, &left, ab) } else { (&left, &right, ab.twin()) };
+                free_loop = inner.iter().all(|h| !on_earlier(h.0));
                 for e in s.faces[face].entries.iter_mut() {
                     if inner.contains(&e.half()) {
                         // From the entry's node, or the first node after it
@@ -870,10 +872,30 @@ pub(super) fn build_keeping(members: &[Input<'_>], keep: &[(usize, Vector2)], re
                 }
                 new_entry = inner_half;
             }
-            if earlier {
+            // The loops of other lines the new face closes round go with
+            // it (measured: a grading's daylight closed round its footprint
+            // after it, the footprint's outside the grading's face).
+            let segments = s.segments();
+            let outline = s.outline(&s.cycle(&segments, new_entry));
+            let holes: Vec<usize> = s.faces[face]
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !right.contains(&e.half()) && !left.contains(&e.half()) && inside_loop(&outline, s.nodes[e.half().0].0))
+                .map(|(k, _)| k)
+                .collect();
+            let mut entries = vec![Entry::Live(new_entry)];
+            for k in holes.into_iter().rev() {
+                entries.insert(1, s.faces[face].entries.remove(k));
+            }
+            // A loop of the line's own closed inside it, meeting no other
+            // line, leaves the face as it was (measured: a grading's
+            // daylight closed inside its footprint, the footprint's inside
+            // flagged as before).
+            if earlier && !free_loop {
                 s.faces[face].dirty = true;
             }
-            s.faces.push(FaceState { dirty: false, entries: vec![Entry::Live(new_entry)], id: s.next_face });
+            s.faces.push(FaceState { dirty: false, entries, id: s.next_face });
             s.next_face += 1;
             touched.push(s.faces.len() - 1);
         }

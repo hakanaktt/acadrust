@@ -125,6 +125,9 @@ pub struct Topology {
     /// The positions, among the edge list's slots, of the slots a removed
     /// member left (a lone `BL 2`).
     pub vacant_slots: Vec<usize>,
+    /// The node ids in the order the node list links them (the order of
+    /// the container's node hash table).
+    pub node_order: Vec<i32>,
     /// Each edge's elevation-point key list and three closing lists, in
     /// the order of `edges` (see `edge_body`).
     pub closing_lists: Vec<[Vec<i32>; 4]>,
@@ -1008,7 +1011,8 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
         let next_face = Bits::new(data, faces, end).bit_long().unwrap_or(0);
         let (face_ids, face_flags, outside_face_flags, outside_entries, face_entries) =
             face_list(data, faces, end).map(|f| (f.0, f.1, f.2, f.3, f.5)).unwrap_or_default();
-        Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, closing_lists, attachments: Vec::new(), attachment_next: 0 })
+        let node_order = nodes.iter().map(|n| n.0).collect();
+        Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, node_order, closing_lists, attachments: Vec::new(), attachment_next: 0 })
     };
     let t = elevation_keys(data, start, end)?;
     let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
