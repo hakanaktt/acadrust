@@ -2875,7 +2875,8 @@ pub fn site_grading_faces(doc: &CadDocument, container: Handle) -> Vec<SiteGradi
 /// its footprint edge and its opening key (the face's first word), `None`
 /// when the container does not list the grading.
 pub(super) fn grading_face_key(doc: &CadDocument, container: Handle, grading: Handle) -> Option<(i32, i32)> {
-    grading_faces(doc, container).into_iter().find(|(g, _)| g.grading == grading).and_then(|(_, faces)| faces.first().map(|f| (f.words[3], f.words[0])))
+    let (_, faces) = grading_faces(doc, container).into_iter().find(|(g, _)| g.grading == grading)?;
+    faces.first().map(|f| (f.words[3], f.words[0]))
 }
 
 /// Each grading of a site (its edges left 0) with its faces' heads.
