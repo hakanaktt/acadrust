@@ -1177,6 +1177,7 @@ pub fn remove_grading_to_distance_keeping(doc: &mut CadDocument, grading: Handle
     let bits = back.emit();
     let strings = c.decode().strings;
     rewrite_object(doc, container, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs: refs_back, strings })?;
+    doc.civil_session_faces.insert(container.value());
     // The inside face's grading names its id again, and, graded inside, it
     // takes the footprint's shape again.
     if let Some(held) = held {

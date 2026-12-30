@@ -1718,6 +1718,13 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) civil_session_crossed: HashSet<(u64, i32)>,
 
+    /// The site containers a grading was taken back from in this session:
+    /// the application holds their faces in the order they are listed
+    /// (as it held them before the grading went), not as opening the
+    /// drawing rebuilds them from the edges.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_faces: HashSet<u64>,
+
     /// The grading records taken back in this session, as they were: one
     /// written again from the same record is put back so.
     #[cfg(feature = "civil")]
@@ -1922,6 +1929,7 @@ impl CadDocument {
             civil_session_edges: HashSet::new(),
             civil_session_graded: HashSet::new(),
             civil_session_crossed: HashSet::new(),
+            civil_session_faces: HashSet::new(),
             #[cfg(feature = "civil")]
             civil_kept_records: Vec::new(),
             section_view_style: None,
