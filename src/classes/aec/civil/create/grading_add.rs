@@ -624,13 +624,16 @@ fn shared_daylight(doc: &CadDocument, container: Handle, grading: Handle, topolo
     let shared = |d: i32| all.iter().any(|f| f.grading != grading && f.daylight_edge == d);
     let mut pieces: Vec<Vec<&crate::classes::aec::civil::TopologyVertex>> = Vec::new();
     let mut reached = Vec::new();
+    let mut own = Vec::new();
     for f in &faces {
         for p in [f.start_edge, f.end_edge] {
             if let Some(v) = edge(p).and_then(|e| e.last()) {
                 reached.push(v.node);
             }
         }
-        if f.daylight_edge != 0 && !shared(f.daylight_edge) {
+        // Its faces round a crossing keep one daylight line: taken once.
+        if f.daylight_edge != 0 && !shared(f.daylight_edge) && !own.contains(&f.daylight_edge) {
+            own.push(f.daylight_edge);
             let e = edge(f.daylight_edge)?;
             reached.extend([e.first()?.node, e.last()?.node]);
             pieces.push(e.iter().collect());
