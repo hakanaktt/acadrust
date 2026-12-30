@@ -296,6 +296,13 @@ pub(super) struct NextIds {
     vacant: Vec<usize>,
     /// The buckets of the node table read (0 for a new container).
     node_buckets: usize,
+    /// The edge and node ids in the order the container read lists them:
+    /// within a bucket the table keeps the order its entries came in, a
+    /// bucket split or merged again its entries' order kept (measured: a
+    /// site whose erased gradings' slots went lists 32 48 24 40 56 in its
+    /// first bucket); entries the change adds follow in their buckets.
+    edge_listed: Vec<i32>,
+    node_listed: Vec<i32>,
     next_edge: i32,
     /// The lot lines the layout tools attached and the next free id of
     /// their records (see [`crate::classes::aec::civil::LotLineAttachment`]).
@@ -733,7 +740,7 @@ fn read_buckets(ids: &[i32]) -> usize {
     (base..base + 64)
         .find(|b| {
             let bucket = hash_order_of(*b);
-            ids.windows(2).all(|w| (bucket(w[0]), w[0]) < (bucket(w[1]), w[1]))
+            ids.windows(2).all(|w| bucket(w[0]) <= bucket(w[1]))
         })
         .unwrap_or(base)
 }
@@ -1391,7 +1398,13 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     // The table keeps the size it grew to: the removed members' slots
     // count (measured: gradings erased from a site, its members listed
     // in the buckets of the table before).
-    let edge_slots = id_slot_order(&edge_ids, edge_ids.len() + next.vacant.len());
+    let edge_slots = {
+        let bucket = hash_order(edge_ids.len() + next.vacant.len());
+        let rank = |id: i32| next.edge_listed.iter().position(|x| *x == id).unwrap_or(usize::MAX);
+        let mut order: Vec<usize> = (0..edge_ids.len()).collect();
+        order.sort_by_key(|i| (bucket(edge_ids[*i]), rank(edge_ids[*i]), edge_ids[*i]));
+        order
+    };
     let face_slots = {
         let bucket = hash_order(arrangement.face_ids.len());
         let ids = &arrangement.face_ids;
@@ -1626,7 +1639,8 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             let nodes = a.nodes.len();
             let bucket = hash_order_of(hash_buckets(nodes).max(next.node_buckets));
             let mut order: Vec<usize> = (0..nodes).collect();
-            order.sort_by_key(|i| (bucket(node_ids[*i]), node_ids[*i]));
+            let rank = |id: i32| next.node_listed.iter().position(|x| *x == id).unwrap_or(usize::MAX);
+            order.sort_by_key(|i| (bucket(node_ids[*i]), rank(node_ids[*i]), node_ids[*i]));
             let ids: Vec<i32> = order.iter().map(|i| node_ids[*i]).collect();
             w.write_bit_long(next_node);
             w.write_bit_long(nodes as i32);
@@ -2383,7 +2397,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<SiteMembers, DxfErr
             seen
         };
         let closing = t.edge_ids.iter().copied().zip(t.closing_lists).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { vacant: t.vacant_slots, node_buckets: read_buckets(&t.node_order), elements: None, closing, companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids.clone(), t.face_ids, NextIds { vacant: t.vacant_slots, node_buckets: read_buckets(&t.node_order), edge_listed: t.edge_ids, node_listed: t.node_order.clone(), elements: None, closing, companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
