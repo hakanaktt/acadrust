@@ -251,6 +251,28 @@ fn a_dxf_r12_keeps_arrowheads_that_are_blocks() {
     }
 }
 
+/// A block of an external reference is named `xref|name`. The line runs through the same arrows to its point, and
+/// starts behind the others.
+#[test]
+fn a_line_meets_an_xrefs_arrowhead_as_it_meets_its_own() {
+    let plane = Plane::new(X, UP);
+    let mut wrong = Vec::new();
+    for (own, to_the_point) in ARROWS {
+        let name = format!("XR|{own}");
+        let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+        let mut leader = leader(&plane);
+        leader.arrowhead_handle = Some(arrow_block(&mut doc, &name));
+        let parts = doc.explode_entity(&EntityType::MultiLeader(Box::new(leader)));
+        assert_arrow(&parts, &name, &plane, &name);
+        let start = lines(&parts)[0].0;
+        let expected = if to_the_point { plane.at(0.0, 0.0) } else { plane.at(2.0, 1.5) };
+        if !same(start, expected) {
+            wrong.push(format!("{name}: the line starts at {start:?}, not {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// An arrowhead longer than the first segment is left out, whatever it is, and the line then reaches the point.
 #[test]
 fn a_short_segment_has_no_arrowhead() {
