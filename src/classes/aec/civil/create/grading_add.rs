@@ -4298,6 +4298,8 @@ mod tests {
             range: None,
         };
         let grading = add_grading_to_distance(&mut doc, &g).unwrap();
+        assert_eq!(grading_criteria_of(&doc, grading), Some(criteria));
+        assert_eq!(grading_criteria_of(&doc, footprint), None, "a feature line is no grading");
         let written = doc.clone();
         let kept = remove_grading_to_distance_keeping(&mut doc, grading, &g).unwrap();
         let civil = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
