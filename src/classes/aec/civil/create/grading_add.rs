@@ -522,6 +522,38 @@ struct Marks {
     ends: Vec<i32>,
 }
 
+/// The criteria a site's grading was made with (the set's criteria its
+/// criteria copy was taken from), whatever the grading's form. The copy
+/// is the second reference of a key (the references the container's keys
+/// take, in key order): of its first face's opening key when that key is
+/// of the plain form, so a grading that shares its footprint with others
+/// (each along a range of it) gives its own; otherwise (a face opening on
+/// a cut/fill crossing's key) of its footprint's first key. `None` when
+/// `grading` is not a site's grading or neither key holds a criteria
+/// copy.
+pub fn grading_criteria_of(doc: &CadDocument, grading: Handle) -> Option<Handle> {
+    let (container, (footprint, opening)) = doc.objects.iter().filter(|(_, o)| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
+        super::site::grading_face_key(doc, *h, grading).map(|k| (*h, k))
+    })?;
+    let c = object(doc, container)?;
+    let (data, start, end) = fields_of(c)?;
+    let parsed = Container::parse(data, start, end)?;
+    let refs = refs_of(c)?;
+    let copy_of = |key: i32| {
+        let mut at = 0;
+        for k in &parsed.keys {
+            if k.key == key {
+                return object(doc, Handle::new(refs.get(at + 1)?.1)).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA");
+            }
+            at += key_refs(k.form)?;
+        }
+        None
+    };
+    let plain = parsed.keys.iter().any(|k| k.key == opening && k.form == 22);
+    let first = parsed.edges.iter().find(|e| e.id == footprint).and_then(|e| e.lists[0].first().copied());
+    plain.then(|| copy_of(opening)).flatten().or_else(|| first.and_then(copy_of)).map(|copy| copy.owner)
+}
+
 /// The form a grading by Grade to Distance of a lone feature line was
 /// made with, read back from the drawing (the inverse of
 /// [`add_grading_to_distance`], whoever made it): its footprint, group,
