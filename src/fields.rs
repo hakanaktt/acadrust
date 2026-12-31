@@ -15,7 +15,7 @@
 //! `None`, and the caller keeps the cached text.
 
 use crate::document::{CadDocument, FieldDef};
-use crate::entities::table::{CellValue, CellValueType, Table};
+use crate::entities::table::{CellType, CellValue, CellValueType, Table};
 use crate::entities::{EntityCommon, EntityType};
 use crate::objects::{Dictionary, Field, FieldChildValue, FieldList, ObjectType};
 use crate::types::Handle;
@@ -851,15 +851,18 @@ impl ExprParser<'_> {
 }
 
 fn cell_value(doc: &CadDocument, table: &Table, col: usize, row: usize, depth: u8) -> CellNum {
-    let Some(content) = table
-        .rows
-        .get(row)
-        .and_then(|r| r.cells.get(col))
-        .and_then(|c| c.contents.first())
-    else {
+    let Some(cell) = table.rows.get(row).and_then(|r| r.cells.get(col)) else {
         return CellNum::Blank;
     };
-    if let Some(fh) = content.field_handle {
+    let content = cell.contents.first();
+    // DWG tables store a text cell's field container on `cell.value_handle`
+    // while leaving `content.field_handle` empty on the parsed `Value` slot.
+    let field_handle = content.and_then(|c| c.field_handle).or_else(|| {
+        (cell.cell_type == CellType::Text)
+            .then_some(cell.value_handle)
+            .flatten()
+    });
+    if let Some(fh) = field_handle {
         let Some(mut f) = doc.fields.get(&fh) else {
             return CellNum::Unknown;
         };
@@ -894,6 +897,9 @@ fn cell_value(doc: &CadDocument, table: &Table, col: usize, row: usize, depth: u
             Err(ExprError::Unresolved) => CellNum::Unknown,
         };
     }
+    let Some(content) = content else {
+        return CellNum::Blank;
+    };
     let cv = &content.value;
     match cv.value_type {
         CellValueType::Long => CellNum::Num(Num::Int(cv.numeric_value as i64)),
@@ -3500,7 +3506,7 @@ impl CadDocument {
         template: &str,
         children: Vec<NewField>,
     ) -> Option<Handle> {
-        use crate::entities::table::{CellContent, CellType, TableCellContentType};
+        use crate::entities::table::{CellContent, TableCellContentType};
         match self.get_entity(table)? {
             EntityType::Table(t) if t.cell(row, column).is_some() => {}
             _ => return None,
