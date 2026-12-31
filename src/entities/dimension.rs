@@ -636,11 +636,17 @@ fn ray_sweep_radians(
     let angle_from_first =
         angle_from(first_direction, second_direction, arc_point - vertex, preferred_normal)?;
     let sweep = angle_from_first(second_direction);
-    Some(if angle_from_first(arc_point - vertex) <= sweep {
-        sweep
-    } else {
-        std::f64::consts::TAU - sweep
-    })
+    if sweep <= 1.0e-12 || sweep >= std::f64::consts::TAU - 1.0e-12 {
+        return None;
+    }
+    let arc_angle = angle_from_first(arc_point - vertex);
+    Some(
+        if arc_angle <= sweep || arc_angle >= std::f64::consts::TAU - 1.0e-12 {
+            sweep
+        } else {
+            std::f64::consts::TAU - sweep
+        },
+    )
 }
 
 /// The angle of a direction, counter-clockwise from the first one, in the
