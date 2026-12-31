@@ -79,3 +79,17 @@ fn arc_point_on_first_ray_does_not_flip_to_reflex() {
         }
     }
 }
+
+#[test]
+fn arc_point_on_second_ray_does_not_flip_to_reflex() {
+    for (first, second) in [(37.0, 38.0), (37.0, 127.0), (217.3, 247.3)] {
+        let expected = second - first;
+        for delta in [0.0, -1e-13, 1e-13] {
+            let value = measured(first, second, second + delta);
+            assert!(
+                (value - expected).abs() < 1e-9,
+                "{first}/{second} arc at {second}+{delta}: {value}, not {expected}"
+            );
+        }
+    }
+}

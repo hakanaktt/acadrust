@@ -641,7 +641,7 @@ fn ray_sweep_radians(
     }
     let arc_angle = angle_from_first(arc_point - vertex);
     Some(
-        if arc_angle <= sweep || arc_angle >= std::f64::consts::TAU - 1.0e-12 {
+        if arc_angle <= sweep + 1.0e-12 || arc_angle >= std::f64::consts::TAU - 1.0e-12 {
             sweep
         } else {
             std::f64::consts::TAU - sweep
