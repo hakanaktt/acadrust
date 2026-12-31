@@ -319,7 +319,7 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
             .iter()
             .filter(|(h, _, after)| doc.objects.get(h) == Some(after))
             .map(|(h, was, _)| (*h, Ok(was.clone())))
-            .chain(r.held.iter().filter(|(h, _, after)| doc.get_entity(*h) == Some(after)).map(|(h, was, _)| (*h, Err(was.clone()))))
+            .chain(r.held.iter().filter(|(h, _, after)| doc.get_entity(*h).is_some_and(|e| same_but_image(e, after))).map(|(h, was, _)| (*h, Err(was.clone()))))
             .collect(),
         _ => Vec::new(),
     };
@@ -498,6 +498,30 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
             doc.objects.insert(h, was);
         }
     }
+    // The drawn boxes of the lines and the grading written: each line's
+    // own, the grading's over its footprint and its daylight (measured).
+    // Written back onto the container as the taking back left it, they
+    // are as they were.
+    if !ids_kept {
+        let points = |doc: &CadDocument, h: Handle| super::site::feature_line_vertices(doc, h).map(|v| v.iter().map(|x| (x.point, x.bulge)).collect::<Vec<_>>());
+        for h in &lines {
+            if let Some(p) = points(doc, *h) {
+                let (lo, hi) = super::box_graphic::feature_line_box(&p, false, true);
+                super::box_graphic::draw_box(doc, *h, lo, hi);
+            }
+        }
+        if let Some(p) = points(doc, g.feature_line) {
+            // The footprint's box, its lines' (their arcs) and its daylight.
+            let mut corners = vec![];
+            for p in std::iter::once(p).chain(lines.iter().filter_map(|h| points(doc, *h))) {
+                let (lo, hi) = super::box_graphic::feature_line_box(&p, false, false);
+                corners.extend([lo, hi]);
+            }
+            if let Some((lo, hi)) = super::box_graphic::extents(g.daylight.iter().map(|p| crate::types::Vector3::new(p[0], p[1], p[2])).chain(corners)) {
+                super::box_graphic::draw_box(doc, grading, lo, hi);
+            }
+        }
+    }
     for (h, was) in restore {
         match was {
             Ok(o) => {
@@ -505,7 +529,10 @@ pub fn add_grading_to_distance_as(doc: &mut CadDocument, g: &GradeToDistance, ha
             }
             Err(e) => {
                 if let Some(at) = doc.get_entity_mut(h) {
+                    // Its box as the footprint's edit drew it.
+                    let image = at.common().graphic_data.clone();
                     *at = e;
+                    at.common_mut().graphic_data = image;
                 }
             }
         }
@@ -1674,6 +1701,14 @@ fn move_refs(refs: &[Ref], from: &Orders, to: &Orders) -> Option<Vec<Ref>> {
     out.extend(moved(&refs[elements_end..edges_end], &from.edges, &to.edges)?);
     out.extend(moved(&refs[edges_end..], &from.faces, &to.faces)?);
     Some(out)
+}
+
+/// `a` and `b` the same but for their drawn image.
+fn same_but_image(a: &EntityType, b: &EntityType) -> bool {
+    let (mut a, mut b) = (a.clone(), b.clone());
+    a.common_mut().graphic_data = None;
+    b.common_mut().graphic_data = None;
+    a == b
 }
 
 /// A site's face grading no graph face of its container holds, if it is

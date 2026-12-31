@@ -3851,6 +3851,7 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         return Err(invalid("the record is not a feature line"));
     }
     let container = a.typed_handles().get(1).map(|r| Handle::new(r.0)).ok_or_else(|| invalid("the feature line has no container"))?;
+    let edge = a.feature_line_edge();
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the feature line's container is missing"))?;
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
     let i = members.iter().position(|m| m.handle == feature_line.value()).ok_or_else(|| invalid("the site does not list the feature line"))?;
@@ -3868,6 +3869,15 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         a
     });
     let old = &members[i];
+    // A closed line's inside face grading lies over the line as it was.
+    let old_points: Vec<(Vector3, f64)> = old.path.iter().zip(&old.elevations).map(|(p, z)| (Vector3::new(p.0.x, p.0.y, *z), p.1.unwrap_or(0.0))).collect();
+    let inside = match closed {
+        true => {
+            let (lo, hi) = super::box_graphic::feature_line_box(&old_points, true, false);
+            super::box_graphic::face_gradings_over(doc, site, lo, hi)
+        }
+        false => Vec::new(),
+    };
     // A line keeping its number of points keeps their ids in order (a
     // moved line: measured), else a point at the place of one keeps its.
     let same_count = old.path.len() == vertices.len();
@@ -4001,6 +4011,24 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         next.gradings = gradings;
     }
     write_container(doc, container, site, &members, &parcels, line_style, next)?;
+    // Its drawn box, and that of each grading on it (its daylight's
+    // points with its own), are drawn again (measured: a footprint's new
+    // elevations redraw the line's box and its face grading's).
+    let points: Vec<(Vector3, f64)> = vertices.iter().map(|v| (v.point, v.bulge)).collect();
+    let (lo, hi) = super::box_graphic::feature_line_box(&points, closed, true);
+    super::box_graphic::draw_box(doc, feature_line, lo, hi);
+    let (lo, hi) = super::box_graphic::feature_line_box(&points, closed, false);
+    for g in site_gradings(doc, container).into_iter().filter(|g| g.grading != Handle::NULL && Some(g.footprint_edge) == edge) {
+        let daylight = super::grading_add::grade_to_distance_of(doc, g.grading).map(|x| x.daylight).unwrap_or_default();
+        if let Some((lo, hi)) = super::box_graphic::extents(daylight.iter().map(|p| Vector3::new(p[0], p[1], p[2])).chain([lo, hi])) {
+            super::box_graphic::draw_box(doc, g.grading, lo, hi);
+        }
+    }
+    // Its inside face's grading takes the line's box (measured: a closed
+    // footprint's PI raised 2, its face grading's box 100..102).
+    for h in inside {
+        super::box_graphic::draw_box(doc, h, lo, hi);
+    }
     Ok(())
 }
 
