@@ -17,6 +17,7 @@ fn stored_type(bytes: &[u8], version: DxfVersion, handle: Handle) -> i16 {
     let mut reader = DwgReader::from_stream(Cursor::new(bytes));
     let info = reader.read_file_header().unwrap();
     let mut handles = read_handles(&reader.get_section_buffer("AcDb:Handles", &info).unwrap()).unwrap();
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for offset in handles.values_mut() {
         *offset -= info.objects_base_offset;
     }

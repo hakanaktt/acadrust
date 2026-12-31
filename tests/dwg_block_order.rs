@@ -52,6 +52,7 @@ fn stored_order(file: &[u8], version: DxfVersion, block: Handle, want: &[Handle]
     let mut reader = DwgReader::from_stream(Cursor::new(file));
     let info = reader.read_file_header().unwrap();
     let mut handles = read_handles(&reader.get_section_buffer("AcDb:Handles", &info).unwrap()).unwrap();
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for offset in handles.values_mut() {
         *offset -= info.objects_base_offset;
     }
