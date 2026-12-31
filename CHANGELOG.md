@@ -2,6 +2,11 @@
 
 ### Unreleased
 
+- **DWG/DXF: the first text of a layer's `AcAecLayerStandard` data is kept** - a DXF, and a DWG with a changed description, were written with an empty one (#2028).
+- **DWG R12: a linear dimension keeps its oblique angle** - it was lost in a save with nothing changed (#2028).
+- **DWG: a block is saved in the order of `BlockRecord::entity_handles`** - a changed order was dropped as long as the block had the same members (#2028).
+- **DWG before R2013: a NURBS surface has its class declared** - it is written as a plain surface, and without another one beside it the file had no class `SURFACE` (#2028).
+- **DWG/DXF before R2013: parameters and values of an associative action that has no body for them are reported** - they were dropped without an error; the save fails now and names the object (#2028).
 - **DWG read: an option to leave the object XDATA out** - `DwgReadOptions::skip_object_xdata` (`without_object_xdata()`) does not decode the extended data of objects and table records, for readers that only draw or query. On a drawing with 5.4 million such values that was 3 of 5 seconds. A DWG written from the document still carries it (#1997).
 - **DWG/DXF: rebuilding annotative objects leaves no data of what it removes** - the extended data of the scale layers stayed in `object_xdata` under handles the drawing no longer has, and the next save dropped it (#1988).
 - **DWG: the extended data of mesh vertices and faces is decoded** - it stayed as raw bytes, so a save across the text encodings (before R2007 and from R2007 on) lost it (#1895).

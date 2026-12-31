@@ -464,6 +464,7 @@ impl<'a> DxfWriter<'a> {
         // compatibility promotion local to binary output; ASCII and DWG
         // continue to preserve the requested legacy version and code page.
         let output_version = self.output_version();
+        crate::objects::validate_action_lists(self.document, output_version)?;
         let encoding = if output_version < crate::types::DxfVersion::AC1021 {
             crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
         } else {

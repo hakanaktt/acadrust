@@ -146,6 +146,7 @@ impl DwgWriter {
         };
 
         validate_xdata_sizes(document)?;
+        crate::objects::validate_action_lists(document, document.version)?;
         let result = if uses_ac21_format(version) {
             write_ac21(&mut output, document, version)
         } else if uses_paged_format(version) {
@@ -205,6 +206,7 @@ impl DwgWriter {
         let in_dictionary = prepared.version < DxfVersion::AC1024;
         crate::objects::prepare_table_style_templates(&mut prepared, in_dictionary);
         prepare_book_colors(&mut prepared)?;
+        crate::objects::validate_action_lists(document, document.version)?;
         write_ac21_impl(&mut output, prepared.as_ref(), document.version, true)
     }
 
@@ -469,15 +471,20 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
     let layer_app = crate::tables::layer::LAYER_DESCRIPTION_APP;
     let check = |handle: Handle, xdata: &crate::xdata::ExtendedData, marked: bool| -> Result<()> {
         for record in xdata.records() {
-            let too_long = record.values.iter().find_map(|value| match value {
-                crate::xdata::XDataValue::String(text) => long_string(text),
+            // A layer's description, the second string of its record, is written
+            // from its own field, checked below.
+            let from_field = record.application_name.eq_ignore_ascii_case(layer_app)
+                && document.layers.iter().any(|l| l.handle == handle);
+            let strings = record.values.iter().filter_map(|value| match value {
+                crate::xdata::XDataValue::String(text) => Some(text),
                 _ => None,
             });
+            let too_long = strings
+                .enumerate()
+                .filter(|(index, _)| !(from_field && *index == 1))
+                .find_map(|(_, text)| long_string(text));
             if let Some(bytes) = too_long {
-                // A layer's description is written from its own field, checked below.
-                let from_field = record.application_name.eq_ignore_ascii_case(layer_app)
-                    && document.layers.iter().any(|l| l.handle == handle);
-                if !from_field && !verbatim(handle, xdata, &record.values) {
+                if !verbatim(handle, xdata, &record.values) {
                     return Err(string_error(&record.application_name, handle, bytes));
                 }
             }
@@ -1112,11 +1119,12 @@ fn prepare_surface_classes(document: &mut std::borrow::Cow<'_, CadDocument>) {
         let EntityType::Surface(surface) = entity else {
             continue;
         };
-        let name = surface.kind.dxf_name();
+        let kind = surface.kind.for_version(document.version);
+        let name = kind.dxf_name();
         if document.classes.contains(name) || missing.iter().any(|(dxf, _)| *dxf == name) {
             continue;
         }
-        let cpp = match surface.kind {
+        let cpp = match kind {
             SurfaceKind::Generic => "AcDbSurface",
             SurfaceKind::Plane => "AcDbPlaneSurface",
             SurfaceKind::Extruded => "AcDbExtrudedSurface",
@@ -1467,10 +1475,13 @@ fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     }
 }
 
-/// The DXF class name an entity is declared under in the CLASSES section.
-fn entity_class_name(entity: &crate::entities::EntityType) -> &str {
+/// The DXF class name an entity is declared under in the CLASSES section of a
+/// file of the version.
+fn entity_class_name(entity: &crate::entities::EntityType, version: DxfVersion) -> &str {
     match entity {
-        crate::entities::EntityType::Surface(surface) => surface.kind.dxf_name(),
+        crate::entities::EntityType::Surface(surface) => {
+            surface.kind.for_version(version).dxf_name()
+        }
         crate::entities::EntityType::Extended(entity) => entity.class_name(),
         crate::entities::EntityType::Underlay(entity) => entity.entity_name(),
         crate::entities::EntityType::Hatch(hatch) if hatch.is_mpolygon => "MPOLYGON",
@@ -1534,7 +1545,9 @@ fn prepare_legacy_classes(document: &mut CadDocument) {
         .filter(|names| named.insert(*names))
         .filter_map(|(dxf_name, cpp_class_name)| document.classes.get_exact(dxf_name, cpp_class_name).cloned())
         .collect();
-    let entity_classes = document.entities().map(entity_class_name);
+    let entity_classes = document
+        .entities()
+        .map(|entity| entity_class_name(entity, document.version));
     let object_classes = objects_in_handle_order(document)
         .into_iter()
         .flat_map(|(_, object)| {
@@ -1684,7 +1697,7 @@ fn missing_classes<'a>(document: &'a CadDocument) -> Vec<crate::classes::DxfClas
             },
             _ => None,
         };
-        check(&[Cow::Borrowed(entity_class_name(entity))], own);
+        check(&[Cow::Borrowed(entity_class_name(entity, document.version))], own);
     }
     for (_, object) in objects_in_handle_order(document) {
         let own = match object {

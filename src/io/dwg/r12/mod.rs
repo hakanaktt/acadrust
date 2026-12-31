@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::io::{BufReader, Cursor};
 
 use crate::document::CadDocument;
-use crate::entities::EntityType;
+use crate::entities::{Dimension, EntityType};
 use crate::error::{DxfError, Result};
 use crate::io::dxf::{DxfReader, DxfStreamReader, DxfTextReader, DxfWriter};
 use crate::tables::{TableEntry, VxTableRecord};
@@ -857,6 +857,25 @@ fn prepare_compound_handles(document: &CadDocument, records: &mut [EntityRecord]
     }
 }
 
+/// The newer DXF has no group for the oblique angle of a linear dimension (it
+/// is refused there), the R12 record has one.
+fn prepare_oblique_angles(document: &CadDocument, records: &mut [EntityRecord]) {
+    for record in records
+        .iter_mut()
+        .filter(|record| record.kind == "DIMENSION" && !record.has(52))
+    {
+        let handle = u64::from_str_radix(record.string(5), 16).unwrap_or(0);
+        if let Some(EntityType::Dimension(dimension)) = document.get_entity(Handle::new(handle)) {
+            if let Dimension::Linear(linear) = &**dimension {
+                if linear.ext_line_rotation != 0.0 {
+                    let angle = linear.ext_line_rotation.to_degrees();
+                    record.pairs.push((52, angle.to_string()));
+                }
+            }
+        }
+    }
+}
+
 fn prepare_viewport_xdata(document: &CadDocument, records: &mut [EntityRecord]) -> Result<()> {
     for record in records
         .iter_mut()
@@ -1034,6 +1053,8 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
     metadata::prepare(document, &mut records.blocks, &records.tables[2])?;
     prepare_compound_handles(document, &mut records.entities);
     prepare_compound_handles(document, &mut records.blocks);
+    prepare_oblique_angles(document, &mut records.entities);
+    prepare_oblique_angles(document, &mut records.blocks);
     prepare_viewport_xdata(document, &mut records.entities)?;
     prepare_viewport_xdata(document, &mut records.blocks)?;
     let mut variables = document.header.clone();

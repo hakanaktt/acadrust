@@ -5515,13 +5515,8 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_surface(&mut self, e: &Surface) {
         self.pending_has_ds_data = self.needs_acds_section() && e.acis_data.contributes_sab();
-        // A NURBS surface is a plain one before R2013.
-        let plain = !self.version.r2013_plus(self.dxf_version) && e.kind == SurfaceKind::Nurb;
-        let kind = if plain {
-            SurfaceKind::Generic
-        } else {
-            e.kind
-        };
+        let kind = e.kind.for_version(self.dxf_version);
+        let plain = kind != e.kind;
         let type_code = self.class_type_code(kind.dxf_name(), common::OBJ_SURFACE);
         // The records of these two kinds changed with R2007.
         if matches!(e.kind, SurfaceKind::Extruded | SurfaceKind::Swept) {

@@ -1002,28 +1002,28 @@ impl<'a> DwgObjectWriter<'a> {
             .app_ids
             .get(crate::tables::layer::LAYER_DESCRIPTION_APP)
             .and_then(|app| {
-                let source_description = self
+                let stored = self
                     .existing_xdata_values(
                         layer.handle,
                         crate::tables::layer::LAYER_DESCRIPTION_APP,
                     )
-                    .and_then(|values| {
-                        values.into_iter().filter_map(|value| match value {
-                            crate::xdata::XDataValue::String(text) => Some(text),
-                            _ => None,
-                        }).nth(1)
-                    });
+                    .unwrap_or_default();
+                let source_description = stored
+                    .iter()
+                    .filter_map(|value| match value {
+                        crate::xdata::XDataValue::String(text) => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .nth(1);
                 // Replacing an unchanged block moves it behind the verbatim ones.
-                (source_description.as_deref().unwrap_or_default() != layer.description).then(|| {
+                (source_description.unwrap_or_default() != layer.description).then(|| {
                     let code_page = crate::io::dxf::code_page::dwg_code_page_index(
                         &self.document.header.code_page,
                     );
                     let encoding =
                         crate::io::dxf::code_page::encoding_from_dwg_code_page(code_page);
-                    let values = [
-                        crate::xdata::XDataValue::String(String::new()),
-                        crate::xdata::XDataValue::String(layer.description.clone()),
-                    ];
+                    let values =
+                        crate::tables::layer::description_values(&stored, &layer.description);
                     let bytes = crate::io::dwg::eed_codec::encode_values_with_encoding(
                         self.version.r2007_plus(),
                         &values,
@@ -2103,23 +2103,9 @@ impl<'a> DwgObjectWriter<'a> {
             let entity_handles_for_header = if is_xref {
                 Vec::new()
             } else {
-                // Preserve the original order when it still matches the live set.
-                match self.document.block_entity_handles.get(&br.handle) {
-                    Some(orig) => {
-                        let valid: HashSet<u64> = live_handles.iter().map(|h| h.value()).collect();
-                        let filtered: Vec<Handle> = orig
-                            .iter()
-                            .copied()
-                            .filter(|h| valid.contains(&h.value()))
-                            .collect();
-                        if filtered.len() == live_handles.len() {
-                            filtered
-                        } else {
-                            live_handles.clone()
-                        }
-                    }
-                    None => live_handles.clone(),
-                }
+                // The reader keeps the order of the source here, so this is
+                // that order unless the caller changed it.
+                live_handles.clone()
             };
             self.write_block_header_with_handles(br, &entity_handles_for_header);
             self.write_block_begin(br);

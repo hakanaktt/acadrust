@@ -899,6 +899,55 @@ fn parameter_body_of(
     }
 }
 
+/// Refuses a save before R2013 that would drop the parameters or values of an
+/// action: that version holds them in the action's body, see
+/// [`AssocAction::for_version`], and here there is none that takes them.
+pub(crate) fn validate_action_lists(
+    document: &crate::CadDocument,
+    version: DxfVersion,
+) -> crate::Result<()> {
+    if version >= DxfVersion::AC1027 {
+        return Ok(());
+    }
+    for (handle, object) in crate::document::in_key_order(&document.objects) {
+        let crate::objects::ObjectType::Associative(object) = object else {
+            continue;
+        };
+        let (action, in_body) = match &object.data {
+            AssociativeData::Action(action) => (action, true),
+            AssociativeData::Network(value) => (&value.action, false),
+            AssociativeData::ConstraintGroup(value) => (&value.action, false),
+            AssociativeData::Variable(value) => (&value.action, false),
+            _ => continue,
+        };
+        if action.class_version < 2
+            || (action.owned_parameters.is_empty() && action.values.is_empty())
+            || (in_body && takes_lists(document, action.action_body, *handle))
+        {
+            continue;
+        }
+        return Err(crate::error::DxfError::NotImplemented(format!(
+            "{} {handle} has {} parameters and {} values, which a file before R2013 holds only in \
+             the body of an action, and it has no such body; save as R2013 or later to keep them",
+            object.dxf_name,
+            action.owned_parameters.len(),
+            action.values.len(),
+        )));
+    }
+    Ok(())
+}
+
+/// Whether the body is written with the lists of `action` before R2013.
+fn takes_lists(document: &crate::CadDocument, body: Handle, action: Handle) -> bool {
+    let Some(crate::objects::ObjectType::Associative(object)) = document.objects.get(&body) else {
+        return false;
+    };
+    object.owner == action
+        && parameter_body_of(document, body).is_some()
+        && !matches!(&object.data, AssociativeData::AnnotationActionBody(value)
+            if value.kind == AssocAnnotationKind::RestoreEntityState)
+}
+
 impl AssociativeObject {
     /// The object as a file of the version holds it, see
     /// [`AssocAction::for_version`].
