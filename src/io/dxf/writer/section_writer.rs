@@ -20,6 +20,7 @@ use crate::objects::{
     VisualStyle, VisualStyleProperty, VisualStylePropertyValue, WipeoutVariables, XRecord,
     XRecordEntry,
 };
+use crate::tables::layer::{changed_description, LAYER_DESCRIPTION_APP};
 use crate::tables::*;
 use crate::types::{Color, DxfVersion, Handle, LineWeight, Vector3};
 use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
@@ -1701,17 +1702,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // ... and the description as AcAecLayerStandard XDATA, the text being
         // the second of two strings.
-        if !layer.description.is_empty()
-            || document
-                .object_xdata
-                .get(&layer.handle)
-                .is_some_and(|data| data.get_record("AcAecLayerStandard").is_some())
-        {
-            let mut record = ExtendedDataRecord::new("AcAecLayerStandard");
-            record.values = vec![
-                XDataValue::String(String::new()),
-                XDataValue::String(layer.description.clone()),
-            ];
+        let stored = document
+            .object_xdata
+            .get(&layer.handle)
+            .and_then(|data| data.get_record(LAYER_DESCRIPTION_APP));
+        let stored = stored.map_or(&[][..], |record| &record.values);
+        if let Some(values) = changed_description(stored, &layer.description) {
+            let mut record = ExtendedDataRecord::new(LAYER_DESCRIPTION_APP);
+            record.values = values.to_vec();
             generated.push(record);
         }
         self.write_table_xdata(document, layer.handle, &generated)?;
@@ -11801,13 +11799,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     fn write_surface(&mut self, surface: &Surface, owner: Handle) -> Result<()> {
-        // A NURBS surface is a plain one before R2013.
-        let plain = self.dxf_version < DxfVersion::AC1027 && surface.kind == SurfaceKind::Nurb;
-        let kind = if plain {
-            SurfaceKind::Generic
-        } else {
-            surface.kind
-        };
+        let kind = surface.kind.for_version(self.dxf_version);
+        let plain = kind != surface.kind;
         self.writer.write_entity_type(kind.dxf_name())?;
         self.write_common_entity_data(&surface.common, owner)?;
         self.writer.write_subclass("AcDbModelerGeometry")?;

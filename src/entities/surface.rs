@@ -7,7 +7,7 @@
 
 use crate::entities::solid3d::{AcisData, Silhouette, Wire};
 use crate::entities::{Entity, EntityCommon};
-use crate::types::{BoundingBox3D, Handle, Vector3};
+use crate::types::{BoundingBox3D, DxfVersion, Handle, Vector3};
 
 /// Which ACAD_SURFACE subtype a [`Surface`] represents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +54,16 @@ impl SurfaceKind {
             SurfaceKind::Revolved => "REVOLVEDSURFACE",
             SurfaceKind::Swept => "SWEPTSURFACE",
             SurfaceKind::Nurb => "NURBSURFACE",
+        }
+    }
+
+    /// The kind a file of the version holds: a NURBS surface is a plain one
+    /// before R2013.
+    pub(crate) fn for_version(self, version: DxfVersion) -> Self {
+        if version < DxfVersion::AC1027 && self == SurfaceKind::Nurb {
+            SurfaceKind::Generic
+        } else {
+            self
         }
     }
 }
