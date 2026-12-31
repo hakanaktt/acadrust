@@ -1008,22 +1008,13 @@ impl<'a> DwgObjectWriter<'a> {
                         crate::tables::layer::LAYER_DESCRIPTION_APP,
                     )
                     .unwrap_or_default();
-                let source_description = stored
-                    .iter()
-                    .filter_map(|value| match value {
-                        crate::xdata::XDataValue::String(text) => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .nth(1);
                 // Replacing an unchanged block moves it behind the verbatim ones.
-                (source_description.unwrap_or_default() != layer.description).then(|| {
+                crate::tables::layer::changed_description(&stored, &layer.description).map(|values| {
                     let code_page = crate::io::dxf::code_page::dwg_code_page_index(
                         &self.document.header.code_page,
                     );
                     let encoding =
                         crate::io::dxf::code_page::encoding_from_dwg_code_page(code_page);
-                    let values =
-                        crate::tables::layer::description_values(&stored, &layer.description);
                     let bytes = crate::io::dwg::eed_codec::encode_values_with_encoding(
                         self.version.r2007_plus(),
                         &values,

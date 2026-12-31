@@ -901,7 +901,8 @@ fn parameter_body_of(
 
 /// Refuses a save before R2013 that would drop the parameters or values of an
 /// action: that version holds them in the action's body, see
-/// [`AssocAction::for_version`], and here there is none that takes them.
+/// [`AssocAction::for_version`], and here there is none. A body whose older
+/// layout is not known (a drawing view's) does not stop the save.
 pub(crate) fn validate_action_lists(
     document: &crate::CadDocument,
     version: DxfVersion,
@@ -913,7 +914,7 @@ pub(crate) fn validate_action_lists(
         let crate::objects::ObjectType::Associative(object) = object else {
             continue;
         };
-        let (action, in_body) = match &object.data {
+        let (action, may_have_body) = match &object.data {
             AssociativeData::Action(action) => (action, true),
             AssociativeData::Network(value) => (&value.action, false),
             AssociativeData::ConstraintGroup(value) => (&value.action, false),
@@ -922,7 +923,7 @@ pub(crate) fn validate_action_lists(
         };
         if action.class_version < 2
             || (action.owned_parameters.is_empty() && action.values.is_empty())
-            || (in_body && takes_lists(document, action.action_body, *handle))
+            || (may_have_body && document.objects.contains_key(&action.action_body))
         {
             continue;
         }
@@ -935,17 +936,6 @@ pub(crate) fn validate_action_lists(
         )));
     }
     Ok(())
-}
-
-/// Whether the body is written with the lists of `action` before R2013.
-fn takes_lists(document: &crate::CadDocument, body: Handle, action: Handle) -> bool {
-    let Some(crate::objects::ObjectType::Associative(object)) = document.objects.get(&body) else {
-        return false;
-    };
-    object.owner == action
-        && parameter_body_of(document, body).is_some()
-        && !matches!(&object.data, AssociativeData::AnnotationActionBody(value)
-            if value.kind == AssocAnnotationKind::RestoreEntityState)
 }
 
 impl AssociativeObject {

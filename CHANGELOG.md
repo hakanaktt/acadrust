@@ -2,7 +2,7 @@
 
 ### Unreleased
 
-- **DWG/DXF: the first text of a layer's `AcAecLayerStandard` data is kept** - a DXF, and a DWG with a changed description, were written with an empty one (#2028).
+- **DWG/DXF: the first text of a layer's `AcAecLayerStandard` data is kept** - it is the name of the layer standard (`NCSv2`), and a DXF, and a DWG with a changed description, were written with an empty one (#2028).
 - **DWG R12: a linear dimension keeps its oblique angle** - it was lost in a save with nothing changed (#2028).
 - **DWG: a block is saved in the order of `BlockRecord::entity_handles`** - a changed order was dropped as long as the block had the same members (#2028).
 - **DWG before R2013: a NURBS surface has its class declared** - it is written as a plain surface, and without another one beside it the file had no class `SURFACE` (#2028).

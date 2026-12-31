@@ -51,15 +51,20 @@ impl Default for LayerFlags {
 /// load-bearing rather than descriptive.
 pub const LAYER_DESCRIPTION_APP: &str = "AcAecLayerStandard";
 
-/// The two strings of the description's record. The second is the
-/// description; the first stays as the `stored` record has it.
-pub(crate) fn description_values(stored: &[XDataValue], description: &str) -> [XDataValue; 2] {
-    let first = stored
-        .iter()
-        .find(|value| matches!(value, XDataValue::String(_)))
-        .cloned()
-        .unwrap_or_else(|| XDataValue::String(String::new()));
-    [first, XDataValue::String(description.to_string())]
+/// The two strings of the description's record, where the `stored` one holds
+/// another description. The second is the description; the first, the name of
+/// the layer standard (`NCSv2`), stays as it is stored.
+pub(crate) fn changed_description(
+    stored: &[XDataValue],
+    description: &str,
+) -> Option<[XDataValue; 2]> {
+    let mut strings = stored.iter().filter_map(|value| match value {
+        XDataValue::String(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let standard = strings.next().unwrap_or_default();
+    (strings.next().unwrap_or_default() != description)
+        .then(|| [standard, description].map(|text| XDataValue::String(text.to_string())))
 }
 
 /// A layer table entry

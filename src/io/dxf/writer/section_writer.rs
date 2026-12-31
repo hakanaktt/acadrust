@@ -20,7 +20,7 @@ use crate::objects::{
     VisualStyle, VisualStyleProperty, VisualStylePropertyValue, WipeoutVariables, XRecord,
     XRecordEntry,
 };
-use crate::tables::layer::{description_values, LAYER_DESCRIPTION_APP};
+use crate::tables::layer::{changed_description, LAYER_DESCRIPTION_APP};
 use crate::tables::*;
 use crate::types::{Color, DxfVersion, Handle, LineWeight, Vector3};
 use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
@@ -1706,10 +1706,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             .object_xdata
             .get(&layer.handle)
             .and_then(|data| data.get_record(LAYER_DESCRIPTION_APP));
-        if !layer.description.is_empty() || stored.is_some() {
+        let stored = stored.map_or(&[][..], |record| &record.values);
+        if let Some(values) = changed_description(stored, &layer.description) {
             let mut record = ExtendedDataRecord::new(LAYER_DESCRIPTION_APP);
-            let stored = stored.map_or(&[][..], |record| &record.values);
-            record.values = description_values(stored, &layer.description).to_vec();
+            record.values = values.to_vec();
             generated.push(record);
         }
         self.write_table_xdata(document, layer.handle, &generated)?;

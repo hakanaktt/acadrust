@@ -102,3 +102,20 @@ fn an_unchanged_layer_keeps_both_texts_in_a_dwg() {
         assert_eq!(texts(&through_dwg(&source(version))), ["first", "description"], "{version:?}");
     }
 }
+
+/// AutoCAD Architecture writes the name of the layer standard alone for a layer
+/// without a description. The record stays as it is.
+#[test]
+fn a_record_of_one_text_stays_so() {
+    for version in VERSIONS {
+        let mut doc = CadDocument::with_version(version);
+        let handle = doc.layers.get("0").unwrap().handle;
+        let mut record = ExtendedDataRecord::new(APP);
+        record.values = vec![XDataValue::String("NCSv2".to_string())];
+        doc.set_object_xdata_record(handle, record);
+        let doc = through_dwg(&doc);
+        assert_eq!(texts(&doc), ["NCSv2"], "{version:?}");
+        assert_eq!(texts(&through_dxf(&doc)), ["NCSv2"], "{version:?}");
+        assert_eq!(texts(&through_dwg(&doc)), ["NCSv2"], "{version:?}");
+    }
+}
