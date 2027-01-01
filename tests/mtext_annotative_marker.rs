@@ -4,7 +4,7 @@
 
 use std::io::Cursor;
 
-use acadrust::entities::{EntityType, MText};
+use acadrust::entities::{EntityType, MText, MTextColumnData};
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
@@ -95,4 +95,35 @@ fn a_marker_that_says_no_is_believed() {
         assert!(!annotative(&through_dwg(&document(version, 0))), "{version:?}");
         assert!(!annotative(&through_dxf(&document(version, 0))), "{version:?}");
     }
+}
+
+/// R2018 keeps the columns of an annotative MTEXT in its annotation contexts
+/// alone. A text with columns and no context has only its own.
+#[test]
+fn a_text_with_columns_and_no_context_keeps_them_in_a_dwg_2018() {
+    let mut doc = document(DxfVersion::AC1024, 1);
+    for entity in doc.entities_mut() {
+        if let EntityType::MText(text) = entity {
+            text.column_data = MTextColumnData {
+                column_type: 1,
+                column_count: 2,
+                flow_reversed: false,
+                auto_height: true,
+                width: 10.0,
+                gutter: 1.0,
+                heights: Vec::new(),
+            };
+        }
+    }
+    let mut read = through_dwg(&doc);
+    read.version = DxfVersion::AC1032;
+    let saved = through_dwg(&read);
+    let columns = saved
+        .entities()
+        .find_map(|entity| match entity {
+            EntityType::MText(text) => Some(text.column_data.column_type),
+            _ => None,
+        })
+        .expect("the MTEXT");
+    assert_eq!(columns, 1);
 }
