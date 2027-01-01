@@ -67,10 +67,21 @@ impl Ellipse {
     /// Follow the positive sweep across zero, keeping a full turn intact.
     pub(super) fn parameter_sweep(&self) -> f64 {
         let delta = self.end_parameter - self.start_parameter;
-        if self.is_full() || delta.abs() >= TAU || delta == 0.0 {
+        if self.is_full() || delta >= TAU {
+            return TAU;
+        }
+        if delta > 0.0 {
+            return delta;
+        }
+
+        let sweep = delta.rem_euclid(TAU);
+        // A whole turn can wrap to either side of zero. Account for rounding
+        // in both parameters, which may each be several turns from zero.
+        let roundoff = f64::EPSILON * (self.start_parameter.abs() + self.end_parameter.abs());
+        if sweep <= roundoff || TAU - sweep <= roundoff {
             TAU
         } else {
-            delta.rem_euclid(TAU)
+            sweep
         }
     }
 
