@@ -98,10 +98,11 @@ fn a_marker_that_says_no_is_believed() {
 }
 
 /// R2018 keeps the columns of an annotative MTEXT in its annotation contexts
-/// alone. A text with columns and no context has only its own.
+/// alone. A text with columns and no context has only its own. A DXF R2018
+/// gives them in the entity, with no column data in ACAD's extended data.
 #[test]
 fn a_text_with_columns_and_no_context_keeps_them_in_a_dwg_2018() {
-    let mut doc = document(DxfVersion::AC1024, 1);
+    let mut doc = document(DxfVersion::AC1032, 1);
     for entity in doc.entities_mut() {
         if let EntityType::MText(text) = entity {
             text.column_data = MTextColumnData {
@@ -115,15 +116,16 @@ fn a_text_with_columns_and_no_context_keeps_them_in_a_dwg_2018() {
             };
         }
     }
-    let mut read = through_dwg(&doc);
-    read.version = DxfVersion::AC1032;
-    let saved = through_dwg(&read);
-    let columns = saved
-        .entities()
-        .find_map(|entity| match entity {
-            EntityType::MText(text) => Some(text.column_data.column_type),
-            _ => None,
-        })
-        .expect("the MTEXT");
-    assert_eq!(columns, 1);
+    let columns = |document: &CadDocument| {
+        document
+            .entities()
+            .find_map(|entity| match entity {
+                EntityType::MText(text) => Some(text.column_data.column_type),
+                _ => None,
+            })
+            .expect("the MTEXT")
+    };
+    let read = through_dxf(&doc);
+    assert_eq!(columns(&read), 1, "read from the DXF");
+    assert_eq!(columns(&through_dwg(&read)), 1, "saved as DWG");
 }
