@@ -8324,11 +8324,19 @@ mod gpu_draw {
     use super::*;
     use crate::render::{RenderError, Renderer, RendererConfig, RgbaImage, Scene};
     use crate::types::Transparency;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
 
     const BACKGROUND: [u8; 3] = [33, 40, 48];
     const RED: [u8; 3] = [255, 0, 0];
     const GREEN: [u8; 3] = [0, 255, 0];
     const BLUE: [u8; 3] = [0, 0, 255];
+
+    // Opening many wgpu devices at once can stall these tests on Windows.
+    // Hold the guard until the device and queue have both been dropped.
+    fn lock_gpu() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     fn no_adapter() {
         assert!(
@@ -8405,6 +8413,7 @@ mod gpu_draw {
         options: &CompileOptions,
         config: &RendererConfig,
     ) -> Option<Frame> {
+        let _guard = lock_gpu();
         match pollster::block_on(crate::render::render_rgba_with(
             doc, view, size.0, size.1, options, config,
         )) {
@@ -8445,9 +8454,11 @@ mod gpu_draw {
     struct Gpu {
         device: wgpu::Device,
         queue: wgpu::Queue,
+        _guard: MutexGuard<'static, ()>,
     }
 
     fn gpu() -> Option<Gpu> {
+        let guard = lock_gpu();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let Ok(adapter) =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
@@ -8458,7 +8469,11 @@ mod gpu_draw {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
                 .expect("device");
-        Some(Gpu { device, queue })
+        Some(Gpu {
+            device,
+            queue,
+            _guard: guard,
+        })
     }
 
     impl Gpu {
