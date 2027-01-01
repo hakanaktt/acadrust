@@ -61,7 +61,8 @@ fn a_dwg_keeps_the_mark_of_a_named_style_without_its_block() {
 
 #[test]
 fn a_dxf_keeps_the_mark() {
-    let bytes = DxfWriter::new(&document(DxfVersion::AC1032, true))
+    // A DXF writes a shape-file style without its name.
+    let bytes = DxfWriter::new(&document(DxfVersion::AC1032, false))
         .write_to_vec()
         .expect("write DXF");
     let read = DxfReader::from_reader(Cursor::new(bytes))
