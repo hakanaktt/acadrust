@@ -7287,6 +7287,51 @@ fn genuine_text_and_shape_marks_still_draw() {
 }
 
 #[test]
+fn a_shape_mark_is_drawn_from_its_own_file_when_two_styles_share_a_name() {
+    // A drawing with xrefs holds one shape style called "SHAPE|REF" for each
+    // shape file of theirs.
+    let mut doc = doc();
+    let mut handles = Vec::new();
+    for file in ["other.shp", "marks.shp"] {
+        let mut shapes = TextStyle::new("SHAPE|REF");
+        shapes.font_file = file.to_string();
+        shapes.is_shape_file = true;
+        shapes.set_handle(doc.allocate_handle());
+        handles.push(shapes.handle);
+        doc.text_styles.add_allow_duplicate(shapes);
+    }
+    for (i, (name, style)) in ["OTHER", "MARKS"].into_iter().zip(handles).enumerate() {
+        let mut dash = LineTypeElement::dash(4.0);
+        dash.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Shape { shape_number: 65 },
+            style_handle: style,
+            scale: 6.0,
+            source_flags: 0x04,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        add_linetype(&mut doc, name, vec![dash]);
+        let y = i as f64 * 100.0;
+        let mut line = Line::from_coords(0.0, y, 0.0, 24.0, y, 0.0);
+        line.common.linetype = name.to_string();
+        doc.add_entity(EntityType::Line(line)).unwrap();
+    }
+    // Only one of the two files is there.
+    let mut options = CompileOptions::default();
+    options.font_files.push((
+        "marks.shp".to_string(),
+        b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n".to_vec().into(),
+    ));
+    let scene = compile(&doc, &options);
+    let above = |y: f64| {
+        let points = scene.strokes.iter().flat_map(|stroke| &stroke.points);
+        points.filter(|p| p.y > y + 1.0 && p.y < y + 50.0).count()
+    };
+    assert_eq!(above(0.0), 0, "drawn from the other style's file");
+    assert!(above(100.0) > 0, "the shape is not drawn");
+    assert_eq!(scene.missing_fonts, ["other.shp"]);
+}
+
+#[test]
 fn shape_mark_in_a_truetype_style_emits_no_empty_glyph_run() {
     // A TrueType font has no shape numbers: whatever the mark, no glyph run
     // without text reaches the scene.

@@ -3495,8 +3495,8 @@ impl CadDocument {
     }
 
     /// Puts a field into a table cell: a `_text` field owned by the table
-    /// (its children owned by it) becomes the cell's only content, listed
-    /// among the table's fields. Returns the container field, or `None`
+    /// (its children owned by it) becomes the cell's only content, with the
+    /// format the cell's content had, listed among the table's fields. Returns the container field, or `None`
     /// when the table or the cell does not exist.
     pub fn set_table_cell_field(
         &mut self,
@@ -3548,6 +3548,17 @@ impl CadDocument {
         let mut content = CellContent::text(&display);
         content.content_type = TableCellContentType::Field;
         content.field_handle = Some(container);
+        if let Some(old) = cell.contents.first() {
+            content = CellContent {
+                content_type: content.content_type,
+                value: content.value,
+                field_handle: content.field_handle,
+                block_handle: None,
+                attributes: Vec::new(),
+                geometry: None,
+                ..old.clone()
+            };
+        }
         cell.contents = vec![content];
         cell.cell_type = CellType::Text;
         if !t.field_handles.contains(&container) {
