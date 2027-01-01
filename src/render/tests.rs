@@ -10916,6 +10916,174 @@ fn an_mtext_frame_goes_round_the_ink_of_a_stand_in() {
     );
 }
 
+#[cfg(feature = "render")]
+#[test]
+fn a_fallback_only_face_never_stands_in_for_a_family() {
+    // A drawing asks for Arial; Arimo was supplied as a font, Liberation
+    // Sans only as the fallback. Arial's look-alikes are Helvetica,
+    // Liberation Sans, Arimo and Nimbus Sans, in that order: a plain face
+    // of Liberation Sans would stand in ahead of Arimo, a fallback-only one
+    // does not.
+    let doc = family_doc("arial.ttf", "Arial", 0x22, "A");
+    let arimo = Made::family("Arimo").file();
+    let liberation = Made::family("Liberation Sans").file();
+    let fonts = super::FontLibrary::new()
+        .add_file("arimo.ttf", std::sync::Arc::clone(&arimo))
+        .add_fallback_file("liberation.ttf", std::sync::Arc::clone(&liberation));
+    let options = CompileOptions {
+        fonts: Some(fonts),
+        fallback_font: Some("liberation.ttf".to_string()),
+        ..CompileOptions::default()
+    };
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.glyphs.len(), 1);
+    assert_eq!(scene.glyphs[0].font, "arimo.ttf");
+    assert_eq!(
+        scene.font_substitutions,
+        [("arial.ttf".to_string(), "arimo.ttf".to_string())]
+    );
+    // Supplied as a plain font, Liberation Sans comes first.
+    let plain = CompileOptions {
+        fonts: Some(
+            super::FontLibrary::new()
+                .add_file("arimo.ttf", arimo)
+                .add_file("liberation.ttf", liberation),
+        ),
+        ..options
+    };
+    assert_eq!(compile(&doc, &plain).glyphs[0].font, "liberation.ttf");
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn a_fallback_only_face_draws_only_as_the_fallback_font() {
+    let liberation = Made::family("Liberation Sans").file();
+    let only = |fallback: Option<&str>| CompileOptions {
+        fonts: Some(
+            super::FontLibrary::new()
+                .add_fallback_file("liberation.ttf", std::sync::Arc::clone(&liberation)),
+        ),
+        fallback_font: fallback.map(str::to_string),
+        ..CompileOptions::default()
+    };
+    // Not by the file a style names, its family or a generic kind.
+    for doc in [
+        text_doc("liberation.ttf", "A"),
+        family_doc("gone.ttf", "Liberation Sans", 0x22, "A"),
+        family_doc("gone.ttf", "Verdana", 0x22, "A"),
+    ] {
+        let scene = compile(&doc, &only(None));
+        assert!(scene.glyphs.is_empty(), "{:?}", scene.glyphs);
+        assert!(!scene.missing_fonts.is_empty());
+    }
+    // As the fallback font: a whole text whose font is missing...
+    let scene = compile(&text_doc("gone.shx", "A"), &only(Some("liberation.ttf")));
+    assert_eq!(scene.glyphs.len(), 1);
+    assert_eq!(scene.glyphs[0].font, "liberation.ttf");
+    assert_eq!(
+        scene.font_substitutions,
+        [("gone.shx".to_string(), "liberation.ttf".to_string())]
+    );
+    // ...and a character a face lacks, TrueType or SHX.
+    let han = Made {
+        only: Some('中'),
+        ..Made::family("Han")
+    };
+    let library = super::FontLibrary::new()
+        .add_file("standard.ttf", std::sync::Arc::<[u8]>::from(TEST_FONT))
+        .add_file("bars.shx", bars(&[(0x3F, 2), (0x41, 4)]))
+        .add_fallback_file("han.ttf", han.file());
+    let options = |fallback: Option<&str>| CompileOptions {
+        fonts: Some(library.clone()),
+        fallback_font: fallback.map(str::to_string),
+        ..CompileOptions::default()
+    };
+    let runs = |scene: &super::Scene| -> Vec<(String, String)> {
+        scene
+            .glyphs
+            .iter()
+            .map(|run| (run.text.clone(), run.font.clone()))
+            .collect()
+    };
+    let scene = compile(&text_doc("standard.ttf", "A中"), &options(Some("han.ttf")));
+    assert_eq!(
+        runs(&scene),
+        [
+            ("A".to_string(), "standard.ttf".to_string()),
+            ("中".to_string(), "han.ttf".to_string())
+        ]
+    );
+    assert!(scene.fallbacks.is_empty());
+    // Not named as the fallback, it is no face a character is taken from.
+    let scene = compile(&text_doc("standard.ttf", "A中"), &options(None));
+    assert_eq!(
+        runs(&scene),
+        [("A中".to_string(), "standard.ttf".to_string())]
+    );
+    assert_eq!(scene.fallbacks.len(), 1);
+    let scene = compile(&text_doc("bars.shx", "A中"), &options(Some("han.ttf")));
+    assert_eq!(runs(&scene), [("中".to_string(), "han.ttf".to_string())]);
+    assert!(scene.fallbacks.is_empty());
+}
+
+#[test]
+fn a_fallback_only_shx_font_draws_only_as_the_fallback_font() {
+    let library = super::FontLibrary::new()
+        .add_file("bars.shx", bars(&[(0x3F, 2), (0x41, 4)]))
+        .add_fallback_file("more.shx", bars(&[(0x41, 3), (0xE9, 5)]));
+    let options = |fallback: Option<&str>| CompileOptions {
+        fonts: Some(library.clone()),
+        fallback_font: fallback.map(str::to_string),
+        ..CompileOptions::default()
+    };
+    let lengths = |scene: &super::Scene| -> Vec<f64> {
+        spans(scene).iter().map(|(start, end)| end - start).collect()
+    };
+    // Not by the file a style names, fallback font or not.
+    for fallback in [None, Some("bars.shx")] {
+        let scene = compile(&text_doc("more.shx", "A"), &options(fallback));
+        assert_eq!(scene.missing_fonts, ["more.shx"]);
+        assert_ne!(lengths(&scene), [3.0]);
+    }
+    // A style that names it while it is the fallback font does not find it
+    // either and is drawn by it as the fallback: missing, and not listed
+    // as replaced by itself.
+    let scene = compile(&text_doc("more.shx", "A"), &options(Some("more.shx")));
+    assert_eq!(scene.missing_fonts, ["more.shx"]);
+    assert_eq!(lengths(&scene), [3.0]);
+    assert!(
+        scene.font_substitutions.is_empty(),
+        "{:?}",
+        scene.font_substitutions
+    );
+    // As the fallback font: a whole text whose font is missing...
+    let scene = compile(&text_doc("gone.shx", "A"), &options(Some("more.shx")));
+    assert_eq!(lengths(&scene), [3.0]);
+    assert_eq!(
+        scene.font_substitutions,
+        [("gone.shx".to_string(), "more.shx".to_string())]
+    );
+    // ...and a character the font of a style lacks.
+    let scene = compile(&text_doc("bars.shx", "AéA"), &options(Some("more.shx")));
+    assert_eq!(lengths(&scene), [4.0, 5.0, 4.0]);
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    // Not named as the fallback font, it is not where a character is taken
+    // from.
+    let scene = compile(&text_doc("bars.shx", "AéA"), &options(None));
+    assert_eq!(lengths(&scene), [4.0, 2.0, 4.0]);
+    assert_eq!(scene.fallbacks.len(), 1);
+    // A font like any other added under its name after it was used is what
+    // the name means from then on: found by a style, and drawn as itself.
+    let library = library.add_file("more.shx", bars(&[(0x41, 7)]));
+    let later = CompileOptions {
+        fonts: Some(library),
+        ..CompileOptions::default()
+    };
+    let scene = compile(&text_doc("more.shx", "A"), &later);
+    assert!(scene.missing_fonts.is_empty(), "{:?}", scene.missing_fonts);
+    assert_eq!(lengths(&scene), [7.0]);
+}
+
 #[test]
 fn a_shapes_font_is_read_in_the_drawings_code_page() {
     // Windows-1250 has č at 0xE8: the font draws 5 units there, 2 for `?`.
