@@ -67,3 +67,42 @@ fn a_dxf_read_names_the_arrowheads() {
         assert_eq!(names(&read), BLOCKS, "{version:?}");
     }
 }
+
+/// The style as a drawing gives it, with the `dimblk` handle of the program's
+/// choice, saved as R14, where the file holds the names.
+fn saved_as_r14_with(block_name: Option<&str>) -> [CadDocument; 2] {
+    let bytes = DwgWriter::write_to_vec(&document(DxfVersion::AC1032)).expect("write DWG");
+    let mut read = DwgReader::from_stream(Cursor::new(bytes))
+        .read()
+        .expect("read DWG");
+    let handle = block_name.map_or(Handle::NULL, |name| {
+        read.block_records.get(name).expect("the block").handle
+    });
+    read.dim_styles.get_mut(STYLE).expect("the style").dimblk = handle;
+    read.version = DxfVersion::AC1014;
+    let dwg = DwgWriter::write_to_vec(&read).expect("write DWG");
+    let dxf = DxfWriter::new(&read).write_to_vec().expect("write DXF");
+    [
+        DwgReader::from_stream(Cursor::new(dwg))
+            .read()
+            .expect("read DWG"),
+        DxfReader::from_reader(Cursor::new(dxf))
+            .expect("open DXF")
+            .read()
+            .expect("read DXF"),
+    ]
+}
+
+#[test]
+fn an_arrowhead_set_by_handle_is_saved_by_its_name() {
+    for saved in saved_as_r14_with(Some(BLOCKS[2])) {
+        assert_eq!(names(&saved)[0], BLOCKS[2]);
+    }
+}
+
+#[test]
+fn an_arrowhead_set_back_to_the_default_is_saved_as_the_default() {
+    for saved in saved_as_r14_with(None) {
+        assert_eq!(names(&saved)[0], "");
+    }
+}
