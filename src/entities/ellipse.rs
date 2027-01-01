@@ -85,9 +85,9 @@ impl Ellipse {
         }
     }
 
-    /// Check if this is a full ellipse
+    /// Allow a positive full turn to be rounded in a DXF (for example, 6.283185307).
     pub fn is_full(&self) -> bool {
-        (self.end_parameter - self.start_parameter - TAU).abs() < 1e-10
+        (self.end_parameter - self.start_parameter - TAU).abs() <= 1e-8
     }
 }
 
