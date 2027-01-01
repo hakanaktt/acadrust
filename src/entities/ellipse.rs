@@ -65,7 +65,7 @@ impl Ellipse {
     }
 
     /// Follow the positive sweep across zero, keeping a full turn intact.
-    pub(super) fn parameter_sweep(&self) -> f64 {
+    pub(crate) fn parameter_sweep(&self) -> f64 {
         let delta = self.end_parameter - self.start_parameter;
         if self.is_full() || delta >= TAU {
             return TAU;

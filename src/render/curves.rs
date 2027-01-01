@@ -50,22 +50,15 @@ pub(crate) fn ellipse_points(ellipse: &Ellipse) -> Vec<Vector3> {
     }
     let major_dir = major.normalize();
     let minor_dir = ellipse.normal.cross(&major_dir).normalize();
-    let mut sweep = ellipse.end_parameter - ellipse.start_parameter;
-    let full = ellipse.is_full() || sweep.abs() >= TAU - 1e-8;
-    if sweep <= 1e-12 {
-        sweep += TAU;
-    }
-    if sweep < 0.0 && !full {
-        sweep += TAU;
-    }
+    let sweep = ellipse.parameter_sweep();
     arc_points_wcs(
         ellipse.center,
         (major_dir, minor_dir),
         length,
         length * ellipse.minor_axis_ratio.abs(),
         ellipse.start_parameter,
-        ellipse.start_parameter + if full { TAU } else { sweep },
-        full,
+        ellipse.start_parameter + sweep,
+        sweep >= TAU,
     )
 }
 
@@ -511,20 +504,12 @@ pub(crate) fn ellipse_curve(ellipse: &Ellipse) -> Option<Curve> {
     }
     let major_dir = major.normalize();
     let minor_dir = ellipse.normal.cross(&major_dir).normalize();
-    let mut sweep = ellipse.end_parameter - ellipse.start_parameter;
-    let full = ellipse.is_full() || sweep.abs() >= TAU - 1e-8;
-    if sweep <= 1e-12 {
-        sweep += TAU;
-    }
-    if sweep < 0.0 && !full {
-        sweep += TAU;
-    }
     Some(Curve::Elliptic {
         center: ellipse.center,
         u: major_dir * length,
         v: minor_dir * (length * ellipse.minor_axis_ratio.abs()),
         start: ellipse.start_parameter,
-        sweep: if full { TAU } else { sweep },
+        sweep: ellipse.parameter_sweep(),
     })
 }
 
