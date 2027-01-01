@@ -10,6 +10,7 @@
 //! The calling guide is
 //! [src/classes/aec/API.md](https://github.com/hakanaktt/acadrust/blob/main/src/classes/aec/API.md).
 
+mod build;
 mod continuous;
 mod create;
 mod display;
@@ -19,6 +20,9 @@ mod geometry;
 mod metrics;
 mod setters;
 
+pub use build::{
+    add_arch_objects, add_member_style, standard_style, ArchObject, ArchPlace, MassForm, MemberUse, NewArchObject, OpeningFill, WallSeat,
+};
 pub use continuous::{
     continuous_wall_outline, continuous_walls, set_continuous_wall, ContinuousWall,
 };
