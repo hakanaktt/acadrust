@@ -1539,14 +1539,22 @@ impl Compiler<'_> {
                 if attribute.flags.invisible {
                     return;
                 }
+                if let Some(mtext) = attribute
+                    .embedded_mtext
+                    .as_ref()
+                    .filter(|_| attribute.is_multiline)
+                {
+                    // Its lines are laid out as the MTEXT it holds; the look
+                    // is the attribute's.
+                    let mut mtext = mtext.clone();
+                    mtext.common = attribute.common.clone();
+                    let mtext = EntityType::MText(mtext);
+                    self.draw_exploded(&mtext, frame, transform, path, source);
+                    return;
+                }
                 let decoded;
                 let (text, lines) = if attribute.is_multiline {
-                    let text = attribute
-                        .embedded_mtext
-                        .as_ref()
-                        .map(|mtext| mtext.value.as_str())
-                        .unwrap_or(attribute.value.as_str());
-                    (text, &[][..])
+                    (attribute.value.as_str(), &[][..])
                 } else {
                     decoded = crate::entities::mtext_format::decode_single_line(&attribute.value);
                     (decoded.text.as_str(), decoded.lines.as_slice())
