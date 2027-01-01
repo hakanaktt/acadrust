@@ -207,7 +207,7 @@ fn read_persistent_subent(
 ) -> AssocPersistentSubentId {
     let compact_layout = version.r2013_plus(dxf_version)
         && reader.text_remaining_bits() == 0
-        // The known compact class codes (1, 3 and 5) use a one-byte BL
+        // The known compact class codes (1, 2, 3 and 5) use a one-byte BL
         // payload: leading flag + 2-bit prefix + 8-bit code + compound flag.
         // With fewer bits left, prefer the text form so a lone compound flag
         // and byte padding are not consumed as a fabricated compact value.
