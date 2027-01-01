@@ -429,6 +429,7 @@ impl DxfReader {
         // An annotative object saved down to an older format is stored as
         // one copy per scale; rebuild it as AutoCAD does on open.
         crate::io::recompose_annotative_objects(&mut document, &[]);
+        crate::io::mark_annotative_mtexts(&mut document);
         // Remember group 71 independently of the per-path source counts.
         // A later edit must not turn a newly emptied list into a source fact.
         document.source_hatch_links = document

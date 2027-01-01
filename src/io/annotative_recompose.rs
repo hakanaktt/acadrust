@@ -69,6 +69,30 @@ struct Copy {
     pieces: Pieces,
 }
 
+/// A DXF, and a DWG before R2018, say in the `AcadAnnotative` data alone that
+/// an MTEXT is annotative; R2018 says it in the entity too.
+pub(crate) fn mark_annotative_mtexts(document: &mut CadDocument) {
+    for entity in document.entities_mut_keep_raw() {
+        let EntityType::MText(mtext) = entity else {
+            continue;
+        };
+        let records = mtext.common.extended_data.records();
+        if records.iter().any(|record| {
+            record.application_name.eq_ignore_ascii_case(ANNOTATIVE_APP)
+                && matches!(
+                    record
+                        .values
+                        .iter()
+                        .rev()
+                        .find(|value| matches!(value, XDataValue::Integer16(_))),
+                    Some(XDataValue::Integer16(1))
+                )
+        }) {
+            mtext.is_annotative = true;
+        }
+    }
+}
+
 /// Rebuild every annotative object the drawing lists in
 /// `ACDB_RECOMPOSE_DATA`. An object whose copies are not all described by
 /// their layers' scale records, or of a kind without an annotation context
