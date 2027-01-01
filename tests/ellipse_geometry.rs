@@ -129,6 +129,32 @@ fn coincident_parameters_and_whole_turns_keep_the_full_ellipse() {
     }
 }
 
+#[cfg(feature = "render-compile")]
+#[test]
+fn scene_curve_and_samples_follow_the_shifted_arc() {
+    use acadrust::render::{compile, curve_bounds, CompileOptions};
+
+    let mut arc = vertical_arc();
+    arc.start_parameter += TAU;
+    let mut doc = CadDocument::new();
+    doc.add_entity(EntityType::Ellipse(Box::new(arc))).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let [stroke] = &scene.strokes[..] else {
+        panic!("expected a single stroke");
+    };
+    let [curve] = &stroke.curves[..] else {
+        panic!("expected a single analytic curve");
+    };
+    let (min, max) = curve_bounds(curve);
+    check_vertical_extents(min, max);
+    close(stroke.points[0], min);
+    close(
+        *stroke.points.last().unwrap(),
+        Vector3::new(min.x, min.y, max.z),
+    );
+    assert!(stroke.points.iter().all(|p| p.x >= 12.0 - 1e-10));
+}
+
 #[test]
 fn new_dwg_takes_its_extents_from_the_vertical_arc() {
     for version in [DxfVersion::AC1015, DxfVersion::AC1032] {
