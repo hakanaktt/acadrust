@@ -52,14 +52,13 @@ fn a_dxf_header_with_cannoscale_wins() {
     let bytes = DxfWriter::new(&document())
         .write_to_vec()
         .expect("write DXF");
-    let text = String::from_utf8(bytes).expect("ASCII DXF");
+    let mut text = String::from_utf8(bytes).expect("ASCII DXF");
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let marker = format!("$ACADVER{end}");
-    let at = text.find(&marker).expect("$ACADVER");
-    let at = text[..at].rfind(&format!("  9{end}")).expect("group 9");
+    let first = format!("  9{end}$ACADVER{end}");
+    let at = text.find(&first).expect("$ACADVER");
     let given = format!(
         "  9{end}$CANNOSCALE{end}  1{end}1:1{end}  9{end}$CANNOSCALEVALUE{end} 40{end}1.0{end}"
     );
-    let text = format!("{}{given}{}", &text[..at], &text[at..]);
+    text.insert_str(at, &given);
     assert_scale(&read_dxf(text.into_bytes()), "1:1", 1.0);
 }
