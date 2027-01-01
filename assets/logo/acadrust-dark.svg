@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -53 816 158" width="816" height="158" role="img">
+  <title>acadrust</title>
+  <!-- "a": a ring against a flat bar, cut and hatched as iron (ANSI31), the two parts in opposite directions -->
+  <g fill="none" stroke="#d2653a" stroke-width="4.5">
+    <path d="M94 22.6A51 51 0 1 0 94 77.4ZM23.5 50a27.5 27.5 0 1 1 55 0a27.5 27.5 0 1 1 -55 0ZM94 0H118V100H94Z"/>
+    <path d="M0 49.4L50.4 -1M2.9 67.1L23.8 46.3M47.3 22.8L68.1 1.9M10.1 80.5L27.1 63.6M64.6 26.1L81.5 9.1M20.5 90.9L37.4 73.9M74.9 36.4L91.9 19.5M33.9 98.1L54.7 77.2M78.2 53.7L94 38M51.6 101L94 58.6"/>
+    <path d="M97.3 0L118 20.7M94 17.3L118 41.3M94 38L118 62M94 58.6L118 82.6M94 79.3L114.7 100"/>
+  </g>
+  <!-- c a d -->
+  <g transform="translate(19 100)" fill="none" stroke="#e9e4dc" stroke-width="23">
+    <path d="M199.6 -76.4A39.5 39.5 0 1 0 199.6 -23.6"/>
+    <path d="M308.1 -50A39.5 39.5 0 1 0 229.2 -50A39.5 39.5 0 1 0 308.1 -50ZM311.1 0V-100"/>
+    <path d="M432.1 -50A39.5 39.5 0 1 0 353.1 -50A39.5 39.5 0 1 0 432.1 -50ZM435.1 0V-150"/>
+  </g>
+  <!-- r u s t -->
+  <g transform="translate(19 100)" fill="none" stroke="#d2653a" stroke-width="23">
+    <path d="M481.9 0V-100M481.9 -88.5H511.1M481.9 -59.3A29.2 29.2 0 0 1 529.9 -81.7"/>
+    <path d="M568.1 -100V-42.1A31.6 31.6 0 0 0 631.3 -42.1V-100"/>
+    <path d="M712.2 -81.5A21.7 17 0 1 0 681.8 -58.3L707.1 -45.3A24.3 19 0 1 1 673.2 -19.4" stroke-width="21.5"/>
+    <path d="M765 -134V-27.1A16.6 16.6 0 0 0 781.6 -10.5h9.4M741 -88.5H791"/>
+  </g>
+</svg>
