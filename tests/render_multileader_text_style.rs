@@ -29,7 +29,7 @@ fn scene(on_context: bool) -> Scene {
 
     // The same test font under both names: only the name tells us which style was used.
     let options = CompileOptions {
-        font_files: vec![("standard.ttf".to_string(), FONT.to_vec()), ("notes.ttf".to_string(), FONT.to_vec())],
+        font_files: vec![("standard.ttf".to_string(), FONT.into()), ("notes.ttf".to_string(), FONT.into())],
         ..CompileOptions::default()
     };
     compile(&doc, &options)

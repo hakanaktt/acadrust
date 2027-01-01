@@ -49,6 +49,8 @@
 //! | `%%d` | Degree symbol (°) |
 //! | `%%p` | Plus-minus symbol (±) |
 //! | `%%%%` | Literal percent sign (%) |
+//! | `%%nnn` | Character by its decimal code |
+//! | `%%u` / `%%o` / `%%k` | Underline / overline / strikethrough toggle (single-line text codes, as dimension text carries them) |
 //!
 //! # Escaping
 //!

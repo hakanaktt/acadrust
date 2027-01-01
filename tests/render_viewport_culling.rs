@@ -486,7 +486,10 @@ fn fitted_dashes_under_psltscale_still_show_in_a_zoomed_viewport() {
     // A line from x = 0 to 4 with a [1, -1] pattern. With PSLTSCALE the
     // pattern is sized on paper, so at a viewport scale of 2 the dashes are
     // fitted differently than in model units: they cannot be measured once
-    // with no viewport transform. The window covers model x in [3.25, 3.75].
+    // with no viewport transform. On paper the line is 8 long and shows half
+    // a dash, three dashes and half a dash: the second one covers model x in
+    // [0.75, 1.25]. Sized in the model the pattern has a gap from 0.5 to
+    // 1.5. The window covers model x in [0.85, 1.35].
     let dashed = |culled: bool| {
         let mut doc = CadDocument::new();
         doc.header.paper_space_linetype_scaling = true;
@@ -501,7 +504,7 @@ fn fitted_dashes_under_psltscale_still_show_in_a_zoomed_viewport() {
             Vector3::new(100.0, 100.0, 0.0),
             1.0,
             1.0,
-            Vector3::new(3.5, 0.0, 0.0),
+            Vector3::new(1.1, 0.0, 0.0),
         );
         if culled {
             // Second model viewport: culling applies.

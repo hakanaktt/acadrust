@@ -177,6 +177,20 @@ pub struct ResolvedVisualStyle {
     /// Face opacity, 0 to 1. X-Ray is below 1. Other styles stay at 1
     /// unless the style object's opacity modifier says otherwise.
     pub face_opacity: f64,
+    /// Faces show the material of their object instead of its colour: the
+    /// "Material display" of the style (`VSMATERIALMODE` 1 and 2). On for
+    /// Realistic, Shaded, Shaded with Edges and X-Ray, and for a style
+    /// object whose display flags say so; off for Conceptual, the hidden and
+    /// wireframe styles and the classic shade modes, which show the object
+    /// colour.
+    ///
+    /// A material's diffuse colour replaces the object colour unless the
+    /// material takes it from the object ("by object", as the `Global`
+    /// material does), and its opacity scales the face opacity. A diffuse
+    /// *map* (a texture image or a procedural texture) is not drawn: the
+    /// face takes the plain diffuse colour of the material, which is what
+    /// AutoCAD shows when the image file is not found.
+    pub materials: bool,
 }
 
 impl ResolvedVisualStyle {
@@ -219,6 +233,7 @@ impl ResolvedVisualStyle {
                     LightingModel::Phong,
                 );
                 style.show_obscured = true;
+                style.materials = kind == StandardVisualStyle::Shaded;
             }
             // The with-edges recipes use the isoline edge model, the same as
             // AutoCAD's FlatWithEdges/GouraudWithEdges/Shaded with edges.
@@ -238,6 +253,7 @@ impl ResolvedVisualStyle {
                     LightingModel::Phong,
                 );
                 style.silhouette = true;
+                style.materials = kind == StandardVisualStyle::ShadedWithEdges;
             }
             StandardVisualStyle::Realistic => {
                 shade(
@@ -246,6 +262,7 @@ impl ResolvedVisualStyle {
                     EdgeMode::None,
                     LightingModel::Phong,
                 );
+                style.materials = true;
             }
             StandardVisualStyle::Conceptual => {
                 shade(
@@ -285,6 +302,7 @@ impl ResolvedVisualStyle {
                     LightingModel::Phong,
                 );
                 style.face_opacity = 0.5;
+                style.materials = true;
             }
             StandardVisualStyle::Custom => {}
         }
@@ -318,6 +336,12 @@ impl ResolvedVisualStyle {
             };
         }
         apply_opacity(style, &mut resolved);
+        resolved.materials = match display_styles(style) {
+            Some(flags) => {
+                flags & DISPLAY_MATERIALS != 0 && resolved.faces != FaceShading::None
+            }
+            None => named.is_some_and(|kind| Self::from_standard(kind).materials),
+        };
         resolved
     }
 
@@ -336,7 +360,26 @@ impl ResolvedVisualStyle {
             linetypes: true,
             lineweights: true,
             face_opacity: 1.0,
+            materials: false,
         }
+    }
+}
+
+/// The materials bit of the display flags of a visual style
+/// (`AcGiVisualStyleProperties::kMaterialsFlag`; 1 is backgrounds, 2 lights
+/// and 8 textures).
+const DISPLAY_MATERIALS: i64 = 4;
+
+/// The display flags of a style object: property 25 of its property bag
+/// (`kDisplayStyles`). `None` for a style that stores no bag, or a short one.
+/// AutoCAD's own styles hold 13 for Realistic and X-Ray (backgrounds,
+/// materials, textures), 5 for Shaded and Shaded with Edges and 1 for the
+/// rest.
+fn display_styles(style: &VisualStyle) -> Option<i64> {
+    match style.properties.get(25)?.value {
+        VisualStylePropertyValue::Long(value) => Some(i64::from(value)),
+        VisualStylePropertyValue::Short(value) => Some(i64::from(value)),
+        _ => None,
     }
 }
 

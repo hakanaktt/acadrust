@@ -70,7 +70,17 @@ fn marks(scene: &Scene) -> Vec<Vec<Vector3>> {
     scene
         .strokes
         .iter()
-        .filter(|stroke| stroke.curves.is_empty() && stroke.points.len() >= 4)
+        // With FILLMODE off the band outlines are also closed polylines.
+        // A one-letter quick-text box has width 0.6 and height 1.
+        .filter(|stroke| {
+            let [a, b, c, _, end] = stroke.points.as_slice() else {
+                return false;
+            };
+            stroke.curves.is_empty()
+                && a == end
+                && ((*b - *a).length() - 0.6).abs() < 1e-9
+                && ((*c - *b).length() - 1.0).abs() < 1e-9
+        })
         .map(|stroke| stroke.points.clone())
         .collect()
 }
@@ -181,7 +191,10 @@ fn the_text_is_not_ranked_before_the_band() {
 fn a_first_segment_without_width_does_not_lose_the_rest() {
     let arrow = [(0.0, 0.0), (2.0, 0.0), (0.0, 0.0)];
     let wide = scene(lw(0.0, 0.0, &arrow), true);
-    assert!(covered(&wide, Vector3::new(47.0, 16.0, 0.0)));
+    // The open 33-unit segment centres three periods. The second dash
+    // runs from 8.5 to 14.5, followed by a gap from 14.5 to 18.5.
+    assert!(covered(&wide, Vector3::new(47.5, 12.0, 0.0)));
+    assert!(!covered(&wide, Vector3::new(47.0, 16.0, 0.0)));
 }
 
 /// An arrow drawn from its head: each dash is as wide as the polyline is at

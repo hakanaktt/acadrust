@@ -1,6 +1,8 @@
 //! A layout plots the frame of a raster image only when the drawing's image
 //! frame setting is "plotted" (RASTERVARIABLES, IMAGEFRAME = 1). Model space
-//! shows the frame either way.
+//! shows the frame for 1 and 2. The image file of these tests does not
+//! exist: such an image also shows its file name inside the frame, so the
+//! frame is told from the text by its corners.
 #![cfg(feature = "render")]
 
 use acadrust::entities::{EntityType, RasterImage};
@@ -26,7 +28,17 @@ fn frame_strokes(mode: i16, on_sheet: bool) -> usize {
     } else {
         doc.add_entity(image).unwrap();
     }
-    compile(&doc, &options).strokes.len()
+    // The frame: a stroke through the far corner of the 64 x 32 image.
+    compile(&doc, &options)
+        .strokes
+        .iter()
+        .filter(|stroke| {
+            stroke
+                .points
+                .iter()
+                .any(|point| (point.x - 64.0).abs() < 1e-9 && (point.y - 32.0).abs() < 1e-9)
+        })
+        .count()
 }
 
 #[test]

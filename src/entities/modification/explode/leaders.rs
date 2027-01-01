@@ -101,7 +101,7 @@ fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Option<Handle> 
 }
 
 /// The arrowhead size a leader line uses, already scaled by the annotation.
-fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
+pub(crate) fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
     if line
         .override_flags
         .contains(LeaderLinePropertyOverrideFlags::ARROWHEAD_SIZE)
@@ -116,7 +116,7 @@ fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
 /// root's connection point, where the landing starts. ACAD stores that last
 /// point on the root only, so a straight leader is a single-vertex line.
 /// Without a landing the line goes on to where that would end, at the content.
-fn leader_line_path(ml: &MultiLeader, root: &LeaderRoot, line: &LeaderLine) -> Vec<Vector3> {
+pub(crate) fn leader_line_path(ml: &MultiLeader, root: &LeaderRoot, line: &LeaderLine) -> Vec<Vector3> {
     let mut path = line.points.clone();
     let end = match ml.enable_dogleg {
         true => root.connection_point,
@@ -244,7 +244,7 @@ pub(super) fn landing_line(ml: &MultiLeader, root: &LeaderRoot) -> Option<Entity
     ))
 }
 
-pub(super) fn emit_broken_leader_segment(
+pub(crate) fn emit_broken_leader_segment(
     start: Vector3,
     end: Vector3,
     breaks: &[StartEndPointPair],
@@ -292,7 +292,7 @@ pub(super) fn emit_broken_leader_segment(
     }
 }
 
-pub(super) fn leader_line_breaks(
+pub(crate) fn leader_line_breaks(
     line: &LeaderLine,
     segment_index: usize,
 ) -> Vec<StartEndPointPair> {
@@ -381,34 +381,41 @@ pub(crate) fn explode_multileader(ml: &MultiLeader, block_name: BlockName<'_>) -
         }
     }
 
-    // Add text content if available.
-    if ml.context.has_text_contents && !ml.context.text_string.is_empty() {
-        // The text has its own colour; ByBlock leaves the entity's.
-        let mut common = inherit_common(&ml.common);
-        if ml.context.text_color != Color::ByBlock {
-            common.color = ml.context.text_color;
-            common.color_name = None;
-            common.color_book_handle = None;
-        }
-        let mut text = MText {
-            common,
-            value: ml.context.text_string.clone(),
-            insertion_point: ml.context.text_location,
-            height: ml.context.text_height,
-            rectangle_width: ml.context.text_width,
-            rectangle_height: None,
-            style: "Standard".to_string(),
-            attachment_point: text_hangs_from(ml),
-            drawing_direction: DrawingDirection::LeftToRight,
-            line_spacing_factor: ml.context.line_spacing_factor,
-            normal: plane_normal(ml),
-            ..MText::new()
-        };
-        text.set_x_direction(text_direction(ml));
-        result.push(EntityType::MText(Box::new(text)));
-    }
+    result.extend(multileader_text(ml).map(|text| EntityType::MText(Box::new(text))));
 
     result
+}
+
+/// The text content of a multileader as the MTEXT it shows: in the text's
+/// colour (ByBlock leaves the entity's), hanging from the side of its text
+/// point that the leader holds it by. `None` when it has no text.
+pub(crate) fn multileader_text(ml: &MultiLeader) -> Option<MText> {
+    if !ml.context.has_text_contents || ml.context.text_string.is_empty() {
+        return None;
+    }
+    // The text has its own colour; ByBlock leaves the entity's.
+    let mut common = inherit_common(&ml.common);
+    if ml.context.text_color != Color::ByBlock {
+        common.color = ml.context.text_color;
+        common.color_name = None;
+        common.color_book_handle = None;
+    }
+    let mut text = MText {
+        common,
+        value: ml.context.text_string.clone(),
+        insertion_point: ml.context.text_location,
+        height: ml.context.text_height,
+        rectangle_width: ml.context.text_width,
+        rectangle_height: None,
+        style: "Standard".to_string(),
+        attachment_point: text_hangs_from(ml),
+        drawing_direction: DrawingDirection::LeftToRight,
+        line_spacing_factor: ml.context.line_spacing_factor,
+        normal: plane_normal(ml),
+        ..MText::new()
+    };
+    text.set_x_direction(text_direction(ml));
+    Some(text)
 }
 
 /// Which side of its text point the text lies: a leader pointing left often holds the right-hand end of its text,

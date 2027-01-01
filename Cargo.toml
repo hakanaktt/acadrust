@@ -20,7 +20,7 @@ import = ["dep:quick-xml", "dep:serde_json"]
 # Pure scene compiler + SHX stroke geometry (no fontdue/image).
 render-compile = ["dep:earcut"]
 # Full scene compiler + TTF/image helpers (existing behavior).
-render = ["render-compile", "dep:fontdue", "dep:image"]
+render = ["render-compile", "dep:fontdue", "dep:image", "dep:ttf-parser"]
 # The wgpu draw path (`Renderer`, `render_rgba`) on top of the compiler.
 gpu = ["render", "dep:wgpu", "dep:pollster"]
 # GLB (binary glTF 2.0) export of 3D solids and meshes, built on the scene compiler.
@@ -83,7 +83,10 @@ wgpu = { version = "30", optional = true }
 pollster = { version = "0.4", optional = true }
 earcut = { version = "0.4.11", optional = true }
 fontdue = { version = "0.9", optional = true }
-image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "gif", "tiff", "bmp"] }
+# The `name` and `cmap` tables of TrueType files, for the family index. The
+# version fontdue brings in.
+ttf-parser = { version = "0.25", optional = true, default-features = false }
+image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "gif", "tiff", "bmp", "tga"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 memmap2 = "0.9"
@@ -114,6 +117,10 @@ required-features = ["civil"]
 
 [[example]]
 name = "render_view"
+required-features = ["gpu"]
+
+[[example]]
+name = "dwg2png"
 required-features = ["gpu"]
 
 [[example]]

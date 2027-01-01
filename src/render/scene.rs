@@ -41,6 +41,8 @@ pub enum DrawPath {
     ///
     /// The endpoints are intentionally excluded from scene extents because
     /// they are synthetic and must not dominate `View::zoom_extents`.
+    /// A ray is two points, starting at its base point; a construction line
+    /// is three, its base point between the two far ends.
     Infinite,
 }
 
@@ -56,6 +58,9 @@ pub struct Style {
     pub layer: String,
     /// `true` when the resolved ACI is 7. The pixel is the contrast color
     /// against the view background. `rgb` is the dark-background value.
+    /// Always `false` in a layout compiled with a paper style
+    /// ([`CompileOptions::paper`](super::CompileOptions::paper)): the colour
+    /// is then settled against the paper.
     pub aci7: bool,
     pub rgb: [u8; 3],
     /// 0 is fully transparent, 1 is opaque.
@@ -102,7 +107,9 @@ pub struct Fill {
     pub style: Arc<Style>,
     pub source: EntityRef,
     pub path: DrawPath,
-    /// Paint the view background. Wipeouts use this so they cover earlier fills.
+    /// Paint the view background. Wipeouts and text background masks use
+    /// this: they erase what has a lower [`order`](Self::order), whatever its
+    /// kind, and nothing that has a higher one.
     pub background: bool,
     /// One RGB triple per triangle vertex. Empty means `style` colors the fill.
     pub vertex_rgb: Vec<[u8; 3]>,
@@ -195,24 +202,35 @@ pub struct Stroke {
 /// holds `((phase + s) / stretch) mod period`, where `period` is the sum of the
 /// absolute element lengths of [`Scene::patterns`]`[pattern]`.
 /// [`pattern_runs`](super::pattern_runs) is the reference expansion.
+///
+/// The stroke is the patterned part of its curve. An open curve starts and
+/// ends with a dash (AutoCAD alignment A), lengthened where the repeats that
+/// fit leave room: that part of each end dash is a solid stroke of its own
+/// beside the patterned one (see
+/// [`LinetypeMode::Pattern`](super::LinetypeMode::Pattern)).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StrokePattern {
     /// Index into [`Scene::patterns`].
     pub pattern: u32,
-    /// Factor from pattern lengths to arc length. The compiler fits a whole
-    /// number of repeats on the curve it emits (AutoCAD alignment A):
-    /// `length / (repeats * period)`.
+    /// Factor from pattern lengths to arc length. 1 on an open curve, whose
+    /// pattern keeps its lengths. Round a closed curve (a circle, a closed
+    /// polyline with linetype generation) the compiler fits a whole number
+    /// of repeats: `length / (repeats * period)`.
     pub stretch: f64,
     /// Arc length added to `s` before the pattern lookup, always in
-    /// `[0, period * stretch)`. Zero for a curve as emitted. A piece cut out
-    /// of a curve (by a viewport or a clip boundary) adds the arc length of
-    /// its start along that curve, reduced to one period, so its dashes stay
+    /// `[0, period * stretch)`. Zero where the stroke starts with the
+    /// pattern: a closed curve, and an open one whose first dash is whole or
+    /// lengthened. An open curve whose first dash is cut by its start has the
+    /// length cut off, at most half of that dash. A piece cut out of a
+    /// stroke (by a viewport or a clip boundary) adds the arc length of its
+    /// start along that stroke, reduced to one period, so its dashes stay
     /// where they were.
     pub phase: f64,
 }
 
 /// A graphical entity that does not yet have its dedicated arm, or text with
-/// characters its font has no shape for (they draw nothing).
+/// characters no font had a shape for: an SHX font draws its question mark
+/// for them, a TrueType face its missing-glyph box.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FallbackEntry {
     pub kind: String,
@@ -228,14 +246,39 @@ pub struct SkippedEntity {
 }
 
 /// A TrueType run. The atlas is built when the scene is prepared for a view.
+///
+/// A renderer sets the characters of [`text`](Self::text) one after another
+/// from left to right, each by its own advance in the face
+/// [`font`](Self::font) names: there is no kerning and no shaping. The bytes
+/// of that face are in the scene ([`Scene::font`]); no font file needs to be
+/// opened to draw a run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlyphRun {
+    /// The characters in the order they are drawn, from left to right.
+    /// Hebrew, which a drawing stores in the order it is read, is already
+    /// turned (numbers and Latin words in it keep their own order); Arabic
+    /// is left as stored, since its letters would also need their contextual
+    /// forms.
     pub text: String,
+    /// The point the run is justified at by `horizontal` and `vertical`.
+    /// Aligned and fit text, middle text and bottom text are settled by the
+    /// compiler, which has the font: their run starts at `anchor` on its
+    /// baseline (`horizontal` 0 or, for middle text, 1; `vertical` 0), with
+    /// the fitted `height` and `width_factor`.
     pub anchor: Vector3,
     pub rotation: f64,
+    /// The AutoCAD text height: the height of the font's capitals, as for
+    /// SHX text (a TEXT of height 1 draws an `H` 1 high). The em the run is
+    /// drawn at is `height / cap_ratio`, where `cap_ratio` is the height of
+    /// the font's `H` as a part of its em (0.7 for a font without one), so
+    /// a character advances by its advance in ems times that em and times
+    /// `width_factor`.
     pub height: f64,
     pub width_factor: f64,
+    /// Justification about `anchor`: 0 left, 1 centre, 2 right.
     pub horizontal: u8,
+    /// Justification about `anchor`: 0 baseline, 2 middle of the capitals,
+    /// 3 top of the capitals.
     pub vertical: u8,
     pub normal: Vector3,
     /// World-space unit vectors for the text's local X/Y axes. These preserve
@@ -245,11 +288,14 @@ pub struct GlyphRun {
     pub oblique: f64,
     pub backward: bool,
     pub upside_down: bool,
-    /// File name of the font that was resolved, lower case, for example
-    /// `"arial.ttf"`. Look the bytes up in [`Scene::fonts`] or in your own store.
+    /// The face that draws the run: the file name of the font that was
+    /// resolved, lower case, for example `"arial.ttf"`, and `#<index>` after
+    /// it for a later face of a collection (`"msgothic.ttc#1"`).
+    /// [`Scene::font`] gives its bytes and the index.
     pub font: String,
-    /// Path of the font on disk. Empty when the font came from
-    /// [`CompileOptions::font_files`](super::CompileOptions::font_files).
+    /// Where the font was read from, for a message to the user. Empty when
+    /// the bytes were given in memory. A renderer does not need to open it:
+    /// [`Scene::fonts`] holds the bytes.
     pub font_path: std::path::PathBuf,
     pub rgb: [u8; 3],
     pub aci7: bool,
@@ -301,15 +347,36 @@ pub struct Scene {
     pub pictures: Vec<Picture>,
     pub fallbacks: Vec<FallbackEntry>,
     pub skipped: Vec<SkippedEntity>,
-    /// TrueType fonts that glyph runs use and that came from
-    /// [`CompileOptions::font_files`](super::CompileOptions::font_files),
-    /// keyed by [`GlyphRun::font`].
+    /// Every TrueType, OpenType or collection file that glyph runs use, keyed
+    /// by [`GlyphRun::font`], wherever it came from: bytes given in
+    /// [`CompileOptions::font_files`](super::CompileOptions::font_files) or a
+    /// [`FontLibrary`](super::FontLibrary), and files read from a folder.
+    ///
+    /// The bytes are the ones the compile parsed, shared and not copied: with
+    /// a [`FontLibrary`](super::FontLibrary) every scene compiled from it
+    /// holds the same `Arc`. Two faces of one collection are two entries of
+    /// the same bytes. [`Scene::font`] looks a run's face up.
+    ///
+    /// These bytes are all a renderer needs: the built-in one parses each
+    /// face from them in place, once for all its prepares, and never opens
+    /// [`GlyphRun::font_path`].
     pub fonts: Vec<(String, Arc<[u8]>)>,
-    /// File names of fonts a text style asked for that were found neither in
-    /// `font_files` nor in `font_dirs`. Their text is drawn with the stroke font,
-    /// except for shape files: complex linetypes leave those shapes out and keep
+    /// Fonts a text style asked for that were not found, by file name in
+    /// lower case, or by family for a TrueType style without a file. Their
+    /// text is drawn with what [`Self::font_substitutions`] names, or with
+    /// the built-in stroke font when it names nothing for them. Shape files
+    /// are never replaced: complex linetypes leave those shapes out and keep
     /// their dashes, or draw continuous when only dots and gaps would be left.
     pub missing_fonts: Vec<String>,
+    /// What was drawn instead of a font: the name a style asked for, as in
+    /// [`Self::missing_fonts`], and the file that stood in, by its file name
+    /// in lower case. Lists the fonts replaced through
+    /// [`CompileOptions::font_map`](super::CompileOptions::font_map), a
+    /// family with the same advances or of the same kind, and
+    /// [`CompileOptions::fallback_font`](super::CompileOptions::fallback_font);
+    /// and, under the name of the face that lacked them, each face that drew
+    /// single characters of its runs. The built-in stroke font is not listed.
+    pub font_substitutions: Vec<(String, String)>,
     pub visual_style: ResolvedVisualStyle,
     /// Provisional model-space pixels per millimetre of lineweight.
     /// Replaced when the AutoCAD lineweight chart is calibrated.
@@ -327,9 +394,26 @@ pub struct Scene {
     /// scale, and the viewport. Positive is a dash, negative a gap, zero a dot.
     /// Empty with [`LinetypeMode::Cut`](super::LinetypeMode::Cut).
     pub patterns: Vec<Vec<f64>>,
+    /// The sheet of the layout that was compiled: where its paper and its
+    /// printable area lie in the layout's coordinates. `None` in model space
+    /// and for a layout whose plot settings give no paper size.
+    pub paper: Option<super::paper::Paper>,
 }
 
 impl Scene {
+    /// The bytes of the face a glyph run names in [`GlyphRun::font`], and the
+    /// index of the face in them: 0 unless the file is a collection. The
+    /// bytes are shared, so a renderer parses them in place, for example with
+    /// `fontdue::Font::from_bytes(&bytes[..], settings)`.
+    pub fn font(&self, name: &str) -> Option<(&Arc<[u8]>, u32)> {
+        let (_, bytes) = self.fonts.iter().find(|(key, _)| key == name)?;
+        let index = name
+            .rsplit_once('#')
+            .and_then(|(_, index)| index.parse().ok())
+            .unwrap_or(0);
+        Some((bytes, index))
+    }
+
     pub fn bounds_min_max(&self) -> Option<(Vector3, Vector3)> {
         let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
         let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -378,7 +462,7 @@ impl Scene {
             let width = glyph.height
                 * glyph.width_factor.abs()
                 * glyph.text.chars().count().max(1) as f64
-                * 0.6;
+                * RUN_ADVANCE;
             for point in [
                 glyph.anchor + glyph.axis_x * width,
                 glyph.anchor + glyph.axis_x * width + glyph.axis_y * glyph.height,
@@ -464,7 +548,7 @@ impl Scene {
 
         for glyph in &self.glyphs {
             let characters = glyph.text.chars().count().max(1) as f64;
-            let run_width = glyph.height * glyph.width_factor.abs() * characters * 0.6;
+            let run_width = glyph.height * glyph.width_factor.abs() * characters * RUN_ADVANCE;
             let (start, end) = match glyph.horizontal {
                 1 | 4 => (-run_width * 0.5, run_width * 0.5),
                 2 => (-run_width, 0.0),
@@ -529,6 +613,12 @@ impl Scene {
         best.map(|(source, _)| source)
     }
 }
+
+/// Advance of an average character of a [`GlyphRun`] in text heights, for
+/// the extents and the pick box of a run whose font is not at hand: 0.6 of
+/// an em that is `height / cap_ratio` high, the capitals being about 0.72 of
+/// it.
+const RUN_ADVANCE: f64 = 0.6 / 0.72;
 
 fn include(min: &mut Vector3, max: &mut Vector3, point: Vector3) {
     min.x = min.x.min(point.x);

@@ -56,6 +56,21 @@ fn sheet() -> Sheet {
 }
 
 impl Sheet {
+    fn show_all(&mut self, visible: bool) {
+        let layout = self
+            .doc
+            .objects
+            .values()
+            .find_map(|o| match o {
+                ObjectType::Layout(l) if l.name == "Layout1" => Some(l.handle),
+                _ => None,
+            })
+            .unwrap();
+        let mut flag = ExtendedDataRecord::new("AcadAnnoAV");
+        flag.add_value(XDataValue::Integer16(i16::from(visible)));
+        self.doc.set_object_xdata_record(layout, flag);
+    }
+
     fn show_at(&mut self, scale: Handle) -> Scene {
         self.doc.set_viewport_annotation_scale(self.viewport, scale);
         let options = CompileOptions {
@@ -208,6 +223,7 @@ fn centred_text_is_centred_on_its_representations_alignment_point() {
 #[test]
 fn an_object_without_the_viewports_scale_is_left_out() {
     let mut sheet = sheet();
+    sheet.show_all(false);
     let (s500, s2000) = (sheet.s500, sheet.s2000);
     let owner = sheet.annotative(text(100.0, 100.0), vec![(s500, text_kind(100.0, 100.0, 0.0))]);
     assert!(!points(&sheet.show_at(s500), owner).is_empty());
@@ -219,18 +235,7 @@ fn a_layout_showing_all_annotative_objects_draws_the_default_representation() {
     let mut sheet = sheet();
     let (s500, s2000) = (sheet.s500, sheet.s2000);
     let owner = sheet.annotative(text(100.0, 100.0), vec![(s500, text_kind(100.0, 100.0, 0.0))]);
-    let layout = sheet
-        .doc
-        .objects
-        .values()
-        .find_map(|o| match o {
-            ObjectType::Layout(l) if l.name == "Layout1" => Some(l.handle),
-            _ => None,
-        })
-        .unwrap();
-    let mut flag = ExtendedDataRecord::new("AcadAnnoAV");
-    flag.add_value(XDataValue::Integer16(1));
-    sheet.doc.set_object_xdata_record(layout, flag);
+    sheet.show_all(true);
     let (low, high) = extent(&sheet.show_at(s2000), owner);
     assert!((high.y - low.y - 2.0).abs() < 0.5, "as stored: {low:?} {high:?}");
 }
@@ -238,6 +243,7 @@ fn a_layout_showing_all_annotative_objects_draws_the_default_representation() {
 #[test]
 fn a_scale_matches_by_name_and_ratio_not_by_handle() {
     let mut sheet = sheet();
+    sheet.show_all(false);
     let s500 = sheet.s500;
     let owner = sheet.annotative(text(100.0, 100.0), vec![(s500, text_kind(100.0, 100.0, 0.0))]);
     let same = scale(&mut sheet.doc, "1:500", 0.5);
@@ -573,7 +579,8 @@ fn a_leaders_dimscale_override_does_not_size_its_arrow() {
     let owner = sheet.annotative(EntityType::Leader(Box::new(leader)), vec![(s500, context)]);
     let (low, high) = extent(&sheet.show_at(s500), owner);
     let height = high.y - low.y;
-    assert!(height > 0.9 && height < 1.4, "arrow 4 x 0.5: {low:?} {high:?}");
+    // A closed filled arrow is one third as wide as it is long.
+    assert!((height - 2.0 / 3.0).abs() < 1e-9, "arrow 4 x 0.5: {low:?} {high:?}");
 }
 
 #[test]
