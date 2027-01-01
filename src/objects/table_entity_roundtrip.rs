@@ -555,6 +555,7 @@ fn merge_contents(table: &mut Table, content: &Table) {
             .clone_from(&source_row.custom_data_items);
         for (cell, source) in row.cells.iter_mut().zip(&source_row.cells) {
             cell.style_id = source.style_id;
+            cell.geometry_handle = source.geometry_handle.or(cell.geometry_handle);
             cell.empty_style_type = source.empty_style_type;
             cell.tooltip.clone_from(&source.tooltip);
             cell.state |= source.state;

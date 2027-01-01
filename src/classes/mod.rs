@@ -430,7 +430,7 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
             "ACAD Express Tools",
             true,
         ),
-        ("RTEXT", "AcDbRText", 127, "ACAD Express Tools", true),
+        ("RTEXT", "RText", 127, "ACAD Express Tools", true),
         (
             "POSITIONMARKER",
             "AcDbGeoPositionMarker",

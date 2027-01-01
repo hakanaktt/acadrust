@@ -12365,6 +12365,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    /// The block that shows a cell of several contents.
+    fn cell_picture(&self, cell: &TableCell) -> Option<Handle> {
+        cell.geometry_handle
+            .filter(|h| cell.contents.len() > 1 && self.block_record_names.contains_key(h))
+    }
+
     fn write_table_modern_cell_dxf(&mut self, cell: &TableCell) -> Result<()> {
         self.writer.write_string(300, "CELL")?;
         self.writer.write_string(1, "LINKEDTABLEDATACELL_BEGIN")?;
@@ -12402,7 +12408,20 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // A DXF file keeps where each cell's content sits in the table's
         // geometry object, never in the content object's cells (a cell
         // holding it here makes the file unreadable to other applications).
-        self.writer.write_i32(91, 0)?;
+        // Only the block that shows several contents is named here, as
+        // AutoCAD does.
+        match self.cell_picture(cell) {
+            Some(picture) => {
+                self.writer.write_i32(91, 1)?;
+                self.writer.write_i32(91, cell.geometry_data_flag)?;
+                self.writer.write_double(40, cell.geometry_width_with_gap)?;
+                self.writer
+                    .write_double(41, cell.geometry_height_with_gap)?;
+                self.writer.write_handle(330, picture)?;
+                self.writer.write_i32(92, 0)?;
+            }
+            None => self.writer.write_i32(91, 0)?,
+        }
         self.writer.write_string(309, "TABLECELL_END")?;
         Ok(())
     }
@@ -12814,6 +12833,18 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         merged_range: Option<&CellRange>,
         merged: bool,
     ) -> Result<()> {
+        // ACAD_TABLE has one content per cell: a cell of several is a block
+        // cell of the block that shows them.
+        let picture = self
+            .cell_picture(cell)
+            .filter(|_| self.dxf_version >= DxfVersion::AC1021)
+            .map(|block| TableCell {
+                cell_type: CellType::Block,
+                block_scale: 1.0,
+                contents: vec![CellContent::block(block)],
+                ..cell.clone()
+            });
+        let cell = picture.as_ref().unwrap_or(cell);
         // Cell type
         self.writer.write_i16(171, cell.cell_type as i16)?;
 
