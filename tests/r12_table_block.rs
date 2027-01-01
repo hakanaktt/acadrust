@@ -73,7 +73,7 @@ fn a_drawn_table_is_a_reference_to_its_block() {
     assert_eq!(types, ["INSERT"]);
     let insert = &entities[0].1;
     assert_eq!(group(insert, "2"), Some("*T1"));
-    let number = |code| group(insert, code).and_then(|v| v.parse::<f64>().ok());
+    let number = |code| -> Option<f64> { group(insert, code)?.parse().ok() };
     assert_eq!((number("10"), number("20")), (Some(10.0), Some(20.0)));
     assert_eq!(number("50"), None);
 }
