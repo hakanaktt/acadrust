@@ -203,6 +203,11 @@ members and mass elements. Each takes the style given, or the drawing's
 go in at once, all or none. `add_member_style` adds a member style with a
 section of its own.
 
+`ArchObject::SectionLine` is the line of a section or an elevation and
+`ArchObject::Section` its picture, whose lines the caller works out.
+`set_sectioned_objects` names the objects a line shows, `set_section_segments`
+gives a picture other lines.
+
 ```rust
 use acadrust::classes::aec::arch::{add_arch_objects, ArchObject, ArchPlace, NewArchObject};
 use acadrust::types::Vector3;
