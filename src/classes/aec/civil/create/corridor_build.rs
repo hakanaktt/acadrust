@@ -56,7 +56,8 @@ pub struct CorridorBuild {
     pub extents: [Vector3; 2],
 }
 
-/// The closing run of a built corridor after its box.
+/// The closing run of a built corridor after its box: BL 0, a count of 1, and
+/// for that one the references [`closing_references`] gives.
 const BUILT_END: &str = "10010000000110100001011111000000100";
 /// The word 16 of an applied subassembly, without items.
 const NO_ITEMS: i32 = 0x8004_0000_u32 as i32;
@@ -537,7 +538,22 @@ fn lines(doc: &CadDocument, v: &mut Record, build: &CorridorBuild) -> Result<(),
         return Err(invalid("the box around the corridor is not finite"));
     }
     v.tail = BUILT_END.bytes().map(|b| b == b'1').collect();
+    closing_references(v);
     Ok(())
+}
+
+/// The references the closing run counts: a hard and a soft one to the
+/// alignment of the baseline (24 of 24 corridors the application built). The
+/// application does not open a drawing whose record lacks them (#2031).
+// ponytail: all 24 have one baseline. What a corridor of several counts is not
+// measured: the references the application gave it stay, a new one gets those
+// of its first baseline, for the count of 1 it is written with.
+fn closing_references(v: &mut Record) {
+    if v.tail_refs.is_empty() || v.baselines.len() == 1 {
+        let line = &v.baselines[0];
+        let along = if line.alignment.0 != 0 { line.alignment.0 } else { line.feature_line.0 };
+        v.tail_refs = vec![Reference(along, HARD), Reference(along, SOFT)];
+    }
 }
 
 /// The feature line styles a code set gives: for the codes it does not

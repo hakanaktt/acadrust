@@ -299,6 +299,10 @@ fn a_corridor_is_built_and_built_again() {
         // One line where the regions meet, its codes those of the points.
         let v = read(arch(&doc, h).unwrap()).unwrap();
         assert_eq!(v.codes.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Crown", "ETW"]);
+        // The closing run counts one alignment, and the record names it (#2031).
+        let along = def.baselines[0].alignment;
+        assert_eq!(v.tail_refs, [Reference(along, HARD), Reference(along, SOFT)]);
+        assert!(arch(&doc, h).unwrap().typed_handles().ends_with(&[(along, HARD), (along, SOFT)]));
         // The regions share the station 40.
         assert_eq!(v.baselines[0].lines.iter().map(|l| l.runs.iter().map(Vec::len).collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![10], vec![10, 10]]);
         let ids = [v.baselines[0].id, v.baselines[0].regions[0].id];
