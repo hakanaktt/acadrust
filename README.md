@@ -1,4 +1,9 @@
-# acadrust
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hakanaktt/acadrust/main/assets/logo/acadrust-dark.svg">
+    <img src="https://raw.githubusercontent.com/hakanaktt/acadrust/main/assets/logo/acadrust.svg" alt="acadrust" width="420">
+  </picture>
+</h1>
 
 [![CI](https://github.com/hakanaktt/acadrust/actions/workflows/ci.yml/badge.svg)](https://github.com/hakanaktt/acadrust/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/acadrust.svg)](https://crates.io/crates/acadrust)

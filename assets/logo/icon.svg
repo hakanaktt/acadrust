@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200" role="img">
+  <title>acadrust</title>
+  <rect width="200" height="200" fill="#faf7f1"/>
+  <g transform="translate(29.2 40) scale(1.2)" fill="none" stroke="#bf5228" stroke-width="4.8">
+    <path d="M94 22.6A51 51 0 1 0 94 77.4ZM23.5 50a27.5 27.5 0 1 1 55 0a27.5 27.5 0 1 1 -55 0ZM94 0H118V100H94Z"/>
+    <path d="M0 49.4L50.4 -1M2.9 67.1L23.8 46.3M47.3 22.8L68.1 1.9M10.1 80.5L27.1 63.6M64.6 26.1L81.5 9.1M20.5 90.9L37.4 73.9M74.9 36.4L91.9 19.5M33.9 98.1L54.7 77.2M78.2 53.7L94 38M51.6 101L94 58.6"/>
+    <path d="M97.3 0L118 20.7M94 17.3L118 41.3M94 38L118 62M94 58.6L118 82.6M94 79.3L114.7 100"/>
+  </g>
+</svg>
