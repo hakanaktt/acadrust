@@ -107,10 +107,17 @@ fn check_vertical_spline(arc: Ellipse) {
 
 #[test]
 fn coincident_parameters_and_whole_turns_keep_the_full_ellipse() {
-    for start in [-TAU, 0.0, TAU, 2.0 * TAU] {
+    for (start, end) in [
+        (-TAU, 0.0),
+        (0.0, 0.0),
+        (TAU, 0.0),
+        (2.0 * TAU, 0.0),
+        // The difference can be just short of a full turn after rounding.
+        (11.0 * FRAC_PI_2, 7.0 * FRAC_PI_2),
+    ] {
         let mut ellipse = vertical_arc();
         ellipse.start_parameter = start;
-        ellipse.end_parameter = 0.0;
+        ellipse.end_parameter = end;
         let bounds = ellipse.bounding_box();
         close(bounds.min, Vector3::new(6.0, 20.0, 28.0));
         close(bounds.max, Vector3::new(14.0, 20.0, 32.0));
