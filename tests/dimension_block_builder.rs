@@ -249,6 +249,38 @@ fn angular_three_points() {
     }
 }
 
+/// The arc point on Defpoints stands a third along the arc, and on the other
+/// half when the text was moved to the first one (#1496).
+#[test]
+fn angular_arc_point() {
+    // (text moved to this angle, the arc point's angle), degrees of a 45° arc
+    for (text, expected) in [(None, 15.0f64), (Some(10.0f64), 30.0), (Some(-10.0), 30.0), (Some(35.0), 15.0)] {
+        let mut doc = drawing();
+        let mut two = DimensionAngular2Ln::new(point(0.0, 0.0), point(20.0, 0.0), point(12.0, 12.0));
+        two.dimension_arc = point(9.0, 3.0);
+        let mut three = DimensionAngular3Pt::new(point(0.0, 0.0), point(20.0, 0.0), point(12.0, 12.0));
+        three.definition_point = point(9.0, 3.0);
+        for mut dim in [Dimension::Angular2Ln(two), Dimension::Angular3Pt(three)] {
+            if let Some(text) = text {
+                let (sin, cos) = text.to_radians().sin_cos();
+                dim.base_mut().text_middle_point = point(9.0 * cos, 9.0 * sin);
+                dim.base_mut().text_user_positioned = true;
+            }
+            let dimension = add(&mut doc, EntityType::Dimension(Box::new(dim)));
+            let name = doc.build_dimension_block(dimension).unwrap();
+            let (sin, cos) = expected.to_radians().sin_cos();
+            let at = point(cos, sin) * 90f64.sqrt();
+            assert!(
+                doc.entities_in_block(&name).any(|entity| matches!(
+                    entity,
+                    EntityType::Point(p) if p.location.distance(&at) < 1e-9
+                )),
+                "text {text:?}"
+            );
+        }
+    }
+}
+
 /// Exploding a three-point angle that has no block yet gives its arc and
 /// arrows too, not only the rays and the text (#1657).
 #[test]

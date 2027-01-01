@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **`build_dimension_block`: the arc point of an angular dimension stands where ACAD puts it** - a third of the arc from its start, or two thirds when the text was moved to the first half; it was the middle (#1496).
 - **DWG/DXF: the first text of a layer's `AcAecLayerStandard` data is kept** - it is the name of the layer standard (`NCSv2`), and a DXF, and a DWG with a changed description, were written with an empty one (#2028).
 - **DWG R12: a linear dimension keeps its oblique angle** - it was lost in a save with nothing changed (#2028).
 - **DWG: a block is saved in the order of `BlockRecord::entity_handles`** - a changed order was dropped as long as the block had the same members (#2028).

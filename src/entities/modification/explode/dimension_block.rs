@@ -104,17 +104,15 @@ pub(crate) fn dimension_block_entities(
     let points: Vec<Vector3> = match &dim {
         Dimension::Linear(d) => vec![d.first_point, d.second_point, d.definition_point],
         Dimension::Aligned(d) => vec![d.first_point, d.second_point, d.definition_point],
-        // ACAD keeps its own arc point, on the arc halfway between the lines.
         Dimension::Angular2Ln(d) => vec![
-            AngularFrame::of(d).map_or(d.dimension_arc, |frame| frame.at(frame.start + frame.sweep * 0.5)),
+            AngularFrame::of(d).map_or(d.dimension_arc, |frame| frame.arc_point(base)),
             d.first_point,
             d.angle_vertex,
             d.second_point,
             d.definition_point,
         ],
         Dimension::Angular3Pt(d) => vec![
-            AngularFrame::of_points(d)
-                .map_or(d.definition_point, |frame| frame.at(frame.start + frame.sweep * 0.5)),
+            AngularFrame::of_points(d).map_or(d.definition_point, |frame| frame.arc_point(base)),
             d.first_point,
             d.second_point,
             d.angle_vertex,
@@ -475,6 +473,16 @@ impl AngularFrame {
 
     fn at(&self, angle: f64) -> Vector3 {
         self.vertex + Vector3::new(angle.cos(), angle.sin(), 0.0) * self.radius
+    }
+
+    /// The arc point ACAD draws on Defpoints: a third of the arc from its
+    /// start, or two thirds when the text was moved to the first half.
+    fn arc_point(&self, base: &DimensionBase) -> Vector3 {
+        let middle = self.start + self.sweep * 0.5;
+        let text = base.text_middle_point - self.vertex;
+        let off_middle = (text.y.atan2(text.x) - middle + PI).rem_euclid(2.0 * PI) - PI;
+        let before = base.text_user_positioned && off_middle < -1.0e-6;
+        self.at(self.start + self.sweep * if before { 2.0 } else { 1.0 } / 3.0)
     }
 }
 
