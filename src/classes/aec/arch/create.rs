@@ -165,7 +165,40 @@ const ARCH_LAYERS: &[ArchLayer] = &[
         color: 52,
         line_weight: 35,
     },
+    ArchLayer {
+        name: "S-Grid",
+        color: 132,
+        line_weight: 25,
+    },
+    ArchLayer {
+        name: "A-Clng-Grid",
+        color: 51,
+        line_weight: 25,
+    },
+    ArchLayer {
+        name: "A-Mass",
+        color: 52,
+        line_weight: 35,
+    },
 ];
+
+/// The layer `name`, added with its standard colour and weight when the
+/// drawing does not have it.
+pub(super) fn ensure_layer(document: &mut CadDocument, name: &str) -> Result<(String, Handle), DxfError> {
+    if let Some(layer) = document.layers.get(name) {
+        return Ok((layer.name.clone(), layer.handle));
+    }
+    let mut layer = Layer::new(name);
+    if let Some(known) = ARCH_LAYERS.iter().find(|layer| layer.name == name) {
+        layer.color = Color::from_index(known.color);
+        layer.line_weight = LineWeight::from_value(known.line_weight);
+    }
+    layer.set_handle(document.allocate_handle());
+    let handle = layer.handle;
+    document.layers.add(layer).map_err(|error| invalid(&error.to_string()))?;
+    Ok((name.to_string(), handle))
+}
+
 
 fn default_layer(kind: ArchKind) -> Result<&'static ArchLayer, DxfError> {
     let name = match kind {
@@ -200,25 +233,7 @@ fn ensure_entity_layer(
                 .unwrap_or_else(|| name.to_string())
         }
     };
-    if let Some(existing) = document.layers.get(&name) {
-        document
-            .header
-            .current_layer_name
-            .clone_from(&existing.name);
-        document.header.current_layer_handle = existing.handle;
-        return Ok((existing.name.clone(), existing.handle));
-    }
-    let mut layer = Layer::new(&name);
-    if let Some(known) = ARCH_LAYERS.iter().find(|layer| layer.name == name) {
-        layer.color = Color::from_index(known.color);
-        layer.line_weight = LineWeight::from_value(known.line_weight);
-    }
-    layer.set_handle(document.allocate_handle());
-    let handle = layer.handle;
-    document
-        .layers
-        .add(layer)
-        .map_err(|error| invalid(&error.to_string()))?;
+    let (name, handle) = ensure_layer(document, &name)?;
     document.header.current_layer_name = name.clone();
     document.header.current_layer_handle = handle;
     Ok((name, handle))
