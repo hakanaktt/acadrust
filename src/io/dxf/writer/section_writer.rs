@@ -12844,7 +12844,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             .map(|block| TableCell {
                 cell_type: CellType::Block,
                 block_scale: 1.0,
-                contents: vec![table::CellContent::block(block)],
+                contents: vec![CellContent::block(block)],
                 ..cell.clone()
             });
         let cell = picture.as_ref().unwrap_or(cell);
