@@ -811,19 +811,50 @@ fn loop_parents(loops: &[LoopGeometry]) -> Vec<Option<usize>> {
             .abs()
             * 0.5
     };
-    loops
-        .iter()
+    let areas: Vec<f64> = loops.iter().map(area).collect();
+    let samples: Vec<Vector2> = loops.iter().map(|l| l.polygon[0]).collect();
+    loops_around(&samples, loops)
+        .into_iter()
         .enumerate()
-        .map(|(index, l)| {
-            let sample = l.polygon[0];
-            loops
-                .iter()
-                .enumerate()
-                .filter(|&(other, candidate)| other != index && point_in_polygon(sample, &candidate.polygon))
-                .min_by(|a, b| area(a.1).partial_cmp(&area(b.1)).unwrap_or(std::cmp::Ordering::Equal))
-                .map(|(other, _)| other)
+        .map(|(index, around)| {
+            around
+                .into_iter()
+                .filter(|&other| other != index)
+                .min_by(|&a, &b| areas[a].partial_cmp(&areas[b]).unwrap_or(std::cmp::Ordering::Equal))
         })
         .collect()
+}
+
+/// The loops that contain each of `points`, lowest index first.
+///
+/// The points are taken in their order along the wider side of the hatch, with only the loops
+/// at hand that reach that far: testing every loop against every point took the square of their
+/// number (#2080).
+fn loops_around(points: &[Vector2], loops: &[LoopGeometry]) -> Vec<Vec<usize>> {
+    let mut whole = Bounds::empty();
+    for l in loops {
+        whole.add(Vector2::new(l.reach[0], l.reach[1]));
+        whole.add(Vector2::new(l.reach[2], l.reach[3]));
+    }
+    let axis = usize::from(whole.max.y - whole.min.y > whole.max.x - whole.min.x);
+    let along = |p: usize| if axis == 0 { points[p].x } else { points[p].y };
+    let mut order: Vec<usize> = (0..points.len()).collect();
+    order.sort_by(|&a, &b| along(a).total_cmp(&along(b)));
+    let mut waiting: Vec<usize> = (0..loops.len()).collect();
+    waiting.sort_by(|&a, &b| loops[a].reach[axis].total_cmp(&loops[b].reach[axis]));
+    let mut waiting = waiting.into_iter().peekable();
+    let mut open: Vec<usize> = Vec::new();
+    let mut around = vec![Vec::new(); points.len()];
+    for p in order {
+        let at = along(p);
+        while let Some(l) = waiting.next_if(|&l| loops[l].reach[axis] <= at) {
+            open.push(l);
+        }
+        open.retain(|&l| loops[l].reach[axis + 2] >= at);
+        around[p] = open.iter().copied().filter(|&l| loops[l].contains(points[p])).collect();
+        around[p].sort_unstable();
+    }
+    around
 }
 
 fn inside_fill(point: Vector2, loops: &[LoopGeometry], parents: &[Option<usize>], style: HatchStyleType) -> bool {
@@ -881,28 +912,27 @@ fn point_segment_distance(p: Vector2, a: Vector2, b: Vector2) -> f64 {
 /// exact area (arcs and elliptic arcs integrated, splines finely sampled),
 /// with islands subtracted according to the hatch style.
 pub(crate) fn hatch_area(hatch: &Hatch) -> Option<f64> {
-    let loops: Vec<(f64, Vec<Vector2>)> = hatch
+    let (areas, loops): (Vec<f64>, Vec<LoopGeometry>) = hatch
         .paths
         .iter()
         .filter_map(|path| {
             let polygon = path_polygon(path, &mut Bounds::empty());
-            (polygon.len() >= 3).then(|| (loop_area(path).abs(), polygon))
+            (polygon.len() >= 3).then(|| (loop_area(path).abs(), LoopGeometry::new(polygon)))
         })
-        .collect();
+        .unzip();
     if loops.is_empty() {
         return None;
     }
-    let total = loops
-        .iter()
-        .enumerate()
-        .map(|(i, (area, polygon))| {
-            let depth = loops
-                .iter()
-                .enumerate()
-                .filter(|(j, (outer, outer_polygon))| {
-                    *j != i && *outer > *area && loop_inside(polygon, outer_polygon)
-                })
-                .count();
+    // A loop lies inside another when a point well inside it does: neighbouring loops that
+    // share an edge overlap only along it, so a corner can fall a drafting tolerance inside
+    // the other loop.
+    let insides: Vec<Vector2> = loops.iter().map(|l| interior_point(&l.polygon)).collect();
+    let total = loops_around(&insides, &loops)
+        .into_iter()
+        .zip(&areas)
+        .map(|(around, area)| {
+            // The loop itself is not larger than itself.
+            let depth = around.into_iter().filter(|&outer| areas[outer] > *area).count();
             let sign = match (hatch.style, depth) {
                 (_, 0) => 1.0,
                 (HatchStyleType::Ignore, _) => 0.0,
@@ -1015,13 +1045,6 @@ fn edge_integral(edge: &BoundaryEdge) -> Option<(f64, Vector2, Vector2)> {
     })
 }
 
-/// Whether loop `inner` lies inside loop `outer`, judged at a point well
-/// inside `inner`: neighbouring loops that share an edge overlap only along
-/// it, so a corner can fall a drafting tolerance inside the other loop.
-fn loop_inside(inner: &[Vector2], outer: &[Vector2]) -> bool {
-    point_in_polygon(interior_point(inner), outer)
-}
-
 /// The middle of the widest span of `poly` along the horizontal line through
 /// the middle of its bounding box.
 fn interior_point(poly: &[Vector2]) -> Vector2 {
@@ -1079,6 +1102,44 @@ mod tests {
                 _ => panic!("expected only LINEs"),
             })
             .collect()
+    }
+
+    /// Separate, nested and overlapping loops: the sweep finds for each point the loops that a
+    /// test of every loop finds, whichever way the hatch is the longer.
+    #[test]
+    fn loops_around_are_the_ones_every_loop_gives() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for (wide, high) in [(1000.0, 50.0), (50.0, 1000.0)] {
+            let loops: Vec<LoopGeometry> = (0..300)
+                .map(|_| {
+                    let (x, y) = ((next() * wide).floor(), (next() * high).floor());
+                    let size = 1.0 + (next().powi(4) * 200.0).floor();
+                    LoopGeometry::new(vec![
+                        Vector2::new(x, y),
+                        Vector2::new(x + size, y),
+                        Vector2::new(x + size, y + size),
+                        Vector2::new(x, y + size),
+                    ])
+                })
+                .collect();
+            // Corners touch other loops; middles do not.
+            for points in [
+                loops.iter().map(|l| l.polygon[0]).collect::<Vec<_>>(),
+                loops.iter().map(|l| interior_point(&l.polygon)).collect(),
+            ] {
+                let every: Vec<Vec<usize>> = points
+                    .iter()
+                    .map(|&p| (0..loops.len()).filter(|&l| point_in_polygon(p, &loops[l].polygon)).collect())
+                    .collect();
+                assert_eq!(loops_around(&points, &loops), every);
+            }
+        }
     }
 
     #[test]

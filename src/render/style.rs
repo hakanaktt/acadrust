@@ -570,10 +570,10 @@ pub(crate) fn pattern_elements(
         .collect()
 }
 
-/// What a mark calls its style. Shape-file styles have no name, so one is
-/// called by its handle instead.
+/// What a mark calls its style. Shape-file styles have no name, or in a
+/// drawing with xrefs all the same one, so one is called by its handle instead.
 fn style_key(style: &crate::tables::TextStyle) -> String {
-    if style.name.is_empty() {
+    if style.name.is_empty() || style.is_shape_file {
         format!("\u{0}{:X}", style.handle.value())
     } else {
         style.name.clone()

@@ -31,9 +31,17 @@
 //! published description of these classes and then against real records: a
 //! class is listed once records of it were read to their last bit.
 //!
+//! No record of these entities was at hand, so their layouts rest on the
+//! published description alone: curtain walls and their units, window
+//! assemblies, railings, roofs, slabs and roof slabs, spaces, zones, column
+//! and ceiling grids, structural members, and mass elements other than boxes.
+//!
 //! A run of unnamed `B` at the end of a level is a part whose bits are the same
 //! in every record seen, so that its fields cannot be told apart. A record that
 //! differs there does not read, and stays as stored.
+
+#[cfg(feature = "arch")]
+mod text;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
@@ -52,6 +60,9 @@ use crate::io::dxf::code_page::{dwg_code_page_index, encoding_from_dwg_code_page
 use crate::objects::{ObjectType, ProxyObjectReference, ProxyPayload, ProxyReferenceKind};
 use crate::types::{Color, DxfVersion, Handle, Vector2, Vector3};
 use crate::CadDocument;
+
+#[cfg(feature = "arch")]
+pub(super) use text::from_text;
 
 /// A stored object: its class and its values in stored order.
 #[derive(Debug, Clone, PartialEq)]
@@ -465,12 +476,22 @@ pub struct NewObject {
 
 const BASE_APPLICATION: &str = "AecBase80|Product Desc: Autodesk Architectural Desktop 2007 |Company: Autodesk,Inc. |WEB Address: www.autodesk.com";
 
-/// The class number of an object class of the base application, registered as
-/// that application does when the drawing does not know the class yet.
+/// The name that a class of `toolset` gives for its application.
+fn application(toolset: Option<Toolset>, cpp: &str) -> String {
+    let name = match toolset {
+        _ if cpp.starts_with("AecDbMass") => "AecBaseEx80",
+        Some(Toolset::Arch) => "AecArchBase80",
+        _ => "AecBase80",
+    };
+    BASE_APPLICATION.replacen("AecBase80", name, 1)
+}
+
+/// The class number of an object class, registered as its own application
+/// does when the drawing does not know the class yet.
 fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str, entity: bool) -> Result<i16, DxfError> {
     if !document.classes.contains(name) {
         let mut class = if entity { DxfClass::new_entity(name, cpp) } else { DxfClass::new(name, cpp) };
-        class.application_name = BASE_APPLICATION.into();
+        class.application_name = application(crate::classes::toolset_of(name, cpp, ""), cpp);
         class.proxy_flags = ProxyFlags(if entity { 893 } else { 129 });
         class.dwg_version = 23;
         class.maintenance_version = 3;
@@ -573,7 +594,9 @@ pub fn add_native_entities(
         }
         #[cfg(feature = "arch")]
         data.decode_fields();
-        added.push(EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Aec(data) })));
+        let toolset = crate::classes::toolset_of(dxf_name, &record.class_name, "").unwrap_or(Toolset::Aec);
+        let data = ExtendedEntityData::from_toolset(toolset, data).unwrap_or_else(ExtendedEntityData::Aec);
+        added.push(EntityType::Extended(Box::new(ExtendedEntity { common, data })));
     }
     drop(writer);
     added.into_iter().map(|entity| document.add_entity(entity)).collect()
@@ -784,9 +807,31 @@ struct Scope<'a> {
     values: HashMap<&'a str, i32>,
 }
 
-impl Scope<'_> {
+impl<'a> Scope<'a> {
     fn value(&self, name: &str) -> i32 {
         self.values.get(name).copied().unwrap_or(0)
+    }
+
+    /// Keeps the number that the layout calls `name`.
+    fn note(&mut self, name: &'a str, value: &AecValue) {
+        let number = match value {
+            AecValue::Version(value) | AecValue::Short(value) => i32::from(*value),
+            AecValue::Bit(value) => i32::from(*value),
+            AecValue::Byte(value) => i32::from(*value),
+            AecValue::Long(value) => *value,
+            _ => return,
+        };
+        if !name.is_empty() {
+            self.values.insert(name, number);
+        }
+    }
+}
+
+impl AecField {
+    /// One-letter names only serve the layout itself.
+    fn stored(name: &str, value: AecValue) -> Self {
+        let name = if name.len() > 1 { name.to_string() } else { String::new() };
+        Self { name, value }
     }
 }
 
@@ -858,21 +903,8 @@ impl Reading<'_> {
                 Step::Field(name, kind) => {
                     let value = self.value(*kind)?;
                     self.reader.check_error()?;
-                    if !name.is_empty() {
-                        let number = match &value {
-                            AecValue::Version(value) | AecValue::Short(value) => Some(i32::from(*value)),
-                            AecValue::Bit(value) => Some(i32::from(*value)),
-                            AecValue::Byte(value) => Some(i32::from(*value)),
-                            AecValue::Long(value) => Some(*value),
-                            _ => None,
-                        };
-                        if let Some(number) = number {
-                            scope.values.insert(name, number);
-                        }
-                    }
-                    // One-letter names only serve the layout itself.
-                    let name = if name.len() > 1 { (*name).to_string() } else { String::new() };
-                    fields.push(AecField { name, value });
+                    scope.note(name, &value);
+                    fields.push(AecField::stored(name, value));
                 }
                 Step::Repeat(count, steps) => {
                     for _ in 0..scope.value(count) {

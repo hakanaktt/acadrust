@@ -657,16 +657,18 @@ pub struct AssocPersistentSubentId {
 /// class fields (a BS class version, then BL indexes; DXF writes each as a
 /// 90). `None` marks the class whose record counts them itself: a class
 /// version, a count, and that many ids.
-const PERS_SUBENT_CLASSES: [(i32, &str, Option<usize>); 3] = [
+const PERS_SUBENT_CLASSES: [(i32, &str, Option<usize>); 4] = [
     (1, "AcDbAssocSingleEdgePersSubentId", Some(0)),
+    (2, SIMPLE_SUBENT, Some(3)),
     (3, "AcDbAssocEdgePersSubentId", Some(3)),
     (5, ASM_BASED_SUBENT, None),
 ];
 
 const ASM_BASED_SUBENT: &str = "AcDbAssocAsmBasedEntityPersSubentId";
 
-/// The class of a face's id before R2013, with three fields; it has no class
-/// code of its own here, as later files do not hold it.
+/// The class of a face's id before R2013, with three fields. Later files
+/// name a face with another class, but keep this one for the major axis of an
+/// ellipse.
 const SIMPLE_SUBENT: &str = "AcDbAssocSimplePersSubentId";
 
 /// The type field of a face's id of that class.
@@ -689,9 +691,6 @@ impl AssocPersistentSubentId {
 
     /// Number of fields the named class stores, if its layout is known.
     pub fn field_count_for_class_name(name: &str) -> Option<usize> {
-        if name.eq_ignore_ascii_case(SIMPLE_SUBENT) {
-            return Some(3);
-        }
         PERS_SUBENT_CLASSES
             .iter()
             .find(|(_, value, _)| value.eq_ignore_ascii_case(name))
