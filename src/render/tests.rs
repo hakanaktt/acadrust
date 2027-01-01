@@ -89,6 +89,84 @@ fn byblock_and_layer_zero_follow_the_insert() {
     assert!((end.x - 5.0).abs() < 1e-6 && (end.y - 15.0).abs() < 1e-6);
 }
 
+/// A ByBlock line on layer "Inner" in a block, its insert ByLayer on "Walls"; with `nested`, that
+/// insert is itself ByBlock on "Middle", in a block whose insert is the one on "Walls".
+fn byblock_line_on_its_own_layer(nested: bool) -> super::Scene {
+    let mut doc = doc();
+    add_layer(&mut doc, "Walls", Color::GREEN);
+    for name in ["Inner", "Middle"] {
+        add_layer(&mut doc, name, Color::BLUE);
+        doc.layers.get_mut(name).unwrap().line_weight = LineWeight::Value(18);
+        doc.layers.get_mut(name).unwrap().transparency = crate::types::Transparency::from_percent(0.5);
+        doc.layers.get_mut(name).unwrap().line_type = "DASHED".to_string();
+    }
+    add_dashed(&mut doc);
+    let walls = doc.layers.get_mut("Walls").unwrap();
+    walls.line_weight = LineWeight::Value(70);
+    walls.transparency = crate::types::Transparency::from_percent(0.2);
+    doc.header.lineweight_display = true;
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    line.common.layer = "Inner".to_string();
+    line.common.color = Color::ByBlock;
+    line.common.line_weight = LineWeight::ByBlock;
+    line.common.linetype = "ByBlock".to_string();
+    line.common.transparency = crate::types::Transparency::ByBlock;
+    add_block_line(&mut doc, "WIDGET", line);
+    let mut outer = Insert::new("WIDGET", Vector3::ZERO);
+    if nested {
+        let mut record = BlockRecord::new("HOLDER");
+        let handle = doc.allocate_handle();
+        record.set_handle(handle);
+        doc.block_records.add(record).unwrap();
+        let mut inner = Insert::new("WIDGET", Vector3::ZERO);
+        inner.common.owner_handle = handle;
+        inner.common.layer = "Middle".to_string();
+        inner.common.color = Color::ByBlock;
+        inner.common.line_weight = LineWeight::ByBlock;
+        inner.common.linetype = "ByBlock".to_string();
+        inner.common.transparency = crate::types::Transparency::ByBlock;
+        doc.add_entity(EntityType::Insert(Box::new(inner))).unwrap();
+        outer = Insert::new("HOLDER", Vector3::ZERO);
+    }
+    outer.common.layer = "Walls".to_string();
+    doc.add_entity(EntityType::Insert(Box::new(outer))).unwrap();
+    compile(&doc, &CompileOptions::default())
+}
+
+#[test]
+fn byblock_on_another_layer_takes_the_layer_of_the_insert() {
+    // As BricsCAD plots it: what is ByLayer on the insert is the insert's layer's, not the line's.
+    for nested in [false, true] {
+        let scene = byblock_line_on_its_own_layer(nested);
+        assert_eq!(scene.strokes.len(), 1, "one unbroken line, nested: {nested}");
+        let style = &scene.strokes[0].style;
+        assert_eq!(style.rgb, [0, 255, 0], "nested: {nested}");
+        assert!((style.opacity - 0.8).abs() < 0.01, "nested: {nested}, {}", style.opacity);
+        assert!((style.lineweight_mm - 0.7).abs() < 1e-9, "nested: {nested}, {}", style.lineweight_mm);
+        // Still on its own layer, to be frozen or switched off with it.
+        assert_eq!(style.layer, "Inner", "nested: {nested}");
+    }
+}
+
+#[test]
+fn byblock_linetype_is_continuous_where_the_layer_of_the_insert_is_missing() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    add_layer(&mut doc, "Inner", Color::BLUE);
+    doc.layers.get_mut("Inner").unwrap().line_type = "DASHED".to_string();
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    line.common.layer = "Inner".to_string();
+    line.common.linetype = "ByBlock".to_string();
+    add_block_line(&mut doc, "WIDGET", line);
+    let mut insert = Insert::new("WIDGET", Vector3::ZERO);
+    insert.common.layer = "Missing".to_string();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
+    assert_eq!(compile(&doc, &CompileOptions::default()).strokes.len(), 1);
+    // On a layer that is there, with that linetype, the same line is dashed.
+    doc.get_entity_mut(insert).unwrap().common_mut().layer = "Inner".to_string();
+    assert!(compile(&doc, &CompileOptions::default()).strokes.len() > 1);
+}
+
 #[test]
 fn linetype_scale_fits_alignment_a() {
     let mut doc = doc();
@@ -1696,6 +1774,41 @@ fn attribute_value_decodes_percent_codes() {
     let expected = attrib_strokes("Ø25");
     assert!(!expected.is_empty(), "the attribute draws");
     assert_same_strokes("%%c25", &attrib_strokes("%%c25"), &expected);
+}
+
+/// The scene of one insert on the green layer "Notes" (itself `color`) that holds `attribute`.
+fn attribute_on_green(attribute: crate::entities::AttributeEntity, color: Color) -> super::Scene {
+    let mut doc = doc();
+    add_layer(&mut doc, "Notes", Color::GREEN);
+    let mut record = BlockRecord::new("TAGGED");
+    record.set_handle(doc.allocate_handle());
+    doc.block_records.add(record).unwrap();
+    let mut insert = Insert::new("TAGGED", Vector3::ZERO);
+    insert.common.layer = "Notes".to_string();
+    insert.common.color = color;
+    insert.attributes.push(attribute);
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
+    compile(&doc, &CompileOptions::default())
+}
+
+#[test]
+fn a_byblock_or_layer_zero_attribute_takes_the_look_of_its_insert() {
+    // ByBlock takes the insert's colour; ByLayer on layer 0, the colour of the insert's layer.
+    for (color, insert, rgb) in [
+        (Color::ByBlock, Color::ByLayer, [0, 255, 0]),
+        (Color::ByBlock, Color::RED, [255, 0, 0]),
+        (Color::ByLayer, Color::RED, [0, 255, 0]),
+    ] {
+        let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), "AB".to_string());
+        attribute.height = CODE_TEXT_HEIGHT;
+        attribute.common.color = color;
+        let scene = attribute_on_green(attribute, insert);
+        assert!(!scene.strokes.is_empty(), "the attribute draws");
+        for stroke in &scene.strokes {
+            assert_eq!(stroke.style.rgb, rgb, "{color:?}, insert colour {insert:?}");
+            assert_eq!(stroke.style.layer, "Notes");
+        }
+    }
 }
 
 #[test]

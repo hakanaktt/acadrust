@@ -2155,10 +2155,12 @@ impl Compiler<'_> {
             });
             return;
         };
+        // Found here, in the insert's own drawing: its layer is not one of an xref's.
+        let child = Frame::from_insert(insert_doc, frame, &insert.common);
         if is_unresolved_xref(record) {
             let reason = match self.xrefs.link(self.doc_id, &insert.block_name) {
                 Some(super::xref::XrefLink::Loaded(id)) => {
-                    self.draw_xref(insert, *id, frame, transform, path);
+                    self.draw_xref(insert, *id, &child, transform, path);
                     return;
                 }
                 Some(super::xref::XrefLink::Failed(reason)) => reason.clone(),
@@ -2175,7 +2177,7 @@ impl Compiler<'_> {
             return;
         }
         let base = Transform::from_translation(record.base_point * -1.0);
-        if !self.draw_block_cells(insert_doc, insert, record, &base, frame, transform, path) {
+        if !self.draw_block_cells(insert_doc, insert, record, &base, &child, transform, path) {
             return;
         }
         for attribute in &insert.attributes {
@@ -2183,7 +2185,7 @@ impl Compiler<'_> {
                 continue;
             }
             let attribute = EntityType::AttributeEntity(Box::new(attribute.clone()));
-            self.draw(&attribute, frame, transform, path);
+            self.draw(&attribute, &child, transform, path);
         }
     }
 
@@ -2193,7 +2195,7 @@ impl Compiler<'_> {
         &mut self,
         insert: &Insert,
         id: usize,
-        frame: &Frame,
+        child: &Frame,
         transform: &Transform,
         path: &[Handle],
     ) {
@@ -2202,7 +2204,7 @@ impl Compiler<'_> {
         let doc = self.doc;
         if let Some(record) = doc.block_records.get("*Model_Space") {
             let base = Transform::from_translation(doc.header.model_space_insertion_base * -1.0);
-            self.draw_block_cells(insert_doc, insert, record, &base, frame, transform, path);
+            self.draw_block_cells(insert_doc, insert, record, &base, child, transform, path);
         } else {
             self.scene.skipped.push(SkippedEntity {
                 kind: "Insert".to_string(),
@@ -2218,7 +2220,8 @@ impl Compiler<'_> {
 
     /// The block of `insert`, `record`, drawn at each cell of the insert's
     /// array and clipped by the insert's clip boundary. The insert is in
-    /// `insert_doc`, the block in [`Self::doc`]: they differ for an xref.
+    /// `insert_doc`, the block in [`Self::doc`]: they differ for an xref. `child` is
+    /// the look the insert hands down.
     /// `false` when the block is not drawn (a cycle, or too many cells).
     #[expect(clippy::too_many_arguments, reason = "the insert, its block and the walk state it is drawn in")]
     fn draw_block_cells(
@@ -2227,7 +2230,7 @@ impl Compiler<'_> {
         insert: &Insert,
         record: &crate::tables::BlockRecord,
         base: &Transform,
-        frame: &Frame,
+        child: &Frame,
         transform: &Transform,
         path: &[Handle],
     ) -> bool {
@@ -2255,7 +2258,6 @@ impl Compiler<'_> {
             });
             return false;
         }
-        let child = Frame::from_insert(frame, &insert.common);
         let mut child_path = path.to_vec();
         child_path.push(insert.common.handle);
         self.stack.insert(key.clone());
@@ -2275,7 +2277,7 @@ impl Compiler<'_> {
                 let Some(entity) = self.doc.get_entity(*handle) else {
                     continue;
                 };
-                self.draw(entity, &child, &to_world, &child_path);
+                self.draw(entity, child, &to_world, &child_path);
             }
             if let Some(polygon) = clip_polygon_world(insert_doc, insert, &to_world) {
                 clip_recent_geometry(
@@ -2934,7 +2936,7 @@ impl Compiler<'_> {
             ],
         })
         .then(transform);
-        let child = Frame::from_insert(frame, &table.common);
+        let child = Frame::from_insert(self.doc, frame, &table.common);
         let mut child_path = path.to_vec();
         child_path.push(table.common.handle);
         let handles = self.ordered_handles(record);
@@ -2979,7 +2981,7 @@ impl Compiler<'_> {
         if self.stack.contains(&key) {
             return false;
         }
-        let child = Frame::from_insert(frame, &base.common);
+        let child = Frame::from_insert(self.doc, frame, &base.common);
         // Group 12 places the block (in the dimension's OCS); it is zero for a dimension
         // drawn in place, not for one inside a block definition (#1074).
         let offset = Matrix3::arbitrary_axis(base.normal) * base.insertion_point;
@@ -4554,7 +4556,7 @@ impl Compiler<'_> {
         let final_transform = local.then(transform);
         let mut path = source.insert_path.to_vec();
         path.push(entity.common().handle);
-        let child_frame = Frame::from_insert(frame, entity.common());
+        let child_frame = Frame::from_insert(self.doc, frame, entity.common());
         let saved_block_scale = self.block_scale;
         self.block_scale *= plane_block_scale(scale.x, scale.y);
         self.walk_block(name, &child_frame, &final_transform, &path);
