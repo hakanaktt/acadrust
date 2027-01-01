@@ -129,19 +129,66 @@ fn coincident_parameters_and_whole_turns_keep_the_full_ellipse() {
     }
 }
 
+fn rounded_dxf_ellipse() -> Ellipse {
+    Ellipse {
+        // Group 42 written to nine decimal places.
+        end_parameter: "6.283185307".parse().unwrap(),
+        ..Ellipse::new()
+    }
+}
+
+#[test]
+fn a_rounded_dxf_turn_closes_but_short_and_trimmed_arcs_stay_open() {
+    let mut ellipse = rounded_dxf_ellipse();
+    for (start, end, closed) in [
+        (0.0, ellipse.end_parameter, true),
+        (0.0, TAU - 2e-8, false),
+        (0.0, 1e-9, false),
+        (TAU - 1e-9, 0.0, false),
+    ] {
+        ellipse.start_parameter = start;
+        ellipse.end_parameter = end;
+        let parts = EntityType::Ellipse(Box::new(ellipse.clone())).flatten();
+        let [EntityType::Spline(spline)] = &parts[..] else {
+            panic!("expected a single spline");
+        };
+        assert_eq!(spline.flags.closed, closed, "from {start} to {end}");
+    }
+}
+
+#[cfg(feature = "render-compile")]
+fn scene_stroke(ellipse: Ellipse) -> acadrust::render::Stroke {
+    use acadrust::render::{compile, CompileOptions};
+
+    let mut doc = CadDocument::new();
+    doc.add_entity(EntityType::Ellipse(Box::new(ellipse)))
+        .unwrap();
+    let mut scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.strokes.len(), 1);
+    scene.strokes.pop().unwrap()
+}
+
+#[cfg(feature = "render-compile")]
+#[test]
+fn a_rounded_dxf_turn_keeps_the_scene_curve_and_samples_closed() {
+    use acadrust::render::Curve;
+
+    let stroke = scene_stroke(rounded_dxf_ellipse());
+    let [Curve::Elliptic { sweep, .. }] = &stroke.curves[..] else {
+        panic!("expected a single ellipse");
+    };
+    assert_eq!(*sweep, TAU);
+    assert_eq!(stroke.points.first(), stroke.points.last());
+}
+
 #[cfg(feature = "render-compile")]
 #[test]
 fn scene_curve_and_samples_follow_the_shifted_arc() {
-    use acadrust::render::{compile, curve_bounds, CompileOptions};
+    use acadrust::render::curve_bounds;
 
     let mut arc = vertical_arc();
     arc.start_parameter += TAU;
-    let mut doc = CadDocument::new();
-    doc.add_entity(EntityType::Ellipse(Box::new(arc))).unwrap();
-    let scene = compile(&doc, &CompileOptions::default());
-    let [stroke] = &scene.strokes[..] else {
-        panic!("expected a single stroke");
-    };
+    let stroke = scene_stroke(arc);
     let [curve] = &stroke.curves[..] else {
         panic!("expected a single analytic curve");
     };
