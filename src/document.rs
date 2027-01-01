@@ -2747,7 +2747,16 @@ impl CadDocument {
     /// `AcDbWipeoutVariables` object under `ACAD_WIPEOUT_VARS` in the named
     /// object dictionary. 0 = hidden, 1 = displayed and plotted, 2 = displayed
     /// but not plotted. Without the object AutoCAD uses 1.
+    ///
+    /// The drawing variable `WIPEOUTFRAME` goes before the object: BricsCAD
+    /// keeps 2 there, and 1 in the object.
     pub fn wipeout_frame(&self) -> i16 {
+        let variable = self
+            .drawing_variable("WIPEOUTFRAME")
+            .and_then(|value| value.trim().parse().ok());
+        if let Some(mode @ 0..=2) = variable {
+            return mode;
+        }
         self.wipeout_variables_handle()
             .and_then(|handle| match self.objects.get(&handle) {
                 Some(ObjectType::WipeoutVariables(variables)) => Some(variables.display_frame),
@@ -2759,6 +2768,9 @@ impl CadDocument {
     /// Sets the wipeout frame mode of the drawing (see [`Self::wipeout_frame`]),
     /// creating the `ACAD_WIPEOUT_VARS` object when the drawing has none.
     pub fn set_wipeout_frame(&mut self, mode: i16) {
+        if self.drawing_variable("WIPEOUTFRAME").is_some() {
+            self.set_drawing_variable("WIPEOUTFRAME", &mode.to_string());
+        }
         if let Some(handle) = self.wipeout_variables_handle() {
             if let Some(ObjectType::WipeoutVariables(variables)) = self.objects.get_mut(&handle) {
                 variables.display_frame = mode;
