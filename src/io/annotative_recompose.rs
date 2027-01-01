@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use super::mtext_pieces::{self, Pieces};
 use crate::document::CadDocument;
-use crate::entities::{Dimension, EntityType};
+use crate::entities::{Dimension, EntityType, MText};
 use crate::objects::{
     DimContext, DimSubtype, Dictionary, HatchLoopContext, HatchScaleContext, LeaderContext,
     MTextColumns, MTextContext, ObjectContextData, ObjectContextKind, ObjectType, XRecordValue,
@@ -70,14 +70,24 @@ struct Copy {
 }
 
 /// A DXF, and a DWG before R2018, say in the `AcadAnnotative` data alone that
-/// an MTEXT is annotative; R2018 says it in the entity too.
+/// an MTEXT is annotative; R2018 says it in the entity too. A text that has
+/// columns and no annotation context is left as it is: R2018 would keep its
+/// columns in the context.
 pub(crate) fn mark_annotative_mtexts(document: &mut CadDocument) {
-    for entity in document.entities_mut_keep_raw() {
-        let EntityType::MText(mtext) = entity else {
-            continue;
-        };
-        let records = mtext.common.extended_data.records();
-        if records.iter().any(|record| {
+    let has_context = |mtext: &MText| {
+        mtext
+            .common
+            .xdictionary_handle
+            .and_then(|handle| match document.objects.get(&handle) {
+                Some(ObjectType::Dictionary(extension)) => {
+                    extension.get("AcDbContextDataManager")
+                }
+                _ => None,
+            })
+            .is_some()
+    };
+    let says_annotative = |mtext: &MText| {
+        mtext.common.extended_data.records().iter().any(|record| {
             record.application_name.eq_ignore_ascii_case(ANNOTATIVE_APP)
                 && matches!(
                     record
@@ -87,8 +97,25 @@ pub(crate) fn mark_annotative_mtexts(document: &mut CadDocument) {
                         .find(|value| matches!(value, XDataValue::Integer16(_))),
                     Some(XDataValue::Integer16(1))
                 )
-        }) {
-            mtext.is_annotative = true;
+        })
+    };
+    let marked: HashSet<Handle> = document
+        .entities()
+        .filter_map(|entity| match entity {
+            EntityType::MText(mtext)
+                if says_annotative(mtext)
+                    && (mtext.column_data.column_type == 0 || has_context(mtext)) =>
+            {
+                Some(mtext.common.handle)
+            }
+            _ => None,
+        })
+        .collect();
+    for entity in document.entities_mut_keep_raw() {
+        if let EntityType::MText(mtext) = entity {
+            if marked.contains(&mtext.common.handle) {
+                mtext.is_annotative = true;
+            }
         }
     }
 }

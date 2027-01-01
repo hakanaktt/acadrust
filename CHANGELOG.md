@@ -2,7 +2,7 @@
 
 ### Unreleased
 
-- **An annotative MTEXT is read as `is_annotative` from a DXF and a DWG before R2018** - these say it in the `AcadAnnotative` data alone, which was kept while `is_annotative` stayed false. A DWG R2018 written from such a drawing said both, and ACAD did not show the text.
+- **An annotative MTEXT is read as `is_annotative` from a DXF and a DWG before R2018** - these say it in the `AcadAnnotative` data alone, which was kept while `is_annotative` stayed false. A DWG R2018 written from such a drawing said both, and ACAD did not show the text. A text with columns and no annotation context stays as it was, so that R2018 keeps its columns.
 - **Hatch area with many loops** - `Hatch::area()` tested every boundary loop against every larger one, so its time grew with the square of their number: 18 s for 40,000 separate loops. It now tests only the loops that reach a loop's place; the nesting of the loops of an exploded pattern hatch is found the same way (#2080).
 - **RTEXT: the class is declared as `RText`** - the class table the crate makes named the C++ class of `RTEXT` `AcDbRText`, which ACAD does not know, so it opened the text as an unknown object. A class table read from a file keeps its own name.
 - **DXF: the block that shows a table cell of several contents is kept** - the content record names it (`330` between `TABLECELL_BEGIN` and `TABLECELL_END`), ACAD_TABLE writes the cell as a block cell of it, and the reader puts it on `TableCell::geometry_handle`, as in AutoCAD's own DXF. Before, it was lost, and AutoCAD showed only the first content of the cell.
