@@ -131,6 +131,19 @@ fn a_supplied_dxf_xref_is_drawn_at_the_insert() {
 }
 
 #[test]
+fn byblock_linework_of_an_xref_takes_the_layer_the_xref_is_inserted_on() {
+    let (doc, _) = host();
+    let mut file = xref_drawing();
+    let mut line = Line::from_coords(0.0, 2.0, 0.0, 1.0, 2.0, 0.0);
+    line.common.layer = "WALL".to_string();
+    line.common.color = Color::ByBlock;
+    file.add_entity(EntityType::Line(line)).unwrap();
+    let scene = compile(&doc, &with_xrefs(vec![("ground floor.dwg", dxf(&file))]));
+    assert_eq!(stroke_at(&scene, 90.0, 0.0).style.rgb, [255, 0, 0]);
+    assert_eq!(stroke_at(&scene, 90.0, 2.0).style.rgb, [0, 255, 0]);
+}
+
+#[test]
 fn a_supplied_dwg_xref_is_drawn() {
     let (doc, _) = host();
     let bytes = DwgWriter::write_to_vec(&xref_drawing()).unwrap();
