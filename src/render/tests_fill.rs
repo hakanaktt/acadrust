@@ -1713,11 +1713,11 @@ fn image_display_flags_and_clipping() {
     let picture_area = |scene: &Scene| triangle_area(&scene.pictures[0].triangles);
     assert!((picture_area(&compiled(swatch())) - 64.0).abs() < 1e-9);
 
-    // A triangle over the lower left half, in pixels.
+    // A triangle over the lower left half, in pixels from the top left.
     let mut clipped = swatch();
     clipped.clipping_enabled = true;
     clipped.clip_boundary =
-        ClipBoundary::polygonal(vec![Vector2::new(0.0, 0.0), Vector2::new(2.0, 0.0), Vector2::new(0.0, 2.0)]);
+        ClipBoundary::polygonal(vec![Vector2::new(-0.5, -0.5), Vector2::new(1.5, 1.5), Vector2::new(-0.5, 1.5)]);
     let scene = compiled(clipped.clone());
     assert!((picture_area(&scene) - 32.0).abs() < 1e-9, "the clipped picture");
     assert!(has_frame(&scene, &[(0.0, 0.0), (8.0, 0.0), (0.0, 8.0)]), "the frame follows the clip");
