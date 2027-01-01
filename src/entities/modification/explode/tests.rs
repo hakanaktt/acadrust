@@ -1123,3 +1123,64 @@ fn test_document_explode_dimension_resolves_dimstyle() {
     assert_eq!(text.value, "\\A1;20.0 mm");
     assert!((text.height - 3.0).abs() < 1e-12);
 }
+
+#[test]
+fn test_format_dimension_value_dimlunit_dimfrac_dimzin() {
+    let dim_of = |len: f64| {
+        let mut d = DimensionLinear::horizontal(Vector3::ZERO, Vector3::new(len, 0.0, 0.0));
+        d.definition_point = Vector3::new(0.0, 5.0, 0.0);
+        Dimension::Linear(d)
+    };
+    let fmt = |len: f64, dimlunit: i16, dimdec: i16, dimzin: i16, dimfrac: i16| {
+        let mut style = DimStyle::new("UNITS");
+        style.dimlunit = dimlunit;
+        style.dimdec = dimdec;
+        style.dimzin = dimzin;
+        style.dimfrac = dimfrac;
+        format_dimension_value(&dim_of(len), &style)
+    };
+
+    // #703 exact repro: 120" Architectural, DIMDEC=5, DIMZIN=3 (suppress zero feet, include zero inches)
+    assert_eq!(fmt(120.0, 4, 5, 3, 2), "10'-0\"");
+    // DIMZIN=0 suppresses both zero feet and zero inches
+    assert_eq!(fmt(120.0, 4, 5, 0, 2), "10'");
+    assert_eq!(fmt(0.5, 4, 4, 0, 2), "1/2\"");
+    assert_eq!(fmt(0.5, 4, 4, 0, 0), "\\S1/2;\"");
+    assert_eq!(fmt(0.5, 4, 4, 0, 1), "\\S1#2;\"");
+    // DIMZIN=1 includes both zero feet and zero inches
+    assert_eq!(fmt(4.0, 4, 4, 1, 2), "0'-4\"");
+    assert_eq!(fmt(102.53, 4, 4, 1, 2), "8'-6 1/2\"");
+    assert_eq!(fmt(102.53, 4, 4, 1, 0), "8'-6 \\S1/2;\"");
+    assert_eq!(fmt(102.53, 4, 4, 1, 1), "8'-6 \\S1#2;\"");
+    // DIMZIN=2 includes zero feet, suppresses zero inches
+    assert_eq!(fmt(120.0, 4, 4, 2, 2), "10'");
+    assert_eq!(fmt(4.0, 4, 4, 2, 2), "0'-4\"");
+    // Carry across 12 inches on rounding
+    assert_eq!(fmt(11.99, 4, 2, 3, 2), "1'-0\"");
+
+    // Engineering (DIMLUNIT=3): feet + decimal inches
+    assert_eq!(fmt(120.0, 3, 2, 3, 0), "10'-0.00\"");
+    assert_eq!(fmt(120.0, 3, 2, 0, 0), "10'");
+    assert_eq!(fmt(6.5, 3, 2, 0, 0), "6.50\"");
+    assert_eq!(fmt(6.5, 3, 2, 1, 0), "0'-6.50\"");
+    assert_eq!(fmt(6.5, 3, 2, 8, 0), "6.5\"");
+
+    // Fractional (DIMLUNIT=5)
+    assert_eq!(fmt(12.75, 5, 4, 0, 2), "12 3/4");
+    assert_eq!(fmt(12.75, 5, 4, 0, 0), "12 \\S3/4;");
+    assert_eq!(fmt(0.25, 5, 4, 0, 1), "\\S1#4;");
+
+    // Scientific (DIMLUNIT=1) and Windows Desktop fallback (DIMLUNIT=6 -> Decimal)
+    assert_eq!(fmt(1234.5, 1, 3, 0, 0), "1.235E+03");
+    assert_eq!(fmt(120.0, 6, 2, 0, 0), "120.00");
+    assert_eq!(fmt(120.0, 2, 2, 0, 0), "120.00");
+
+    // DIMPOST works alongside architectural units
+    let mut style = DimStyle::new("ARCH_POST");
+    style.dimlunit = 4;
+    style.dimdec = 4;
+    style.dimzin = 3;
+    style.dimfrac = 2;
+    style.dimpost = "<> CLR".to_owned();
+    assert_eq!(format_dimension_value(&dim_of(120.0), &style), "10'-0\" CLR");
+}
