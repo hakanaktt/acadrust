@@ -30,9 +30,11 @@
 //! original single-stroke font. [`Scene::font_substitutions`] says what
 //! stood in. A shape file is never replaced, since its numbers mean
 //! something else in another file. A character an SHX font has no shape for
-//! is drawn as the font's question mark, one a TrueType face lacks by
-//! another face that has it; [`Scene::fallbacks`] lists the text for which
-//! there was none.
+//! is drawn by the fallback font when that has it (as strokes from an SHX
+//! font; as a glyph run of its own from a TrueType face, which needs the
+//! `render` feature), else as the font's question mark; one a TrueType face
+//! lacks by another face that has it. [`Scene::fallbacks`] lists the text
+//! for which there was none.
 //!
 //! The [advance table](#stroke-font-advances) lists every glyph of the
 //! built-in font, the Unicode scalar the renderer uses to select it, and the
@@ -255,6 +257,20 @@ pub struct CompileOptions {
     /// settings of the machine, not of the drawing, so no drawing carries
     /// them. `None`, the default, and a fallback that is not found either,
     /// leave the built-in stroke font to stand in.
+    ///
+    /// It also draws single characters: one that no SHX font of a text
+    /// style has a shape for (nor its big font) is taken from this font
+    /// when it has the character, in its place in the string, instead of
+    /// the SHX font's question mark. From an SHX fallback font the
+    /// character is strokes, scaled to the style's capitals; from a
+    /// TrueType one it is a [`GlyphRun`] of its own among the strokes, at
+    /// the capitals' height, with the `render` feature only (without it a
+    /// glyph cannot be measured and the question mark stays). The text is
+    /// measured with what is drawn, and [`Scene::font_substitutions`] lists
+    /// this font under the name of the SHX font it drew characters of. A
+    /// character this font lacks as well keeps the question mark and its
+    /// text is listed in [`Scene::fallbacks`]; so does text that runs down
+    /// the page.
     pub fallback_font: Option<String>,
     /// Hatch patterns of pattern files ([`parse_hatch_patterns`]), for a
     /// HATCH stored with the name of its pattern and without its lines. A

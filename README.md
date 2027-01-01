@@ -384,7 +384,11 @@ files are never replaced. `Scene::fonts` holds the bytes of every TrueType
 face the glyph runs use, shared and not copied: the wgpu renderer parses
 them from there and opens no font file itself. A character a face lacks is
 drawn from the nearest face that has it: the same family, then one with the
-same advances, then one of the same kind.
+same advances, then one of the same kind. A character an SHX font lacks is
+drawn by the fallback font when that has it, in its place in the string: as
+strokes from an SHX font, as a glyph run of its own from a TrueType face
+(with the `render` feature); else it is the font's question mark and the
+text is listed in `Scene::fallbacks`.
 
 A scene is what AutoCAD shows, not only what the entities store: faces take
 the colour of their material in the visual styles that display materials
