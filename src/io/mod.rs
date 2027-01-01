@@ -20,7 +20,7 @@ pub mod recover;
 mod r14_hatch;
 mod surface_history;
 
-pub(crate) use annotative_recompose::recompose_annotative_objects;
+pub(crate) use annotative_recompose::{read_annotative_mtext_columns, recompose_annotative_objects};
 pub(crate) use r14_hatch::convert_r14_hatches;
 
 #[cfg(feature = "import")]
