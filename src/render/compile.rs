@@ -8260,6 +8260,15 @@ fn quad_triangles(
     (triangles, uvs.to_vec())
 }
 
+/// Where a point of an image's clip boundary lies. The boundary is in the
+/// image's pixels, counted from its top left with the first pixel's middle at
+/// 0: the whole image is -0.5 to size - 0.5.
+fn clip_point_place(image: &crate::entities::RasterImage, pixel: Vector2) -> Vector3 {
+    image.insertion_point
+        + image.u_vector * (pixel.x + 0.5)
+        + image.v_vector * (image.size.y - pixel.y - 0.5)
+}
+
 #[cfg(feature = "render")]
 fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f32; 2]>) {
     let boundary = &image.clip_boundary;
@@ -8277,20 +8286,21 @@ fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f
     };
     let map = |point: Vector2| {
         (
-            image.insertion_point + image.u_vector * point.x + image.v_vector * point.y,
+            clip_point_place(image, point),
             [
-                (point.x / image.size.x.max(1.0)) as f32,
-                1.0 - (point.y / image.size.y.max(1.0)) as f32,
+                ((point.x + 0.5) / image.size.x.max(1.0)) as f32,
+                ((point.y + 0.5) / image.size.y.max(1.0)) as f32,
             ],
         )
     };
     let inverted = boundary.clip_mode == crate::entities::ClipMode::Inside;
     let outer = if inverted {
+        let (right, bottom) = (image.size.x - 0.5, image.size.y - 0.5);
         vec![
-            Vector2::new(0.0, 0.0),
-            Vector2::new(image.size.x, 0.0),
-            Vector2::new(image.size.x, image.size.y),
-            Vector2::new(0.0, image.size.y),
+            Vector2::new(-0.5, -0.5),
+            Vector2::new(right, -0.5),
+            Vector2::new(right, bottom),
+            Vector2::new(-0.5, bottom),
         ]
     } else {
         Vec::new()
@@ -8943,7 +8953,7 @@ fn image_outlines(image: &crate::entities::RasterImage) -> Vec<Vec<Vector3>> {
     if !clipped {
         return vec![image.corners().to_vec()];
     }
-    let place = |x: f64, y: f64| image.insertion_point + image.u_vector * x + image.v_vector * y;
+    let place = |x: f64, y: f64| clip_point_place(image, Vector2::new(x, y));
     let ring: Vec<Vector3> = if boundary.vertices.len() == 2 {
         let (a, b) = (boundary.vertices[0], boundary.vertices[1]);
         vec![place(a.x, a.y), place(b.x, a.y), place(b.x, b.y), place(a.x, b.y)]
