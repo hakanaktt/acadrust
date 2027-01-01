@@ -839,9 +839,51 @@ fn raw_bit_long(bits: &mut Bits<'_>) -> Option<i32> {
     bits.raw_long()
 }
 
+/// The constraint flags of a spiral-curve-spiral between lines with a
+/// spiral on one side only.
+pub(crate) const ONE_SIDED: i32 = 0x000A_0000;
+
+/// The shortest part the solver draws: a spiral of this length or less
+/// makes no piece.
+pub(crate) const SOLVED: f64 = 1e-9;
+
+/// The pieces a spiral-curve-spiral solves to: its arc, and a spiral on
+/// each side whose length is not 0.
+pub(crate) fn scs_pieces(spiral_in: f64, spiral_out: f64) -> usize {
+    1 + usize::from(spiral_in > SOLVED) + usize::from(spiral_out > SOLVED)
+}
+
+/// Why spirals of `shape` and lengths `spiral_in`, `spiral_out` cannot meet
+/// an arc of `radius` between two lines, or `None` when they can: the
+/// radius positive, each length 0 or more (one of them may be 0, not both:
+/// that is an arc), a shape this crate draws, and each spiral within its
+/// shape's geometry.
+pub(crate) fn transition_fault(spiral_in: f64, radius: f64, spiral_out: f64, shape: SpiralShape) -> Option<String> {
+    if !(radius.is_finite() && radius > 0.0) {
+        return Some(format!("the arc's radius {radius} is not positive"));
+    }
+    if ![spiral_in, spiral_out].iter().all(|l| l.is_finite() && *l >= 0.0) {
+        return Some(format!("the spiral lengths {spiral_in} and {spiral_out} must be 0 or more"));
+    }
+    if spiral_in <= SOLVED && spiral_out <= SOLVED {
+        return Some("both spirals are 0 long: that is an arc".to_string());
+    }
+    if !shape.solved() {
+        return Some(format!("the spiral definition {} is not one this crate draws", shape.code()));
+    }
+    for (side, length) in [("in", spiral_in), ("out", spiral_out)] {
+        if length > SOLVED && !shape.length_ok(length, radius) {
+            return Some(format!("the spiral {side} of {length} at radius {radius} is longer than its shape allows (a sine half-wave's tangent length must grow with its length)"));
+        }
+    }
+    None
+}
+
 fn read_element(bits: &mut Bits<'_>, member: Option<usize>, after_type: Option<usize>) -> Option<AlignmentElement> {
     let element_type = raw_bit_long(bits)?;
     let mut closed = false;
+    // The constraint's high word: the flags a record carries besides it.
+    let mut flags = 0;
     // `BS 0 / 2` covers the usual flag and type bytes up to the type's
     // last bit; other flag bytes are skipped by their layout.
     if !matches!(bits.bit_short()?, 0 | 2) {
@@ -872,6 +914,7 @@ fn read_element(bits: &mut Bits<'_>, member: Option<usize>, after_type: Option<u
         let constraint = (!matches!(element_type, 268 | 269))
             .then(|| bits.bit_long())
             .flatten()
+            .inspect(|c| flags = c & !0xFFFF)
             .map(|c| c & 0xFFFF);
         if element_type == 258 {
             closed = bits.bit()?;
@@ -1022,6 +1065,28 @@ fn read_element(bits: &mut Bits<'_>, member: Option<usize>, after_type: Option<u
                     clockwise,
                     shape,
                 }
+            }
+        }
+        // A spiral-curve-spiral with a spiral on one side only: the same
+        // record without the zero length, the constraint of the floating
+        // spiral-curve (2) or curve-spiral (6) with flags 0xA0000 (Civil 3D
+        // 2027's `AddFreeSCS` with a zero length, acadrust#R1).
+        (260, Some(2)) if flags == ONE_SIDED => {
+            let shape = SpiralShape::from_code(bits.bit_long()?);
+            AlignmentElementKind::FreeSpiralCurveSpiral {
+                shape,
+                spiral_in: bits.bit_double()?,
+                radius: bits.bit_double()?,
+                spiral_out: 0.0,
+            }
+        }
+        (260, Some(6)) if flags == ONE_SIDED => {
+            let shape = SpiralShape::from_code(bits.bit_long()?);
+            AlignmentElementKind::FreeSpiralCurveSpiral {
+                shape,
+                spiral_in: 0.0,
+                radius: bits.bit_double()?,
+                spiral_out: bits.bit_double()?,
             }
         }
         (260, Some(0)) => {
