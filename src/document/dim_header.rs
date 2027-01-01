@@ -71,6 +71,25 @@ pub(crate) fn sync_dimension_arrow_header(document: &mut super::CadDocument) {
     document.header.dim_arrow_block1_handle = resolved.handles[1];
     document.header.dim_arrow_block2_handle = resolved.handles[2];
     document.header.dim_leader_arrow_block_handle = resolved.handles[3];
+    name_dimension_style_arrows(document);
+}
+
+/// From R2000 on a file gives a dimension style's arrowheads by handle alone.
+fn name_dimension_style_arrows(document: &mut super::CadDocument) {
+    for style in document.dim_styles.iter_mut() {
+        for (handle, name) in [
+            (style.dimblk, &mut style.dimblk_name),
+            (style.dimblk1, &mut style.dimblk1_name),
+            (style.dimblk2, &mut style.dimblk2_name),
+        ] {
+            if !name.is_empty() || handle.is_null() {
+                continue;
+            }
+            if let Some(record) = document.block_records.iter().find(|b| b.handle == handle) {
+                name.clone_from(&record.name);
+            }
+        }
+    }
 }
 
 /// The group-1 value of `$DIMBLK` / `$DIMBLK1` / `$DIMBLK2` / `$DIMLDRBLK`.
