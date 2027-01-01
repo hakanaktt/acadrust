@@ -137,7 +137,8 @@ pub struct ClipBoundary {
     pub clip_type: ClipType,
     /// Clipping mode.
     pub clip_mode: ClipMode,
-    /// Boundary vertices (in image pixel space).
+    /// Boundary vertices, in image pixels from the top left, the first pixel's
+    /// middle at 0: the whole picture is -0.5 to size - 0.5.
     /// For rectangular: exactly 2 vertices (opposite corners).
     /// For polygonal: 3 or more vertices.
     pub vertices: Vec<Vector2>,
