@@ -194,6 +194,35 @@ rejected.
 diagonal walls plus a door and a window under `target/architecture-created`.
 It requires no input drawings.
 
+`add_arch_objects` adds objects to a drawing that is already open: walls,
+doors, windows, window assemblies and plain openings (held in a wall by their
+anchor when a `WallSeat` is given), curtain walls and their units, stairs,
+railings, slabs, roof slabs, roofs, spaces, zones, column and ceiling grids,
+members and mass elements. Each takes the style given, or the drawing's
+`Standard`; styles, materials and layers the drawing lacks are added. Several
+go in at once, all or none. `add_member_style` adds a member style with a
+section of its own.
+
+```rust
+use acadrust::classes::aec::arch::{add_arch_objects, ArchObject, ArchPlace, NewArchObject};
+use acadrust::types::Vector3;
+
+let place = ArchPlace {
+    origin: Vector3::ZERO,
+    x_axis: Vector3::UNIT_X,
+    y_axis: Vector3::UNIT_Y,
+    z_axis: Vector3::UNIT_Z,
+};
+let wall = ArchObject::Wall { length: 6.0, width: 0.2, height: 3.0 };
+let new = NewArchObject { object: wall, place, style: None, identifier: "{guid}".into() };
+// One drawing unit is a metre.
+let handles = add_arch_objects(&mut document, 1.0, None, &[new])?;
+```
+
+Walls, doors, windows, openings, stairs and all styles follow records read from
+drawings. The layouts of the other objects come from the published description of
+their classes; no drawing with such records was at hand to compare with.
+
 ### Geometry and Editing
 
 `profiles` and `preview` describe cached proxy graphics. They are useful for
