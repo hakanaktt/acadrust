@@ -280,6 +280,7 @@ pub enum KnownXRecordKind {
     LayerViewportColorOverride,
     LayerViewportLinetypeOverride,
     LayerViewportLineweightOverride,
+    LayerViewportPlotStyleOverride,
     LayerReconciled,
     LayerStateAnnotationScale,
     AnnotationScale,
@@ -314,6 +315,7 @@ impl KnownXRecordKind {
             "ADSK_XREC_LAYER_COLOR_OVR" => Self::LayerViewportColorOverride,
             "ADSK_XREC_LAYER_LINETYPE_OVR" => Self::LayerViewportLinetypeOverride,
             "ADSK_XREC_LAYER_LINEWT_OVR" => Self::LayerViewportLineweightOverride,
+            "ADSK_XREC_LAYER_PLOTSTYLE_OVR" => Self::LayerViewportPlotStyleOverride,
             "ADSK_XREC_LAYER_RECONCILED" => Self::LayerReconciled,
             "ACADLAYERSTATEANNOSCALE" => Self::LayerStateAnnotationScale,
             "ASDK_XREC_ANNOTATION_SCALE_INFO"
