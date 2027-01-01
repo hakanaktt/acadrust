@@ -545,7 +545,7 @@ fn lines(doc: &CadDocument, v: &mut Record, build: &CorridorBuild) -> Result<(),
 /// open a drawing whose record lacks them (#2031: the references in 24 of 24
 /// corridors with one baseline, the count in one with two).
 fn closing_run(v: &mut Record) -> Result<(), DxfError> {
-    let count = u8::try_from(v.baselines.len()).map_err(|_| invalid("a corridor has at most 255 baselines"))?;
+    let count = u8::try_from(v.baselines.len()).map_err(|_too_many| invalid("a corridor has at most 255 baselines"))?;
     let run = format!("1001{count:08b}{}{BUILT_END}", "10".repeat(usize::from(count)));
     v.tail = run.bytes().map(|b| b == b'1').collect();
     v.tail_refs = v.baselines.iter().map(|line| if line.alignment.0 != 0 { line.alignment.0 } else { line.feature_line.0 }).flat_map(|along| [Reference(along, HARD), Reference(along, SOFT)]).collect();
