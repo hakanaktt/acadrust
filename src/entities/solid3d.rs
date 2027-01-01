@@ -494,6 +494,7 @@ impl AcisData {
             data.sat_data = made.to_sat_string();
             data.sab_data.clear();
             data.is_binary = false;
+            data.version = AcisVersion::Version1; // the ciphered text of a DXF
         }
         Ok(Some(data))
     }
