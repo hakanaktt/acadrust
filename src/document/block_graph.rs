@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::CadDocument;
 use crate::classes::DxfClass;
-use crate::objects::{BlockVisibilityParameter, ObjectType};
+use crate::objects::{BlockVisibilityParameter, ObjectType, SortEntitiesTable};
 use crate::types::Handle;
 use crate::xdata::{ExtendedData, XDataValue};
 
@@ -26,6 +26,11 @@ pub struct BlockGraph {
     xdata: Vec<(Handle, ExtendedData)>,
     classes: Vec<DxfClass>,
 }
+
+/// The extension dictionary entry in which BricsCAD keeps its own bookkeeping
+/// of a block, in objects that name handles in a form not modelled here. The
+/// block is whole without it, so it is not moved.
+const BRICSCAD_BOOKKEEPING: &str = "BDM_DATABASE";
 
 /// Visit every handle `object` refers to except its own. `false` for an
 /// object kind whose references are not modelled, so it cannot be moved.
@@ -60,6 +65,11 @@ fn visit_references(object: &mut ObjectType, visit: &mut impl FnMut(&mut Handle)
             }
         }
         ObjectType::DynamicBlock(b) => b.visit_handles_mut(visit),
+        // Its entries are keyed by handle: `moved_order` sends them on.
+        ObjectType::SortEntitiesTable(t) => {
+            visit(&mut t.owner_handle);
+            visit(&mut t.block_owner_handle);
+        }
         ObjectType::BlockVisibilityParameter(p) => {
             let own = p.handle;
             p.visit_handles_mut(visit);
@@ -70,13 +80,35 @@ fn visit_references(object: &mut ObjectType, visit: &mut impl FnMut(&mut Handle)
     true
 }
 
+/// `order` as the copied members have it, a member that was not copied left
+/// out. Only the order of the sort handles counts, and they may name nothing,
+/// so the copies' own handles are dealt out in the order the members are
+/// drawn. The source's raw codes name the source's handles, so they go.
+fn moved_order(order: &SortEntitiesTable, remap: &HashMap<Handle, Handle>) -> SortEntitiesTable {
+    let mut moved = SortEntitiesTable::for_block(order.block_owner_handle);
+    moved.handle = order.handle;
+    moved.owner_handle = order.owner_handle;
+    let drawn: Vec<Handle> = order
+        .sorted_entries()
+        .iter()
+        .filter_map(|entry| remap.get(&entry.entity_handle).copied())
+        .collect();
+    let mut sorts = drawn.clone();
+    sorts.sort();
+    for (entity, sort) in drawn.into_iter().zip(sorts) {
+        moved.add_entry(entity, sort);
+    }
+    moved
+}
+
 impl CadDocument {
     /// Lift block record `record`'s object graph: its extension dictionary
     /// and every object that dictionary owns, with the record's XDATA.
+    /// BricsCAD's own bookkeeping stays behind.
     /// `None` when there is nothing to carry, or when the graph holds an
     /// object kind that cannot be moved (the block then copies plain).
     pub fn export_block_graph(&self, record: Handle) -> Option<BlockGraph> {
-        let root = self.extension_dictionary_handle(record);
+        let mut root = self.extension_dictionary_handle(record);
         let mut objects = Vec::new();
         let mut seen = HashSet::new();
         let mut pending: Vec<Handle> = root.into_iter().collect();
@@ -90,6 +122,28 @@ impl CadDocument {
                 continue;
             };
             let mut object = object.clone();
+            if let ObjectType::SortEntitiesTable(order) = &mut object {
+                // An unlisted member is drawn by its own handle: say so, as
+                // the copies' handles may come in another order.
+                order.block_owner_handle = record;
+                let members = self.block_records.iter().find(|r| r.handle == record);
+                for member in members.into_iter().flat_map(|r| &r.entity_handles) {
+                    if !order.contains(*member) {
+                        order.add_entry(*member, *member);
+                    }
+                }
+            }
+            if let ObjectType::Dictionary(d) = &mut object {
+                let held = d.entries.len();
+                if Some(handle) == root {
+                    d.entries
+                        .retain(|(name, _)| !name.eq_ignore_ascii_case(BRICSCAD_BOOKKEEPING));
+                }
+                if d.entries.is_empty() && held > 0 {
+                    root = None;
+                    break;
+                }
+            }
             if !visit_references(&mut object, &mut |child| pending.push(*child)) {
                 return None;
             }
@@ -164,6 +218,9 @@ impl CadDocument {
                 x.raw_dwg_handle_bits = 0;
                 x.raw_dwg_version = None;
                 x.preserve_object_reference_stream = false;
+            }
+            if let ObjectType::SortEntitiesTable(order) = &mut object {
+                *order = moved_order(order, &remap);
             }
             self.objects.insert(remap[handle], object);
         }
