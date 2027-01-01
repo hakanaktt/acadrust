@@ -16,7 +16,7 @@
 
 use crate::document::{CadDocument, FieldDef};
 use crate::entities::table::{CellType, CellValue, CellValueType, Table};
-use crate::entities::{EntityCommon, EntityType};
+use crate::entities::{EntityCommon, EntityType, LeaderContentType};
 use crate::objects::{Dictionary, Field, FieldChildValue, FieldList, ObjectType};
 use crate::types::Handle;
 use std::fmt::Write as _;
@@ -4016,7 +4016,10 @@ impl CadDocument {
                     _ => shown.push(cached),
                 }
             }
-            let mtext = matches!(self.get_entity(host), Some(EntityType::MText(_)));
+            let mtext = matches!(
+                self.get_entity(host),
+                Some(EntityType::MText(_) | EntityType::MultiLeader(_))
+            );
             if let Some(text) = changed
                 .then(|| fill_template(&container.code, &shown, mtext))
                 .flatten()
@@ -4116,6 +4119,16 @@ impl CadDocument {
                 )),
                 EntityType::AttributeEntity(e) => {
                     Some(f(&mut e.common, &mut e.value, TextHostKind::Attribute))
+                }
+                EntityType::MultiLeader(e)
+                    if e.content_type == LeaderContentType::MText
+                        && e.context.has_text_contents =>
+                {
+                    Some(f(
+                        &mut e.common,
+                        &mut e.context.text_string,
+                        TextHostKind::MText,
+                    ))
                 }
                 _ => None,
             };
