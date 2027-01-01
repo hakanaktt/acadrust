@@ -60,9 +60,10 @@ fn check_vertical_extents(min: Vector3, max: Vector3) {
 
 #[test]
 fn wrapped_and_unwrapped_parameters_give_the_same_tight_box() {
-    let mut arc = vertical_arc();
-    for end in [FRAC_PI_3, TAU + FRAC_PI_3] {
-        arc.end_parameter = end;
+    for (start_shift, end_shift) in [(0.0, 0.0), (0.0, TAU), (TAU, 0.0), (3.0 * TAU, 0.0)] {
+        let mut arc = vertical_arc();
+        arc.start_parameter += start_shift;
+        arc.end_parameter += end_shift;
         let bounds = arc.bounding_box();
         check_vertical_extents(bounds.min, bounds.max);
     }
@@ -79,7 +80,18 @@ fn exchanging_the_ends_includes_the_other_side_of_the_ellipse() {
 
 #[test]
 fn flatten_follows_the_arc_across_parameter_zero() {
-    let parts = EntityType::Ellipse(Box::new(vertical_arc())).flatten();
+    check_vertical_spline(vertical_arc());
+}
+
+#[test]
+fn shifting_the_start_by_a_turn_keeps_the_flattened_arc_open() {
+    let mut arc = vertical_arc();
+    arc.start_parameter += TAU;
+    check_vertical_spline(arc);
+}
+
+fn check_vertical_spline(arc: Ellipse) {
+    let parts = EntityType::Ellipse(Box::new(arc)).flatten();
     let [EntityType::Spline(spline)] = &parts[..] else {
         panic!("expected a single spline");
     };
@@ -91,6 +103,23 @@ fn flatten_follows_the_arc_across_parameter_zero() {
         Vector3::new(12.0, 20.0, 30.0 + 3.0_f64.sqrt()),
     );
     close(points[points.len() / 2], Vector3::new(14.0, 20.0, 30.0));
+}
+
+#[test]
+fn coincident_parameters_and_whole_turns_keep_the_full_ellipse() {
+    for start in [-TAU, 0.0, TAU, 2.0 * TAU] {
+        let mut ellipse = vertical_arc();
+        ellipse.start_parameter = start;
+        ellipse.end_parameter = 0.0;
+        let bounds = ellipse.bounding_box();
+        close(bounds.min, Vector3::new(6.0, 20.0, 28.0));
+        close(bounds.max, Vector3::new(14.0, 20.0, 32.0));
+        let parts = EntityType::Ellipse(Box::new(ellipse)).flatten();
+        let [EntityType::Spline(spline)] = &parts[..] else {
+            panic!("expected a single spline");
+        };
+        assert!(spline.flags.closed);
+    }
 }
 
 #[test]
