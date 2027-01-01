@@ -1,0 +1,109 @@
+//! The box, flattened curve and computed DWG extents must describe the same
+//! part of the ellipse in world coordinates.
+
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, TAU};
+use std::io::Cursor;
+
+use acadrust::entities::{Ellipse, Entity, EntityType};
+use acadrust::types::{DxfVersion, Vector3};
+use acadrust::{CadDocument, DwgReader, DwgWriter};
+
+#[track_caller]
+fn close(actual: Vector3, expected: Vector3) {
+    assert!(
+        actual.distance(&expected) < 1e-10,
+        "got {actual:?}, expected {expected:?}"
+    );
+}
+
+#[test]
+fn tilted_ellipse_has_extrema_along_all_three_world_axes() {
+    let center = Vector3::new(1.0, -2.0, 7.0);
+    let mut ellipse = Ellipse::from_center_axes(center, Vector3::new(3.0, 2.0, 2.0), 0.5);
+    ellipse.normal = Vector3::new(0.0, -1.0, 1.0);
+    // The minor axis is (-4, 3, 3) / (2 sqrt(2)).
+    let yz = (41.0_f64 / 8.0).sqrt();
+    let extent = Vector3::new(11.0_f64.sqrt(), yz, yz);
+    let bounds = ellipse.bounding_box();
+    close(bounds.min, center - extent);
+    close(bounds.max, center + extent);
+}
+
+#[test]
+fn partial_ellipse_includes_interior_extrema_only_on_its_sweep() {
+    let mut ellipse = Ellipse::from_center_axes(Vector3::ZERO, Vector3::new(3.0, 4.0, 0.0), 0.5);
+    ellipse.normal = -Vector3::UNIT_Z;
+    ellipse.end_parameter = FRAC_PI_2;
+    // X = 3 cos(t) + 2 sin(t) peaks between the endpoints. Y decreases throughout.
+    let bounds = ellipse.bounding_box();
+    close(bounds.min, Vector3::new(2.0, -1.5, 0.0));
+    close(bounds.max, Vector3::new(13.0_f64.sqrt(), 4.0, 0.0));
+}
+
+// From 300 to 60 degrees in the XZ plane, passing through (14, 20, 30).
+fn vertical_arc() -> Ellipse {
+    let mut arc = Ellipse::from_center_axes(
+        Vector3::new(10.0, 20.0, 30.0),
+        Vector3::new(4.0, 0.0, 0.0),
+        0.5,
+    );
+    arc.normal = -Vector3::UNIT_Y;
+    arc.start_parameter = TAU - FRAC_PI_3;
+    arc.end_parameter = FRAC_PI_3;
+    arc
+}
+
+fn check_vertical_extents(min: Vector3, max: Vector3) {
+    close(min, Vector3::new(12.0, 20.0, 30.0 - 3.0_f64.sqrt()));
+    close(max, Vector3::new(14.0, 20.0, 30.0 + 3.0_f64.sqrt()));
+}
+
+#[test]
+fn wrapped_and_unwrapped_parameters_give_the_same_tight_box() {
+    let mut arc = vertical_arc();
+    for end in [FRAC_PI_3, TAU + FRAC_PI_3] {
+        arc.end_parameter = end;
+        let bounds = arc.bounding_box();
+        check_vertical_extents(bounds.min, bounds.max);
+    }
+}
+
+#[test]
+fn exchanging_the_ends_includes_the_other_side_of_the_ellipse() {
+    let mut arc = vertical_arc();
+    std::mem::swap(&mut arc.start_parameter, &mut arc.end_parameter);
+    let bounds = arc.bounding_box();
+    close(bounds.min, Vector3::new(6.0, 20.0, 28.0));
+    close(bounds.max, Vector3::new(12.0, 20.0, 32.0));
+}
+
+#[test]
+fn flatten_follows_the_arc_across_parameter_zero() {
+    let parts = EntityType::Ellipse(Box::new(vertical_arc())).flatten();
+    let [EntityType::Spline(spline)] = &parts[..] else {
+        panic!("expected a single spline");
+    };
+    assert!(!spline.flags.closed);
+    let points = &spline.control_points;
+    close(points[0], Vector3::new(12.0, 20.0, 30.0 - 3.0_f64.sqrt()));
+    close(
+        *points.last().unwrap(),
+        Vector3::new(12.0, 20.0, 30.0 + 3.0_f64.sqrt()),
+    );
+    close(points[points.len() / 2], Vector3::new(14.0, 20.0, 30.0));
+}
+
+#[test]
+fn new_dwg_takes_its_extents_from_the_vertical_arc() {
+    for version in [DxfVersion::AC1015, DxfVersion::AC1032] {
+        let mut doc = CadDocument::with_version(version);
+        doc.add_entity(EntityType::Ellipse(Box::new(vertical_arc())))
+            .unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+        check_vertical_extents(
+            back.header.model_space_extents_min,
+            back.header.model_space_extents_max,
+        );
+    }
+}
