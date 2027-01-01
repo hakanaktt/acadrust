@@ -2,7 +2,7 @@
 //! a DWG. The block ACAD creates for that name is `_ArchTick`.
 
 use super::HeaderVariables;
-use crate::tables::{BlockRecord, Table};
+use crate::tables::{BlockRecord, DimStyle, Table};
 use crate::types::Handle;
 
 pub(crate) struct ArrowHeader {
@@ -77,17 +77,58 @@ pub(crate) fn sync_dimension_arrow_header(document: &mut super::CadDocument) {
 /// From R2000 on a file gives a dimension style's arrowheads by handle alone.
 fn name_dimension_style_arrows(document: &mut super::CadDocument) {
     for style in document.dim_styles.iter_mut() {
-        for (handle, name) in [
+        for (slot, (handle, name)) in [
             (style.dimblk, &mut style.dimblk_name),
             (style.dimblk1, &mut style.dimblk1_name),
             (style.dimblk2, &mut style.dimblk2_name),
-        ] {
-            if !name.is_empty() || handle.is_null() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if handle.is_null() {
                 continue;
             }
-            if let Some(record) = document.block_records.iter().find(|b| b.handle == handle) {
+            let Some(record) = document.block_records.iter().find(|b| b.handle == handle) else {
+                continue;
+            };
+            if name.is_empty() {
                 name.clone_from(&record.name);
             }
+            if *name == record.name {
+                document
+                    .read_arrow_blocks
+                    .insert((style.handle, slot), handle);
+            }
+        }
+    }
+}
+
+impl super::CadDocument {
+    /// The arrowhead block of `style` in `slot` (0 DIMBLK, 1 DIMBLK1,
+    /// 2 DIMBLK2): the one its handle names, else the stored name, which counts
+    /// for nothing when it only stood for a handle since set to null.
+    pub(crate) fn dimension_style_arrow<'a>(
+        &'a self,
+        style: &'a DimStyle,
+        slot: usize,
+    ) -> &'a str {
+        let (handle, stored) = match slot {
+            0 => (style.dimblk, &style.dimblk_name),
+            1 => (style.dimblk1, &style.dimblk1_name),
+            _ => (style.dimblk2, &style.dimblk2_name),
+        };
+        let block = |handle: Handle| {
+            self.block_records
+                .iter()
+                .find(|record| !handle.is_null() && record.handle == handle)
+        };
+        if let Some(record) = block(handle) {
+            return &record.name;
+        }
+        let read = self.read_arrow_blocks.get(&(style.handle, slot));
+        match read.and_then(|read| block(*read)) {
+            Some(record) if record.name == *stored => "",
+            _ => stored,
         }
     }
 }
