@@ -1,5 +1,7 @@
 //! Ellipse entity
 
+use std::f64::consts::{PI, TAU};
+
 use super::{Entity, EntityCommon};
 use crate::types::{BoundingBox3D, Vector3};
 
@@ -32,7 +34,7 @@ impl Ellipse {
             major_axis: Vector3::UNIT_X,
             minor_axis_ratio: 0.5,
             start_parameter: 0.0,
-            end_parameter: 2.0 * std::f64::consts::PI,
+            end_parameter: TAU,
             normal: Vector3::UNIT_Z,
         }
     }
@@ -57,9 +59,24 @@ impl Ellipse {
         self.major_axis_length() * self.minor_axis_ratio
     }
 
+    /// World-space semi-minor axis in the direction of increasing parameter.
+    pub(super) fn minor_axis(&self) -> Vector3 {
+        self.normal.cross(&self.major_axis).normalize() * self.minor_axis_length()
+    }
+
+    /// Follow the positive sweep across zero, keeping a full turn intact.
+    pub(super) fn parameter_sweep(&self) -> f64 {
+        let delta = self.end_parameter - self.start_parameter;
+        if self.is_full() || delta.abs() >= TAU || delta == 0.0 {
+            TAU
+        } else {
+            delta.rem_euclid(TAU)
+        }
+    }
+
     /// Check if this is a full ellipse
     pub fn is_full(&self) -> bool {
-        (self.end_parameter - self.start_parameter - 2.0 * std::f64::consts::PI).abs() < 1e-10
+        (self.end_parameter - self.start_parameter - TAU).abs() < 1e-10
     }
 }
 
@@ -79,22 +96,31 @@ impl Entity for Ellipse {
     }
 
     fn bounding_box(&self) -> BoundingBox3D {
-        let major_len = self.major_axis_length();
-        let minor_len = self.minor_axis_length();
-        let max_radius = major_len.max(minor_len);
+        let u = self.major_axis;
+        let v = self.minor_axis();
+        let sweep = self.parameter_sweep();
+        if sweep >= TAU {
+            let extent = Vector3::new(u.x.hypot(v.x), u.y.hypot(v.y), u.z.hypot(v.z));
+            return BoundingBox3D::new(self.center - extent, self.center + extent);
+        }
 
-        BoundingBox3D::new(
-            Vector3::new(
-                self.center.x - max_radius,
-                self.center.y - max_radius,
-                self.center.z,
-            ),
-            Vector3::new(
-                self.center.x + max_radius,
-                self.center.y + max_radius,
-                self.center.z,
-            ),
-        )
+        let point = |t: f64| {
+            let (sin, cos) = t.sin_cos();
+            self.center + u * cos + v * sin
+        };
+        let mut bounds = BoundingBox3D::from_point(point(self.start_parameter));
+        bounds.expand_to_include(point(self.end_parameter));
+        // Each coordinate a cos(t) + b sin(t) peaks at atan2(b, a)
+        // and reaches its minimum half a turn later.
+        for (a, b) in [(u.x, v.x), (u.y, v.y), (u.z, v.z)] {
+            let peak = b.atan2(a);
+            for t in [peak, peak + PI] {
+                if (t - self.start_parameter).rem_euclid(TAU) <= sweep {
+                    bounds.expand_to_include(point(t));
+                }
+            }
+        }
+        bounds
     }
 
     fn translate(&mut self, offset: Vector3) {
