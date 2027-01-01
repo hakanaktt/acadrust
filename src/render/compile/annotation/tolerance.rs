@@ -286,7 +286,7 @@ impl Compiler<'_> {
                             text.rotation = rotation;
                             text.normal = normal;
                             text.common = ex::inherit_common(&text_common);
-                            parts.push(EntityType::Text(text));
+                            parts.push(EntityType::Text(Box::new(text)));
                         }
                     }
                     x += run.width();

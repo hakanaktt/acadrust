@@ -15,7 +15,7 @@
 //! `None`, and the caller keeps the cached text.
 
 use crate::document::{CadDocument, FieldDef};
-use crate::entities::table::{CellValue, CellValueType, Table};
+use crate::entities::table::{CellType, CellValue, CellValueType, Table};
 use crate::entities::{EntityCommon, EntityType};
 use crate::objects::{Dictionary, Field, FieldChildValue, FieldList, ObjectType};
 use crate::types::Handle;
@@ -157,8 +157,7 @@ fn owner_of(doc: &CadDocument, h: Handle) -> Option<Handle> {
     match doc.objects.get(&h)? {
         ObjectType::Dictionary(d) => Some(d.owner),
         ObjectType::Unknown { owner, .. } => Some(*owner),
-        ObjectType::Arch(object) => Some(object.owner),
-        _ => None,
+        other => other.toolset_record().map(|(_, object)| object.owner),
     }
 }
 
@@ -228,12 +227,7 @@ fn eval_template(
     ctx: &dyn FieldContext,
     host: Handle,
 ) -> Option<String> {
-    let mut children: Vec<&FieldDef> = doc
-        .fields
-        .values()
-        .filter(|f| f.owner == container.handle)
-        .collect();
-    children.sort_by_key(|f| u64::from(f.handle));
+    let children = child_fields(doc, container.handle);
     // MTEXT contents escape backslashes (a path `C:\x` is stored as `C:\\x`).
     let mtext = matches!(doc.get_entity(host), Some(EntityType::MText(_)));
 
@@ -312,16 +306,28 @@ fn eval_acexpr_value(
         // Cell formulas of the host table keep the plain numeric text.
         _ if p.used_cells => num_str(v.real()),
         Num::Int(n) => n.to_string(),
-        Num::Real(x) => format!("{:.6}", x),
+        Num::Real(x) => six_decimals(x),
     };
     Some((shown, Some(v.real())))
 }
 
-/// The child fields of `parent`, in `%<\_FldIdx N>%` order (AutoCAD creates a
-/// formula's children in that order, so their handles ascend with N).
+/// The child fields of `parent`, in `%<\_FldIdx N>%` order: the order of the
+/// list the FIELD object keeps, whatever their handles are. The list ends at a
+/// field that is not there or is not a child of `parent`, so that none is
+/// taken for another and a damaged list makes no loop. The children of a field
+/// that has no list go by their handles.
 fn child_fields(doc: &CadDocument, parent: Handle) -> Vec<&FieldDef> {
     if parent.is_null() {
         return Vec::new();
+    }
+    if let Some(ObjectType::Field(field)) = doc.objects.get(&parent) {
+        if !field.child_fields.is_empty() {
+            return field
+                .child_fields
+                .iter()
+                .map_while(|child| doc.fields.get(child).filter(|field| field.owner == parent))
+                .collect();
+        }
     }
     let mut kids: Vec<&FieldDef> = doc.fields.values().filter(|f| f.owner == parent).collect();
     kids.sort_by_key(|f| u64::from(f.handle));
@@ -845,15 +851,18 @@ impl ExprParser<'_> {
 }
 
 fn cell_value(doc: &CadDocument, table: &Table, col: usize, row: usize, depth: u8) -> CellNum {
-    let Some(content) = table
-        .rows
-        .get(row)
-        .and_then(|r| r.cells.get(col))
-        .and_then(|c| c.contents.first())
-    else {
+    let Some(cell) = table.rows.get(row).and_then(|r| r.cells.get(col)) else {
         return CellNum::Blank;
     };
-    if let Some(fh) = content.field_handle {
+    let content = cell.contents.first();
+    // DWG tables store a text cell's field container on `cell.value_handle`
+    // while leaving `content.field_handle` empty on the parsed `Value` slot.
+    let field_handle = content.and_then(|c| c.field_handle).or_else(|| {
+        (cell.cell_type == CellType::Text)
+            .then_some(cell.value_handle)
+            .flatten()
+    });
+    if let Some(fh) = field_handle {
         let Some(mut f) = doc.fields.get(&fh) else {
             return CellNum::Unknown;
         };
@@ -888,6 +897,9 @@ fn cell_value(doc: &CadDocument, table: &Table, col: usize, row: usize, depth: u
             Err(ExprError::Unresolved) => CellNum::Unknown,
         };
     }
+    let Some(content) = content else {
+        return CellNum::Blank;
+    };
     let cv = &content.value;
     match cv.value_type {
         CellValueType::Long => CellNum::Num(Num::Int(cv.numeric_value as i64)),
@@ -1047,7 +1059,7 @@ fn find_entity(doc: &CadDocument, h: Handle) -> Option<std::borrow::Cow<'_, Enti
             .attributes
             .iter()
             .find(|a| a.common.handle == h)
-            .map(|a| Cow::Owned(EntityType::AttributeEntity(a.clone()))),
+            .map(|a| Cow::Owned(EntityType::AttributeEntity(Box::new(a.clone())))),
         _ => None,
     })
 }
@@ -1441,8 +1453,11 @@ fn spline_measure(
     Some((4.0 * fine - coarse) / 3.0)
 }
 
+/// An `(x, y, bulge)` vertex of a 2-D polyline.
+type BulgeVertex = (f64, f64, f64);
+
 /// The `(x, y, bulge)` vertices of a 2-D polyline and whether it is closed.
-fn bulge_vertices(e: &EntityType) -> Option<(Vec<(f64, f64, f64)>, bool)> {
+fn bulge_vertices(e: &EntityType) -> Option<(Vec<BulgeVertex>, bool)> {
     let (vertices, closed): (Vec<_>, bool) = match e {
         EntityType::LwPolyline(p) => (
             p.vertices
@@ -1526,9 +1541,9 @@ fn length(e: &EntityType) -> Option<f64> {
 fn format_propval(doc: &CadDocument, val: PropVal, pic: &str) -> String {
     let empty = pic.trim().is_empty();
     match val {
-        PropVal::Num(n) | PropVal::Angle(n) if empty => format!("{n:.6}"),
+        PropVal::Num(n) | PropVal::Angle(n) if empty => six_decimals(n),
         PropVal::Num(n) | PropVal::Angle(n) => format_number(doc, n, pic),
-        PropVal::Point(p) if empty => p.map(|v| format!("{v:.6}")).join(", "),
+        PropVal::Point(p) if empty => p.map(six_decimals).join(", "),
         PropVal::Point(p) => format_point(doc, p, pic),
         PropVal::Text(s) => text_case(s, pic),
         PropVal::Lineweight(w) if !pic.contains("%lw") => w.to_string(),
@@ -1712,7 +1727,7 @@ fn eval_acvar(
                     (false, [_, _] | [_, _, _]) if fmt.is_empty() => {
                         let mut p = [0.0; 3];
                         p[..nums.len()].copy_from_slice(&nums);
-                        p.map(|c| format!("{c:.6}")).join(", ")
+                        p.map(six_decimals).join(", ")
                     }
                     _ => v,
                 })
@@ -2035,8 +2050,23 @@ fn format_point(doc: &CadDocument, pt: [f64; 3], pic: &str) -> String {
     p.wrap(&parts.join(&sep))
 }
 
+/// `text`, a number written without its sign, with the sign: one that rounds
+/// to zero has none.
+fn signed(negative: bool, text: String) -> String {
+    let rounds_to_zero = text.contains('0') && !text.contains(|c| matches!(c, '1'..='9'));
+    if negative && !rounds_to_zero {
+        format!("-{text}")
+    } else {
+        text
+    }
+}
+
+/// A number without a format: six decimals.
+fn six_decimals(v: f64) -> String {
+    signed(v < 0.0, format!("{:.6}", v.abs()))
+}
+
 fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char>) -> String {
-    let sign = if v < 0.0 { "-" } else { "" };
     let a = v.abs();
     let decimal = |x: f64, p: usize| {
         let m = 10f64.powi(p as i32);
@@ -2077,7 +2107,7 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
         }
         (whole, num, den)
     };
-    match mode {
+    let text = match mode {
         1 => {
             // The mantissa rounds half away from zero (1234.5 → 1.235E+03 at
             // three decimals), on the value scaled by an exact power of ten.
@@ -2101,7 +2131,7 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
                 0 => digits,
                 _ => format!("{}{ds}{}", &digits[..1], &digits[1..]),
             };
-            format!("{sign}{m}E{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+            format!("{m}E{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
         }
         3 => {
             let m = 10f64.powi(prec as i32);
@@ -2109,11 +2139,11 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
             let feet = (total / 12.0).trunc();
             let inches = total - feet * 12.0;
             if z.feet && feet == 0.0 {
-                format!("{sign}{}\"", decimal(inches, prec))
+                format!("{}\"", decimal(inches, prec))
             } else if z.inches && inches == 0.0 {
-                format!("{sign}{feet}'")
+                format!("{feet}'")
             } else {
-                format!("{sign}{feet}'-{}\"", decimal(inches, prec))
+                format!("{feet}'-{}\"", decimal(inches, prec))
             }
         }
         4 => {
@@ -2130,37 +2160,46 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
                 (i, true) => i.to_string(),
             };
             if z.feet && feet == 0 {
-                format!("{sign}{}\"", inch_text(true))
+                format!("{}\"", inch_text(true))
             } else if z.inches && inch == 0 && num == 0 {
-                format!("{sign}{feet}'")
+                format!("{feet}'")
             } else {
-                format!("{sign}{feet}'-{}\"", inch_text(false))
+                format!("{feet}'-{}\"", inch_text(false))
             }
         }
         5 => {
             let (whole, num, den) = fraction(a);
             match (whole, num) {
-                (w, 0) => format!("{sign}{w}"),
-                (0, n) => format!("{sign}{n}/{den}"),
-                (w, n) => format!("{sign}{w} {n}/{den}"),
+                (w, 0) => format!("{w}"),
+                (0, n) => format!("{n}/{den}"),
+                (w, n) => format!("{w} {n}/{den}"),
             }
         }
-        _ => format!("{sign}{}", decimal(a, prec)),
-    }
+        _ => decimal(a, prec),
+    };
+    signed(v < 0.0, text)
 }
 
+/// An angle in the units `mode`: brought to one turn with `normalize`, else
+/// with its sign and its turns.
 fn angle_text(rad: f64, mode: i64, prec: usize, z: Zeros, normalize: bool) -> String {
     use std::f64::consts::TAU;
-    let a = if normalize { rad.rem_euclid(TAU) } else { rad };
+    // The letters of a bearing say its side: it has no sign.
+    let has_sign = !normalize && mode != 4;
+    let a = if normalize {
+        rad.rem_euclid(TAU)
+    } else if has_sign {
+        rad.abs()
+    } else {
+        rad
+    };
     let fixed = |x: f64| {
         let mut s = format!("{x:.prec$}");
         if z.trailing && s.contains('.') {
             s = s.trim_end_matches('0').trim_end_matches('.').to_string();
         }
-        if z.leading {
-            if let Some(i) = s.find("0.").filter(|&i| s.bytes().take(i).all(|b| b == b'-')) {
-                s.remove(i);
-            }
+        if z.leading && s.starts_with("0.") {
+            s.remove(0);
         }
         s
     };
@@ -2179,8 +2218,16 @@ fn angle_text(rad: f64, mode: i64, prec: usize, z: Zeros, normalize: bool) -> St
             format!("{}d{}'{:.k$}\"", whole / 3600, whole % 3600 / 60, sec)
         }
     };
-    match mode {
-        1 => dms(a.to_degrees()),
+    // An angle within one turn that rounds to 360 degrees is none.
+    let turned = |text: String, none: String| {
+        if normalize && text.starts_with("360") {
+            none
+        } else {
+            text
+        }
+    };
+    let text = match mode {
+        1 => turned(dms(a.to_degrees()), dms(0.0)),
         2 => format!("{}g", fixed(a * 200.0 / std::f64::consts::PI)),
         3 => format!("{}r", fixed(a)),
         4 => {
@@ -2194,16 +2241,18 @@ fn angle_text(rad: f64, mode: i64, prec: usize, z: Zeros, normalize: bool) -> St
             } else {
                 ('S', deg - 270.0, 'E')
             };
-            if prec > 0 && (bearing - 90.0).abs() < 1e-9 {
+            let text = dms(bearing);
+            if prec > 0 && text == dms(90.0) {
                 ew.to_string()
-            } else if prec > 0 && bearing.abs() < 1e-9 {
+            } else if prec > 0 && text == dms(0.0) {
                 ns.to_string()
             } else {
-                format!("{ns} {} {ew}", dms(bearing))
+                format!("{ns} {text} {ew}")
             }
         }
-        _ => fixed(a.to_degrees()),
-    }
+        _ => turned(fixed(a.to_degrees()), fixed(0.0)),
+    };
+    signed(has_sign && rad < 0.0, text)
 }
 
 fn picture_number(pic: &str, key: &str) -> Option<u32> {
@@ -2486,7 +2535,7 @@ fn num_str(x: f64) -> String {
 
 /// `$(rtos,value[,mode,prec])` — decimal with `prec` fractional digits (4).
 fn rtos(val: f64, prec: Option<usize>) -> String {
-    format!("{:.*}", prec.unwrap_or(4), val)
+    signed(val < 0.0, format!("{:.*}", prec.unwrap_or(4), val.abs()))
 }
 
 /// `$(angtos,value[,mode,prec])` — `value` in radians; mode 3 = radians, else degrees.
@@ -2921,11 +2970,7 @@ impl CadDocument {
         &self,
         t: &Table,
         extra: &[(usize, usize)],
-    ) -> (
-        Vec<((usize, usize), crate::entities::MText)>,
-        Vec<crate::entities::Line>,
-        Vec<crate::entities::Solid>,
-    ) {
+    ) -> TableBlockPlan {
         use crate::entities::table::CellStylePropertyFlags as P;
         use crate::entities::{Line, MText, Solid};
         use crate::types::{Color, LineWeight, Transparency, Vector3};
@@ -3022,10 +3067,8 @@ impl CadDocument {
                 continue;
             }
             span[r][c] = (w.min(nc - c), h.min(nr - r));
-            for rr in r..(r + h).min(nr) {
-                for cc in c..(c + w).min(nc) {
-                    owner[rr][cc] = (r, c);
-                }
+            for row in &mut owner[r..(r + h).min(nr)] {
+                row[c..(c + w).min(nc)].fill((r, c));
             }
         }
         let vmargin = style.as_ref().map_or(0.06, |s| s.vertical_margin);
@@ -3068,7 +3111,7 @@ impl CadDocument {
                         Vector3::new(x1, y1, 0.0),
                     );
                     by_block(&mut solid.common);
-                    solid.common.color = s.background_color.clone();
+                    solid.common.color = s.background_color;
                     fills.push(solid);
                 }
                 let text = cell
@@ -3120,7 +3163,7 @@ impl CadDocument {
                 m.attachment_point = attachment(align);
                 m.drawing_direction = crate::entities::DrawingDirection::ByStyle;
                 if let Some(c) = content_sets(P::CONTENT_COLOR) {
-                    m.common.color = c.color.clone();
+                    m.common.color = c.color;
                 }
                 if let Some(s) = content_sets(P::TEXT_STYLE) {
                     let name = if s.text_style_name.is_empty() {
@@ -3342,7 +3385,7 @@ impl CadDocument {
                 .chain(
                     fills
                         .iter()
-                        .filter_map(|f| key(&EntityType::Solid(f.clone()))),
+                        .filter_map(|f| key(&EntityType::Solid(Box::new(f.clone())))),
                 )
                 .collect();
             now.sort();
@@ -3427,7 +3470,7 @@ impl CadDocument {
         // Cell backgrounds first, under the texts and the grid.
         for mut f in fills {
             f.common.owner_handle = owner;
-            self.push_entity(EntityType::Solid(f));
+            self.push_entity(EntityType::Solid(Box::new(f)));
         }
         for (cell, mut m) in texts {
             m.common.owner_handle = owner;
@@ -3463,7 +3506,7 @@ impl CadDocument {
         template: &str,
         children: Vec<NewField>,
     ) -> Option<Handle> {
-        use crate::entities::table::{CellContent, CellType, TableCellContentType};
+        use crate::entities::table::{CellContent, TableCellContentType};
         match self.get_entity(table)? {
             EntityType::Table(t) if t.cell(row, column).is_some() => {}
             _ => return None,
@@ -3757,13 +3800,7 @@ impl CadDocument {
             let Some(container) = container_for_host(self, def) else {
                 continue;
             };
-            let mut kids: Vec<&FieldDef> = self
-                .fields
-                .values()
-                .filter(|f| f.owner == container.handle)
-                .collect();
-            kids.sort_by_key(|f| u64::from(f.handle));
-            let children = kids
+            let children = child_fields(self, container.handle)
                 .iter()
                 .map(|k| {
                     // A formula comes with its operands written inline, so
@@ -3951,12 +3988,7 @@ impl CadDocument {
             if only.is_some_and(|only| !only.contains(&host)) {
                 continue;
             }
-            let mut kids: Vec<&FieldDef> = self
-                .fields
-                .values()
-                .filter(|f| f.owner == container.handle)
-                .collect();
-            kids.sort_by_key(|f| u64::from(f.handle));
+            let kids = child_fields(self, container.handle);
             found += kids.len();
             let mut shown = Vec::new();
             let mut changed = false;
@@ -4447,13 +4479,8 @@ fn cached_value(doc: &CadDocument, field: Handle) -> String {
 }
 
 fn cached_children(doc: &CadDocument, container: &FieldDef) -> Vec<String> {
-    let mut kids: Vec<&FieldDef> = doc
-        .fields
-        .values()
-        .filter(|f| f.owner == container.handle)
-        .collect();
-    kids.sort_by_key(|f| u64::from(f.handle));
-    kids.iter()
+    child_fields(doc, container.handle)
+        .iter()
         .map(|kid| cached_value(doc, kid.handle))
         .collect()
 }
@@ -4627,6 +4654,21 @@ pub fn evaluate_code(
     })
 }
 
+fn attachment(align: i32) -> crate::entities::AttachmentPoint {
+    use crate::entities::AttachmentPoint as A;
+    match align {
+        1 => A::TopLeft,
+        2 => A::TopCenter,
+        3 => A::TopRight,
+        4 => A::MiddleLeft,
+        6 => A::MiddleRight,
+        7 => A::BottomLeft,
+        8 => A::BottomCenter,
+        9 => A::BottomRight,
+        _ => A::MiddleCenter,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4683,20 +4725,5 @@ mod tests {
         }
         assert_eq!(number_in_text("----"), None);
         assert_eq!(mtext_plain("{\\fArial|b0;A}\\PB"), "A B");
-    }
-}
-
-fn attachment(align: i32) -> crate::entities::AttachmentPoint {
-    use crate::entities::AttachmentPoint as A;
-    match align {
-        1 => A::TopLeft,
-        2 => A::TopCenter,
-        3 => A::TopRight,
-        4 => A::MiddleLeft,
-        6 => A::MiddleRight,
-        7 => A::BottomLeft,
-        8 => A::BottomCenter,
-        9 => A::BottomRight,
-        _ => A::MiddleCenter,
     }
 }

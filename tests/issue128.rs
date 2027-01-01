@@ -30,7 +30,7 @@ fn plain_dash_dot_and_gap_elements_survive_dwg_and_dxf() {
         let dxf = DxfWriter::new(&restored).write_to_vec().unwrap();
         let source = String::from_utf8(dxf.clone()).unwrap();
         let lines: Vec<_> = source.lines().map(str::trim).collect();
-        let pairs: Vec<_> = lines.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+        let pairs: Vec<_> = lines.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
         let start = pairs.iter().position(|p| *p == ("2", "Dashed")).unwrap();
         let fields: Vec<_> = pairs[start..].iter().take_while(|p| p.0 != "0").collect();
         assert_eq!(fields.iter().filter(|p| p.0 == "74").count(), 3);

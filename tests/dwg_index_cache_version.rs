@@ -28,6 +28,6 @@ fn an_index_cache_of_another_version_does_not_stop_the_save() {
 
         let bytes = DwgWriter::write_to_vec(&document).unwrap_or_else(|e| panic!("{type_name}: {e}"));
         let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
-        assert!(read.objects.get(&handle).is_none(), "{type_name} is left out");
+        assert!(!read.objects.contains_key(&handle), "{type_name} is left out");
     }
 }

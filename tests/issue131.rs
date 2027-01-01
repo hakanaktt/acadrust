@@ -260,7 +260,7 @@ fn dxf_output_contains_declared_external_bytes_and_preserves_unmappable_text() {
             document.header.code_page = page.into();
             let value = format!("X{expected}\u{1F600}");
             document
-                .add_entity(EntityType::Text(Text::with_value(&value, Vector3::ZERO)))
+                .add_entity(EntityType::Text(Box::new(Text::with_value(&value, Vector3::ZERO))))
                 .unwrap();
             for binary in [false, true] {
                 let output = if binary {
@@ -330,7 +330,7 @@ fn dwg_streams_use_exact_declared_bytes_and_files_preserve_all_supported_version
             document.header.menu_name = expected.into();
             let value = format!("X{expected}\u{1F600}");
             document
-                .add_entity(EntityType::Text(Text::with_value(&value, Vector3::ZERO)))
+                .add_entity(EntityType::Text(Box::new(Text::with_value(&value, Vector3::ZERO))))
                 .unwrap();
             let output = DwgWriter::write_to_vec(&document).unwrap();
             let read = DwgReader::from_stream(Cursor::new(output)).read().unwrap();
@@ -369,7 +369,7 @@ fn legacy_table_names_eed_xrecord_and_summary_strings_use_selected_page() {
             let mut eed = ExtendedDataRecord::new("ENCODING131");
             eed.add_value(XDataValue::String(value.clone()));
             text.common.extended_data.add_record(eed);
-            let text_handle = document.add_entity(EntityType::Text(text)).unwrap();
+            let text_handle = document.add_entity(EntityType::Text(Box::new(text))).unwrap();
             let record_handle = document.allocate_handle();
             let mut record = XRecord::named("ENCODING131");
             record.handle = record_handle;
@@ -424,7 +424,7 @@ fn unicode_versions_ignore_legacy_page_and_johab_mif_escapes_work() {
         document.header.code_page = "DOS437".into();
         let value = "\u{E9}\u{AC00}\u{1F600}";
         document
-            .add_entity(EntityType::Text(Text::with_value(value, Vector3::ZERO)))
+            .add_entity(EntityType::Text(Box::new(Text::with_value(value, Vector3::ZERO))))
             .unwrap();
         for binary in [false, true] {
             let output = if binary {

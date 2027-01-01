@@ -164,9 +164,9 @@ fn count_keeps_references_with_different_normals() {
         count::insert_outline(&doc, &first, 0),
         count::insert_outline(&doc, &tilted, 0)
     );
-    let first_handle = doc.add_entity(EntityType::Insert(first.clone())).unwrap();
-    doc.add_entity(EntityType::Insert(tilted)).unwrap();
-    let duplicate_handle = doc.add_entity(EntityType::Insert(first)).unwrap();
+    let first_handle = doc.add_entity(EntityType::Insert(Box::new(first.clone()))).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(tilted))).unwrap();
+    let duplicate_handle = doc.add_entity(EntityType::Insert(Box::new(first))).unwrap();
 
     let instances = count::block_instances(&doc, None);
     assert_eq!(

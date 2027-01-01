@@ -145,7 +145,7 @@ impl SatHeader {
             product_version: "ACIS 7.0".to_string(),
             date: "Thu Jan 01 00:00:00 2023".to_string(),
             spatial_resolution: 10.0,
-            normal_tolerance: 9.9999999999999995e-07,
+            normal_tolerance: 1e-6,
             resfit_tolerance: Some(1e-10),
         }
     }
@@ -713,8 +713,10 @@ impl fmt::Display for SatRecord {
 /// The sense of a surface normal or curve direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum Sense {
     /// Forward sense.
+    #[default]
     Forward,
     /// Reversed sense.
     Reversed,
@@ -722,6 +724,7 @@ pub enum Sense {
 
 impl Sense {
     /// Parse from SAT token.
+    #[expect(clippy::should_implement_trait, reason = "renaming this public method or replacing it with a `FromStr` impl would change the public API")]
     pub fn from_str(s: &str) -> Self {
         match s {
             // Keyword form (ACIS 4.0+) and the numeric form pre-4.0 SAT uses
@@ -741,17 +744,14 @@ impl Sense {
     }
 }
 
-impl Default for Sense {
-    fn default() -> Self {
-        Self::Forward
-    }
-}
 
 /// Surface sidedness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum Sidedness {
     /// Single-sided surface.
+    #[default]
     Single,
     /// Double-sided surface.
     Double,
@@ -759,6 +759,7 @@ pub enum Sidedness {
 
 impl Sidedness {
     /// Parse from SAT token.
+    #[expect(clippy::should_implement_trait, reason = "renaming this public method or replacing it with a `FromStr` impl would change the public API")]
     pub fn from_str(s: &str) -> Self {
         match s {
             "double" | "DOUBLE" => Self::Double,
@@ -775,11 +776,6 @@ impl Sidedness {
     }
 }
 
-impl Default for Sidedness {
-    fn default() -> Self {
-        Self::Single
-    }
-}
 
 // ============================================================================
 // Typed Entity Accessors
@@ -1428,7 +1424,7 @@ impl<'a> SatIntCurve<'a> {
     pub fn support_in(
         &self,
         document: &SatDocument,
-    ) -> Option<(SatBSplineSurface, (usize, Vec<f64>, Vec<[f64; 3]>), f64)> {
+    ) -> Option<(SatBSplineSurface, PCurveSpline, f64)> {
         let open = self
             .record
             .tokens
@@ -1532,7 +1528,7 @@ impl<'a> SatIntCurve<'a> {
         let segs = segs.max(1);
         let (lo, hi) = (knots[degree], knots[knots.len() - degree - 1]);
         let (a, b) = (t0.min(t1).max(lo), t0.max(t1).min(hi));
-        if !(b > a) {
+        if b.partial_cmp(&a) != Some(std::cmp::Ordering::Greater) {
             return Vec::new();
         }
         (0..=segs)
@@ -1568,11 +1564,19 @@ fn read_knots(tokens: &[SatToken], position: &mut usize, count: i64, degree: usi
         let value = tokens.get(*position)?.as_float()?;
         let multiplicity = usize::try_from(tokens.get(*position + 1)?.as_integer()?).ok()?;
         (multiplicity <= degree + 1).then_some(())?;
-        knots.extend(std::iter::repeat(value).take(multiplicity));
+        knots.extend(std::iter::repeat_n(value, multiplicity));
         *position += 2;
     }
     Some(knots)
 }
+
+/// A B-spline curve as decoded: degree, knots and homogeneous control
+/// points.
+type CurveSpline = (usize, Vec<f64>, Vec<[f64; 4]>);
+
+/// A parameter-space B-spline curve: degree, knots and homogeneous
+/// `(u, v, w)` control points.
+type PCurveSpline = (usize, Vec<f64>, Vec<[f64; 3]>);
 
 fn decode_bspline_curve(t: &[SatToken]) -> Option<(usize, Vec<f64>, Vec<[f64; 4]>)> {
     // An intcurve saves its spline ahead of its support surfaces and their
@@ -1742,7 +1746,7 @@ impl<'a> SatPCurve<'a> {
     fn referenced_bspline(
         &self,
         document: &SatDocument,
-    ) -> Option<((usize, Vec<f64>, Vec<[f64; 4]>), bool)> {
+    ) -> Option<(CurveSpline, bool)> {
         let selector = self
             .record
             .tokens
@@ -1971,7 +1975,7 @@ impl<'a> SatSplineSurface<'a> {
     pub fn revolution_in(
         &self,
         document: &SatDocument,
-    ) -> Option<((usize, Vec<f64>, Vec<[f64; 4]>), [f64; 3], [f64; 3])> {
+    ) -> Option<(CurveSpline, [f64; 3], [f64; 3])> {
         let tokens = scalar_tokens(self.definition_tokens(document)?);
         let name = tokens
             .iter()
@@ -2626,7 +2630,7 @@ fn de_boor_homogeneous(degree: usize, knots: &[f64], ctrl: &[[f64; 4]], t: f64) 
     // Knot span k: knots[k] <= t < knots[k+1], clamped into the valid interval.
     let n = ctrl.len();
     let mut k = degree;
-    while k + 1 < knots.len() && knots[k + 1] <= t && k + 1 <= n {
+    while k + 1 < knots.len() && knots[k + 1] <= t && k < n {
         k += 1;
     }
     k = k.min(n - 1).max(degree);

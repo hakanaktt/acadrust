@@ -50,27 +50,20 @@ pub(crate) fn ellipse_points(ellipse: &Ellipse) -> Vec<Vector3> {
     }
     let major_dir = major.normalize();
     let minor_dir = ellipse.normal.cross(&major_dir).normalize();
-    let mut sweep = ellipse.end_parameter - ellipse.start_parameter;
-    let full = ellipse.is_full() || sweep.abs() >= TAU - 1e-8;
-    if sweep <= 1e-12 {
-        sweep += TAU;
-    }
-    if sweep < 0.0 && !full {
-        sweep += TAU;
-    }
+    let sweep = ellipse.parameter_sweep();
     arc_points_wcs(
         ellipse.center,
         (major_dir, minor_dir),
         length,
         length * ellipse.minor_axis_ratio.abs(),
         ellipse.start_parameter,
-        ellipse.start_parameter + if full { TAU } else { sweep },
-        full,
+        ellipse.start_parameter + sweep,
+        sweep >= TAU,
     )
 }
 
 pub(crate) fn spline_points(spline: &Spline) -> Vec<Vector3> {
-    let lines = crate::entities::EntityType::Spline(spline.clone()).flatten();
+    let lines = crate::entities::EntityType::Spline(Box::new(spline.clone())).flatten();
     let mut points = Vec::new();
     for entity in lines {
         if let crate::entities::EntityType::Line(line) = entity {
@@ -631,20 +624,12 @@ pub(crate) fn ellipse_curve(ellipse: &Ellipse) -> Option<Curve> {
     }
     let major_dir = major.normalize();
     let minor_dir = ellipse.normal.cross(&major_dir).normalize();
-    let mut sweep = ellipse.end_parameter - ellipse.start_parameter;
-    let full = ellipse.is_full() || sweep.abs() >= TAU - 1e-8;
-    if sweep <= 1e-12 {
-        sweep += TAU;
-    }
-    if sweep < 0.0 && !full {
-        sweep += TAU;
-    }
     Some(Curve::Elliptic {
         center: ellipse.center,
         u: major_dir * length,
         v: minor_dir * (length * ellipse.minor_axis_ratio.abs()),
         start: ellipse.start_parameter,
-        sweep: if full { TAU } else { sweep },
+        sweep: ellipse.parameter_sweep(),
     })
 }
 
@@ -1832,9 +1817,7 @@ fn insert_knot(degree: usize, knots: &mut Vec<f64>, control: &mut Vec<[f64; 4]>,
     let span = find_span(degree, knots, u);
     let mut next = vec![[0.0; 4]; control.len() + 1];
     let head = span.saturating_sub(degree);
-    for index in 0..=head {
-        next[index] = control[index];
-    }
+    next[..=head].copy_from_slice(&control[..=head]);
     for index in (span - degree + 1)..=span {
         let denom = knots[index + degree] - knots[index];
         let alpha = if denom.abs() < 1e-14 {
@@ -1846,9 +1829,7 @@ fn insert_knot(degree: usize, knots: &mut Vec<f64>, control: &mut Vec<[f64; 4]>,
             (1.0 - alpha) * control[index - 1][channel] + alpha * control[index][channel]
         });
     }
-    for index in (span + 1)..=(n + 1) {
-        next[index] = control[index - 1];
-    }
+    next[span + 1..=n + 1].copy_from_slice(&control[span..=n]);
     knots.insert(span + 1, u);
     *control = next;
 }

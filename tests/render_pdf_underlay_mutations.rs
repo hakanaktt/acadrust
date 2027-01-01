@@ -99,7 +99,7 @@ fn scene(dir: &std::path::Path, bytes: &[u8]) -> Scene {
     doc.objects.insert(handle, ObjectType::UnderlayDefinition(definition));
     let mut underlay = Underlay::pdf();
     underlay.definition_handle = handle;
-    doc.add_entity(EntityType::Underlay(underlay)).unwrap();
+    doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap();
     let mut options = CompileOptions::default();
     options.resource_dirs.push(dir.to_path_buf());
     compile(&doc, &options)

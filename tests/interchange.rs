@@ -274,7 +274,7 @@ fn obj_reader_maps_objects_groups_and_usemtl() {
 #[test]
 fn fallback_unit_applies_only_when_the_file_has_none() {
     let dir = temp_dir("units");
-    write_file(&sample_scene(), &dir.join("s.stl")).unwrap();
+    write_file(&sample_scene(), dir.join("s.stl")).unwrap();
     let options = ReadOptions {
         fallback_unit: Some(0.01),
         ..ReadOptions::default()
@@ -284,7 +284,7 @@ fn fallback_unit_applies_only_when_the_file_has_none() {
     let (_, max) = scene.bounds_mm_zup().unwrap();
     assert!((max[0] - 16640.0).abs() < 0.1, "{max:?}");
     // glTF says metres itself.
-    write_file(&sample_scene(), &dir.join("s.glb")).unwrap();
+    write_file(&sample_scene(), dir.join("s.glb")).unwrap();
     let scene = read_file(dir.join("s.glb"), &options).unwrap();
     assert_eq!(scene.unit_source, UnitSource::File);
     assert_bounds(&scene, "glb with fallback");

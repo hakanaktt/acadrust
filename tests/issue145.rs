@@ -73,7 +73,7 @@ fn graphics_only_unknown_entities_survive_ascii_and_binary_dxf() {
         xdata.values.push(XDataValue::String("preserved".into()));
         custom.common.extended_data.add_record(xdata);
         assert_eq!(custom.common.proxy_graphics().unwrap().records.len(), 1);
-        let handle = doc.add_entity(EntityType::Unknown(custom)).unwrap();
+        let handle = doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
         for binary in [false, true] {
             let writer = if binary {
                 DxfWriter::new_binary(&doc)
@@ -85,7 +85,7 @@ fn graphics_only_unknown_entities_survive_ascii_and_binary_dxf() {
                 let text = std::str::from_utf8(&bytes).unwrap();
                 let lines: Vec<_> = text.lines().collect();
                 let pairs: Vec<_> = lines
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .map(|pair| (pair[0].trim().parse::<i32>().unwrap(), pair[1].trim()))
                     .collect();
                 let start = pairs
@@ -211,7 +211,7 @@ fn opaque_drawing(
     custom.raw_dwg_data = Some(raw);
     custom.dwg_handle_bits = handle_bits;
     custom.dwg_source_version = Some(version);
-    doc.add_entity(EntityType::Unknown(custom)).unwrap();
+    doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
     let loaded = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
         .read()
         .unwrap();
@@ -279,7 +279,7 @@ fn unusable_opaque_data_keeps_graphics_without_fabricating_a_payload() {
     custom.common.graphic_data = Some(graphics());
     custom.raw_dwg_data = Some(vec![0xff]);
     custom.dwg_source_version = Some(DxfVersion::AC1032);
-    let handle = doc.add_entity(EntityType::Unknown(custom)).unwrap();
+    let handle = doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
     let loaded = read_dxf(DxfWriter::new(&doc).write_to_vec().unwrap());
     let data = proxy(&loaded, handle);
     assert_eq!(data.graphics.data(), graphics());
@@ -294,11 +294,10 @@ fn unknown_entities_without_a_usable_representation_return_an_error() {
         let mut custom = UnknownEntity::new("NO_REPRESENTATION");
         custom.raw_dwg_data = raw;
         custom.dwg_source_version = Some(DxfVersion::AC1032);
-        let handle = doc.add_entity(EntityType::Unknown(custom)).unwrap();
+        let handle = doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
         let error = DxfWriter::new(&doc)
             .write_to_vec()
-            .err()
-            .expect("entity loss was not reported")
+            .expect_err("entity loss was not reported")
             .to_string();
         assert!(
             error.contains("NO_REPRESENTATION") && error.contains(&handle.to_string()),
@@ -315,7 +314,7 @@ fn existing_raw_dxf_entities_keep_their_original_representation() {
         (100, "MyEntity".into()),
         (1, "preserved payload".into()),
     ]);
-    let handle = doc.add_entity(EntityType::Unknown(custom)).unwrap();
+    let handle = doc.add_entity(EntityType::Unknown(Box::new(custom))).unwrap();
     let loaded = read_dxf(DxfWriter::new(&doc).write_to_vec().unwrap());
     let Some(EntityType::Unknown(entity)) = loaded.get_entity(handle) else {
         panic!("raw DXF representation changed")

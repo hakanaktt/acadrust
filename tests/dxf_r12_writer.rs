@@ -11,7 +11,7 @@ use acadrust::{CadDocument, DxfReader, DxfWriter};
 fn pairs(text: &str) -> Vec<(i32, String)> {
     let lines: Vec<&str> = text.lines().collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|c| {
             (
                 c[0].trim().parse().expect("group code"),
@@ -107,12 +107,12 @@ fn sample_document() -> CadDocument {
             Vector3::new(10.0, 0.0, 0.0),
         ],
     );
-    doc.add_entity(EntityType::Spline(spline)).unwrap();
-    doc.add_entity(EntityType::Ellipse(Ellipse::from_center_axes(
+    doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
+    doc.add_entity(EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
         Vector3::ZERO,
         Vector3::new(4.0, 0.0, 0.0),
         0.5,
-    )))
+    ))))
     .unwrap();
     doc.add_entity(EntityType::Hatch(Box::new(square_hatch(true))))
         .unwrap();

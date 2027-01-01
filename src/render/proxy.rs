@@ -114,7 +114,7 @@ fn arc_entity(common: &EntityCommon, center: Vector3, start: Vector3, normal: Ve
     ellipse.normal = if sweep < 0.0 { -normal } else { normal };
     ellipse.start_parameter = 0.0;
     ellipse.end_parameter = sweep.abs().min(std::f64::consts::TAU);
-    Some(EntityType::Ellipse(ellipse))
+    Some(EntityType::Ellipse(Box::new(ellipse)))
 }
 
 /// Centre and normal of the circle through three points.
@@ -142,7 +142,7 @@ fn polyline(common: &EntityCommon, points: &[Vector3], closed: bool) -> EntityTy
     poly.flags.closed = closed;
     // The dashes of a linetype run on over the vertices.
     poly.flags.linetype_continuous = true;
-    EntityType::Polyline3D(poly)
+    EntityType::Polyline3D(Box::new(poly))
 }
 
 /// A planar polygon as a solid fill.

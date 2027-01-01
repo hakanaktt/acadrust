@@ -38,7 +38,7 @@ fn add_to_block(
 }
 
 fn insert(name: &str) -> EntityType {
-    EntityType::Insert(Insert::new(name, Vector3::new(0.0, 0.0, 0.0)))
+    EntityType::Insert(Box::new(Insert::new(name, Vector3::new(0.0, 0.0, 0.0))))
 }
 
 /// Block `B` holding a LINE, a CIRCLE and an MTEXT, inserted in model space.

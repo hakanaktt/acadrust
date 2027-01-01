@@ -6,14 +6,15 @@
 //! (the API adds no such band to a view); the major/minor intervals and
 //! the stagger line height stay at their fixed values, so only the
 //! written weeding, stagger and label visibility are asserted.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
-use acadrust::classes::civil::{
+use acadrust::classes::ToolsetEntity;
+use acadrust::classes::aec::civil::{
     add_alignment, add_profile, add_profile_view, add_profile_view_style,
     add_profile_view_with_bands, add_profile_view_with_range, ensure_civil, BandKind,
     BandStagger, ProfileViewBand, ProfileViewFrame,
 };
-use acadrust::classes::civil::ProfileViewStyleSettings;
+use acadrust::classes::aec::civil::ProfileViewStyleSettings;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::{DxfVersion, Handle, Vector2};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
@@ -39,20 +40,20 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     back
 }
 
-fn entity(doc: &CadDocument, handle: Handle) -> ArchEntityData {
+fn entity(doc: &CadDocument, handle: Handle) -> ToolsetEntity {
     let EntityType::Extended(e) = doc
         .get_entity(handle)
         .unwrap_or_else(|| panic!("entity {:#x} missing", handle.value()))
     else {
         panic!("handle {:#x} is not an extended entity", handle.value());
     };
-    let ExtendedEntityData::Arch(data) = &e.data else {
+    let ExtendedEntityData::Civil(data) = &e.data else {
         panic!("handle {:#x} is not an Arch entity", handle.value());
     };
     data.clone()
 }
 
-fn refs(data: &ArchEntityData) -> Vec<u64> {
+fn refs(data: &ToolsetEntity) -> Vec<u64> {
     data.typed_handles().iter().map(|r| r.0).collect()
 }
 
@@ -119,7 +120,7 @@ fn profile_view_style_and_label_groups_survive() {
     let (mut doc, al, pf) = drawing();
     let style = add_profile_view_style(&mut doc, "VS-RT", 5.0).unwrap();
     let view = add_profile_view(&mut doc, al, "PV-STYLE", v(0.0, -100.0), None).unwrap();
-    let styled = acadrust::classes::civil::add_profile_view_with_style(
+    let styled = acadrust::classes::aec::civil::add_profile_view_with_style(
         &mut doc,
         al,
         "PV-EXAG",
@@ -138,7 +139,7 @@ fn profile_view_style_and_label_groups_survive() {
         .objects
         .get(&style)
         .map(|o| match o {
-            acadrust::objects::ObjectType::Arch(a) => a.clone(),
+            acadrust::objects::ObjectType::Civil(a) => a.clone(),
             _ => panic!("the style is not an Arch object"),
         })
         .unwrap();
@@ -167,11 +168,11 @@ fn profile_view_style_and_label_groups_survive() {
     // The default profile label set gives each profile four label groups
     // per view: lines, PVIs, sag and crest curves (§3h). Both views
     // written here carry their profile's groups.
-    let groups: Vec<(String, ArchEntityData)> = back
+    let groups: Vec<(String, ToolsetEntity)> = back
         .entities()
         .filter_map(|e| {
             let EntityType::Extended(e) = e else { return None };
-            let ExtendedEntityData::Arch(d) = &e.data else { return None };
+            let ExtendedEntityData::Civil(d) = &e.data else { return None };
             (d.dxf_name.starts_with("AECC_VALIGNMENT_")).then(|| (d.dxf_name.clone(), d.clone()))
         })
         .collect();
@@ -213,8 +214,8 @@ fn profile_view_style_and_label_groups_survive() {
 #[test]
 fn profile_view_bands_survive() {
     let (mut doc, al, _) = drawing();
-    let group = acadrust::classes::civil::add_sample_line_group(&mut doc, al, "SLG-BAND", None).unwrap();
-    acadrust::classes::civil::add_sample_line(&mut doc, group, "SL-B1", 40.0, 10.0, 10.0, None).unwrap();
+    let group = acadrust::classes::aec::civil::add_sample_line_group(&mut doc, al, "SLG-BAND", None).unwrap();
+    acadrust::classes::aec::civil::add_sample_line(&mut doc, group, "SL-B1", 40.0, 10.0, 10.0, None).unwrap();
     let below = [BandKind::ProfileData, BandKind::VerticalGeometry, BandKind::HorizontalGeometry];
     let bands: Vec<ProfileViewBand> = below
         .iter()
@@ -251,7 +252,7 @@ fn profile_view_bands_survive() {
         .entities()
         .filter_map(|e| {
             let EntityType::Extended(e) = e else { return None };
-            let ExtendedEntityData::Arch(d) = &e.data else { return None };
+            let ExtendedEntityData::Civil(d) = &e.data else { return None };
             (d.dxf_name.ends_with("BAND_LABELGROUP")).then(|| d.dxf_name.clone())
         })
         .collect();

@@ -120,9 +120,7 @@ fn test_dwg_and_dxf_give_the_same_circular_arc_edge() {
     );
 
     // And reading a DXF produced by external CAD (50=270, 51=90, 73=0) must give 1.5*PI and 0.5*PI
-    let external_dxf = format!(
-        "0\nSECTION\n2\nENTITIES\n0\nHATCH\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n1\n93\n1\n72\n2\n10\n0.0\n20\n0.0\n40\n5.0\n50\n270.0\n51\n90.0\n73\n0\n97\n0\n0\nENDSEC\n0\nEOF\n"
-    );
+    let external_dxf = "0\nSECTION\n2\nENTITIES\n0\nHATCH\n2\nSOLID\n70\n1\n71\n0\n91\n1\n92\n1\n93\n1\n72\n2\n10\n0.0\n20\n0.0\n40\n5.0\n50\n270.0\n51\n90.0\n73\n0\n97\n0\n0\nENDSEC\n0\nEOF\n".to_string();
     let ext_doc = DxfReader::from_reader(Cursor::new(external_dxf.into_bytes()))
         .unwrap()
         .read()

@@ -16,8 +16,9 @@
 //!   Tangent], the unwidened one stays all tangents;
 //! - each quadrant profile ends at its alignment's plan length (the
 //!   harvest's totals).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{AlignmentElementKind, AlignmentType, ProfilePiece};
+use acadrust::classes::aec::civil::{AlignmentElementKind, AlignmentType, ProfilePiece};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 
@@ -35,7 +36,7 @@ fn decode(path: &std::path::Path) -> Quadrants {
     let mut q = Quadrants { returns: Vec::new(), profiles: Vec::new() };
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_ALIGNMENT" && a.alignment_type() == Some(AlignmentType::CurbReturn) && a.alignment_name().is_some_and(|n| n.contains("Quadrant")) {
                     let elements = a.alignment_elements().unwrap_or_default();
                     let kinds = elements.iter().map(|e| match &e.kind {

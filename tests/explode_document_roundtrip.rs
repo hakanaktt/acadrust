@@ -12,7 +12,7 @@ fn add_block(document: &mut CadDocument, name: &str) -> Handle {
     document.block_records.add(record).unwrap();
     let mut marker = Block::new(name, Vector3::ZERO);
     marker.common.owner_handle = owner;
-    let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+    let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
     document
         .block_records
         .get_mut(name)
@@ -37,7 +37,7 @@ fn nested_attributed_insert_explode_gets_fresh_ids_before_dwg_roundtrip() {
     child_attribute.common.owner_handle = child_handle;
     child.attributes.push(child_attribute);
     child.seqend_handle = Some(document.allocate_handle());
-    document.add_entity(EntityType::Insert(child)).unwrap();
+    document.add_entity(EntityType::Insert(Box::new(child))).unwrap();
 
     // Keep the child definition valid even though this test only checks the
     // nested INSERT record emitted by EXPLODE.
@@ -57,7 +57,7 @@ fn nested_attributed_insert_explode_gets_fresh_ids_before_dwg_roundtrip() {
         attribute
     });
     outer.seqend_handle = Some(document.allocate_handle());
-    let outer_handle = document.add_entity(EntityType::Insert(outer)).unwrap();
+    let outer_handle = document.add_entity(EntityType::Insert(Box::new(outer))).unwrap();
 
     let source = document.get_entity(outer_handle).unwrap().clone();
     let pieces = document.explode_entity(&source);

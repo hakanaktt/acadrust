@@ -117,7 +117,7 @@ struct Out {
 impl Out {
     fn put(&mut self, value: u64, n: usize) {
         for i in (0..n).rev() {
-            if self.used % 8 == 0 {
+            if self.used.is_multiple_of(8) {
                 self.data.push(0);
             }
             if value >> i & 1 == 1 {

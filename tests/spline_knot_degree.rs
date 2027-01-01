@@ -17,7 +17,7 @@ fn knotless_two_point_cubic_spline_roundtrips_through_dwg() {
         assert!(spline.knots.is_empty());
 
         let mut doc = CadDocument::with_version(version);
-        doc.add_entity(EntityType::Spline(spline)).unwrap();
+        doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("DWG write failed");
         let read = DwgReader::from_stream(Cursor::new(bytes))
@@ -26,7 +26,7 @@ fn knotless_two_point_cubic_spline_roundtrips_through_dwg() {
         let spline = read
             .entities()
             .find_map(|e| match e {
-                EntityType::Spline(s) => Some(s.clone()),
+                EntityType::Spline(s) => Some(s.as_ref().clone()),
                 _ => None,
             })
             .expect("SPLINE missing after roundtrip");
@@ -35,7 +35,7 @@ fn knotless_two_point_cubic_spline_roundtrips_through_dwg() {
         assert_eq!(n, 2, "{version:?}: control points");
         assert!(spline.degree >= 1, "{version:?}: degree {}", spline.degree);
         assert!(
-            spline.degree as usize <= n - 1,
+            (spline.degree as usize) < n,
             "{version:?}: degree {}",
             spline.degree
         );

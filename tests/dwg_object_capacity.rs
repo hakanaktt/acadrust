@@ -65,9 +65,9 @@ fn polyline_vertex_arrays_read_from_dwg_hold_only_their_vertices() {
         )));
     }
     for entity in [
-        EntityType::Polyline2D(polyline2d),
-        EntityType::Polyline3D(polyline3d),
-        EntityType::PolyfaceMesh(polyface),
+        EntityType::Polyline2D(Box::new(polyline2d)),
+        EntityType::Polyline3D(Box::new(polyline3d)),
+        EntityType::PolyfaceMesh(Box::new(polyface)),
         EntityType::PolygonMesh(mesh),
     ] {
         source.add_entity(entity).unwrap();

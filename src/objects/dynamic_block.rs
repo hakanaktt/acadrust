@@ -394,6 +394,13 @@ fn visit_solid_history_operation(
         SolidHistoryOperation::Torus(value) => {
             visit_solid_history_base(&mut value.base, visit);
         }
+        SolidHistoryOperation::SubentColor(value) => {
+            visit_solid_history_base(&mut value.base, visit);
+        }
+        SolidHistoryOperation::SubentMaterial(value) => {
+            visit_solid_history_base(&mut value.base, visit);
+            visit(&mut value.material);
+        }
         SolidHistoryOperation::Boolean(value) => {
             visit_solid_history_base(&mut value.base, visit);
         }
@@ -999,6 +1006,8 @@ pub enum SolidHistoryOperation {
     Extrusion(Box<SolidHistorySweep>),
     Loft(Box<SolidHistoryLoft>),
     Revolve(Box<SolidHistoryRevolve>),
+    SubentColor(Box<SolidHistorySubentColor>),
+    SubentMaterial(Box<SolidHistorySubentMaterial>),
 }
 
 impl SolidHistoryOperation {
@@ -1018,6 +1027,8 @@ impl SolidHistoryOperation {
             Self::Sweep(value) | Self::Extrusion(value) => Some(&value.base),
             Self::Loft(value) => Some(&value.base),
             Self::Revolve(value) => Some(&value.base),
+            Self::SubentColor(value) => Some(&value.base),
+            Self::SubentMaterial(value) => Some(&value.base),
         }
     }
 
@@ -1037,6 +1048,8 @@ impl SolidHistoryOperation {
             Self::Sweep(value) | Self::Extrusion(value) => Some(&mut value.base),
             Self::Loft(value) => Some(&mut value.base),
             Self::Revolve(value) => Some(&mut value.base),
+            Self::SubentColor(value) => Some(&mut value.base),
+            Self::SubentMaterial(value) => Some(&mut value.base),
         }
     }
 
@@ -1058,6 +1071,8 @@ impl SolidHistoryOperation {
             Self::Extrusion(_) => ("ACSH_EXTRUSION_CLASS", "AcDbShExtrusion"),
             Self::Loft(_) => ("ACSH_LOFT_CLASS", "AcDbShLoft"),
             Self::Revolve(_) => ("ACSH_REVOLVE_CLASS", "AcDbShRevolve"),
+            Self::SubentColor(_) => ("ACSH_SUBENT_COLOR_CLASS", "AcDbShSubentColor"),
+            Self::SubentMaterial(_) => ("ACSH_SUBENT_MATERIAL_CLASS", "AcDbShSubentMaterial"),
         })
     }
 }
@@ -1131,6 +1146,36 @@ pub struct SolidHistoryTorus {
     pub operation_minor: i32,
     pub major_radius: f64,
     pub minor_radius: f64,
+}
+
+/// A colour given to a face of the solid.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SolidHistorySubentColor {
+    pub base: SolidHistoryNodeBase,
+    pub operation_major: i32,
+    pub operation_minor: i32,
+    /// DXF 92: 1 for the first colour given to the solid, 2 for the next.
+    pub ordinal: i32,
+    /// The step whose solid has the face (DXF 93).
+    pub operand: i32,
+    /// DXF 290.
+    pub enabled: bool,
+    pub color: Color,
+}
+
+/// A material given to a face of the solid.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SolidHistorySubentMaterial {
+    pub base: SolidHistoryNodeBase,
+    pub operation_major: i32,
+    pub operation_minor: i32,
+    /// 1 for the first change of a face of the solid, 2 for the next.
+    pub ordinal: i32,
+    /// The step whose solid has the face.
+    pub operand: i32,
+    pub material: Handle,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

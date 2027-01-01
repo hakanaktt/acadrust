@@ -227,7 +227,7 @@ fn inserts() {
         let inserts: Vec<_> = document
             .model_space_entities()
             .filter_map(|entity| match entity {
-                EntityType::Insert(insert) => Some(insert.clone()),
+                EntityType::Insert(insert) => Some(insert.as_ref().clone()),
                 _ => None,
             })
             .collect();
@@ -361,7 +361,7 @@ fn header_with_appid_table_and_worldview() {
     let insert = document
         .model_space_entities()
         .find_map(|entity| match entity {
-            EntityType::Insert(insert) => Some(insert.clone()),
+            EntityType::Insert(insert) => Some(insert.as_ref().clone()),
             _ => None,
         })
         .unwrap();

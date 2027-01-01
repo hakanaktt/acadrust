@@ -773,8 +773,8 @@ fn build(
         };
 
         for (corners, normals) in fill_triangles
-            .chunks_exact(3)
-            .zip(fill_normals.chunks_exact(3))
+            .as_chunks::<3>().0.iter()
+            .zip(fill_normals.as_chunks::<3>().0.iter())
         {
             let drawing: [V3; 3] = [0, 1, 2].map(|i| {
                 let p = corners[i];
@@ -941,7 +941,7 @@ struct BinWriter {
 
 impl BinWriter {
     fn view(&mut self, bytes: &[u8], target: u32) -> usize {
-        while self.bin.len() % 4 != 0 {
+        while !self.bin.len().is_multiple_of(4) {
             self.bin.push(0);
         }
         let offset = self.bin.len();
@@ -1138,10 +1138,10 @@ fn write_glb(primitives: &[Primitive], report: &ExportReport) -> Vec<u8> {
 /// padded with zeros when there is binary data.
 fn glb_container(root: &Value, mut bin: Vec<u8>) -> Vec<u8> {
     let mut json_bytes = serde_json::to_vec(root).expect("glTF JSON is always serializable");
-    while json_bytes.len() % 4 != 0 {
+    while !json_bytes.len().is_multiple_of(4) {
         json_bytes.push(b' ');
     }
-    while bin.len() % 4 != 0 {
+    while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
 

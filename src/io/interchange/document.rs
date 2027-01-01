@@ -64,7 +64,7 @@ pub fn scene_to_document(scene: &Scene, config: &ImportConfig) -> Result<CadDocu
             entity.common.layer =
                 create_material_layer(&mut doc, &config.layer_prefix, &label, color);
             entity.common.color = color;
-            doc.add_entity(EntityType::Mesh(entity))?;
+            doc.add_entity(EntityType::Mesh(Box::new(entity)))?;
         }
     }
     Ok(doc)

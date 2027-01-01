@@ -11,7 +11,7 @@ fn pairs(document: &CadDocument) -> Vec<(i32, String)> {
     let data = String::from_utf8(DxfWriter::new(document).write_to_vec().unwrap()).unwrap();
     data.lines()
         .collect::<Vec<_>>()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| (pair[0].trim().parse().unwrap(), pair[1].trim().to_string()))
         .collect()
 }
@@ -89,7 +89,7 @@ fn underlay_definitions_keep_reactor_back_references() {
     }
     let mut underlay = Underlay::new(UnderlayType::Dwf);
     underlay.definition_handle = def_handle;
-    let handle = doc.add_entity(EntityType::Underlay(underlay)).unwrap();
+    let handle = doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap();
     let loaded = DxfReader::from_reader(Cursor::new(DxfWriter::new(&doc).write_to_vec().unwrap()))
         .unwrap()
         .read()
@@ -115,7 +115,7 @@ fn insert_children_have_nonzero_unique_handles() {
     insert
         .attributes
         .push(AttributeEntity::simple("TAG", "value"));
-    let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let pairs = pairs(&doc);
     let index = pairs
         .iter()
@@ -216,12 +216,12 @@ fn r2007_mleader_and_table_styles_remain_reachable() {
 #[test]
 fn mline_and_wipeout_use_valid_dxf_references_and_subclasses() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1021);
-    doc.add_entity(EntityType::MLine(MLine::from_points(&[
+    doc.add_entity(EntityType::MLine(Box::new(MLine::from_points(&[
         Vector3::ZERO,
         Vector3::UNIT_X,
-    ])))
+    ]))))
     .unwrap();
-    doc.add_entity(EntityType::Wipeout(Wipeout::new())).unwrap();
+    doc.add_entity(EntityType::Wipeout(Box::new(Wipeout::new()))).unwrap();
     let data = pairs(&doc);
     let mline = data
         .iter()
@@ -280,7 +280,7 @@ fn sat_origin_bodies_survive_dwg_modeler_encoding() {
         region.apply_transform(&acadrust::types::Transform::from_translation(Vector3::new(
             20., 30., 0.,
         )));
-        let h = doc.add_entity(EntityType::Region(region)).unwrap();
+        let h = doc.add_entity(EntityType::Region(Box::new(region))).unwrap();
         let loaded = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
             .read()
             .unwrap();
@@ -303,7 +303,7 @@ fn dxf_sat_cipher_matches_reference_and_roundtrips_binary_spaces() {
     for binary in [false, true] {
         let mut doc = CadDocument::with_version(DxfVersion::AC1021);
         let h = doc
-            .add_entity(EntityType::Region(Region::from_sat(sat)))
+            .add_entity(EntityType::Region(Box::new(Region::from_sat(sat))))
             .unwrap();
         let mut writer = DxfWriter::new(&doc);
         writer.binary = binary;
@@ -401,7 +401,7 @@ fn old_dwg_modelers_select_compatible_sat_or_sab() {
         let mut doc = CadDocument::with_version(version);
         let sat = primitives::build_box([0., 0., 0.], 10., 20., 30.);
         let handle = doc
-            .add_entity(EntityType::Solid3D(Solid3D::from_sat(&sat.to_sat_string())))
+            .add_entity(EntityType::Solid3D(Box::new(Solid3D::from_sat(&sat.to_sat_string()))))
             .unwrap();
         let loaded = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
             .read()

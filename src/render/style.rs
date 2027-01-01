@@ -175,32 +175,57 @@ impl Frame {
 
     /// The paint a nested ByBlock or layer-0 entity inherits from this insert.
     ///
-    /// `ByLayer` on the insert stays `ByLayer`. The child resolves it against
-    /// the insert's effective layer, which is this frame's `layer`.
-    pub(crate) fn from_insert(parent: &Self, common: &EntityCommon) -> Self {
+    /// What is `ByLayer` on the insert is looked up here, on the insert's own
+    /// effective layer: a ByBlock child may be on another layer, and a ByBlock
+    /// insert inside this one on a third.
+    pub(crate) fn from_insert(
+        doc: &CadDocument,
+        parent: &Self,
+        common: &EntityCommon,
+    ) -> Self {
+        let layer = effective_layer(&common.layer, parent);
+        let row = doc.layers.get(&layer);
+        let over = parent.layer_override(row);
+        let color = match inherit_color(common.color, parent) {
+            Color::ByLayer => over.and_then(|o| o.color)
+                .or_else(|| row.map(|r| r.color))
+                .unwrap_or(Color::WHITE),
+            color => color,
+        };
+        let lineweight = match inherit_weight(common.line_weight, parent) {
+            LineWeight::ByLayer => over.and_then(|o| o.lineweight)
+                .or_else(|| row.map(|r| r.line_weight))
+                .unwrap_or(LineWeight::Default),
+            weight => weight,
+        };
+        let transparency = match inherit_transparency(common.transparency, parent) {
+            Transparency::ByLayer => over.and_then(|o| o.transparency)
+                .or_else(|| row.map(|r| r.transparency))
+                .unwrap_or(Transparency::OPAQUE),
+            transparency => transparency,
+        };
+        let linetype = match inherit_linetype(&common.linetype, parent) {
+            "ByLayer" => over.and_then(|o| o.linetype.as_deref())
+                .or_else(|| row.map(|r| r.line_type.as_str()))
+                .unwrap_or("Continuous"),
+            linetype => linetype,
+        }
+        .to_string();
         Self {
             in_insert: true,
-            layer: effective_layer(&common.layer, parent),
-            color: inherit_color(common.color, parent),
-            lineweight: inherit_weight(common.line_weight, parent),
-            linetype: inherit_linetype(&common.linetype, parent),
-            transparency: inherit_transparency(common.transparency, parent),
+            layer,
+            color,
+            lineweight,
+            linetype,
+            transparency,
             overrides: parent.overrides.clone(),
             opacity: parent.opacity,
             locked_opacity: parent.locked_opacity,
-            material: None,
+            material: material_handle(doc, common, parent),
             rules: Arc::clone(&parent.rules),
         }
     }
 
-    /// [`Self::from_insert`] with the material of the insert resolved in
-    /// `doc`, for the ByBlock materials of the entities of its block.
-    pub(crate) fn from_insert_in(doc: &CadDocument, parent: &Self, common: &EntityCommon) -> Self {
-        Self {
-            material: material_handle(doc, common, parent),
-            ..Self::from_insert(parent, common)
-        }
-    }
 }
 
 /// What a material gives the faces of its object, in a visual style that
@@ -296,7 +321,7 @@ pub(crate) fn resolve_style(
     sheet: bool,
 ) -> Style {
     let layer_name = effective_layer_ref(&common.layer, frame);
-    let layer = doc.layers.get(&layer_name);
+    let layer = doc.layers.get(layer_name);
     // Inside a viewport a ByLayer property takes the viewport's override of
     // the layer, also for layer-0 content that inherits an insert's layer.
     let over = frame.layer_override(layer);
@@ -470,17 +495,7 @@ pub(crate) fn pattern_elements(
     if !visual.linetypes {
         return Vec::new();
     }
-    let name = if common.linetype.is_empty() || common.linetype.eq_ignore_ascii_case("bylayer") {
-        "ByLayer"
-    } else if common.linetype.eq_ignore_ascii_case("byblock") {
-        if frame.in_insert {
-            frame.linetype.as_str()
-        } else {
-            "ByLayer"
-        }
-    } else {
-        common.linetype.as_str()
-    };
+    let name = inherit_linetype(&common.linetype, frame);
     let linetype = if name.eq_ignore_ascii_case("bylayer") {
         let layer_name = effective_layer_ref(&common.layer, frame);
         let layer = doc.layers.get(layer_name);
@@ -511,7 +526,7 @@ pub(crate) fn pattern_elements(
                 text: None,
                 shape_number: None,
                 style_name: std::borrow::Cow::Borrowed("Standard"),
-                scale: scale,
+                scale,
                 rotation: 0.0,
                 absolute: false,
                 upright: false,
@@ -663,17 +678,17 @@ fn inherit_transparency(transparency: Transparency, frame: &Frame) -> Transparen
     }
 }
 
-fn inherit_linetype(name: &str, frame: &Frame) -> String {
+fn inherit_linetype<'a>(name: &'a str, frame: &'a Frame) -> &'a str {
     if name.is_empty() || name.eq_ignore_ascii_case("bylayer") {
-        "ByLayer".to_string()
+        "ByLayer"
     } else if name.eq_ignore_ascii_case("byblock") {
         if frame.in_insert {
-            frame.linetype.clone()
+            frame.linetype.as_str()
         } else {
-            "ByLayer".to_string()
+            "ByLayer"
         }
     } else {
-        name.to_string()
+        name
     }
 }
 

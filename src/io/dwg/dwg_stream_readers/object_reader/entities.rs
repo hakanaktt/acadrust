@@ -1690,7 +1690,7 @@ fn read_mtext_layout(
     let drawing_direction = reader.read_bit_short();
     let extents_height = reader.read_bit_double();
     let extents_width = reader.read_bit_double();
-    let value = reader.read_variable_text();
+    let value = reader.read_mtext_text();
 
     let style_handle = reader.read_handle();
 
@@ -3472,6 +3472,7 @@ pub struct TableEntityData {
     pub description: String,
     pub field_handles: Vec<Handle>,
     pub base_style: Option<CellStyle>,
+    pub empty_base_style_type: Option<i32>,
     pub merged_ranges: Vec<crate::entities::table::CellRange>,
     pub break_options: i32,
     pub break_flow_direction: i32,
@@ -3513,7 +3514,7 @@ fn read_string_cad_value(reader: &mut DwgMergedReader, version: DwgVersion) -> S
     if version.r2007_plus() {
         let n = len.saturating_sub(2);
         let units: Vec<u16> = bytes[..n.min(bytes.len())]
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)
@@ -3672,11 +3673,13 @@ fn read_cell_content_geometry(reader: &mut DwgMergedReader) -> CellContentGeomet
     }
 }
 
-fn read_cell_style(reader: &mut DwgMergedReader) -> Option<CellStyle> {
+fn read_cell_style(reader: &mut DwgMergedReader) -> (Option<CellStyle>, Option<i32>) {
     let style_type = reader.read_bit_long();
     let data_flags = reader.read_bit_short();
     if data_flags == 0 {
-        return None;
+        // The type precedes the flag. Preserve even zero and unknown BL values
+        // without turning an inherited format into a local override.
+        return (None, Some(style_type));
     }
     let mut style = CellStyle::new();
     style.style_type = CellStyleType::from(style_type as u8);
@@ -3722,7 +3725,7 @@ fn read_cell_style(reader: &mut DwgMergedReader) -> Option<CellStyle> {
             }
         }
     }
-    Some(style)
+    (Some(style), None)
 }
 
 pub(super) fn read_custom_table_data(
@@ -3815,7 +3818,7 @@ fn read_table_cell(reader: &mut DwgMergedReader, version: DwgVersion) -> TableCe
     {
         cell.cell_type = CellType::Block;
     }
-    cell.style = read_cell_style(reader);
+    (cell.style, cell.empty_style_type) = read_cell_style(reader);
     cell.style_id = reader.read_bit_long();
     let has_geometry = reader.read_bit_long();
     if has_geometry != 0 {
@@ -3839,21 +3842,26 @@ fn read_table_cell(reader: &mut DwgMergedReader, version: DwgVersion) -> TableCe
     cell
 }
 
-/// The AcDbLinkedTableData / TABLECONTENT body. Returns the columns, rows and
-/// the trailing table-style handle.
-pub(crate) fn read_table_content(
-    reader: &mut DwgMergedReader,
-    version: DwgVersion,
-) -> (
+/// A TABLECONTENT body as read: name, description, columns, rows, field
+/// handles, base cell style (with its empty style type), merged ranges and
+/// the table-style handle.
+type TableContent = (
     String,
     String,
     Vec<TableColumn>,
     Vec<TableRow>,
     Vec<Handle>,
-    Option<CellStyle>,
+    (Option<CellStyle>, Option<i32>),
     Vec<crate::entities::table::CellRange>,
     u64,
-) {
+);
+
+/// The AcDbLinkedTableData / TABLECONTENT body. Returns the columns, rows and
+/// the trailing table-style handle.
+pub(crate) fn read_table_content(
+    reader: &mut DwgMergedReader,
+    version: DwgVersion,
+) -> TableContent {
     let name = reader.read_variable_text();
     let description = reader.read_variable_text();
 
@@ -3867,13 +3875,14 @@ pub(crate) fn read_table_content(
         for _ in 0..ndata {
             custom_data_items.push(read_custom_table_data(reader, version));
         }
-        let style = read_cell_style(reader);
+        let (style, empty_style_type) = read_cell_style(reader);
         let style_id = reader.read_bit_long();
         let width = reader.read_bit_double();
         columns.push(TableColumn {
             name,
             width,
             style,
+            empty_style_type,
             custom_data,
             custom_data_items,
             style_id,
@@ -3894,13 +3903,14 @@ pub(crate) fn read_table_content(
         for _ in 0..ndata {
             custom_data_items.push(read_custom_table_data(reader, version));
         }
-        let style = read_cell_style(reader);
+        let (style, empty_style_type) = read_cell_style(reader);
         let style_id = reader.read_bit_long();
         let height = reader.read_bit_double();
         rows.push(TableRow {
             height,
             cells,
             style,
+            empty_style_type,
             custom_data,
             custom_data_items,
             style_id,
@@ -4166,6 +4176,7 @@ pub fn read_table(
     let mut description = String::new();
     let mut field_handles = Vec::new();
     let mut base_style = None;
+    let mut empty_base_style_type = None;
     let mut merged_ranges = Vec::new();
     let mut break_options = 0;
     let mut break_flow_direction = 0;
@@ -4200,7 +4211,7 @@ pub fn read_table(
         columns = cols;
         rows = rws;
         field_handles = fields;
-        base_style = table_style;
+        (base_style, empty_base_style_type) = table_style;
         merged_ranges = ranges;
         style_handle = sh;
 
@@ -4249,6 +4260,7 @@ pub fn read_table(
                 name: String::new(),
                 width,
                 style: None,
+                empty_style_type: None,
                 custom_data: 0,
                 custom_data_items: Vec::new(),
                 style_id: 0,
@@ -4260,16 +4272,17 @@ pub fn read_table(
                 height,
                 cells: Vec::new(),
                 style: None,
+                empty_style_type: None,
                 custom_data: 0,
                 custom_data_items: Vec::new(),
                 style_id: 0,
             });
         }
         style_handle = reader.read_handle();
-        for ri in 0..(nrows as usize) {
+        for row in &mut rows {
             for _ in 0..ncols {
                 let cell = read_table_cell_data(reader, version, dxf_version);
-                rows[ri].cells.push(cell);
+                row.cells.push(cell);
             }
         }
         if reader.read_bit() {
@@ -4297,6 +4310,7 @@ pub fn read_table(
         description,
         field_handles,
         base_style,
+        empty_base_style_type,
         merged_ranges,
         break_options,
         break_flow_direction,
@@ -4312,6 +4326,47 @@ pub fn read_table(
         legacy_border_colors,
         legacy_border_line_weights,
         legacy_border_visibility,
+    }
+}
+
+impl RasterImageData {
+    /// The IMAGE entity this body describes, under `common`.
+    pub(crate) fn into_image(self, common: crate::entities::EntityCommon) -> crate::entities::RasterImage {
+        use crate::entities::{ClipBoundary, ClipMode, ClipType, ImageDisplayFlags, RasterImage};
+        let mut e = RasterImage::new("", self.insertion_point, self.size.x, self.size.y);
+        e.common = common;
+        e.class_version = self.class_version;
+        e.u_vector = self.u_vector;
+        e.v_vector = self.v_vector;
+        e.flags = ImageDisplayFlags::from_bits_truncate(self.flags);
+        e.clipping_enabled = self.clipping_enabled;
+        e.brightness = self.brightness;
+        e.contrast = self.contrast;
+        e.fade = self.fade;
+        // Propagate clip boundary the same way Wipeout does — the
+        // parser used to discard the vertices, leaving the default
+        // boundary on the entity. Without this, clip regions
+        // shrink/expand by orders of magnitude on render.
+        e.clip_boundary = ClipBoundary {
+            clip_type: if self.clip_type == 1 {
+                ClipType::Rectangular
+            } else {
+                ClipType::Polygonal
+            },
+            clip_mode: if self.clip_inverted {
+                ClipMode::Inside
+            } else {
+                ClipMode::Outside
+            },
+            vertices: self.clip_boundary_vertices,
+        };
+        if self.definition_handle != 0 {
+            e.definition_handle = Some(Handle::from(self.definition_handle));
+        }
+        if self.reactor_handle != 0 {
+            e.definition_reactor_handle = Some(Handle::from(self.reactor_handle));
+        }
+        e
     }
 }
 
@@ -5198,8 +5253,8 @@ fn read_multileader_annotation_context_body(
             block_rotation = reader.read_bit_double();
             block_content_color = reader.read_cm_color();
 
-            for i in 0..16 {
-                transform_matrix[i] = reader.read_bit_double();
+            for value in &mut transform_matrix {
+                *value = reader.read_bit_double();
             }
         }
     }

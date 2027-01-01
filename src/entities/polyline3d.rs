@@ -1,6 +1,6 @@
 //! Polyline3D entity - 3D polyline with full 3D vertex coordinates
 
-use crate::entities::{Entity, EntityCommon};
+use crate::entities::{Entity, EntityCommon, SubentityData};
 use crate::types::{BoundingBox3D, Color, Handle, Vector3};
 
 /// Polyline3D flags
@@ -133,6 +133,9 @@ pub struct Vertex3DPolyline {
     pub position: Vector3,
     /// Vertex flags
     pub flags: i32,
+    /// Extended data and references of the VERTEX record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub subentity: Option<Box<SubentityData>>,
 }
 
 impl Vertex3DPolyline {
@@ -155,6 +158,7 @@ impl Vertex3DPolyline {
             layer: "0".to_string(),
             position,
             flags: 32, // 3D polyline vertex flag
+            subentity: None,
         }
     }
 
@@ -217,6 +221,12 @@ pub struct Polyline3D {
     pub normal: Vector3,
     /// Vertex list
     pub vertices: Vec<Vertex3DPolyline>,
+    /// Persistent identity of the source sequence terminator.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl Polyline3D {
@@ -235,6 +245,8 @@ impl Polyline3D {
             elevation: 0.0,
             normal: Vector3::UNIT_Z,
             vertices: Vec::new(),
+            seqend_handle: None,
+            seqend_data: None,
         }
     }
 
@@ -551,9 +563,10 @@ mod tests {
                 layer: String::new(),
                 position: Vector3::new(i as f64, (i % 2) as f64, i as f64 * 0.5),
                 flags: 0,
+                subentity: None,
             })
             .collect();
-        let h = doc.add_entity(EntityType::Polyline3D(polyline)).unwrap();
+        let h = doc.add_entity(EntityType::Polyline3D(Box::new(polyline))).unwrap();
         let path = std::env::temp_dir().join(format!("polyline3d-closed-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();

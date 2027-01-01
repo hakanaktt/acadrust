@@ -25,11 +25,11 @@ fn stream(names: &[&str], padded: bool) -> Vec<u8> {
         chars.push(0);
         parts.extend_from_slice(&(chars.len() as u32).to_le_bytes());
         parts.extend_from_slice(&chars);
-        while padded && parts.len() % 4 != 0 {
+        while padded && !parts.len().is_multiple_of(4) {
             parts.push(0);
         }
     }
-    while parts.len() % 4 != 0 {
+    while !parts.len().is_multiple_of(4) {
         parts.push(0);
     }
     // The section: its size, two properties, their offsets, then the values.

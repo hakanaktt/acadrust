@@ -72,9 +72,9 @@ fn a_style_that_shows_materials_paints_faces_with_the_diffuse_colour() {
     let mut doc = doc();
     let teal = add_material(&mut doc, "Pool", Some([51, 234, 196]), 1.0);
     let with = doc
-        .add_entity(EntityType::Face3D(face(Some(teal))))
+        .add_entity(EntityType::Face3D(Box::new(face(Some(teal)))))
         .unwrap();
-    let without = doc.add_entity(EntityType::Face3D(face(None))).unwrap();
+    let without = doc.add_entity(EntityType::Face3D(Box::new(face(None)))).unwrap();
     for kind in [
         StandardVisualStyle::Realistic,
         StandardVisualStyle::Shaded,
@@ -102,13 +102,13 @@ fn a_material_by_object_keeps_the_colour_and_its_opacity_shows() {
     let glass = add_material(&mut doc, "Glass", None, 0.25);
     let bulb = add_material(&mut doc, "Bulb", Some([10, 20, 30]), 0.0);
     let plain = doc
-        .add_entity(EntityType::Face3D(face(Some(global))))
+        .add_entity(EntityType::Face3D(Box::new(face(Some(global)))))
         .unwrap();
     let clear = doc
-        .add_entity(EntityType::Face3D(face(Some(glass))))
+        .add_entity(EntityType::Face3D(Box::new(face(Some(glass)))))
         .unwrap();
     let lamp = doc
-        .add_entity(EntityType::Face3D(face(Some(bulb))))
+        .add_entity(EntityType::Face3D(Box::new(face(Some(bulb)))))
         .unwrap();
     let scene = compile(&doc, &styled(StandardVisualStyle::Realistic));
     assert_eq!(fill_of(&scene, plain), ([255, 0, 0], 1.0));
@@ -129,7 +129,7 @@ fn material_by_layer_and_by_block_resolve_through_the_layer_and_the_insert() {
     // ByLayer (flags 0): the material of the layer.
     let mut by_layer = face(None);
     by_layer.common.layer = "Stone".to_string();
-    let by_layer = doc.add_entity(EntityType::Face3D(by_layer)).unwrap();
+    let by_layer = doc.add_entity(EntityType::Face3D(Box::new(by_layer))).unwrap();
     // ByBlock (flags 1) inside a block: the material of the insert.
     let mut record = BlockRecord::new("Part");
     let block = doc.allocate_handle();
@@ -138,11 +138,11 @@ fn material_by_layer_and_by_block_resolve_through_the_layer_and_the_insert() {
     let mut nested = face(None);
     nested.common.material_flags = 1;
     nested.common.owner_handle = block;
-    doc.add_entity(EntityType::Face3D(nested)).unwrap();
+    doc.add_entity(EntityType::Face3D(Box::new(nested))).unwrap();
     let mut insert = Insert::new("Part", Vector3::new(10.0, 0.0, 0.0));
     insert.common.material_flags = 3;
     insert.common.material_handle = Some(blue);
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let scene = compile(&doc, &styled(StandardVisualStyle::Realistic));
     assert_eq!(fill_of(&scene, by_layer).0, [0, 200, 0]);
     assert_eq!(fill_of(&scene, insert).0, [0, 0, 200]);
@@ -154,7 +154,7 @@ fn a_style_object_says_whether_it_shows_materials() {
     let mut doc = doc();
     let teal = add_material(&mut doc, "Pool", Some([51, 234, 196]), 1.0);
     let with = doc
-        .add_entity(EntityType::Face3D(face(Some(teal))))
+        .add_entity(EntityType::Face3D(Box::new(face(Some(teal)))))
         .unwrap();
     // A custom shaded style; property 25 holds its display flags.
     let style_with = |doc: &mut CadDocument, flags: i32| {
@@ -452,14 +452,14 @@ fn the_default_lineweight_is_what_the_caller_says() {
     let mut nested = Insert::new("Inner", Vector3::ZERO);
     nested.common.line_weight = LineWeight::ByBlock;
     nested.common.owner_handle = outer;
-    doc.add_entity(EntityType::Insert(nested)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
     // ByLayer on a layer of the Default lineweight, and on a 0.70 one.
     let mut thin = Insert::new("Outer", Vector3::ZERO);
     thin.common.layer = "Thin".to_string();
-    let thin = doc.add_entity(EntityType::Insert(thin)).unwrap();
+    let thin = doc.add_entity(EntityType::Insert(Box::new(thin))).unwrap();
     let mut thick = Insert::new("Outer", Vector3::new(0.0, 5.0, 0.0));
     thick.common.layer = "Thick".to_string();
-    let thick = doc.add_entity(EntityType::Insert(thick)).unwrap();
+    let thick = doc.add_entity(EntityType::Insert(Box::new(thick))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     for source in [own, by_layer, thin] {

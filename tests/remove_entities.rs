@@ -1,5 +1,6 @@
 //! `CadDocument::remove_entities` leaves the drawing as removing the same
 //! handles one at a time does.
+#![cfg(feature = "arch")]
 
 use acadrust::entities::{EntityType, ExtendedEntityData, Line};
 use acadrust::objects::{AssocDependency, AssociativeData, AssociativeObject, ObjectType, XRecord};
@@ -51,9 +52,9 @@ fn drawing() -> Drawing {
     let mut doc = CadDocument::new();
     let start = Vector3::new(0.0, 0.0, 0.0);
     let end = Vector3::new(8000.0, 0.0, 0.0);
-    let wall = acadrust::classes::arch::wall(start, end, 240.0, 3000.0, None).expect("wall");
+    let wall = acadrust::classes::aec::arch::wall(start, end, 240.0, 3000.0, None).expect("wall");
     let wall = add_arch(&mut doc, wall);
-    let door = acadrust::classes::arch::door(900.0, 2100.0, None).expect("door");
+    let door = acadrust::classes::aec::arch::door(900.0, 2100.0, None).expect("door");
     let door = add_arch(&mut doc, door);
 
     let mut anchor = AssociativeObject::new("ACDBASSOCDEPENDENCY", "AcDbAssocDependency");

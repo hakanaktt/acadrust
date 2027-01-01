@@ -1,4 +1,5 @@
-use acadrust::classes::arch::{ArchEntityData, ArchObject};
+#![cfg(feature = "arch")]
+use acadrust::classes::{ToolsetEntity, ToolsetObject};
 use acadrust::classes::DxfClass;
 use acadrust::entities::{EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData};
 use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
@@ -54,13 +55,15 @@ fn drawing() -> (CadDocument, Handle) {
     writer.write_handle(DwgReferenceType::HardPointer, target.value());
     let raw = writer.merge();
     let handle_bits = raw.len() as i64 * 8 - writer.handle_start_bits();
-    let mut data = ArchEntityData::from_parts("AEC_WALL", "AecDbWall", None);
+    let mut data = ToolsetEntity::from_parts("AEC_WALL", "AecDbWall", None);
     data.raw_dwg_data = Some(raw);
     data.dwg_handle_bits = handle_bits;
     data.dwg_type_code = class_number;
     data.dwg_source_version = Some(doc.version);
-    let mut common = EntityCommon::default();
-    common.handle = original;
+    let common = EntityCommon {
+        handle: original,
+        ..EntityCommon::default()
+    };
     let handle = doc
         .add_entity(EntityType::Extended(Box::new(ExtendedEntity {
             common,
@@ -152,7 +155,7 @@ fn object_drawing() -> (CadDocument, Handle, Handle) {
     writer.write_handle(DwgReferenceType::HardPointer, root.value());
     let raw = writer.merge();
     let handle_bits = raw.len() as i64 * 8 - writer.handle_start_bits();
-    let mut object = ArchObject::new("AEC_WALL_STYLE", handle, root);
+    let mut object = ToolsetObject::new("AEC_WALL_STYLE", handle, root);
     object.reactors.push(root);
     object.xdictionary_handle = Some(xdictionary);
     object.raw_dwg_data = Some(raw);
@@ -273,8 +276,15 @@ fn cloned_aec_object_rewrites_its_handle_and_relative_class_references() {
 }
 
 #[test]
-fn dxf_export_omits_an_arch_entity_without_graphics_and_keeps_the_rest() {
+fn dxf_export_omits_an_arch_entity_without_graphics_or_body_and_keeps_the_rest() {
     let (mut doc, wall) = drawing();
+    let EntityType::Extended(entity) = doc.get_entity_mut(wall).unwrap() else {
+        panic!()
+    };
+    let ExtendedEntityData::Arch(data) = &mut entity.data else {
+        panic!()
+    };
+    data.raw_dwg_data = None;
     let line = doc
         .add_entity(EntityType::Line(
             acadrust::entities::Line::from_points(
@@ -286,7 +296,7 @@ fn dxf_export_omits_an_arch_entity_without_graphics_and_keeps_the_rest() {
     for binary in [false, true] {
         let mut writer = DxfWriter::new(&doc);
         writer.set_binary(binary);
-        let omitted = writer.omitted_architecture_records();
+        let omitted = writer.omitted_aec_records();
         assert_eq!(omitted.len(), 1);
         assert_eq!(omitted[0].handle, wall);
         assert_eq!(omitted[0].name, "AEC_WALL");
@@ -309,6 +319,42 @@ fn dxf_export_omits_an_arch_entity_without_graphics_and_keeps_the_rest() {
 }
 
 #[test]
+fn dxf_export_carries_an_arch_body_that_dwg_writes_back_as_its_class() {
+    let (doc, wall) = drawing();
+    let EntityType::Extended(entity) = doc.get_entity(wall).unwrap() else {
+        panic!()
+    };
+    let ExtendedEntityData::Arch(source) = &entity.data else {
+        panic!()
+    };
+    let writer = DxfWriter::new(&doc);
+    assert!(writer.omitted_aec_records().is_empty());
+    let text = String::from_utf8(writer.write_to_vec().unwrap()).unwrap();
+    assert!(text.contains("ACAD_PROXY_ENTITY"));
+    let saved = DxfReader::from_reader(Cursor::new(text.into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    let Some(EntityType::Extended(proxy)) = saved.get_entity(wall) else {
+        panic!("the wall is in the DXF")
+    };
+    assert!(matches!(proxy.data, ExtendedEntityData::Proxy(_)));
+    let back = roundtrip(&saved);
+    let Some(EntityType::Extended(entity)) = back.get_entity(wall) else {
+        panic!("the wall is in the DWG")
+    };
+    let ExtendedEntityData::Arch(data) = &entity.data else {
+        panic!("the proxy is written back as its class")
+    };
+    assert_eq!(data.dxf_name, "AEC_WALL");
+    assert_eq!(data.decode().strings, source.decode().strings);
+    // A proxy names a relative-form reference as a soft pointer; the targets
+    // are the same.
+    let targets = |handles: Vec<(u64, u8)>| handles.into_iter().map(|(target, _)| target).collect::<Vec<_>>();
+    assert_eq!(targets(data.typed_handles()), targets(source.typed_handles()));
+}
+
+#[test]
 fn dxf_export_writes_arch_proxy_graphics_as_a_proxy_entity() {
     let (mut doc, wall) = drawing();
     let EntityType::Extended(entity) = doc.get_entity_mut(wall).unwrap() else {
@@ -316,7 +362,7 @@ fn dxf_export_writes_arch_proxy_graphics_as_a_proxy_entity() {
     };
     entity.common.graphic_data = Some(vec![1, 2, 3, 4, 5, 6, 7, 8]);
     let writer = DxfWriter::new(&doc);
-    assert!(writer.omitted_architecture_records().is_empty());
+    assert!(writer.omitted_aec_records().is_empty());
     let bytes = writer.write_to_vec().unwrap();
     let text = String::from_utf8(bytes).unwrap();
     assert!(text.contains("ACAD_PROXY_ENTITY"));
@@ -337,7 +383,7 @@ fn dxf_export_writes_arch_proxy_graphics_as_a_proxy_entity() {
 fn dxf_export_omits_arch_objects_without_a_dxf_body() {
     let mut doc = CadDocument::new();
     let handle = Handle::from(0x1000);
-    let object = ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL);
+    let object = ToolsetObject::new("AEC_WALL_STYLE", handle, Handle::NULL);
     doc.objects.insert(handle, ObjectType::Arch(object));
     let root = doc.header.named_objects_dict_handle;
     let ObjectType::Dictionary(dictionary) = doc.objects.get_mut(&root).unwrap() else {
@@ -345,7 +391,7 @@ fn dxf_export_omits_arch_objects_without_a_dxf_body() {
     };
     dictionary.add_entry("AEC test style", handle);
     let writer = DxfWriter::new(&doc);
-    let omitted = writer.omitted_architecture_records();
+    let omitted = writer.omitted_aec_records();
     assert_eq!(omitted.len(), 1);
     assert_eq!(omitted[0].name, "AEC_WALL_STYLE");
     let output = writer.write_to_vec().unwrap();
@@ -356,7 +402,7 @@ fn dxf_export_omits_arch_objects_without_a_dxf_body() {
         .unwrap()
         .read()
         .unwrap();
-    assert!(saved.objects.get(&handle).is_none());
+    assert!(!saved.objects.contains_key(&handle));
     let ObjectType::Dictionary(dictionary) = &saved.objects[&root] else {
         panic!()
     };
@@ -369,7 +415,7 @@ fn dxf_export_drops_xdata_handles_that_point_at_omitted_arch_objects() {
     let handle = Handle::from(0x1000);
     doc.objects.insert(
         handle,
-        ObjectType::Arch(ArchObject::new("AEC_WALL_STYLE", handle, Handle::NULL)),
+        ObjectType::Arch(ToolsetObject::new("AEC_WALL_STYLE", handle, Handle::NULL)),
     );
     let layer = doc.layers.get("0").unwrap().handle;
     let mut line = acadrust::entities::Line::from_points(
@@ -396,7 +442,7 @@ fn dxf_export_drops_xdata_handles_that_point_at_omitted_arch_objects() {
         .map(|pair| pair[1])
         .collect();
     assert!(
-        !handles.iter().any(|value| *value == "1000"),
+        !handles.contains(&"1000"),
         "omitted Arch handle was written: {handles:?}"
     );
     assert!(

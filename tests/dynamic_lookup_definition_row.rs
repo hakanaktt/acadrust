@@ -125,7 +125,7 @@ fn size(doc: &CadDocument, definition: Handle, insert: Option<Handle>) -> BlockE
 fn definition_values_select_the_table_row_without_a_cache() {
     let (mut doc, definition) = lookup_block(10.0);
     let insert = doc
-        .add_entity(EntityType::Insert(Insert::new("Nut", Vector3::ZERO)))
+        .add_entity(EntityType::Insert(Box::new(Insert::new("Nut", Vector3::ZERO))))
         .unwrap();
     assert_eq!(
         size(&doc, definition, None),
@@ -153,4 +153,38 @@ fn no_matching_row_is_the_unmatched_name() {
         size(&doc, definition, None),
         BlockEvalValue::Text("Custom".into())
     );
+}
+
+/// A lookup parameter whose action was not made yet, or was erased: AutoCAD
+/// shows the property empty and read-only, and the other ones as ever.
+#[test]
+fn a_lookup_parameter_without_an_action_is_an_empty_read_only_property() {
+    let (mut doc, definition) = lookup_block(10.0);
+    doc.objects.retain(|_, object| {
+        !matches!(
+            object,
+            ObjectType::DynamicBlock(DynamicBlockObject {
+                data: DynamicBlockData::LookupAction(_),
+                ..
+            })
+        )
+    });
+    #[expect(clippy::iter_over_hash_type, reason = "only the one graph is changed")]
+    for object in doc.objects.values_mut() {
+        if let ObjectType::DynamicBlock(DynamicBlockObject {
+            data: DynamicBlockData::EvaluationGraph(graph),
+            ..
+        }) = object
+        {
+            graph.nodes.pop();
+        }
+    }
+    let properties = doc
+        .dynamic_block_properties(definition, None)
+        .expect("the block's properties");
+    let find = |name: &str| properties.iter().find(|p| p.name == name).unwrap();
+    assert_eq!(find("Size").value, BlockEvalValue::Text(String::new()));
+    assert!(find("Size").read_only);
+    assert!(find("Size").allowed_values.is_empty());
+    assert_eq!(find("Width").value, BlockEvalValue::Real(10.0));
 }

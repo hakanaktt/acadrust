@@ -118,7 +118,7 @@ fn closed_square(entities: &[&EntityType]) -> Polyline2D {
     let polylines: Vec<&Polyline2D> = entities
         .iter()
         .filter_map(|entity| match entity {
-            EntityType::Polyline2D(polyline) => Some(polyline),
+            EntityType::Polyline2D(polyline) => Some(polyline.as_ref()),
             _ => None,
         })
         .collect();

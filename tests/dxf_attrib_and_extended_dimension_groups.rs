@@ -32,7 +32,7 @@ fn attrib_field_length_survives_dxf() {
     let mut attrib = AttributeEntity::new("TAG".into(), "value".into());
     attrib.field_length = 5;
     insert.attributes.push(attrib);
-    let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     match round_trip(&doc).get_entity(handle) {
         Some(EntityType::Insert(insert)) => {
             assert_eq!(insert.attributes.len(), 1);
@@ -45,15 +45,19 @@ fn attrib_field_length_survives_dxf() {
 #[test]
 fn arc_and_jogged_dimension_line_spacing_factor_survives_dxf() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    let mut arc = DimensionArc::default();
-    arc.center_point = Vector3::new(0.0, 0.0, 0.0);
-    arc.first_extension_point = Vector3::new(10.0, 0.0, 0.0);
-    arc.second_extension_point = Vector3::new(0.0, 10.0, 0.0);
-    arc.definition_point = Vector3::new(8.0, 8.0, 0.0);
-    arc.arc_end_parameter = 1.5;
+    let mut arc = DimensionArc {
+        center_point: Vector3::new(0.0, 0.0, 0.0),
+        first_extension_point: Vector3::new(10.0, 0.0, 0.0),
+        second_extension_point: Vector3::new(0.0, 10.0, 0.0),
+        definition_point: Vector3::new(8.0, 8.0, 0.0),
+        arc_end_parameter: 1.5,
+        ..DimensionArc::default()
+    };
     arc.base.line_spacing_factor = 1.5;
-    let mut jogged = DimensionLargeRadial::default();
-    jogged.chord_point = Vector3::new(10.0, 0.0, 0.0);
+    let mut jogged = DimensionLargeRadial {
+        chord_point: Vector3::new(10.0, 0.0, 0.0),
+        ..DimensionLargeRadial::default()
+    };
     jogged.base.line_spacing_factor = 0.75;
     let arc = doc
         .add_entity(EntityType::Dimension(Box::new(Dimension::Arc(arc))))

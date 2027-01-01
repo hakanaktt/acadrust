@@ -45,7 +45,8 @@ pub(super) fn standard_arrowhead(
     place: &ArrowPlace,
     common: &EntityCommon,
 ) -> Option<(Vec<EntityType>, f64)> {
-    let bare = name.trim();
+    // The xref prefix belongs to the block lookup, not the arrow type.
+    let bare = name.rsplit_once('|').map_or(name, |(_, own)| own).trim();
     let bare = bare.strip_prefix('_').unwrap_or(bare).to_ascii_lowercase();
     let at = |x: f64, y: f64| place.at(x, y);
     let chain = |points: &[(f64, f64)]| -> Vec<EntityType> {
@@ -195,7 +196,7 @@ impl Compiler<'_> {
                 // A block of the user's replaces one arrow size of the line,
                 // like the standard arrowheads that carry their own stub.
                 let trim = standard.map_or(1.0, |(_, trim)| trim);
-                (vec![EntityType::Insert(insert)], trim)
+                (vec![EntityType::Insert(Box::new(insert))], trim)
             }
             None => standard.unwrap_or_else(|| {
                 standard_arrowhead("", place, common).unwrap_or((Vec::new(), 0.0))

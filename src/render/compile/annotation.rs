@@ -170,7 +170,7 @@ fn solid_part(corners: &[Vector3], normal: Vector3, common: &EntityCommon) -> En
     let mut solid = crate::entities::Solid::new(at(0), at(1), at(3), at(2));
     solid.normal = normal;
     solid.common = ex::inherit_common(common);
-    EntityType::Solid(solid)
+    EntityType::Solid(Box::new(solid))
 }
 
 /// The clamped cubic through `points`, as a SPLINE: knots at the chord
@@ -193,5 +193,5 @@ fn fitted_spline(
     let mut spline = crate::entities::Spline::from_control_points(3, curve.points);
     spline.knots = curve.knots;
     spline.common = ex::inherit_common(common);
-    Some(EntityType::Spline(spline))
+    Some(EntityType::Spline(Box::new(spline)))
 }

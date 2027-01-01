@@ -88,11 +88,15 @@ fn layout(dxf_name: &str) -> &'static [&'static str] {
     // AcDbIndex: the time the index was last updated (Julian day, milliseconds).
     const SPATIAL_INDEX: &[&str] = &["updated_julian_day", "updated_milliseconds"];
     const VERSION: &[&str] = &["version"];
+    // The bytes of the stream follow the count.
+    const BYTE_STREAM: &[&str] = &["class_version", "byte_count"];
     match dxf_name {
         "VehicleTrackingPath" | "VehicleTrackingParkingRow" => VEHICLE_TRACKING_ARCHIVE,
         "VehicleTrackingJunction" => JUNCTION,
         "VehicleTrackingSettings" => SETTINGS,
         "SPATIAL_INDEX" => SPATIAL_INDEX,
+        "ACDBIDWSTREAM" => BYTE_STREAM,
+        "ACDBIDWVERSION" => VERSION,
         name if name.starts_with("DM") || name == "MAPRESOURCEMANAGEROBJECT" => VERSION,
         _ => &[],
     }
@@ -682,7 +686,7 @@ record_access!(
     dwg_source_version
 );
 record_access!(
-    crate::classes::arch::ArchEntityData,
+    crate::classes::ToolsetEntity,
     true,
     dxf_name,
     raw_dwg_data,
@@ -690,7 +694,7 @@ record_access!(
     dwg_source_version
 );
 record_access!(
-    crate::classes::arch::ArchObject,
+    crate::classes::ToolsetObject,
     false,
     dxf_name,
     raw_dwg_data,
@@ -700,10 +704,9 @@ record_access!(
 
 impl crate::objects::ObjectType {
     /// The class body's typed fields for an object the codec keeps as a raw
-    /// DWG record (an unknown class or an Arch object).
+    /// DWG record (an unknown class or a toolset object).
     pub fn filer_record(&self) -> Option<FilerRecord> {
         match self {
-            Self::Arch(object) => object.filer_record(),
             Self::Unknown {
                 type_name,
                 raw_dwg_data,
@@ -717,14 +720,13 @@ impl crate::objects::ObjectType {
                 (*raw_dwg_version)?,
                 false,
             ),
-            _ => None,
+            other => other.toolset_record()?.1.filer_record(),
         }
     }
 
     /// Write `record` as the class body of the object's raw DWG record.
     pub fn set_filer_record(&mut self, record: &FilerRecord) -> bool {
         match self {
-            Self::Arch(object) => object.set_filer_record(record),
             Self::Unknown {
                 raw_dwg_data,
                 raw_dwg_handle_bits,
@@ -743,7 +745,9 @@ impl crate::objects::ObjectType {
                 *raw_dwg_handle_bits = bits;
                 true
             }
-            _ => false,
+            other => other
+                .toolset_record_mut()
+                .is_some_and(|(_, object)| object.set_filer_record(record)),
         }
     }
 }
@@ -836,8 +840,8 @@ mod tests {
             vec![0x55; 66],
             (0..5000).map(|i| i as u8).collect(),
             reference.iter().cycle().take(9000).cloned().collect(),
-            vec![0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40].iter().cycle().take(4096).cloned().collect(),
-            vec![0x7F, 0xF0].iter().cycle().take(4096).cloned().collect(),
+            [0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40].iter().cycle().take(4096).cloned().collect(),
+            [0x7F, 0xF0].iter().cycle().take(4096).cloned().collect(),
         ];
         for data in &structured {
             check(data, 0, data.len() * 8);

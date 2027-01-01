@@ -22,8 +22,8 @@ fn dwg_spline_exposes_form_when_flags_are_not_stored() {
         assert_eq!(control.dwg_scenario, None);
 
         let mut document = CadDocument::with_version(version);
-        document.add_entity(EntityType::Spline(fit)).unwrap();
-        document.add_entity(EntityType::Spline(control)).unwrap();
+        document.add_entity(EntityType::Spline(Box::new(fit))).unwrap();
+        document.add_entity(EntityType::Spline(Box::new(control))).unwrap();
 
         let bytes = DwgWriter::write_to_vec(&document).unwrap();
         let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();

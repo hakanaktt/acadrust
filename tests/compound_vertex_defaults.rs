@@ -33,7 +33,7 @@ fn document(version: DxfVersion, mesh: bool) -> CadDocument {
         let mut polyline = Polyline3D::from_points(points[..2].to_vec());
         polyline.add_vertex(points[2]);
         polyline.add_vertex_full(Vertex3DPolyline::from_xyz(1., 1., 0.));
-        EntityType::Polyline3D(polyline)
+        EntityType::Polyline3D(Box::new(polyline))
     };
     doc.add_entity(entity).unwrap();
     doc
@@ -81,7 +81,7 @@ fn assert_dxf_vertices(doc: &CadDocument, layer: &str, color_index: i16) {
     let lines: Vec<_> = text.lines().collect();
     let mut vertex = None;
     let mut count = 0;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         let code: i16 = pair[0].trim().parse().unwrap();
         let value = pair[1].trim();
         if code == 0 {

@@ -176,6 +176,16 @@ impl<'a> AssocCursor<'a> {
         self.entries.len().saturating_sub(self.position)
     }
 
+    /// A count read from the file, capped by the groups left.
+    fn count(&mut self, code: i32) -> usize {
+        (self.i32(code).max(0) as usize).min(self.remaining())
+    }
+
+    /// A count and that many integers.
+    fn i32_list(&mut self, code: i32) -> Vec<i32> {
+        (0..self.count(code)).map(|_| self.i32(code)).collect()
+    }
+
     fn consecutive_handles(&mut self, code: i32) -> Vec<Handle> {
         let mut values = Vec::new();
         while self.peek_code() == Some(code) {
@@ -262,7 +272,7 @@ fn read_value_param(cursor: &mut AssocCursor<'_>) -> AssocValueParam {
     let class_version = cursor.i32(90);
     let name = cursor.text(1);
     let unit_type = cursor.i32(90);
-    let count = cursor.i32(90).max(0).min(100_000);
+    let count = cursor.i32(90).clamp(0, 100_000);
     let tail = &cursor.entries[cursor.position..];
     // Each variable and the controlled dependency require one handle; any
     // additional handles are values. The next parameter starts with 90, 1.
@@ -353,7 +363,7 @@ fn read_constraint_common(
     } else {
         0
     };
-    let connection_count = cursor.i32(90).max(0).min(100_000);
+    let connection_count = cursor.i32(90).clamp(0, 100_000);
     let mut connections = Vec::with_capacity(connection_count as usize);
     for _ in 0..connection_count {
         connections.push(cursor.i32(90));
@@ -373,7 +383,7 @@ fn read_constraint_common(
 
 fn read_constraint_root(cursor: &mut AssocCursor<'_>) -> AssocConstraintNode {
     let node_id = cursor.i32(90);
-    let connection_count = cursor.i32(90).max(0).min(100_000);
+    let connection_count = cursor.i32(90).clamp(0, 100_000);
     let mut connections = Vec::with_capacity(connection_count as usize);
     for _ in 0..connection_count {
         connections.push(cursor.i32(90));
@@ -433,7 +443,7 @@ fn read_constraint_data(
     match class_name.to_ascii_uppercase().as_str() {
         "ACG2SMOOTHCONSTRAINT" => {
             let (owner_id, is_implied, is_active) = read_constraint_geometry(cursor);
-            let count = cursor.i32(90).max(0).min(100_000);
+            let count = cursor.i32(90).clamp(0, 100_000);
             let mut owned_constraint_ids = Vec::with_capacity(count as usize);
             for _ in 0..count {
                 owned_constraint_ids.push(cursor.i32(90));
@@ -506,7 +516,7 @@ fn read_constraint_data(
             for value in &mut transform {
                 *value = cursor.f64(40);
             }
-            let count = cursor.i32(90).max(0).min(100_000);
+            let count = cursor.i32(90).clamp(0, 100_000);
             let mut geometry_ids = Vec::with_capacity(count as usize);
             for _ in 0..count {
                 geometry_ids.push(cursor.i32(90));
@@ -608,28 +618,28 @@ fn read_constraint_data(
             let periodic = cursor.bool(70);
             let degree = cursor.i32(90);
             let knot_tolerance = cursor.f64(40);
-            let knot_count = cursor.i32(90).max(0).min(100_000);
+            let knot_count = cursor.i32(90).clamp(0, 100_000);
             let knot_physical_length = cursor.i32(90);
             let knot_grow_length = cursor.i32(90);
             let mut knots = Vec::with_capacity(knot_count as usize);
             for _ in 0..knot_count {
                 knots.push(cursor.f64(40));
             }
-            let weight_count = cursor.i32(90).max(0).min(100_000);
+            let weight_count = cursor.i32(90).clamp(0, 100_000);
             let weight_physical_length = cursor.i32(90);
             let weight_grow_length = cursor.i32(90);
             let mut weights = Vec::with_capacity(weight_count as usize);
             for _ in 0..weight_count {
                 weights.push(cursor.f64(40));
             }
-            let control_point_count = cursor.i32(90).max(0).min(100_000);
+            let control_point_count = cursor.i32(90).clamp(0, 100_000);
             let control_point_physical_length = cursor.i32(90);
             let control_point_grow_length = cursor.i32(90);
             let mut control_points = Vec::with_capacity(control_point_count as usize);
             for _ in 0..control_point_count {
                 control_points.push(cursor.point3(10));
             }
-            let implicit_point_count = cursor.i32(90).max(0).min(100_000);
+            let implicit_point_count = cursor.i32(90).clamp(0, 100_000);
             let mut implicit_point_ids = Vec::with_capacity(implicit_point_count as usize);
             for _ in 0..implicit_point_count {
                 implicit_point_ids.push(cursor.i32(90));
@@ -673,7 +683,7 @@ fn read_action(record: &AssocDxfRecord) -> AssocAction {
     let action_body = cursor.handle(360);
     let action_index = cursor.i32(90);
     let max_dependency_index = cursor.i32(90);
-    let count = cursor.i32(90).max(0).min(100_000);
+    let count = cursor.i32(90).clamp(0, 100_000);
     let mut dependencies = Vec::with_capacity(count as usize);
     for _ in 0..count {
         let mut dependency = Handle::NULL;
@@ -695,13 +705,13 @@ fn read_action(record: &AssocDxfRecord) -> AssocAction {
     let mut values = Vec::new();
     if class_version > 1 {
         let _zero = cursor.i16(90);
-        let count = cursor.i32(90).max(0).min(100_000);
+        let count = cursor.i32(90).clamp(0, 100_000);
         owned_parameters.reserve(count as usize);
         for _ in 0..count {
             owned_parameters.push(cursor.handle(360));
         }
         let _zero = cursor.i16(90);
-        let count = cursor.i32(90).max(0).min(100_000);
+        let count = cursor.i32(90).clamp(0, 100_000);
         values.reserve(count as usize);
         for _ in 0..count {
             values.push(read_value_param(&mut cursor));
@@ -727,7 +737,7 @@ fn skip_action(cursor: &mut AssocCursor<'_>) {
     let _action_body = cursor.handle(360);
     let _action_index = cursor.i32(90);
     let _max_dependency_index = cursor.i32(90);
-    let count = cursor.i32(90).max(0).min(100_000);
+    let count = cursor.i32(90).clamp(0, 100_000);
     for _ in 0..count {
         if cursor.peek_code() == Some(360) {
             let _dependency = cursor.handle(360);
@@ -737,12 +747,12 @@ fn skip_action(cursor: &mut AssocCursor<'_>) {
     }
     if class_version > 1 {
         let _zero = cursor.i16(90);
-        let owned_count = cursor.i32(90).max(0).min(100_000);
+        let owned_count = cursor.i32(90).clamp(0, 100_000);
         for _ in 0..owned_count {
             let _parameter = cursor.handle(360);
         }
         let _zero = cursor.i16(90);
-        let value_count = cursor.i32(90).max(0).min(100_000);
+        let value_count = cursor.i32(90).clamp(0, 100_000);
         for _ in 0..value_count {
             let _value = read_value_param(cursor);
         }
@@ -814,18 +824,20 @@ fn read_action_param(record: &AssocDxfRecord) -> AssocActionParam {
     }
 }
 
-fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
+/// With `annotation`, a body without values ends with the version and the
+/// dependency of the annotation action it belongs to.
+fn read_parameter_body(record: &AssocDxfRecord, annotation: bool) -> AssocParamBasedActionBody {
     let mut cursor = AssocCursor::new(record, PARAM_BASED_BODY);
     let version = cursor.i32(90);
     let minor = cursor.i32(90);
-    let count = cursor.i32(90).max(0).min(100_000);
+    let count = cursor.i32(90).clamp(0, 100_000);
     let mut dependencies = Vec::with_capacity(count as usize);
     for _ in 0..count {
         dependencies.push(cursor.handle(360));
     }
     let marker = cursor.i32(90);
-    let count = cursor.i32(90).max(0).min(100_000);
-    let (empty_value_marker, dependency) = if count == 0 {
+    let count = cursor.i32(90).clamp(0, 100_000);
+    let (empty_value_marker, dependency) = if annotation && count == 0 {
         (cursor.i32(90), cursor.handle(330))
     } else {
         (0, Handle::NULL)
@@ -855,7 +867,7 @@ fn read_annotation_base(record: &AssocDxfRecord) -> AssocAnnotationBase {
     if record.sections.contains_key(PARAM_BASED_BODY) {
         return AssocAnnotationBase {
             action_body,
-            parameter_body: read_parameter_body(record),
+            parameter_body: read_parameter_body(record, true),
             ..AssocAnnotationBase::default()
         };
     }
@@ -867,11 +879,48 @@ fn read_annotation_base(record: &AssocDxfRecord) -> AssocAnnotationBase {
     }
 }
 
+/// A body parameter with the body it keeps, if any: SAT lines (1, a long one
+/// goes on in 3) after a format version (70). A DXF this crate wrote before
+/// has them in a subclass of their own.
+fn read_asm_body(
+    record: &AssocDxfRecord,
+    single_dependency: AssocSingleDependencyActionParam,
+) -> AssocAsmBodyActionParam {
+    let section = ["AcDbModelerGeometry", "AcDbAssocAsmBodyActionParam"]
+        .into_iter()
+        .find(|name| record.sections.contains_key(*name))
+        .unwrap_or_default();
+    let mut sat = String::new();
+    for (code, value) in record.sections.get(section).into_iter().flatten() {
+        if *code == 1 && !sat.is_empty() {
+            sat.push('\n');
+        }
+        if matches!(*code, 1 | 3) {
+            sat.push_str(value);
+        }
+    }
+    let mut value = AssocAsmBodyActionParam {
+        single_dependency,
+        ..AssocAsmBodyActionParam::default()
+    };
+    if !sat.is_empty() {
+        if record.i16(section, 70, 0) == 1 {
+            sat = AcisData::decode_sat_binary(&sat);
+        }
+        value.acis_data = AcisData {
+            version: AcisVersion::Version1,
+            sat_data: AcisData::strip_sat_terminator(&sat),
+            ..AcisData::new()
+        };
+    }
+    value
+}
+
 fn read_compound(record: &AssocDxfRecord) -> AssocCompoundActionParam {
     let mut cursor = AssocCursor::new(record, "AcDbAssocCompoundActionParam");
     let class_version = cursor.i16(90);
     let status = cursor.i16(90);
-    let count = cursor.i32(90).max(0).min(100_000);
+    let count = cursor.i32(90).clamp(0, 100_000);
     let mut parameters = Vec::with_capacity(count as usize);
     for _ in 0..count {
         parameters.push(cursor.handle(360));
@@ -946,7 +995,7 @@ fn read_surface(record: &AssocDxfRecord, kind: AssocSurfaceActionKind) -> AssocS
     let action_body = AssocActionBody {
         version: record.i32("AcDbAssocActionBody", 90, 0),
     };
-    let parameter_body = read_parameter_body(record);
+    let parameter_body = read_parameter_body(record, false);
     let surface_body = AssocSurfaceBody {
         version: record.i32("AcDbAssocSurfaceActionBody", 90, 0),
         dependency: record.handle("AcDbAssocSurfaceActionBody", 330, 0),
@@ -974,8 +1023,8 @@ fn read_surface(record: &AssocDxfRecord, kind: AssocSurfaceActionKind) -> AssocS
             value.distance = record.f64(section, 40, 0);
         }
         AssocSurfaceActionKind::Blend => {
-            for index in 0..5 {
-                value.flags[index] = record.bool(section, 290 + index as i32, 0);
+            for (index, flag) in value.flags.iter_mut().enumerate() {
+                *flag = record.bool(section, 290 + index as i32, 0);
             }
             value.status = record.i16(section, 72, 0);
             value.secondary_status = record.i16(section, 73, 0);
@@ -996,7 +1045,7 @@ fn read_array_parameters(record: &AssocDxfRecord) -> AssocArrayParameters {
     let section = "AcDbAssocArrayCommonParameters";
     let mut cursor = AssocCursor::new(record, section);
     let version = cursor.i32(90);
-    let count = cursor.i32(90).max(0).min(100_000);
+    let count = cursor.i32(90).clamp(0, 100_000);
     let class_name = cursor.text(1);
     let items = (0..count).map(|_| read_array_item(&mut cursor)).collect();
     AssocArrayParameters {
@@ -1069,7 +1118,7 @@ fn read_dimension_association_dxf(record: &AssocDxfRecord) -> AssocDimensionAsso
     let rotated_type = cursor.i32(71) as u8;
     let mut references: [Vec<AssocDimensionReference>; 4] = std::array::from_fn(|_| Vec::new());
     let mut total_references = 0usize;
-    'slots: for slot in 0..4 {
+    'slots: for (slot, slot_references) in references.iter_mut().enumerate() {
         if associativity & (1 << slot) == 0 {
             continue;
         }
@@ -1104,7 +1153,7 @@ fn read_dimension_association_dxf(record: &AssocDxfRecord) -> AssocDimensionAsso
                 (Vec::new(), 0, 0, Vec::new())
             };
             let has_last_point_reference = cursor.bool(75);
-            references[slot].push(AssocDimensionReference {
+            slot_references.push(AssocDimensionReference {
                 class_name,
                 osnap_type,
                 xrefs,
@@ -1254,7 +1303,7 @@ impl SectionReader<'_> {
                 let mut cursor = AssocCursor::new(&record, "AcDbAssocNetwork");
                 let network_version = cursor.i16(90);
                 let network_action_index = cursor.i32(90);
-                let count = cursor.i32(90).max(0).min(100_000);
+                let count = cursor.i32(90).clamp(0, 100_000);
                 let mut actions = Vec::with_capacity(count as usize);
                 for _ in 0..count {
                     let mut dependency = Handle::NULL;
@@ -1272,7 +1321,7 @@ impl SectionReader<'_> {
                         dependency,
                     });
                 }
-                let count = cursor.i32(90).max(0).min(100_000);
+                let count = cursor.i32(90).clamp(0, 100_000);
                 let mut owned_actions = Vec::with_capacity(count as usize);
                 for _ in 0..count {
                     owned_actions.push(cursor.handle(330));
@@ -1302,8 +1351,7 @@ impl SectionReader<'_> {
             "ASSOCMLEADERACTIONBODY" => {
                 let count = record
                     .i32("AcDbAssocMLeaderActionBody", 90, 1)
-                    .max(0)
-                    .min(100_000);
+                    .clamp(0, 100_000);
                 let ids = record.values("AcDbAssocMLeaderActionBody", 90);
                 let handles = record.values("AcDbAssocMLeaderActionBody", 330);
                 let mut actions = Vec::with_capacity(count as usize);
@@ -1360,20 +1408,30 @@ impl SectionReader<'_> {
                 }))
             }
             "ASSOCPERSSUBENTMANAGER" => {
-                let values = record.values("AcDbAssocPersSubentManager", 90);
-                let mut parsed = values
-                    .iter()
-                    .map(|value| value.parse::<i32>().unwrap_or_default());
-                let class_version = parsed.next().unwrap_or_default();
-                let markers = [
-                    parsed.next().unwrap_or_default(),
-                    parsed.next().unwrap_or_default(),
-                    parsed.next().unwrap_or_default(),
-                ];
+                let mut cursor = AssocCursor::new(&record, "AcDbAssocPersSubentManager");
+                let class_version = cursor.i32(90);
+                let markers = [cursor.i32(90), cursor.i32(90), cursor.i32(90)];
+                let last_id = cursor.i32(90);
+                let step_count = cursor.count(90);
+                let steps = (0..step_count)
+                    .map(|_| AssocPersSubentStep {
+                        kind: cursor.i32(90),
+                        status: cursor.i32(90),
+                        ids: cursor.i32_list(90),
+                        integers: cursor.i32_list(90),
+                        reals: (0..cursor.count(90)).map(|_| cursor.f64(40)).collect(),
+                    })
+                    .collect();
+                let mut values = Vec::new();
+                while cursor.peek_code() == Some(90) {
+                    values.push(cursor.i32(90));
+                }
                 AssociativeData::PersSubentManager(AssocPersSubentManager {
                     class_version,
                     markers,
-                    values: parsed.collect(),
+                    last_id,
+                    steps,
+                    values,
                     final_flag: record.bool("AcDbAssocPersSubentManager", 290, 0),
                 })
             }
@@ -1426,7 +1484,7 @@ impl SectionReader<'_> {
                     point.z = cursor.f64(30);
                 }
                 let dependency = cursor.handle(360);
-                let count = cursor.i32(90).max(0).min(100_000);
+                let count = cursor.i32(90).clamp(0, 100_000);
                 let mut actions = Vec::with_capacity(count as usize);
                 for _ in 0..count {
                     actions.push(cursor.handle(360));
@@ -1441,9 +1499,9 @@ impl SectionReader<'_> {
                     && cursor
                         .entries
                         .get(cursor.position + 1)
-                        .map_or(true, |entry| entry.0 == 1);
+                        .is_none_or(|entry| entry.0 == 1);
                 if inline_nodes {
-                    let count = cursor.i32(90).max(0).min(100_000);
+                    let count = cursor.i32(90).clamp(0, 100_000);
                     if count > 0 {
                         nodes.push(AssocConstraintNode::default());
                     }
@@ -1478,7 +1536,7 @@ impl SectionReader<'_> {
                 } else if next_node_id > 0 {
                     nodes.push(read_constraint_root(&mut cursor));
                     let after_root = cursor.position;
-                    let registered_count = cursor.i32(90).max(0).min(100_000);
+                    let registered_count = cursor.i32(90).clamp(0, 100_000);
                     let has_registry = registered_count == 0 || cursor.peek_code() == Some(1);
                     if has_registry {
                         let mut registry = Vec::with_capacity(registered_count as usize);
@@ -1502,7 +1560,7 @@ impl SectionReader<'_> {
                         }
                     } else {
                         cursor.position = after_root;
-                        for _ in 1..next_node_id.max(0).min(100_000) {
+                        for _ in 1..next_node_id.clamp(0, 100_000) {
                             nodes.push(read_constraint_common(&mut cursor, dxf_version));
                         }
                     }
@@ -1584,11 +1642,15 @@ impl SectionReader<'_> {
             "ASSOCOBJECTACTIONPARAM"
             | "ASSOCFACEACTIONPARAM"
             | "ASSOCVERTEXACTIONPARAM"
-            | "ASSOCASMBODYACTIONPARAM" => {
+            | "ASSOCASMBODYACTIONPARAM"
+            | "ASSOCTRIMMINGBODYACTIONPARAM" => {
                 let (section, class_code) = match canonical.as_str() {
-                    "ASSOCFACEACTIONPARAM" => ("AcDbAssocFaceActionParam", 90),
+                    // the class version of the body parameter it derives from
+                    "ASSOCFACEACTIONPARAM" => ("AcDbAssocAsmBodyActionParam", 90),
                     "ASSOCVERTEXACTIONPARAM" => ("AcDbAssocVertexActionParam", 90),
-                    "ASSOCASMBODYACTIONPARAM" => ("AcDbAssocAsmBodyActionParam", 90),
+                    "ASSOCASMBODYACTIONPARAM" | "ASSOCTRIMMINGBODYACTIONPARAM" => {
+                        ("AcDbAssocAsmBodyActionParam", 90)
+                    }
                     _ => ("AcDbAssocObjectActionParam", 90),
                 };
                 let single = AssocSingleDependencyActionParam {
@@ -1605,7 +1667,8 @@ impl SectionReader<'_> {
                     "ASSOCFACEACTIONPARAM" => {
                         AssociativeData::FaceActionParam(AssocFaceActionParam {
                             single_dependency: single,
-                            index: record.i32(section, 90, 1),
+                            class_version: record.i32("AcDbAssocFaceActionParam", 90, 0),
+                            index: record.i32("AcDbAssocFaceActionParam", 90, 1),
                         })
                     }
                     "ASSOCVERTEXACTIONPARAM" => {
@@ -1614,28 +1677,21 @@ impl SectionReader<'_> {
                             point: record.point(section, 10, 0),
                         })
                     }
-                    "ASSOCASMBODYACTIONPARAM" => {
-                        let sat = record
-                            .values("AcDbModelerGeometry", 1)
-                            .into_iter()
-                            .chain(record.values("AcDbModelerGeometry", 3))
-                            .collect::<Vec<_>>()
-                            .join("\n");
-                        let encoded = record.i16("AcDbModelerGeometry", 70, 0) == 1;
-                        let sat = if encoded && !sat.is_empty() {
-                            AcisData::decode_sat_binary(&sat)
-                        } else {
-                            sat
-                        };
-                        AssociativeData::AsmBodyActionParam(Box::new(AssocAsmBodyActionParam {
-                            single_dependency: single,
-                            acis_data: AcisData {
-                                version: AcisVersion::Version1,
-                                sat_data: AcisData::strip_sat_terminator(&sat),
-                                ..AcisData::new()
+                    "ASSOCASMBODYACTIONPARAM" => AssociativeData::AsmBodyActionParam(Box::new(
+                        read_asm_body(&record, single),
+                    )),
+                    "ASSOCTRIMMINGBODYACTIONPARAM" => {
+                        let face = "AcDbAssocFaceActionParam";
+                        let section = "AcDbAssocTrimmingBodyActionParam";
+                        AssociativeData::TrimmingBodyActionParam(Box::new(
+                            AssocTrimmingBodyActionParam {
+                                body: read_asm_body(&record, single),
+                                face_class_version: record.i32(face, 90, 0),
+                                index: record.i32(face, 90, 1),
+                                class_version: record.i32(section, 90, 0),
+                                option: record.i32(section, 280, 0) as u8,
                             },
-                            ..AssocAsmBodyActionParam::default()
-                        }))
+                        ))
                     }
                     _ => AssociativeData::ObjectActionParam(single),
                 }
@@ -1644,6 +1700,26 @@ impl SectionReader<'_> {
                 compound: read_compound(&record),
                 version: record.i32("AcDbAssocPathActionParam", 90, 0),
             }),
+            "ASSOCTRIMMINGPATHACTIONPARAM" => {
+                let section = "AcDbAssocTrimmingPathActionParam";
+                AssociativeData::TrimmingPathActionParam(AssocTrimmingPathActionParam {
+                    path: AssocPathActionParam {
+                        compound: read_compound(&record),
+                        version: record.i32("AcDbAssocPathActionParam", 90, 0),
+                    },
+                    class_version: record.i32(section, 90, 0),
+                    direction: record.point(section, 10, 0),
+                    option: record.i32(section, 90, 1) as u8,
+                })
+            }
+            "ASSOCIMPLIEDSURFACEORSOLIACTIONBODY" => {
+                AssociativeData::ImpliedSurfaceActionBody(AssocImpliedSurfaceActionBody {
+                    action_body: AssocActionBody {
+                        version: record.i32("AcDbAssocActionBody", 90, 0),
+                    },
+                    class_version: record.i32("AcDbAssocImpliedSurfaceOrSolidActionBody", 90, 0),
+                })
+            }
             "ASSOCDIMDEPENDENCYBODY" => {
                 AssociativeData::DimDependencyBody(AssocDimDependencyBody {
                     dependency_body_version: record.i16("AcDbAssocDependencyBody", 90, 0),
@@ -1669,7 +1745,7 @@ impl SectionReader<'_> {
                 let has_items = cursor.peek_code() == Some(90);
                 let item_list_version = if has_items { cursor.i32(90) } else { 0 };
                 let count = if has_items {
-                    cursor.i32(90).max(0).min(100_000)
+                    cursor.i32(90).clamp(0, 100_000)
                 } else {
                     0
                 };
@@ -1695,7 +1771,7 @@ impl SectionReader<'_> {
                     action_body: AssocActionBody {
                         version: record.i32("AcDbAssocActionBody", 90, 0),
                     },
-                    parameter_body: read_parameter_body(&record),
+                    parameter_body: read_parameter_body(&record, false),
                     version,
                     parameter_block,
                     item_list_version,
@@ -1705,8 +1781,12 @@ impl SectionReader<'_> {
                 };
                 if canonical == "ASSOCARRAYMODIFYACTIONBODY" {
                     let mut cursor = AssocCursor::new(&record, "AcDbAssocArrayModifyActionBody");
-                    let status = cursor.i16(70);
-                    let count = cursor.i32(90).max(0).min(100_000);
+                    // Versions of this crate wrote the status under code 70.
+                    let status = match cursor.entries.first() {
+                        Some((70, _)) => cursor.i16(70),
+                        _ => cursor.i16(90),
+                    };
+                    let count = cursor.i32(90).clamp(0, 100_000);
                     let mut item_locations = Vec::with_capacity(count as usize);
                     for _ in 0..count {
                         item_locations.push([cursor.i32(90), cursor.i32(90), cursor.i32(90)]);
@@ -1725,7 +1805,7 @@ impl SectionReader<'_> {
                     action_body: AssocActionBody {
                         version: record.i32("AcDbAssocActionBody", 90, 0),
                     },
-                    parameter_body: read_parameter_body(&record),
+                    parameter_body: read_parameter_body(&record, false),
                     version: record.i32("AcDbSmartCenterActionBody", 90, 0),
                 })
             }
@@ -1781,7 +1861,7 @@ impl SectionReader<'_> {
             "ASSOCVIEWREPHATCHMANAGER" => {
                 let mut cursor = AssocCursor::new(&record, "AcDbAssocViewRepHatchManager");
                 let class_version = cursor.i16(70);
-                let count = cursor.i32(90).max(0).min(100_000);
+                let count = cursor.i32(90).clamp(0, 100_000);
                 let mut items = Vec::with_capacity(count as usize);
                 for _ in 0..count {
                     items.push(AssocViewRepHatchManagerItem {

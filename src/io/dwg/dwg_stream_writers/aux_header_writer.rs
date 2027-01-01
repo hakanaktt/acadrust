@@ -57,11 +57,19 @@ pub fn dwg_maintenance_version(version: DxfVersion) -> i16 {
 /// # Returns
 /// Raw section bytes.
 pub fn write_aux_header(version: DxfVersion, header: &HeaderVariables) -> Vec<u8> {
+    write_aux_header_with_release(version, header, dwg_maintenance_version(version))
+}
+
+pub(crate) fn write_aux_header_with_release(
+    version: DxfVersion,
+    header: &HeaderVariables,
+    maintenance_ver: i16,
+) -> Vec<u8> {
     let dwg_version = DwgVersion::from_dxf_version(version).unwrap_or(DwgVersion::AC15);
     let mut writer = DwgBitWriter::new(dwg_version, version);
 
     let internal_ver = dwg_internal_version(version);
-    let maintenance_ver: i16 = dwg_maintenance_version(version);
+
     // R2018+ widens every maintenance field to RL. Writing RS there shifts the
     // educational plot stamp onto the save counter, which flags the file as
     // student-made.

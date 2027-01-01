@@ -155,10 +155,10 @@ fn write_the_dwg_fixtures() {
         if f.dim_post {
             doc.header.dim_post = f.text.to_string();
         }
-        doc.add_entity(EntityType::Text(Text::with_value(
+        doc.add_entity(EntityType::Text(Box::new(Text::with_value(
             f.text,
             Vector3::new(0.0, 0.0, 0.0),
-        )))
+        ))))
         .unwrap();
         let bytes = DwgWriter::write_to_vec(&doc).unwrap();
         let back = DwgReader::from_stream(Cursor::new(bytes.clone()))

@@ -614,7 +614,7 @@ fn wipeout_polygonal_clip_boundary_writes_a_closed_ring() {
         Vector2::new(0.5, -0.394),
         Vector2::new(-0.5, -0.394),
     ];
-    let handle = doc.add_entity(EntityType::Wipeout(wipeout)).unwrap();
+    let handle = doc.add_entity(EntityType::Wipeout(Box::new(wipeout))).unwrap();
     let rec = record(&write_pairs(&doc), handle);
     let count = rec
         .iter()

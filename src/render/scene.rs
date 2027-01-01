@@ -535,7 +535,7 @@ impl Scene {
         }
 
         for fill in &self.fills {
-            for triangle in fill.triangles.chunks_exact(3) {
+            for triangle in fill.triangles.as_chunks::<3>().0 {
                 let a = view.project(triangle[0], width, height);
                 let b = view.project(triangle[1], width, height);
                 let c = view.project(triangle[2], width, height);
@@ -572,7 +572,7 @@ impl Scene {
         }
 
         for picture in &self.pictures {
-            for triangle in picture.triangles.chunks_exact(3) {
+            for triangle in picture.triangles.as_chunks::<3>().0 {
                 let a = view.project(triangle[0], width, height);
                 let b = view.project(triangle[1], width, height);
                 let c = view.project(triangle[2], width, height);
@@ -652,6 +652,7 @@ fn consider_pick<'a>(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the best hit so far, one source's segments, and the view, screen position and tolerance of the pick")]
 fn pick_segments<'a, I>(
     best: &mut Option<(&'a EntityRef, f64, f64)>,
     source: &'a EntityRef,

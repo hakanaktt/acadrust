@@ -118,7 +118,7 @@ fn binary_region_explodes_into_its_edges() {
     let doc = SatDocument::parse(&square_sat([0.0, 0.0])).expect("SAT");
     let mut region = Region::new();
     region.acis_data = AcisData::from_sab(SabWriter::write(&doc));
-    let lines = line_ends(&EntityType::Region(region).explode());
+    let lines = line_ends(&EntityType::Region(Box::new(region)).explode());
     assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(has_segment(&lines, [0.0, 0.0], [10.0, 0.0]), "{lines:?}");
     assert!(has_segment(&lines, [10.0, 10.0], [0.0, 10.0]), "{lines:?}");
@@ -128,7 +128,7 @@ fn binary_region_explodes_into_its_edges() {
 fn region_explode_applies_the_body_transform() {
     // The body sits at (100, 200): its transform moves every edge there.
     let region = Region::from_sat(&square_sat([100.0, 200.0]));
-    let lines = line_ends(&EntityType::Region(region).explode());
+    let lines = line_ends(&EntityType::Region(Box::new(region)).explode());
     assert_eq!(lines.len(), 4, "{lines:?}");
     for (a, b) in [
         ([100.0, 200.0], [110.0, 200.0]),
@@ -151,7 +151,7 @@ fn region_explode_places_arc_edges_by_the_body_transform() {
     };
     let edges = [arc, straight_edge([-5.0, 0.0], [5.0, 0.0])];
     let region = Region::from_sat(&region_sat([100.0, 200.0], &edges));
-    let parts = EntityType::Region(region).explode();
+    let parts = EntityType::Region(Box::new(region)).explode();
     let ellipse = parts
         .iter()
         .find_map(|part| match part {
@@ -180,7 +180,7 @@ fn reversed_intcurve_edge_explodes_to_its_own_span() {
     };
     let edges = [spline, straight_edge([2.0, 0.0], [5.0, 0.0])];
     let region = Region::from_sat(&region_sat([0.0, 0.0], &edges));
-    let parts = EntityType::Region(region).explode();
+    let parts = EntityType::Region(Box::new(region)).explode();
     let spline = parts
         .iter()
         .find_map(|part| match part {
@@ -227,7 +227,7 @@ fn rational_spline_edge_keeps_cartesian_control_points() {
         straight_edge([0.0, 0.0], [5.0, 0.0]),
     ];
     let region = Region::from_sat(&region_sat([0.0, 0.0], &edges));
-    let parts = EntityType::Region(region).explode();
+    let parts = EntityType::Region(Box::new(region)).explode();
     let spline = parts
         .iter()
         .find_map(|part| match part {

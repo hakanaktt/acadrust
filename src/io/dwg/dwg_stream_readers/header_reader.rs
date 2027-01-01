@@ -73,7 +73,7 @@ enum SectionReaderInner {
     /// Pre-R2007: single stream, everything inline
     BitReader(DwgBitReader),
     /// R2007+: three-stream merge (main + text + handle)
-    MergedReader(DwgMergedReader),
+    MergedReader(Box<DwgMergedReader>),
 }
 
 struct SectionReader {
@@ -96,7 +96,7 @@ impl SectionReader {
             let total_size_bits = merged.main_mut().read_raw_long();
             merged.setup_text_and_handle(total_size_bits);
             Ok(SectionReader {
-                inner: SectionReaderInner::MergedReader(merged),
+                inner: SectionReaderInner::MergedReader(Box::new(merged)),
             })
         } else {
             // Pre-R2007: single stream, everything inline
@@ -241,7 +241,7 @@ pub fn read_header_with_encoding(
     if data.len() < 36 {
         return Err(DxfError::Parse("Header section too short".to_string()));
     }
-    if &data[..16] != &start_sentinels::HEADER {
+    if data[..16] != start_sentinels::HEADER {
         return Err(DxfError::InvalidSentinel(
             "Header section start sentinel mismatch".to_string(),
         ));
@@ -947,10 +947,12 @@ mod tests {
         // R2007+ uses three-stream merge (main + text + handle).
         // This test verifies the reader correctly splits the streams,
         // including TEXT values from the separate text sub-stream.
-        let mut original = HeaderVariables::default();
-        original.fingerprint_guid = "{TEST-GUID-1234}".to_string();
-        original.version_guid = "{VERSION-GUID-5678}".to_string();
-        original.current_layer_handle = Handle::new(98);
+        let original = HeaderVariables {
+            fingerprint_guid: "{TEST-GUID-1234}".to_string(),
+            version_guid: "{VERSION-GUID-5678}".to_string(),
+            current_layer_handle: Handle::new(98),
+            ..HeaderVariables::default()
+        };
         let written = header_writer::write_header(DxfVersion::AC1021, &original, 0);
         let read = read_header(&written, DxfVersion::AC1021, 0).unwrap();
 
@@ -996,8 +998,10 @@ mod tests {
 
     #[test]
     fn test_header_roundtrip_r2010() {
-        let mut original = HeaderVariables::default();
-        original.current_layer_handle = Handle::new(98);
+        let original = HeaderVariables {
+            current_layer_handle: Handle::new(98),
+            ..HeaderVariables::default()
+        };
         let written = header_writer::write_header(DxfVersion::AC1024, &original, 0);
         let read = read_header(&written, DxfVersion::AC1024, 0).unwrap();
 

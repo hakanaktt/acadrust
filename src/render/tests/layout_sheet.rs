@@ -208,16 +208,24 @@ fn viewport_layer_overrides_apply_inside_their_viewport_only() {
 
 #[test]
 fn viewport_layer_override_reaches_layer_zero_content_of_an_insert() {
+    check_insert_override(Line::from_coords(-5.0, 0.0, 0.0, 5.0, 0.0, 0.0), "Walls");
+}
+
+#[test]
+fn a_byblock_child_on_its_own_layer_uses_the_inserts_viewport_override() {
+    let mut line = line_on("Detail", (-5.0, 0.0), (5.0, 0.0));
+    line.common.color = Color::ByBlock;
+    check_insert_override(line, "Detail");
+}
+
+fn check_insert_override(line: Line, expected_layer: &str) {
     let mut doc = doc();
     let walls = layer_with_handle(&mut doc, "Walls", Color::RED);
-    add_block_line(
-        &mut doc,
-        "WIDGET",
-        Line::from_coords(-5.0, 0.0, 0.0, 5.0, 0.0, 0.0),
-    );
+    add_layer(&mut doc, "Detail", Color::BLUE);
+    add_block_line(&mut doc, "WIDGET", line);
     let mut insert = Insert::new("WIDGET", Vector3::ZERO);
     insert.common.layer = "Walls".to_string();
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let (first, _second) = two_windows(&mut doc);
     assert!(doc.set_layer_viewport_override(
         walls,
@@ -236,7 +244,7 @@ fn viewport_layer_override_reaches_layer_zero_content_of_an_insert() {
             [255, 0, 0]
         };
         assert_eq!(stroke.style.rgb, expected);
-        assert_eq!(stroke.style.layer, "Walls");
+        assert_eq!(stroke.style.layer, expected_layer);
     }
 }
 
@@ -253,7 +261,7 @@ fn part_on_host(doc: &mut CadDocument) -> Handle {
     doc.add_entity(EntityType::Line(other)).unwrap();
     let mut insert = Insert::new("PART", Vector3::ZERO);
     insert.common.layer = "Host".to_string();
-    doc.add_entity(EntityType::Insert(insert)).unwrap()
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap()
 }
 
 #[test]
@@ -304,10 +312,10 @@ fn nested_insert_inherits_the_off_layer_for_its_layer_zero_content_only() {
     doc.block_records.add(record).unwrap();
     let mut inner = Insert::new("PART", Vector3::ZERO);
     inner.common.owner_handle = outer;
-    doc.add_entity(EntityType::Insert(inner)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(inner))).unwrap();
     let mut insert = Insert::new("OUTER", Vector3::new(0.0, 10.0, 0.0));
     insert.common.layer = "Off".to_string();
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     assert!(strokes_at_y(&scene, 10.0).is_empty());
@@ -375,7 +383,7 @@ fn xclipped(
         .insert(filters_handle, ObjectType::Dictionary(filters));
     insert.block_name = "CLIPPED".to_string();
     insert.common.xdictionary_handle = Some(filters_handle);
-    doc.add_entity(EntityType::Insert(insert)).unwrap()
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap()
 }
 
 /// World to block coordinates of an insert at (100, 0) scaled by 2: what the
@@ -897,11 +905,11 @@ fn colour_seven_contrasts_with_the_paper_not_with_the_desk() {
         )))
         .unwrap();
     let wipeout = doc
-        .add_paper_space_entity(EntityType::Wipeout(Wipeout::rectangular(
+        .add_paper_space_entity(EntityType::Wipeout(Box::new(Wipeout::rectangular(
             Vector3::new(10.0, 10.0, 0.0),
             20.0,
             20.0,
-        )))
+        ))))
         .unwrap();
     for (rgb, ink) in [
         ([255, 255, 255], [0, 0, 0]),
@@ -1039,11 +1047,11 @@ fn viewport_clipped_by_a_circle_or_an_ellipse_follows_the_curve() {
         "{low}..{high}"
     );
     let (low, high) = shown_span(
-        EntityType::Ellipse(Ellipse::from_center_axes(
+        EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
             Vector3::ZERO,
             Vector3::new(10.0, 0.0, 0.0),
             0.5,
-        )),
+        ))),
         3.0,
     );
     assert!(
@@ -1137,7 +1145,7 @@ fn viewport_clipped_by_a_region_follows_its_outline() {
         "../../../examples/entity_atlas_assets/region.sat"
     ));
     let boundary = doc
-        .add_entity_to_layout(EntityType::Region(region), "Layout1")
+        .add_entity_to_layout(EntityType::Region(Box::new(region)), "Layout1")
         .unwrap();
     let mut viewport = model_window(Vector3::new(45.0, 40.0, 0.0), 80.0, 80.0, 80.0);
     viewport.view_center = Vector3::new(45.0, 40.0, 0.0);
@@ -1172,7 +1180,7 @@ fn viewport_clipped_by_a_region_with_a_hole_shows_nothing_in_the_hole() {
         .unwrap();
     clipped_window(
         &mut doc,
-        EntityType::Region(crate::entities::Region::from_sat(&sat)),
+        EntityType::Region(Box::new(crate::entities::Region::from_sat(&sat))),
     );
     let scene = compile(&doc, &layout("Layout1"));
     let mut spans: Vec<(f64, f64)> = scene
@@ -1222,7 +1230,7 @@ fn viewport_clipped_by_a_closed_spline_follows_the_spline() {
         Vector3::new(10.0, 0.0, 0.0),
     ]);
     spline.flags.closed = true;
-    let (low, high) = shown_span(EntityType::Spline(spline), 0.0);
+    let (low, high) = shown_span(EntityType::Spline(Box::new(spline)), 0.0);
     assert!(
         (low + 10.0).abs() < 1.5 && (high - 10.0).abs() < 1.5,
         "the spline bounds the line near -10..10, not the rectangle: {low}..{high}"
@@ -1491,7 +1499,7 @@ fn annotative_symbol(doc: &mut CadDocument) -> (Handle, Handle, Handle) {
         Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
     );
     let insert = doc
-        .add_entity(EntityType::Insert(Insert::new("SYMBOL", Vector3::ZERO)))
+        .add_entity(EntityType::Insert(Box::new(Insert::new("SYMBOL", Vector3::ZERO))))
         .unwrap();
     annotate(
         doc,
@@ -1564,7 +1572,7 @@ fn annotative_object_without_the_scale_shows_only_when_all_are_visible() {
         Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
     );
     let insert = doc
-        .add_entity(EntityType::Insert(Insert::new("SYMBOL", Vector3::ZERO)))
+        .add_entity(EntityType::Insert(Box::new(Insert::new("SYMBOL", Vector3::ZERO))))
         .unwrap();
     annotate(&mut doc, insert, vec![(one, blkref((0.0, 0.0), 1.0))]);
     let viewport = doc
@@ -1606,7 +1614,7 @@ fn annotative_text_is_placed_and_sized_for_the_scale_in_effect() {
     let fifty = add_scale(&mut doc, "1:50", 1.0, 50.0);
     let text = doc
         .add_entity(EntityType::Text(
-            Text::with_value("H", Vector3::ZERO).with_height(2.0),
+            Box::new(Text::with_value("H", Vector3::ZERO).with_height(2.0)),
         ))
         .unwrap();
     let placed = |x: f64| ObjectContextKind::Text {

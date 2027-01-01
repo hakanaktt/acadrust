@@ -48,7 +48,7 @@ fn modern_document(version: DxfVersion) -> CadDocument {
         points: vec![Vector3::new(20.0, 0.0, 0.0), Vector3::new(22.0, 0.0, 0.0)],
         ..Wire::default()
     });
-    document.add_entity(EntityType::Solid3D(solid)).unwrap();
+    document.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
 
     let mut table = Table::new(Vector3::new(0.0, 20.0, 0.0), 3, 3);
     table.set_cell_text(0, 0, "Merged title");
@@ -90,7 +90,7 @@ fn legacy_document(page: &str, text: &str) -> CadDocument {
     let mut document = CadDocument::with_version(DxfVersion::AC1015);
     document.header.code_page = page.to_string();
     document
-        .add_entity(EntityType::Text(Text::with_value(text, Vector3::ZERO)))
+        .add_entity(EntityType::Text(Box::new(Text::with_value(text, Vector3::ZERO))))
         .unwrap();
     document
 }

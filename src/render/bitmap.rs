@@ -16,9 +16,8 @@
 
 use std::io::Cursor;
 
-/// Most pixels a decoded picture keeps: 16 megapixels (64 MiB as RGBA). A
-/// larger one is scaled down, keeping its proportions.
-pub(crate) const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+use super::MAX_PIXELS;
+
 /// Most bytes a decoder may allocate for one picture: 256 MiB, a file whose
 /// header asks for more is refused instead of read. That is a picture of 64
 /// megapixels with an alpha channel or 89 without, four to five times what
@@ -83,9 +82,9 @@ fn decode_container(
 ) -> Result<RgbaImage, &'static str> {
     let reason = match bytes {
         _ if format == Some(image::ImageFormat::Tga) => "tga pixels were not decoded",
-        value if value.starts_with(&[0xFF, 0xD8, 0xFF]) => "jpeg pixels were not decoded",
+        [0xFF, 0xD8, 0xFF, ..] => "jpeg pixels were not decoded",
         value if value.starts_with(b"GIF8") => "gif pixels were not decoded",
-        value if value.starts_with(&[0x89, b'P', b'N', b'G']) => "png pixels were not decoded",
+        [0x89, b'P', b'N', b'G', ..] => "png pixels were not decoded",
         value if value.starts_with(b"II*\0") || value.starts_with(b"MM\0*") => {
             "tiff pixels were not decoded"
         }
@@ -166,7 +165,7 @@ fn decode_dib(dib: &[u8], pixel_at: Option<usize>) -> Option<RgbaImage> {
         let entry = dib.get(offset..offset + 4)?;
         palette.push([entry[2], entry[1], entry[0], 255]);
     }
-    let stride = ((width as usize * bits as usize + 31) / 32) * 4;
+    let stride = (width as usize * bits as usize).div_ceil(32) * 4;
     let mut pixels = vec![0u8; width as usize * height as usize * 4];
     for row in 0..height as usize {
         let source_row = if top_down {
@@ -211,7 +210,7 @@ fn decode_dib(dib: &[u8], pixel_at: Option<usize>) -> Option<RgbaImage> {
 pub(crate) fn adjust(image: &mut RgbaImage, brightness: u8, contrast: u8, fade: u8) -> f32 {
     let shift = (brightness as f32 - 50.0) / 50.0;
     let gain = contrast as f32 / 50.0;
-    for pixel in image.pixels.chunks_exact_mut(4) {
+    for pixel in image.pixels.as_chunks_mut::<4>().0 {
         for channel in &mut pixel[..3] {
             let value = *channel as f32 / 255.0;
             let adjusted = ((value - 0.5) * gain + 0.5 + shift * 0.5).clamp(0.0, 1.0);
@@ -226,7 +225,7 @@ mod tests {
     use super::*;
 
     fn bmp_24(width: u32, height: u32, bgr_rows_bottom_first: &[[u8; 3]]) -> Vec<u8> {
-        let stride = ((width as usize * 3 + 3) / 4) * 4;
+        let stride = (width as usize * 3).div_ceil(4) * 4;
         let pixels = stride * height as usize;
         let file_size = 54 + pixels;
         let mut bytes = vec![0u8; file_size];

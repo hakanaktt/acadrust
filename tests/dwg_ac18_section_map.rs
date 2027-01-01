@@ -110,7 +110,7 @@ fn page_offsets(bytes: &[u8]) -> Vec<(i32, usize)> {
     let (_, map) = system_page(bytes, PAGE_MAP);
     let mut offsets = Vec::new();
     let mut at = 0x100;
-    for entry in map.chunks_exact(8) {
+    for entry in map.as_chunks::<8>().0 {
         let (number, size) = (i32_at(entry, 0), i32_at(entry, 4));
         offsets.push((number, at));
         at += size.max(0) as usize;

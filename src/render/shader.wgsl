@@ -1031,6 +1031,13 @@ fn fs_glyph(in: GlyphOut) -> @location(0) vec4<f32> {
     if alpha <= 0.001 {
         discard;
     }
+    // Some adapters round the blend factor to eight bits. The last step
+    // from 254/255 to opaque skips several sRGB levels for dark ink on a
+    // light ground. Resolve that sub-step against the same opaque ground
+    // as text_alpha, keeping its full precision until the sRGB conversion.
+    if camera.srgb > 0.5 && camera.background.a == 1.0 && alpha > 254.0 / 255.0 && alpha < 1.0 {
+        return vec4<f32>(mix(linear_of(camera.background.rgb), in.color.rgb, alpha), 1.0);
+    }
     return vec4<f32>(in.color.rgb, alpha);
 }
 

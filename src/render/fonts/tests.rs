@@ -153,6 +153,7 @@ impl<'a> Made<'a> {
 }
 
 /// A collection of `faces`.
+#[cfg(feature = "render")]
 pub(crate) fn collection(faces: &[Made<'_>]) -> Arc<[u8]> {
     let mut out = b"ttcf".to_vec();
     out.extend_from_slice(&[0, 1, 0, 0]);
@@ -177,6 +178,7 @@ pub(crate) fn empty_dir(name: &str) -> PathBuf {
     dir
 }
 
+#[cfg(feature = "render")]
 fn library_of(files: &[(&str, Arc<[u8]>)]) -> FontLibrary {
     files
         .iter()
@@ -270,6 +272,7 @@ fn a_folder_is_listed_once_and_a_file_read_once() {
     let again = library.bytes("one.ttf").unwrap();
     assert!(Arc::ptr_eq(&first, &again));
     assert_eq!(&first[..], FONT);
+    #[cfg(feature = "render")]
     assert!(library.ttf("one.ttf", 0).is_some());
     assert_eq!(library.reads(), 1);
 }
@@ -296,6 +299,7 @@ fn a_path_that_exists_is_taken_only_when_saved_paths_are_followed() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn the_name_table_gives_the_family_and_the_style() {
     let library = library_of(&[("test.ttf", FONT.into())]);
     let faces = library.faces_of("test.ttf");
@@ -324,6 +328,7 @@ fn the_name_table_gives_the_family_and_the_style() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_family_resolves_to_the_face_of_the_style_asked_for() {
     let library = library_of(&[
         ("one.ttf", Made::family("Arial").file()),
@@ -367,6 +372,7 @@ fn a_family_resolves_to_the_face_of_the_style_asked_for() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_style_the_family_lacks_takes_the_nearest_face() {
     let library = library_of(&[
         ("regular.ttf", Made::family("Tahoma").file()),
@@ -382,6 +388,7 @@ fn a_style_the_family_lacks_takes_the_nearest_face() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_collection_holds_a_face_an_index() {
     let pack = collection(&[
         Made::family("Gothic"),
@@ -401,6 +408,7 @@ fn a_collection_holds_a_face_an_index() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_missing_family_is_replaced_by_one_with_the_same_advances_then_of_its_kind() {
     let serif = Made {
         serif_style: 2,
@@ -439,6 +447,7 @@ fn a_missing_family_is_replaced_by_one_with_the_same_advances_then_of_its_kind()
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_character_a_face_lacks_is_found_in_another_face() {
     let cjk = Made {
         only: Some('中'),
@@ -462,6 +471,7 @@ fn a_character_a_face_lacks_is_found_in_another_face() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_stand_in_for_a_character_is_the_nearest_face_that_has_it() {
     let han = |family: &'static str, serif_style: u8, bold: bool| Made {
         only: Some('中'),
@@ -518,6 +528,7 @@ fn a_stand_in_for_a_character_is_the_nearest_face_that_has_it() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_layer_looks_in_its_own_fonts_before_its_parents() {
     let shared = library_of(&[
         ("arial.ttf", Made::family("Arial").file()),
@@ -597,6 +608,7 @@ fn system_font_dirs_are_folders_that_exist() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_library_is_shared_between_threads() {
     fn shared<T: Send + Sync + Clone>(_: &T) {}
     let library = library_of(&[("test.ttf", FONT.into())]);
@@ -613,6 +625,7 @@ fn a_library_is_shared_between_threads() {
 
 /// A `cmap` table with one Unicode subtable (platform 0, encoding 4) made of
 /// `body`.
+#[cfg(feature = "render")]
 fn cmap_with(body: &[u8]) -> Vec<u8> {
     let mut table = vec![0, 0, 0, 1, 0, 0, 0, 4, 0, 0, 0, 12];
     table.extend_from_slice(body);
@@ -620,6 +633,7 @@ fn cmap_with(body: &[u8]) -> Vec<u8> {
 }
 
 /// A format 12 subtable whose `groups` map `start..=end` to glyphs from 1.
+#[cfg(feature = "render")]
 fn format_12(groups: &[(u32, u32)]) -> Vec<u8> {
     let length = 16 + 12 * groups.len() as u32;
     let mut body = vec![0, 12, 0, 0];
@@ -635,6 +649,7 @@ fn format_12(groups: &[(u32, u32)]) -> Vec<u8> {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn a_cmap_that_lists_billions_of_code_points_is_read_up_to_the_budget() {
     // A sound table: two groups, read whole.
     let (ranges, visits) = cmap_coverage(&cmap_with(&format_12(&[(0x41, 0x5A), (0x1F600, 0x1F64F)]))).unwrap();

@@ -98,7 +98,7 @@ impl<W: Write> DxfTextWriter<W> {
         let mut ibuf = itoa::Buffer::new();
         let s = ibuf.format(value);
         let slen = s.len();
-        let pad = if slen < 6 { 6 - slen } else { 0 };
+        let pad = 6_usize.saturating_sub(slen);
         let total = pad + slen + 2; // +2 for \r\n
         self.fmt_buf[..pad].fill(b' ');
         self.fmt_buf[pad..pad + slen].copy_from_slice(s.as_bytes());

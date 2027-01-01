@@ -27,7 +27,7 @@ fn closed_fit_points() -> Vec<Vector3> {
 
 fn roundtrip(version: DxfVersion, spline: Spline) -> Spline {
     let mut doc = CadDocument::with_version(version);
-    doc.add_entity(EntityType::Spline(spline)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
     let bytes = DwgWriter::write_to_vec(&doc).expect("DWG write failed");
     let read = DwgReader::from_stream(Cursor::new(bytes))
         .read()
@@ -35,7 +35,7 @@ fn roundtrip(version: DxfVersion, spline: Spline) -> Spline {
     let spline = read
         .entities()
         .find_map(|e| match e {
-            EntityType::Spline(s) => Some(s.clone()),
+            EntityType::Spline(s) => Some(s.as_ref().clone()),
             _ => None,
         })
         .expect("SPLINE missing after roundtrip");

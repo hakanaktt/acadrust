@@ -104,19 +104,19 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
                 let local = local_name(name.as_ref());
                 match local {
                     b"geometry" => {
-                        let geom = parse_geometry(&mut xml, &e)?;
+                        let geom = parse_geometry(&mut xml, e)?;
                         scene.geometries.push(geom);
                     }
                     b"effect" => {
-                        let id = attr_string(&e, b"id");
+                        let id = attr_string(e, b"id");
                         let color = parse_effect(&mut xml)?;
                         if let Some(id) = id {
                             effects.insert(id, color);
                         }
                     }
                     b"material" => {
-                        let id = attr_string(&e, b"id");
-                        let name = attr_string(&e, b"name")
+                        let id = attr_string(e, b"id");
+                        let name = attr_string(e, b"name")
                             .or_else(|| id.clone())
                             .unwrap_or_default();
                         // Read inner <instance_effect url="#effect_id"/>
@@ -144,7 +144,7 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
                     }
                     b"unit" => {
                         scene.unit_meter =
-                            attr_string(&e, b"meter").and_then(|v| v.trim().parse().ok());
+                            attr_string(e, b"meter").and_then(|v| v.trim().parse().ok());
                     }
                     _ => {}
                 }
@@ -268,13 +268,13 @@ fn parse_geometry<R: BufRead>(
     if let Some((_vert_id, source_ref)) = &vertices_source {
         let source_id = source_ref.strip_prefix('#').unwrap_or(source_ref);
         if let Some(floats) = sources.get(source_id) {
-            geom.vertices = floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+            geom.vertices = floats.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect();
         }
     } else {
         // Fallback: the first source with "position" in the name
         for (sid, floats) in &sources {
             if sid.to_lowercase().contains("position") {
-                geom.vertices = floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+                geom.vertices = floats.as_chunks::<3>().0.iter().map(|c| [c[0], c[1], c[2]]).collect();
                 break;
             }
         }

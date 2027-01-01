@@ -3,7 +3,7 @@
 //! The catchment area label the application added over the capture's
 //! catchment (2026-12-13 Grading-3 user-click round) uses the drawing's
 //! own catchment area label style — its collector record reads through
-//! [`label_style`](acadrust::classes::civil::create::label_style) with
+//! [`label_style`](acadrust::classes::aec::civil::create::label_style) with
 //! its one text component (the catchment's name property, a composed
 //! format), and the `add_new_label_style` catalog carries the two
 //! catchment label kinds (`CatchmentArea`, `CatchmentFlowSegment`) the
@@ -11,8 +11,9 @@
 //!
 //! Reads the capture pair under `CATCHMENTLABELS_CAP_DIR`; runs only
 //! when it is mounted.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::{add_new_label_style, label_style, NewLabelKind};
+use acadrust::classes::aec::civil::create::{add_new_label_style, label_style, NewLabelKind};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::{CadDocument, DwgReader};
 
@@ -30,7 +31,7 @@ fn done_drawing() -> Option<CadDocument> {
 fn fresh_drawing() -> CadDocument {
     let mut doc = CadDocument::new();
     doc.version = acadrust::types::DxfVersion::AC1032;
-    acadrust::classes::civil::create::ensure_civil(&mut doc).unwrap();
+    acadrust::classes::aec::civil::create::ensure_civil(&mut doc).unwrap();
     doc
 }
 
@@ -45,7 +46,7 @@ fn the_used_label_style_reads_with_its_text_component() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
                     Some(a.typed_handles()[3].0)
                 }
                 _ => None,
@@ -58,8 +59,8 @@ fn the_used_label_style_reads_with_its_text_component() {
     assert!(style.components[0].contents.contains("<["), "the composed property format");
     assert!(style.lines.is_empty() && style.blocks.is_empty() && style.ticks.is_empty() && style.arrows.is_empty());
     // the format parses into typed parts
-    let parts = acadrust::classes::civil::parse_format(&style.components[0].contents);
-    assert!(parts.iter().any(|p| matches!(p, acadrust::classes::civil::LabelPart::Field { .. })));
+    let parts = acadrust::classes::aec::civil::parse_format(&style.components[0].contents);
+    assert!(parts.iter().any(|p| matches!(p, acadrust::classes::aec::civil::LabelPart::Field { .. })));
 }
 
 /// The `add_new_label_style` catalog covers the two catchment label

@@ -354,6 +354,17 @@ impl DwgMergedWriter {
             .write_en_color_with_book(color, transparency, is_book_color);
     }
 
+    pub fn write_en_color_with_index(
+        &mut self,
+        color: &Color,
+        transparency: &Transparency,
+        is_book_color: bool,
+        true_color_index: u16,
+    ) {
+        self.main
+            .write_en_color_with_index(color, transparency, is_book_color, true_color_index);
+    }
+
     pub fn write_datetime(&mut self, julian_day: i32, milliseconds: i32) {
         self.main.write_datetime(julian_day, milliseconds);
     }
@@ -378,6 +389,13 @@ impl DwgMergedWriter {
         match self.mode {
             MergeMode::ThreeStream => self.text.write_variable_text(value),
             MergeMode::TwoStream => self.main.write_variable_text(value),
+        }
+    }
+
+    pub(crate) fn write_mtext_text(&mut self, value: &str) {
+        match self.mode {
+            MergeMode::ThreeStream => self.text.write_mtext_text(value),
+            MergeMode::TwoStream => self.main.write_mtext_text(value),
         }
     }
 

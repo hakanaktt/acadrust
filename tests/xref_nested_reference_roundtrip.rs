@@ -49,7 +49,7 @@ fn add_plain_block(doc: &mut CadDocument, name: &str) -> Handle {
 
 fn add_insert(doc: &mut CadDocument, block_name: &str) -> Handle {
     let insert = Insert::new(block_name, Vector3::ZERO);
-    doc.add_entity(EntityType::Insert(insert)).unwrap()
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap()
 }
 
 /// A host link whose insert list references an unloaded attachment, a loaded

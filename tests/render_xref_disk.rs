@@ -26,10 +26,10 @@ fn attach(doc: &mut CadDocument, name: &str, path: &str) {
     record.xref_path = path.to_string();
     record.flags.is_xref = true;
     doc.block_records.add(record).unwrap();
-    doc.add_entity(EntityType::Insert(Insert::new(
+    doc.add_entity(EntityType::Insert(Box::new(Insert::new(
         name.to_string(),
         Vector3::ZERO,
-    )))
+    ))))
     .unwrap();
 }
 

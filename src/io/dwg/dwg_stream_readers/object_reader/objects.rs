@@ -183,7 +183,7 @@ pub fn read_visual_style(
     if let Some(VisualStyleProperty {
         value: VisualStylePropertyValue::Long(v),
         ..
-    }) = properties.get(0)
+    }) = properties.first()
     {
         value.face_lighting_model = *v as i16;
     }
@@ -758,20 +758,14 @@ pub struct WipeoutVariablesData {
 //  Reader functions
 // ════════════════════════════════════════════════════════════════════════
 
-/// Dictionary keys are ASCII identifiers ([A-Z0-9_:]). R13/R14 mis-sizes the
-/// key string, appending a few control/high bytes from the following field
-/// ("ACAD_FILTER\u{80}0…"), which broke exact-name lookups (xclip filters,
-/// gradient round-trip records). The trailing garbage is always non-printable
-/// or high-bit, so cut the key at the first such byte.
-/// Trim a dictionary key at the first control character.
-///
-/// Keys are arbitrary user text: material, page-setup, layer-state and
-/// dictionary-variable names routinely contain non-ASCII letters (Swedish
-/// "GRÅ", "LIMTRÄ", "VITMÅLAD" ...). Cutting at the first byte above 0x7E,
-/// as this used to do, collapsed such keys ("R" three times in one
-/// ACAD_MATERIAL dictionary) and the collision was then written back to the
-/// file. Only control characters can never be part of a key.
-fn clean_dict_key(name: String) -> String {
+/// R2007+ stores counted Unicode keys in the text stream. Embedded
+/// controls can be part of an existing key, including before a unique suffix.
+/// Keep the legacy inline-string workaround for older drawings only.
+fn read_dict_key(reader: &mut DwgMergedReader) -> String {
+    let name = reader.read_variable_text();
+    if reader.dxf_version() >= DxfVersion::AC1021 {
+        return name;
+    }
     match name.split_once(|c: char| (c as u32) < 0x20) {
         Some((key, _)) => key.to_string(),
         None => name,
@@ -794,7 +788,7 @@ pub fn read_dictionary(reader: &mut DwgMergedReader, version: DwgVersion) -> Dic
 
     let mut entries = Vec::with_capacity(num_entries as usize);
     for _ in 0..num_entries {
-        let name = clean_dict_key(reader.read_variable_text());
+        let name = read_dict_key(reader);
         let handle = reader.read_handle();
         entries.push(DictionaryEntry { name, handle });
     }
@@ -813,7 +807,7 @@ pub fn read_dictionary_with_default(reader: &mut DwgMergedReader) -> DictionaryW
 
     let mut entries = Vec::with_capacity(num_entries as usize);
     for _ in 0..num_entries {
-        let name = clean_dict_key(reader.read_variable_text());
+        let name = read_dict_key(reader);
         let handle = reader.read_handle();
         entries.push(DictionaryEntry { name, handle });
     }
@@ -887,10 +881,10 @@ pub fn read_block_visibility_parameter(
     // ── AcDbBlock1PtParameter ──
     p.def_point = reader.read_3bit_double(); // 3BD def_pt (1010)
                                              // Two PropInfo blocks: each is a BL connection count + (BL code, T name) pairs.
-    for property_index in 0..2 {
+    for info in &mut p.property_info {
         let n = safe_count(reader.read_bit_long(), reader);
         for _ in 0..n {
-            p.property_info[property_index].connections.push(
+            info.connections.push(
                 crate::objects::BlockParameterConnection {
                     code: reader.read_bit_long(),
                     name: reader.read_variable_text(),
@@ -1465,10 +1459,10 @@ pub fn read_sort_entities_table(reader: &mut DwgMergedReader) -> SortEntitiesTab
     }
     let block_owner_handle = reader.read_handle();
     let mut entries = Vec::with_capacity(num_entries as usize);
-    for k in 0..num_entries as usize {
+    for sort_handle in sort_handles {
         let entity_handle = reader.read_handle();
         entries.push(SortEntitiesEntry {
-            sort_handle: sort_handles[k],
+            sort_handle,
             entity_handle,
         });
     }
@@ -1911,11 +1905,11 @@ pub fn read_spatial_filter(reader: &mut DwgMergedReader) -> SpatialFilterData {
     if reader.read_bit_short() != 0 {
         d.back_clip = Some(reader.read_bit_double());
     }
-    for i in 0..12 {
-        d.inverse_block_transform[i] = reader.read_bit_double();
+    for value in &mut d.inverse_block_transform {
+        *value = reader.read_bit_double();
     }
-    for i in 0..12 {
-        d.clip_bound_transform[i] = reader.read_bit_double();
+    for value in &mut d.clip_bound_transform {
+        *value = reader.read_bit_double();
     }
     d
 }

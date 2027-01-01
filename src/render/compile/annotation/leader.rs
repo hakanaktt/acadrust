@@ -11,7 +11,7 @@ use crate::types::LineWeight;
 pub(super) fn path_part(points: Vec<Vector3>, common: &EntityCommon) -> EntityType {
     let mut path = Polyline3D::from_points(points);
     path.common = ex::inherit_common(common);
-    EntityType::Polyline3D(path)
+    EntityType::Polyline3D(Box::new(path))
 }
 
 impl Compiler<'_> {
@@ -24,6 +24,8 @@ impl Compiler<'_> {
         let style = style.as_ref();
         let scale = style.map_or(1.0, ex::dimension_scale);
         let size = match style {
+            // The representation already carries DIMASZ at its annotation scale.
+            _ if self.representing == Some((self.doc_id, leader.common.handle)) => leader.arrow_size,
             Some(style) => (style.dimasz * scale).abs(),
             None if leader.arrow_size > 1e-9 => leader.arrow_size,
             None => 0.18,

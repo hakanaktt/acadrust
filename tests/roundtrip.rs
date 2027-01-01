@@ -56,11 +56,11 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     .unwrap();
     count += 1;
 
-    doc.add_entity(EntityType::Ellipse(Ellipse::from_center_axes(
+    doc.add_entity(EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
         Vector3::new(50.0, 50.0, 0.0),
         Vector3::new(40.0, 0.0, 0.0),
         0.5,
-    )))
+    ))))
     .unwrap();
     count += 1;
 
@@ -79,29 +79,29 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     count += 1;
 
     // ── Solids / faces ─────────────────────────────────────────────
-    doc.add_entity(EntityType::Solid(Solid::new(
+    doc.add_entity(EntityType::Solid(Box::new(Solid::new(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 0.0),
         Vector3::new(0.0, 10.0, 0.0),
-    )))
+    ))))
     .unwrap();
     count += 1;
 
-    doc.add_entity(EntityType::Face3D(Face3D::new(
+    doc.add_entity(EntityType::Face3D(Box::new(Face3D::new(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 5.0),
         Vector3::new(0.0, 10.0, 5.0),
-    )))
+    ))))
     .unwrap();
     count += 1;
 
     // ── Text ───────────────────────────────────────────────────────
-    doc.add_entity(EntityType::Text(Text::with_value(
+    doc.add_entity(EntityType::Text(Box::new(Text::with_value(
         "Hello World",
         Vector3::new(0.0, 0.0, 0.0),
-    )))
+    ))))
     .unwrap();
     count += 1;
 
@@ -127,19 +127,19 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
         pl.add_vertex(Vertex2D::new(Vector3::new(0.0, 0.0, 0.0)));
         pl.add_vertex(Vertex2D::new(Vector3::new(20.0, 0.0, 0.0)));
         pl.add_vertex(Vertex2D::new(Vector3::new(20.0, 20.0, 0.0)));
-        doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
+        doc.add_entity(EntityType::Polyline2D(Box::new(pl))).unwrap();
         count += 1;
     }
 
-    doc.add_entity(EntityType::Polyline3D(Polyline3D::from_points(vec![
+    doc.add_entity(EntityType::Polyline3D(Box::new(Polyline3D::from_points(vec![
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 5.0),
         Vector3::new(20.0, 10.0, 10.0),
-    ])))
+    ]))))
     .unwrap();
     count += 1;
 
-    doc.add_entity(EntityType::Spline(Spline::from_control_points(
+    doc.add_entity(EntityType::Spline(Box::new(Spline::from_control_points(
         3,
         vec![
             Vector3::new(0.0, 0.0, 0.0),
@@ -147,7 +147,7 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
             Vector3::new(10.0, 0.0, 0.0),
             Vector3::new(15.0, 10.0, 0.0),
         ],
-    )))
+    ))))
     .unwrap();
     count += 1;
 
@@ -156,7 +156,7 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     // back hooked, so the source matches that derived state.
     let mut leader = Leader::two_point(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 10.0, 0.0));
     leader.hookline_enabled = true;
-    doc.add_entity(EntityType::Leader(leader)).unwrap();
+    doc.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
     count += 1;
 
     doc.add_entity(EntityType::Dimension(Box::new(Dimension::Linear(
@@ -165,18 +165,18 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     .unwrap();
     count += 1;
 
-    doc.add_entity(EntityType::Tolerance(Tolerance::with_text(
+    doc.add_entity(EntityType::Tolerance(Box::new(Tolerance::with_text(
         Vector3::new(10.0, 10.0, 0.0),
         "{\\Fgdt;p}%%v0.5",
-    )))
+    ))))
     .unwrap();
     count += 1;
 
-    doc.add_entity(EntityType::Shape(Shape::with_name(
+    doc.add_entity(EntityType::Shape(Box::new(Shape::with_name(
         Vector3::new(50.0, 50.0, 0.0),
         "BOX",
         5.0,
-    )))
+    ))))
     .unwrap();
     count += 1;
 
@@ -186,10 +186,10 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     count += 1;
 
     // ── Insert ─────────────────────────────────────────────────────
-    doc.add_entity(EntityType::Insert(Insert::new(
+    doc.add_entity(EntityType::Insert(Box::new(Insert::new(
         "*Model_Space",
         Vector3::new(0.0, 0.0, 0.0),
-    )))
+    ))))
     .unwrap();
     count += 1;
 
@@ -212,11 +212,11 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     }
 
     // ── MLine ──────────────────────────────────────────────────────
-    doc.add_entity(EntityType::MLine(MLine::from_points(&[
+    doc.add_entity(EntityType::MLine(Box::new(MLine::from_points(&[
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(50.0, 0.0, 0.0),
         Vector3::new(50.0, 50.0, 0.0),
-    ])))
+    ]))))
     .unwrap();
     count += 1;
 
@@ -229,7 +229,7 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
         let v4 = pf.add_vertex_xyz(10.0, 10.0, 5.0);
         pf.add_triangle(v1, v2, v3);
         pf.add_triangle(v2, v4, v3);
-        doc.add_entity(EntityType::PolyfaceMesh(pf)).unwrap();
+        doc.add_entity(EntityType::PolyfaceMesh(Box::new(pf))).unwrap();
         count += 1;
     }
 
@@ -243,14 +243,14 @@ fn build_rich_document(version: DxfVersion) -> (CadDocument, usize) {
     count += 1;
 
     // ── Mesh ───────────────────────────────────────────────────────
-    doc.add_entity(EntityType::Mesh(Mesh::from_triangles(
+    doc.add_entity(EntityType::Mesh(Box::new(Mesh::from_triangles(
         vec![
             Vector3::new(0.0, 0.0, 0.0),
             Vector3::new(10.0, 0.0, 0.0),
             Vector3::new(5.0, 10.0, 5.0),
         ],
         &[(0, 1, 2)],
-    )))
+    ))))
     .unwrap();
     count += 1;
 
@@ -593,6 +593,15 @@ fn compare_single_entity(
     let mut rt_clone = rt.clone();
     normalize_entity_for_comparison(&mut orig_clone);
     normalize_entity_for_comparison(&mut rt_clone);
+    // A new polyline gets its first SEQEND on write. Keep comparing any
+    // pre-existing identity so a dropped or reassigned handle still fails.
+    if let (EntityType::Polyline3D(before), EntityType::Polyline3D(after)) =
+        (&orig_clone, &mut rt_clone)
+    {
+        if before.seqend_handle.is_none() && after.seqend_handle.is_some_and(|h| !h.is_null()) {
+            after.seqend_handle = None;
+        }
+    }
 
     if orig_clone != rt_clone {
         // Generate a detailed diff by comparing Debug output line by line
@@ -873,7 +882,7 @@ fn dxf_roundtrip_preserves_polyline_tangent_radians() {
     polyline.add_vertex(vertex);
 
     let mut doc = CadDocument::with_version(DxfVersion::AC1021);
-    doc.add_entity(EntityType::Polyline2D(polyline)).unwrap();
+    doc.add_entity(EntityType::Polyline2D(Box::new(polyline))).unwrap();
     let roundtripped = dxf_roundtrip(doc);
     let EntityType::Polyline2D(polyline) = roundtripped.entities().next().unwrap() else {
         panic!("expected 2D polyline");
@@ -897,7 +906,7 @@ fn dxf_roundtrip_preserves_spline_extension_and_construction_flags() {
     spline.dwg_flags1 = 1;
 
     let mut doc = CadDocument::with_version(DxfVersion::AC1021);
-    doc.add_entity(EntityType::Spline(spline)).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
     let roundtripped = dxf_roundtrip(doc);
     let EntityType::Spline(spline) = roundtripped.entities().next().unwrap() else {
         panic!("expected spline");
@@ -919,7 +928,7 @@ fn dxf_acis_preserves_tokens_and_splits_at_utf8_boundaries() {
     solid.acis_data.sat_data = format!("{first_chunk}{remainder}\n");
 
     let mut doc = CadDocument::with_version(DxfVersion::AC1021);
-    doc.add_entity(EntityType::Solid3D(solid)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
 
     let output = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
     // The long line wraps at its first space; the 2050-byte head is then
@@ -953,7 +962,7 @@ fn dwg_roundtrip_keeps_polyline2d_child_handles() {
     let mut pl = Polyline2D::new();
     pl.add_vertex(Vertex2D::new(Vector3::new(0.0, 0.0, 0.0)));
     pl.add_vertex(Vertex2D::new(Vector3::new(5.0, 0.0, 0.0)).with_bulge(0.5));
-    doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
+    doc.add_entity(EntityType::Polyline2D(Box::new(pl))).unwrap();
 
     let first = dwg_roundtrip(&doc);
     let kept = child_handles(&first);
@@ -991,7 +1000,7 @@ fn dwg_roundtrip_keeps_polyline2d_child_handles() {
 /// magic, a distinctive body, and the `End-of-ASM-data` terminator.
 fn fake_sab_blob(tag: u8, body_len: usize) -> Vec<u8> {
     let mut b = b"ASM BinaryFile".to_vec();
-    b.extend(std::iter::repeat(tag).take(body_len));
+    b.extend(std::iter::repeat_n(tag, body_len));
     b.extend_from_slice(b"\x0E\x03End\x0E\x02of\x0E\x03ASM\x0D\x04data");
     b
 }
@@ -1001,7 +1010,7 @@ fn solid_with_sab(sab: Vec<u8>) -> EntityType {
     s.acis_data.sab_data = sab;
     s.acis_data.is_binary = true;
     s.acis_data.version = AcisVersion::Version2;
-    EntityType::Solid3D(s)
+    EntityType::Solid3D(Box::new(s))
 }
 
 #[test]
@@ -1039,7 +1048,7 @@ fn dwg_r2018_planar_body_solid_survives_roundtrip() {
         solid.acis_data.has_data(),
         "solid must carry ACIS data pre-save"
     );
-    let handle = doc.add_entity(EntityType::Solid3D(solid)).unwrap();
+    let handle = doc.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
 
     let rt = dwg_roundtrip(&doc);
     let e = rt
@@ -1289,11 +1298,11 @@ dxf_entity_roundtrip!(
 );
 dxf_entity_roundtrip!(
     dxf_rt_ellipse,
-    EntityType::Ellipse(Ellipse::from_center_axes(
+    EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
         Vector3::new(50.0, 50.0, 0.0),
         Vector3::new(40.0, 0.0, 0.0),
         0.5
-    ))
+    )))
 );
 dxf_entity_roundtrip!(
     dxf_rt_point,
@@ -1315,25 +1324,25 @@ dxf_entity_roundtrip!(
 );
 dxf_entity_roundtrip!(
     dxf_rt_solid,
-    EntityType::Solid(Solid::new(
+    EntityType::Solid(Box::new(Solid::new(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 0.0),
         Vector3::new(0.0, 10.0, 0.0)
-    ))
+    )))
 );
 dxf_entity_roundtrip!(
     dxf_rt_face3d,
-    EntityType::Face3D(Face3D::new(
+    EntityType::Face3D(Box::new(Face3D::new(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 5.0),
         Vector3::new(0.0, 10.0, 5.0)
-    ))
+    )))
 );
 dxf_entity_roundtrip!(
     dxf_rt_text,
-    EntityType::Text(Text::with_value("Test text", Vector3::new(0.0, 0.0, 0.0)))
+    EntityType::Text(Box::new(Text::with_value("Test text", Vector3::new(0.0, 0.0, 0.0))))
 );
 dxf_entity_roundtrip!(
     dxf_rt_mtext,
@@ -1352,7 +1361,7 @@ dxf_entity_roundtrip!(
 );
 dxf_entity_roundtrip!(
     dxf_rt_spline,
-    EntityType::Spline(Spline::from_control_points(
+    EntityType::Spline(Box::new(Spline::from_control_points(
         3,
         vec![
             Vector3::new(0.0, 0.0, 0.0),
@@ -1360,14 +1369,14 @@ dxf_entity_roundtrip!(
             Vector3::new(10.0, 0.0, 0.0),
             Vector3::new(15.0, 10.0, 0.0),
         ]
-    ))
+    )))
 );
 dxf_entity_roundtrip!(
     dxf_rt_leader,
-    EntityType::Leader(Leader::two_point(
+    EntityType::Leader(Box::new(Leader::two_point(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 0.0)
-    ))
+    )))
 );
 dxf_entity_roundtrip!(
     dxf_rt_dimension,
@@ -1378,10 +1387,10 @@ dxf_entity_roundtrip!(
 );
 dxf_entity_roundtrip!(
     dxf_rt_tolerance,
-    EntityType::Tolerance(Tolerance::with_text(
+    EntityType::Tolerance(Box::new(Tolerance::with_text(
         Vector3::new(10.0, 10.0, 0.0),
         "{\\Fgdt;p}%%v0.5"
-    ))
+    )))
 );
 #[test]
 fn dxf_rt_viewport() {
@@ -1708,11 +1717,11 @@ dwg_entity_roundtrip!(
 );
 dwg_entity_roundtrip!(
     dwg_rt_ellipse,
-    EntityType::Ellipse(Ellipse::from_center_axes(
+    EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
         Vector3::new(50.0, 50.0, 0.0),
         Vector3::new(40.0, 0.0, 0.0),
         0.5
-    ))
+    )))
 );
 dwg_entity_roundtrip!(
     dwg_rt_point,
@@ -1734,25 +1743,25 @@ dwg_entity_roundtrip!(
 );
 dwg_entity_roundtrip!(
     dwg_rt_solid,
-    EntityType::Solid(Solid::new(
+    EntityType::Solid(Box::new(Solid::new(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 0.0),
         Vector3::new(0.0, 10.0, 0.0)
-    ))
+    )))
 );
 dwg_entity_roundtrip!(
     dwg_rt_face3d,
-    EntityType::Face3D(Face3D::new(
+    EntityType::Face3D(Box::new(Face3D::new(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(10.0, 10.0, 5.0),
         Vector3::new(0.0, 10.0, 5.0)
-    ))
+    )))
 );
 dwg_entity_roundtrip!(
     dwg_rt_text,
-    EntityType::Text(Text::with_value("Test text", Vector3::new(0.0, 0.0, 0.0)))
+    EntityType::Text(Box::new(Text::with_value("Test text", Vector3::new(0.0, 0.0, 0.0))))
 );
 dwg_entity_roundtrip!(
     dwg_rt_mtext,
@@ -1771,7 +1780,7 @@ dwg_entity_roundtrip!(
 );
 dwg_entity_roundtrip!(
     dwg_rt_spline,
-    EntityType::Spline(Spline::from_control_points(
+    EntityType::Spline(Box::new(Spline::from_control_points(
         3,
         vec![
             Vector3::new(0.0, 0.0, 0.0),
@@ -1779,13 +1788,13 @@ dwg_entity_roundtrip!(
             Vector3::new(10.0, 0.0, 0.0),
             Vector3::new(15.0, 10.0, 0.0),
         ]
-    ))
+    )))
 );
 dwg_entity_roundtrip!(dwg_rt_leader, {
     let mut leader = Leader::two_point(Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 10.0, 0.0));
     // R2000+ DWG derives the hook from this 45° last segment.
     leader.hookline_enabled = true;
-    EntityType::Leader(leader)
+    EntityType::Leader(Box::new(leader))
 });
 dwg_entity_roundtrip!(
     dwg_rt_dimension,
@@ -1796,10 +1805,10 @@ dwg_entity_roundtrip!(
 );
 dwg_entity_roundtrip!(
     dwg_rt_tolerance,
-    EntityType::Tolerance(Tolerance::with_text(
+    EntityType::Tolerance(Box::new(Tolerance::with_text(
         Vector3::new(10.0, 10.0, 0.0),
         "{\\Fgdt;p}%%v0.5"
-    ))
+    )))
 );
 dwg_entity_roundtrip!(
     dwg_rt_viewport,
@@ -1999,8 +2008,8 @@ fn dxf_roundtrip_header_variables() {
 
     let rt = dxf_roundtrip(doc);
 
-    assert_eq!(rt.header.fill_mode, false, "fill_mode not preserved");
-    assert_eq!(rt.header.ortho_mode, true, "ortho_mode not preserved");
+    assert!(!rt.header.fill_mode, "fill_mode not preserved");
+    assert!(rt.header.ortho_mode, "ortho_mode not preserved");
     assert!(
         (rt.header.linetype_scale - 1.23).abs() < 1e-10,
         "linetype_scale not preserved"
@@ -2041,8 +2050,8 @@ fn dwg_roundtrip_header_variables() {
 
     let rt = dwg_roundtrip(&doc);
 
-    assert_eq!(rt.header.fill_mode, false, "fill_mode not preserved");
-    assert_eq!(rt.header.ortho_mode, true, "ortho_mode not preserved");
+    assert!(!rt.header.fill_mode, "fill_mode not preserved");
+    assert!(rt.header.ortho_mode, "ortho_mode not preserved");
     assert!(
         (rt.header.linetype_scale - 1.23).abs() < 1e-10,
         "linetype_scale not preserved"
@@ -2258,7 +2267,7 @@ fn dwg_version_matrix_text() {
     for &(version, label) in DWG_VERSIONS {
         let doc = build_minimal_document(
             version,
-            EntityType::Text(Text::with_value("Hello", Vector3::new(0.0, 0.0, 0.0))),
+            EntityType::Text(Box::new(Text::with_value("Hello", Vector3::new(0.0, 0.0, 0.0)))),
         );
         let rt = dwg_roundtrip(&doc);
         assert_eq!(
@@ -2376,7 +2385,8 @@ fn dwg_mtext_background_fill_byblock_r2018() {
 
 #[test]
 fn dwg_mtext_text_frame_r2018() {
-    // A frame alone has no background-fill payload in the R2018 layout.
+    // A frame alone has the background-fill payload in a file of the
+    // maintenance version written here (328, as AutoCAD 2025's).
     let mut mtext = MText::with_value("Framed", Vector3::new(0.0, 0.0, 0.0));
     mtext.background_fill_flags = 0x10; // TextFrame, no fill color bit
     mtext.background_scale = 2.0;
@@ -2384,11 +2394,11 @@ fn dwg_mtext_text_frame_r2018() {
 
     let rt = dwg_roundtrip_mtext(DxfVersion::AC1032, mtext.clone());
     assert_eq!(rt.background_fill_flags, 0x10, "R2018 text-frame flag");
-    assert_eq!(rt.background_scale, 1.5, "R2018 text-frame default scale");
+    assert_eq!(rt.background_scale, 2.0, "R2018 text-frame scale");
     assert_eq!(
         rt.background_color,
-        Color::ByLayer,
-        "R2018 text-frame default color"
+        Color::from_index(5),
+        "R2018 text-frame color"
     );
     assert_eq!(rt.value, "Framed", "R2018 text-frame value desynced");
 }
@@ -2425,8 +2435,8 @@ fn dwg_mtext_text_frame_r2004_not_stored() {
 fn dwg_mtext_text_frame_window_color_r2018() {
     // Frame (0x10) combined with the drawing-window background color bit
     // (0x02): the R2018 reference layout stores the fill payload (BD scale /
-    // CMC color / BL transparency) for this combination — only a frame alone
-    // (0x10) omits it. The ODA writer emits the payload for flags 0x12 and
+    // CMC color / BL transparency) for this combination in every maintenance
+    // version. The ODA writer emits the payload for flags 0x12 and
     // its reader expects it; omitting desyncs the R2018 block and the record
     // is rejected with "Object improperly read: <AcDbMText>".
     let mut mtext = MText::with_value("Framed window color", Vector3::new(30.0, 19.0, 0.0));
@@ -2581,7 +2591,7 @@ fn dwg_version_matrix_spline() {
     for &(version, label) in DWG_VERSIONS {
         let doc = build_minimal_document(
             version,
-            EntityType::Spline(Spline::from_control_points(
+            EntityType::Spline(Box::new(Spline::from_control_points(
                 3,
                 vec![
                     Vector3::new(0.0, 0.0, 0.0),
@@ -2589,7 +2599,7 @@ fn dwg_version_matrix_spline() {
                     Vector3::new(10.0, 0.0, 0.0),
                     Vector3::new(15.0, 10.0, 0.0),
                 ],
-            )),
+            ))),
         );
         let rt = dwg_roundtrip(&doc);
         assert_eq!(
@@ -2738,7 +2748,7 @@ fn hatch_elliptic_edge_dxf_uses_circular_angles() {
     let lines: Vec<_> = text.lines().map(str::trim).collect();
     let mut elliptic = false;
     let mut saw_end = false;
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         if pair[0] == "72" && pair[1] == "3" {
             elliptic = true;
         }
@@ -3204,10 +3214,10 @@ fn xdata_record_survives_dwg_roundtrip_r2004() {
 
 /// Round-trip `mline` through DWG and return the recovered MLINE.
 fn dwg_roundtrip_mline(version: DxfVersion, mline: MLine) -> MLine {
-    let doc = build_minimal_document(version, EntityType::MLine(mline));
+    let doc = build_minimal_document(version, EntityType::MLine(Box::new(mline)));
     let rt = dwg_roundtrip(&doc);
     let found = rt.entities().find_map(|e| match e {
-        EntityType::MLine(m) => Some(m.clone()),
+        EntityType::MLine(m) => Some(m.as_ref().clone()),
         _ => None,
     });
     found.expect("MLINE missing after DWG roundtrip")
@@ -3531,16 +3541,20 @@ fn horizontal_constraint_parameter_survives_dwg_and_dxf_roundtrips() {
 #[test]
 fn vertex_action_param_survives_dwg_and_dxf_roundtrips() {
     use acadrust::objects::{
-        AssocSingleDependencyActionParam, AssocVertexActionParam, AssociativeData,
-        AssociativeObject, ObjectType,
+        AssocActionParam, AssocSingleDependencyActionParam, AssocVertexActionParam,
+        AssociativeData, AssociativeObject, ObjectType,
     };
 
     let data = AssociativeData::VertexActionParam(AssocVertexActionParam {
         single_dependency: AssocSingleDependencyActionParam {
+            // The document is R2018, whose action parameters start with 1.
+            action_param: AssocActionParam {
+                is_r2013: 1,
+                ..Default::default()
+            },
             dependency_class_version: 3,
             dependency: Handle::new(0x77),
             class_version: 2,
-            ..Default::default()
         },
         point: Vector3::new(3.0, 4.0, 0.0),
     });

@@ -14,7 +14,7 @@ fn plain_polyline_document(version: DxfVersion) -> CadDocument {
     for (x, y) in [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0)] {
         polyline.add_vertex(Vertex2D::new(Vector3::new(x, y, 0.0)));
     }
-    doc.add_entity(EntityType::Polyline2D(polyline)).unwrap();
+    doc.add_entity(EntityType::Polyline2D(Box::new(polyline))).unwrap();
     doc
 }
 

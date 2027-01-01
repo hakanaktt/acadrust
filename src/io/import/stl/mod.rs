@@ -144,7 +144,7 @@ impl StlImporter {
                 let mut mesh_entity = mesh;
                 mesh_entity.common.layer = layer;
                 mesh_entity.common.color = color;
-                doc.add_entity(EntityType::Mesh(mesh_entity))?;
+                doc.add_entity(EntityType::Mesh(Box::new(mesh_entity)))?;
             }
         } else {
             // Single mesh, single layer
@@ -166,7 +166,7 @@ impl StlImporter {
                 return Ok(doc);
             }
             mesh.common.layer = layer;
-            doc.add_entity(EntityType::Mesh(mesh))?;
+            doc.add_entity(EntityType::Mesh(Box::new(mesh)))?;
         }
 
         Ok(doc)
@@ -306,9 +306,11 @@ mod tests {
             endfacet\n\
             endsolid s\n";
 
-        let mut config = ImportConfig::default();
-        config.scale_factor = 10.0;
-        config.merge_vertices = false;
+        let config = ImportConfig {
+            scale_factor: 10.0,
+            merge_vertices: false,
+            ..ImportConfig::default()
+        };
 
         let importer = StlImporter::from_bytes(stl.to_vec()).with_config(config);
         let doc = importer.import().unwrap();
@@ -341,8 +343,10 @@ mod tests {
             endfacet\n\
             endsolid m\n";
 
-        let mut config = ImportConfig::default();
-        config.merge_vertices = true;
+        let config = ImportConfig {
+            merge_vertices: true,
+            ..ImportConfig::default()
+        };
 
         let importer = StlImporter::from_bytes(stl.to_vec()).with_config(config);
         let stl_mesh = importer.parse().unwrap();

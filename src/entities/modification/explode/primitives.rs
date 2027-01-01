@@ -139,29 +139,24 @@ pub(super) fn explode_circle(circle: &Circle) -> Vec<EntityType> {
 
 pub(super) fn explode_ellipse(ellipse: &Ellipse) -> Vec<EntityType> {
     // Approximate the ellipse as a spline (same approach ACAD uses).
-    let a = ellipse.major_axis_length();
-    let b = ellipse.minor_axis_length();
-    if a < 1e-10 {
+    if ellipse.major_axis_length() < 1e-10 {
         return Vec::new();
     }
 
-    // Direction of major / minor axes in WCS.
-    let major_dir = ellipse.major_axis.normalize();
-    let minor_dir = ellipse.normal.cross(&major_dir).normalize();
-
-    let is_full = ellipse.is_full();
-    // Approximate with N points.
+    let minor = ellipse.minor_axis();
+    let sweep = ellipse.parameter_sweep();
+    let is_full = sweep >= std::f64::consts::TAU;
     let num_points: usize = if is_full { 36 } else { 24 };
-    let (t_start, t_end) = if is_full {
-        (0.0, 2.0 * PI)
+    let t_start = if is_full {
+        0.0
     } else {
-        (ellipse.start_parameter, ellipse.end_parameter)
+        ellipse.start_parameter
     };
 
     let mut points = Vec::with_capacity(num_points + 1);
     for i in 0..=num_points {
-        let t = t_start + (t_end - t_start) * (i as f64 / num_points as f64);
-        let pt = ellipse.center + major_dir * (a * t.cos()) + minor_dir * (b * t.sin());
+        let t = t_start + sweep * (i as f64 / num_points as f64);
+        let pt = ellipse.center + ellipse.major_axis * t.cos() + minor * t.sin();
         points.push(pt);
     }
 
@@ -171,7 +166,7 @@ pub(super) fn explode_ellipse(ellipse: &Ellipse) -> Vec<EntityType> {
     if is_full {
         s.flags.closed = true;
     }
-    vec![EntityType::Spline(s)]
+    vec![EntityType::Spline(Box::new(s))]
 }
 
 pub(super) fn explode_solid(solid: &Solid) -> Vec<EntityType> {

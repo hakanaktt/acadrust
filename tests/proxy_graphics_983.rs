@@ -212,7 +212,7 @@ fn lwpolyline_33_decodes_default_double_forms() {
     }
     let mut payload = (data.len() as u32).to_le_bytes().to_vec();
     payload.extend(&data);
-    while payload.len() % 4 != 0 {
+    while !payload.len().is_multiple_of(4) {
         payload.push(0);
     }
     let Rec::Command(Cmd::LwPolyline(poly)) = one(33, payload) else {
@@ -357,7 +357,7 @@ fn graphics_reachable_for_every_entity_class() {
         line.checked_proxy_graphics().unwrap().unwrap().records,
         expect
     );
-    let mut unknown = EntityType::Unknown(UnknownEntity::new("CUSTOM"));
+    let mut unknown = EntityType::Unknown(Box::new(UnknownEntity::new("CUSTOM")));
     unknown.common_mut().graphic_data = Some(bytes.clone());
     assert_eq!(
         unknown.checked_proxy_graphics().unwrap().unwrap().records,

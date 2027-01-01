@@ -49,7 +49,8 @@
 
 #![doc = include_str!("stroke_advances.md")]
 
-mod annotative;
+mod annotation;
+#[cfg(feature = "render")]
 mod bitmap;
 mod clip;
 mod compile;
@@ -83,15 +84,20 @@ mod text_draw;
 mod thickness;
 #[cfg(feature = "gpu")]
 mod ttf_atlas;
+#[cfg(feature = "render")]
 mod ttf_metrics;
 mod visual_style;
 mod wide;
 mod xref;
 
+/// Most pixels a decoded picture keeps: 16 megapixels (64 MiB as RGBA). A
+/// larger one is scaled down, keeping its proportions.
+pub(crate) const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+
 /// Triangulates a polygon with holes. `flat` holds x, y pairs and `holes` the vertex
 /// index where each hole starts. Returns triangle vertex indices, empty on failure.
 pub(crate) fn earcut(flat: &[f64], holes: &[usize]) -> Vec<usize> {
-    let vertices = flat.chunks_exact(2).map(|p| [p[0], p[1]]);
+    let vertices = flat.as_chunks::<2>().0.iter().map(|p| [p[0], p[1]]);
     let holes: Vec<u32> = holes.iter().map(|&h| h as u32).collect();
     let mut out: Vec<u32> = Vec::new();
     ::earcut::Earcut::new().earcut(vertices, &holes, &mut out);
@@ -842,3 +848,5 @@ pub fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
 mod tests;
 #[cfg(test)]
 mod tests_fill;
+#[cfg(test)]
+mod annotation_tests;

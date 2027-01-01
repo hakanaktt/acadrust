@@ -139,6 +139,7 @@ impl Compiler<'_> {
         let context = &leader.context;
         let mut line_owner = leader.clone();
         line_owner.line_color = shown.line_color;
+        line_owner.enable_dogleg = shown.dogleg;
         let mut parts = Vec::new();
 
         // The text, in the style the multileader names.
@@ -238,7 +239,7 @@ impl Compiler<'_> {
         parts: &mut Vec<EntityType>,
     ) {
         let common = ex::leader_common(leader, Some(line));
-        let mut path = ex::leader_line_path(root, line);
+        let mut path = ex::leader_line_path(leader, root, line);
         if path.len() < 2 {
             return;
         }
@@ -269,7 +270,7 @@ impl Compiler<'_> {
             let place = ArrowPlace {
                 tip: path[0],
                 pointing,
-                normal: Vector3::UNIT_Z,
+                normal: ex::plane_normal(leader),
                 size,
             };
             let (arrow, trim) = self.arrowhead(handle.unwrap_or(Handle::NULL), "", &place, &common);
@@ -321,17 +322,17 @@ impl Compiler<'_> {
             else {
                 continue;
             };
-            let mut value = EntityType::AttributeEntity(AttributeEntity::from_definition(
+            let mut value = EntityType::AttributeEntity(Box::new(AttributeEntity::from_definition(
                 definition,
                 Some(attribute.text.clone()),
-            ));
+            )));
             value.as_entity_mut().apply_transform(&placed);
             if let EntityType::AttributeEntity(mut value) = value {
                 value.common.handle = Handle::NULL;
-                insert.attributes.push(value);
+                insert.attributes.push(*value);
             }
         }
-        Some(EntityType::Insert(insert))
+        Some(EntityType::Insert(Box::new(insert)))
     }
 }
 

@@ -18,7 +18,7 @@ fn dense_mesh() -> Mesh {
 
 fn write_mesh() -> Vec<u8> {
     let mut doc = CadDocument::new();
-    doc.add_entity(EntityType::Mesh(dense_mesh())).unwrap();
+    doc.add_entity(EntityType::Mesh(Box::new(dense_mesh()))).unwrap();
     DwgWriter::write_to_vec(&doc).unwrap()
 }
 

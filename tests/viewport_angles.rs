@@ -68,12 +68,12 @@ fn ascii_dxf_viewport_angles_are_written_as_degrees() {
         // let symmetric reader/writer unit mistakes conceal each other.
         let lines: Vec<_> = text.lines().collect();
         let start = lines
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .position(|pair| pair[0].trim() == "0" && pair[1].trim() == "VIEWPORT")
             .unwrap()
             * 2;
         let fields: Vec<_> = lines[start + 2..]
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .take_while(|pair| pair[0].trim() != "0")
             .collect();
         for (code, expected) in [("50", snap_degrees), ("51", twist_degrees)] {

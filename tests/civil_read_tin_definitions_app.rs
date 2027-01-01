@@ -12,8 +12,9 @@
 //! Started at the created-by slot, every definition was assigned the
 //! previous definition's name (`Surface-3.dwg`'s boundary read
 //! "XGND-Breakline" where Civil 3D names it "XGND-Boundary").
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{TinBoundaryType, TinOperation};
+use acadrust::classes::aec::civil::{TinBoundaryType, TinOperation};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 
@@ -27,11 +28,11 @@ fn app_drawing(name: &str) -> Option<acadrust::CadDocument> {
     Some(DwgReader::from_file(&path).unwrap().read().unwrap())
 }
 
-fn surfaces(doc: &acadrust::CadDocument) -> Vec<acadrust::classes::arch::ArchEntityData> {
+fn surfaces(doc: &acadrust::CadDocument) -> Vec<acadrust::classes::ToolsetEntity> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(d) if d.dxf_name == "AECC_TIN_SURFACE" => Some(d.clone()),
+                ExtendedEntityData::Civil(d) if d.dxf_name == "AECC_TIN_SURFACE" => Some(d.clone()),
                 _ => None,
             },
             _ => None,
@@ -66,7 +67,7 @@ fn a_built_surfaces_definitions_read_their_own_texts() {
     match &found[2].operation {
         TinOperation::Boundary { boundary_type, non_destructive, lines } => {
             assert_eq!(boundary_type, &TinBoundaryType::Outer);
-            assert_eq!(*non_destructive, false);
+            assert!(!(*non_destructive));
             assert_eq!(lines.objects, 1);
         }
         other => panic!("the third definition is {other:?}"),
@@ -166,6 +167,6 @@ fn an_import_keeps_its_name_and_file_texts() {
     assert_eq!(surfaces[0].surface_name().as_deref(), Some("Composite"));
 }
 
-fn data_texts(d: &acadrust::classes::civil::TinDefinition) -> Vec<String> {
+fn data_texts(d: &acadrust::classes::aec::civil::TinDefinition) -> Vec<String> {
     d.texts.clone()
 }

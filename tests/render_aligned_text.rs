@@ -48,7 +48,7 @@ fn text(alignment: TextHorizontalAlignment) -> EntityType {
     let mut text = Text::with_value("HHHHHHHH", START).with_height(2.0);
     text.alignment_point = Some(END);
     text.horizontal_alignment = alignment;
-    EntityType::Text(text)
+    EntityType::Text(Box::new(text))
 }
 
 /// An attribute as it is drawn: carried by an insert.
@@ -60,7 +60,7 @@ fn attribute(alignment: HorizontalAlignment) -> EntityType {
     attribute.horizontal_alignment = alignment;
     let mut insert = Insert::new("HOLDER", Vector3::ZERO);
     insert.attributes.push(attribute);
-    EntityType::Insert(insert)
+    EntityType::Insert(Box::new(insert))
 }
 
 #[test]

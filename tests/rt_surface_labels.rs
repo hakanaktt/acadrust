@@ -20,8 +20,9 @@
 //! for bit (a label's rendered graphic-image cache, which the
 //! application regenerates on open, is the one part of a label record
 //! the writers do not reproduce, as with every label writer before).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_spot_elevation_label, add_surface_slope_label, label_style, remove_spot_elevation_label,
     remove_surface_slope_label, set_spot_elevation_label_position, set_surface_slope_label_position, SurfaceLabel,
     SurfaceLabelKind,
@@ -45,7 +46,7 @@ fn labels(doc: &acadrust::CadDocument) -> Vec<(Handle, String, SurfaceLabel)> {
     let mut found = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let Some(kind) = SurfaceLabelKind::of_dxf_name(&a.dxf_name) else { continue };
         let label = match kind {
             SurfaceLabelKind::Slope => a.surface_slope_label(),
@@ -65,10 +66,10 @@ fn class_entry(doc: &acadrust::CadDocument, dxf: &str) -> Option<(String, u32, b
     Some((c.application_name.clone(), u32::from(c.proxy_flags.0), c.is_an_entity))
 }
 
-fn arch_of(doc: &acadrust::CadDocument, h: Handle) -> acadrust::classes::arch::ArchEntityData {
+fn aec_of(doc: &acadrust::CadDocument, h: Handle) -> acadrust::classes::ToolsetEntity {
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!("entity {h:#x}") };
     match &x.data {
-        ExtendedEntityData::Arch(a) => a.clone(),
+        ExtendedEntityData::Civil(a) => a.clone(),
         _ => panic!("entity {h:#x} is not an arch entity"),
     }
 }
@@ -137,21 +138,21 @@ fn the_captured_records_decode_by_their_fields() {
     let surface = |h: Handle| {
         matches!(
             done.get_entity(h),
-            Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE")
+            Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_TIN_SURFACE")
         )
     };
     for (handle, _, label) in &found {
-        let refs = arch_of(&done, *handle).typed_handles();
+        let refs = aec_of(&done, *handle).typed_handles();
         assert_eq!(refs.len(), if label.kind == SurfaceLabelKind::Slope { 5 } else { 8 });
         assert_eq!(refs[2].0, refs[4].0, "the surface named twice");
         assert!(surface(Handle::new(refs[2].0)), "the reference names a TIN surface");
         assert!(
-            matches!(done.objects.get(&Handle::new(refs[3].0)), Some(ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"),
+            matches!(done.objects.get(&Handle::new(refs[3].0)), Some(ObjectType::Civil(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"),
             "the style slot names a label style collector"
         );
         if label.kind == SurfaceLabelKind::SpotElevation {
             assert!(
-                matches!(done.objects.get(&Handle::new(refs[7].0)), Some(ObjectType::Arch(a)) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE"),
+                matches!(done.objects.get(&Handle::new(refs[7].0)), Some(ObjectType::Civil(a)) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE"),
                 "the marker slot names the roadway marker style"
             );
         }
@@ -159,8 +160,8 @@ fn the_captured_records_decode_by_their_fields() {
     // The styles the capture's labels name read through `label_style`
     // (the style kind's own reader; the surface kinds are among
     // add_new_label_style's kinds, #1208's 60).
-    let slope_style = Handle::new(arch_of(&done, *slope_handle).typed_handles()[3].0);
-    let spot_style = Handle::new(arch_of(&done, *spot_handle).typed_handles()[3].0);
+    let slope_style = Handle::new(aec_of(&done, *slope_handle).typed_handles()[3].0);
+    let spot_style = Handle::new(aec_of(&done, *spot_handle).typed_handles()[3].0);
     assert!(label_style(&done, slope_style).is_some(), "the slope label's style reads");
     assert!(label_style(&done, spot_style).is_some(), "the spot elevation label's style reads");
 }
@@ -183,10 +184,10 @@ fn the_written_records_reproduce_the_captured_records() {
     };
     // The capture's reference targets, read from its records (the
     // surface, the styles, the roadway marker style).
-    let surface = Handle::new(arch_of(&done, *slope_handle).typed_handles()[2].0);
-    let slope_style = Handle::new(arch_of(&done, *slope_handle).typed_handles()[3].0);
-    let spot_style = Handle::new(arch_of(&done, *spot_handle).typed_handles()[3].0);
-    let marker = Handle::new(arch_of(&done, *spot_handle).typed_handles()[7].0);
+    let surface = Handle::new(aec_of(&done, *slope_handle).typed_handles()[2].0);
+    let slope_style = Handle::new(aec_of(&done, *slope_handle).typed_handles()[3].0);
+    let spot_style = Handle::new(aec_of(&done, *spot_handle).typed_handles()[3].0);
+    let marker = Handle::new(aec_of(&done, *spot_handle).typed_handles()[7].0);
     let layer = {
         let Some(EntityType::Extended(x)) = done.get_entity(*slope_handle) else { panic!("slope entity") };
         x.common.layer.clone()
@@ -221,11 +222,11 @@ fn the_written_records_reproduce_the_captured_records() {
         // The class body — the record from its version word to its
         // close, references and texts excluded — re-encodes to the
         // capture's bits, bit for bit.
-        let (_, start, end) = arch_of(&back, *handle).label_group_record_at().unwrap();
-        let (_, ostart, oend) = arch_of(&done, *o_handle).label_group_record_at().unwrap();
+        let (_, start, end) = aec_of(&back, *handle).label_group_record_at().unwrap();
+        let (_, ostart, oend) = aec_of(&done, *o_handle).label_group_record_at().unwrap();
         assert_eq!(end - start, oend - ostart, "{dxf}: the class body's bit width");
-        let raw = arch_of(&back, *handle).raw_dwg_data.unwrap();
-        let oraw = arch_of(&done, *o_handle).raw_dwg_data.unwrap();
+        let raw = aec_of(&back, *handle).raw_dwg_data.unwrap();
+        let oraw = aec_of(&done, *o_handle).raw_dwg_data.unwrap();
         let mut mismatches = 0usize;
         for i in 0..(end - start) {
             let got = (raw[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
@@ -238,13 +239,13 @@ fn the_written_records_reproduce_the_captured_records() {
         // The references and texts, exactly as the capture carries
         // them.
         assert_eq!(
-            arch_of(&back, *handle).typed_handles(),
-            arch_of(&done, *o_handle).typed_handles(),
+            aec_of(&back, *handle).typed_handles(),
+            aec_of(&done, *o_handle).typed_handles(),
             "{dxf}: the references"
         );
         assert_eq!(
-            arch_of(&back, *handle).decode().strings,
-            arch_of(&done, *o_handle).decode().strings,
+            aec_of(&back, *handle).decode().strings,
+            aec_of(&done, *o_handle).decode().strings,
             "{dxf}: the texts"
         );
     }
@@ -268,9 +269,9 @@ fn the_writers_refuse_unreadable_forms() {
     let done = read(&dir.join("L1_surface_labels_done.dwg"));
     let captured = labels(&done);
     let [(slope_handle, _, slope), (_, _, spot)] = captured.as_slice() else { panic!("both labels") };
-    let surface = Handle::new(arch_of(&done, *slope_handle).typed_handles()[2].0);
-    let style = Handle::new(arch_of(&done, *slope_handle).typed_handles()[3].0);
-    let marker = Handle::new(arch_of(&done, captured[1].0).typed_handles()[7].0);
+    let surface = Handle::new(aec_of(&done, *slope_handle).typed_handles()[2].0);
+    let style = Handle::new(aec_of(&done, *slope_handle).typed_handles()[3].0);
+    let marker = Handle::new(aec_of(&done, captured[1].0).typed_handles()[7].0);
     let mut doc = done;
     // A target that is not a TIN surface (the roadway marker style is
     // a dictionary object, never the class's entity).
@@ -363,8 +364,8 @@ fn the_captured_move_is_written_in_place() {
     };
     // The capture's own facts: the slope label moved in place (same
     // handle, same record length), the spot elevation label deleted.
-    let (_, ostart, oend) = arch_of(&moved, moved_labels[0].0).label_group_record_at().unwrap();
-    let (_, bstart, bend) = arch_of(&done, moved_handle).label_group_record_at().unwrap();
+    let (_, ostart, oend) = aec_of(&moved, moved_labels[0].0).label_group_record_at().unwrap();
+    let (_, bstart, bend) = aec_of(&done, moved_handle).label_group_record_at().unwrap();
     assert_eq!(oend - ostart, bend - bstart, "the moved record keeps its length");
 
     // The move, written by the writer over the pre-move drawing.
@@ -384,10 +385,10 @@ fn the_captured_move_is_written_in_place() {
     assert_ne!(w_slope.anchor, slope.anchor, "the anchor moved");
     // The class body — the record from its version word to its close —
     // equals the application's moved record bit for bit.
-    let (_, wstart, wend) = arch_of(&back, *w_slope_handle).label_group_record_at().unwrap();
+    let (_, wstart, wend) = aec_of(&back, *w_slope_handle).label_group_record_at().unwrap();
     assert_eq!(wend - wstart, oend - ostart, "the class body's bit width");
-    let raw = arch_of(&back, *w_slope_handle).raw_dwg_data.unwrap();
-    let oraw = arch_of(&moved, moved_labels[0].0).raw_dwg_data.unwrap();
+    let raw = aec_of(&back, *w_slope_handle).raw_dwg_data.unwrap();
+    let oraw = aec_of(&moved, moved_labels[0].0).raw_dwg_data.unwrap();
     let mut mismatches = 0usize;
     for i in 0..(wend - wstart) {
         let got = (raw[(wstart + i) / 8] >> (7 - (wstart + i) % 8)) & 1;
@@ -399,13 +400,13 @@ fn the_captured_move_is_written_in_place() {
     assert_eq!(mismatches, 0, "the moved record's class body differs");
     // The references and texts carry.
     assert_eq!(
-        arch_of(&back, *w_slope_handle).typed_handles(),
-        arch_of(&moved, moved_labels[0].0).typed_handles(),
+        aec_of(&back, *w_slope_handle).typed_handles(),
+        aec_of(&moved, moved_labels[0].0).typed_handles(),
         "the references"
     );
     assert_eq!(
-        arch_of(&back, *w_slope_handle).decode().strings,
-        arch_of(&moved, moved_labels[0].0).decode().strings,
+        aec_of(&back, *w_slope_handle).decode().strings,
+        aec_of(&moved, moved_labels[0].0).decode().strings,
         "the texts"
     );
 }
@@ -436,7 +437,7 @@ fn the_captured_delete_removes_the_record() {
     for e in back.entities() {
         let dxf = match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                ExtendedEntityData::Civil(a) => a.dxf_name.clone(),
                 _ => continue,
             },
             _ => continue,
@@ -447,7 +448,7 @@ fn the_captured_delete_removes_the_record() {
     for e in read(&dir.join("L1_surface_labels_done.dwg")).entities() {
         let dxf = match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                ExtendedEntityData::Civil(a) => a.dxf_name.clone(),
                 _ => continue,
             },
             _ => continue,
@@ -503,7 +504,7 @@ fn the_edit_writers_refuse_unreadable_forms() {
     ));
     // A removal of a handle that is not a surface label (the surface
     // itself), on either remove writer.
-    let surface = Handle::new(arch_of(&doc, *slope_handle).typed_handles()[2].0);
+    let surface = Handle::new(aec_of(&doc, *slope_handle).typed_handles()[2].0);
     assert!(matches!(
         remove_spot_elevation_label(&mut doc, surface),
         Err(acadrust::DxfError::Parse(_))

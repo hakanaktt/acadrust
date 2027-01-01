@@ -30,7 +30,7 @@ pub(crate) fn in_linetype(common: &mut EntityCommon, handle: Handle) {
 /// Create a new [`EntityCommon`] that inherits visual properties from *source*
 /// but has [`Handle::NULL`] (the caller must allocate a real handle later).
 pub(crate) fn inherit_common(source: &EntityCommon) -> EntityCommon {
-    EntityCommon {
+    let mut common = EntityCommon {
         handle: Handle::NULL,
         layer: source.layer.clone(),
         layer_handle: source.layer_handle,
@@ -39,22 +39,26 @@ pub(crate) fn inherit_common(source: &EntityCommon) -> EntityCommon {
         linetype: source.linetype.clone(),
         linetype_scale: source.linetype_scale,
         transparency: source.transparency,
-        color_name: source.color_name.clone(),
-        color_book_handle: source.color_book_handle,
         linetype_handle: source.linetype_handle,
-        full_visual_style_handle: source.full_visual_style_handle,
-        face_visual_style_handle: source.face_visual_style_handle,
-        edge_visual_style_handle: source.edge_visual_style_handle,
         material_flags: source.material_flags,
-        material_handle: source.material_handle,
         shadow_flags: source.shadow_flags,
         plotstyle_flags: source.plotstyle_flags,
-        plotstyle_handle: source.plotstyle_handle,
         entity_mode: source.entity_mode,
         invisible: source.invisible,
         owner_handle: source.owner_handle,
         ..EntityCommon::new()
+    };
+    if source.has_extras() {
+        common.color_name = source.color_name.clone();
+        common.color_book_handle = source.color_book_handle;
+        common.full_visual_style_handle = source.full_visual_style_handle;
+        common.face_visual_style_handle = source.face_visual_style_handle;
+        common.edge_visual_style_handle = source.edge_visual_style_handle;
+        common.material_handle = source.material_handle;
+        common.plotstyle_handle = source.plotstyle_handle;
+        common.release_empty_extras();
     }
+    common
 }
 
 /// Normalize an angle into the range [0, 2π).
@@ -69,6 +73,7 @@ fn normalize_angle(a: f64) -> f64 {
 /// Given two 2-D points and a DXF *bulge* value, produce an [`Arc`] entity.
 ///
 /// `elevation` is the Z coordinate shared by both points (OCS).
+#[expect(clippy::too_many_arguments, reason = "the bulge segment's coordinates and the entity fields the arc inherits")]
 fn arc_from_bulge(
     p1x: f64,
     p1y: f64,
@@ -156,13 +161,13 @@ fn arrow_solid(
 ) -> EntityType {
     let direction = (toward - tip).normalize();
     if direction.length_squared() <= 1e-20 || size <= 0.0 {
-        return EntityType::Solid(Solid::triangle(tip, tip, tip));
+        return EntityType::Solid(Box::new(Solid::triangle(tip, tip, tip)));
     }
     let side = normal.normalize().cross(&direction).normalize() * half_width;
     let base = tip + direction * size;
     let mut solid = Solid::triangle(tip, base + side, base - side);
     solid.common = inherit_common(common);
-    EntityType::Solid(solid)
+    EntityType::Solid(Box::new(solid))
 }
 
 fn dimension_arrow(
@@ -276,19 +281,20 @@ mod modeler;
 mod primitives;
 mod text;
 
-#[cfg(feature = "render")]
+#[cfg(feature = "render-compile")]
 pub(crate) use dimensions::{dimension_text_value, explode_dimension_measured};
 pub(crate) use dimension_block::{dimension_block_entities, DimensionArrow};
 pub(crate) use dimensions::dimension_scale;
 pub(crate) use dimensions::explode_dimension_with_style;
-#[cfg(feature = "render")]
+#[cfg(feature = "render-compile")]
 pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_size};
 pub(crate) use leaders::{explode_leader_hooked, leader_hook_size};
-#[cfg(feature = "render")]
+#[cfg(feature = "render-compile")]
 pub(crate) use leaders::{emit_broken_leader_segment, leader_line_breaks, multileader_text};
+pub(crate) use leaders::{explode_multileader, explode_multileader_native, plane_normal};
 use dimensions::*;
 pub(crate) use hatch::hatch_area;
-#[cfg(feature = "render")]
+#[cfg(feature = "render-compile")]
 pub(crate) use hatch::{explode_hatch_bounded, MAX_HATCH_PATTERN_LINES};
 use leaders::*;
 use meshes::*;
@@ -509,7 +515,7 @@ fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         // Reverse the geometric endpoints for CCW ELLIPSE.
                         (-ea_edge.end_angle, -ea_edge.start_angle)
                     };
-                    result.push(EntityType::Ellipse(Ellipse {
+                    result.push(EntityType::Ellipse(Box::new(Ellipse {
                         common: inherit_common(common),
                         center: Vector3::new(ea_edge.center.x, ea_edge.center.y, elevation),
                         major_axis: Vector3::new(
@@ -521,7 +527,7 @@ fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         start_parameter,
                         end_parameter,
                         normal,
-                    }));
+                    })));
                 }
                 BoundaryEdge::Spline(sp_edge) => {
                     let control_points: Vec<Vector3> = sp_edge
@@ -536,7 +542,7 @@ fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         spline.flags.rational = sp_edge.rational;
                         spline.flags.periodic = sp_edge.periodic;
                         spline.knots = sp_edge.knots.clone();
-                        result.push(EntityType::Spline(spline));
+                        result.push(EntityType::Spline(Box::new(spline)));
                     }
                 }
                 BoundaryEdge::Polyline(pl_edge) => {
@@ -584,7 +590,7 @@ impl EntityType {
             EntityType::Helix(helix) => {
                 let mut spline = helix.spline.clone();
                 spline.common = inherit_common(&helix.common);
-                vec![EntityType::Spline(spline)]
+                vec![EntityType::Spline(Box::new(spline))]
             }
             EntityType::MText(e) => explode_mtext(e),
             EntityType::LwPolyline(e) => explode_lwpolyline(e),
@@ -593,7 +599,7 @@ impl EntityType {
             EntityType::Polyline3D(e) => explode_polyline3d_new(e),
             EntityType::Dimension(e) => explode_dimension(e),
             EntityType::Leader(e) => explode_leader(e),
-            EntityType::MultiLeader(e) => explode_multileader_native(e),
+            EntityType::MultiLeader(e) => explode_multileader_native(e, &|_| None),
             EntityType::MLine(e) => explode_mline(e),
             EntityType::Table(e) => explode_table(e),
             EntityType::Wipeout(e) => explode_wipeout(e),
@@ -654,7 +660,7 @@ impl EntityType {
             EntityType::MText(e) => explode_mtext(e),
             EntityType::Dimension(e) => explode_dimension(e),
             EntityType::Leader(e) => flatten_leader(e),
-            EntityType::MultiLeader(e) => explode_multileader(e),
+            EntityType::MultiLeader(e) => explode_multileader(e, &|_| None),
             EntityType::MLine(e) => explode_mline(e),
             EntityType::Hatch(e) => explode_hatch(e),
             EntityType::Mesh(e) => explode_mesh(e),

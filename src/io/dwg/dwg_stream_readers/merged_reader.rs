@@ -454,6 +454,12 @@ impl DwgMergedReader {
     /// DBCOLOR reference flags, so the fields after the colour are read from
     /// their place. The names are not kept.
     pub fn read_en_color(&mut self) -> (Color, crate::types::Transparency, bool) {
+        let (_, color, transparency, has_book) = self.read_en_color_word();
+        (color, transparency, has_book)
+    }
+
+    /// [`Self::read_en_color`], with the colour word it read first.
+    pub(crate) fn read_en_color_word(&mut self) -> (u16, Color, crate::types::Transparency, bool) {
         let (word, color, has_book) = self.main.read_en_color_value();
         let names = en_color_names(word);
         for flag in [EN_COLOR_NAME, EN_BOOK_NAME] {
@@ -461,7 +467,7 @@ impl DwgMergedReader {
                 self.read_en_color_name();
             }
         }
-        (color, self.main.read_en_transparency(word), has_book)
+        (word, color, self.main.read_en_transparency(word), has_book)
     }
 
     /// One name of a DBCOLOR reference: variable text, except in an R2007+
@@ -498,6 +504,16 @@ impl DwgMergedReader {
     //  Text reads — from text reader for R2007+, main for pre-R2007
     // ════════════════════════════════════════════════════════════════════════
 
+    /// The text of an MTEXT, whose fonts may name another code page before
+    /// R2007.
+    pub(crate) fn read_mtext_text(&mut self) -> String {
+        if self.dxf_version >= DxfVersion::AC1021 {
+            self.read_variable_text()
+        } else {
+            self.main.read_legacy_mtext()
+        }
+    }
+
     /// Read a variable-length text string.
     ///
     /// For R2007+, this reads from the separate text stream (UTF-16LE).
@@ -526,6 +542,12 @@ impl DwgMergedReader {
             .as_ref()
             .map(DwgBitReader::text_stream_remaining_bits)
             .unwrap_or(0)
+    }
+
+    /// The texts left in the separate R2007+ text stream, none without one.
+    #[cfg(feature = "aec")]
+    pub(crate) fn text_list(&self) -> Option<super::bit_reader::TextList> {
+        self.text.as_ref().map(DwgBitReader::text_list)
     }
 
     /// Read one bit from the separate R2007+ text stream.

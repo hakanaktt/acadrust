@@ -23,7 +23,7 @@ fn assert_dwg_to_dxf_ids(binary: bool) {
         vertex.id = id;
         value.add_vertex(vertex);
     }
-    source.add_entity(EntityType::Polyline2D(value)).unwrap();
+    source.add_entity(EntityType::Polyline2D(Box::new(value))).unwrap();
     let dwg = DwgWriter::write_to_vec(&source).unwrap();
     let from_dwg = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
     assert_eq!(

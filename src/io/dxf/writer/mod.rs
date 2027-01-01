@@ -12,20 +12,109 @@ pub use stream_writer::{value_type_for_code, DxfStreamWriter, DxfStreamWriterExt
 pub use text_writer::DxfTextWriter;
 
 use crate::document::CadDocument;
-use crate::entities::{EntityType, ExtendedEntityData};
+use crate::entities::EntityType;
 use crate::error::Result;
 use crate::objects::ObjectType;
+use crate::types::Handle;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-/// An Arch entity with neither a DXF class body nor cached proxy graphics.
-/// The DXF writer leaves it out and continues with the rest of the drawing.
-pub(crate) fn dxf_skips_arch_entity(entity: &EntityType) -> bool {
+/// The class-body streams of a toolset record read from DWG, as a DXF proxy
+/// carries them.
+pub(crate) struct ToolsetStreams {
+    pub type_code: i16,
+    pub source: crate::types::DxfVersion,
+    pub payload: crate::objects::ProxyPayload,
+    pub text_payload: crate::objects::ProxyPayload,
+    pub object_ids: Vec<crate::objects::ProxyObjectReference>,
+    /// Reactors and extension dictionary in the record's own header (of an
+    /// object; empty for an entity, whose common data holds them).
+    pub reactors: Vec<Handle>,
+    pub xdictionary_handle: Option<Handle>,
+}
+
+/// The streams of a toolset record's DWG body after its common data. `None`
+/// for a record without a DWG body, one that does not read or names another
+/// handle, and one with a string stream when `target` is a DXF before 2007,
+/// which cannot frame it.
+pub(crate) fn toolset_streams(
+    raw: Option<&[u8]>,
+    handle_bits: i64,
+    source: Option<crate::types::DxfVersion>,
+    handle: Handle,
+    entity: bool,
+    target: crate::types::DxfVersion,
+) -> Option<ToolsetStreams> {
+    use crate::io::dwg::dwg_stream_readers::object_reader::{entities::read_proxy_payload, DwgObjectReader};
+    use crate::types::DxfVersion;
+    let (raw, source) = (raw?, source?);
+    if source < DxfVersion::AC1012 {
+        return None;
+    }
+    let objects = DwgObjectReader::new(Vec::new(), source, std::collections::HashMap::new()).ok()?;
+    let (type_code, mut reader) = objects.read_raw_record(raw, handle_bits).ok()?;
+    let (mut reactors, mut xdictionary_handle) = (Vec::new(), None);
+    let read = if entity {
+        objects.read_common_entity_data(&mut reader, type_code).common.handle
+    } else {
+        let header = objects.read_common_non_entity_data(&mut reader, type_code);
+        reactors = header.reactors.iter().copied().map(Handle::from).collect();
+        xdictionary_handle = header.xdictionary_handle.map(Handle::from);
+        header.common.handle
+    };
+    reader.check_error().ok()?;
+    if type_code <= 0 || read != handle.value() {
+        return None;
+    }
+    reader.set_ref_handle(read);
+    let (payload, text_payload, object_ids) = read_proxy_payload(&mut reader, read);
+    reader.check_error().ok()?;
+    if target < DxfVersion::AC1021 && text_payload.bit_count != 0 {
+        return None;
+    }
+    Some(ToolsetStreams { type_code, source, payload, text_payload, object_ids, reactors, xdictionary_handle })
+}
+
+/// The streams of an object only its application can read, kept as its DWG
+/// record: what an `ACAD_PROXY_OBJECT` carries of it. `None` for any other
+/// object, and for one of the CAD program's own classes.
+pub(crate) fn application_object_streams(
+    document: &CadDocument,
+    object: &ObjectType,
+    target: crate::types::DxfVersion,
+) -> Option<ToolsetStreams> {
+    let ObjectType::Unknown {
+        type_name,
+        handle,
+        raw_dxf_codes: None,
+        raw_dwg_data,
+        raw_dwg_handle_bits,
+        raw_dwg_version,
+        ..
+    } = object
+    else {
+        return None;
+    };
+    if !document.classes.get_by_name(type_name)?.is_from_application() {
+        return None;
+    }
+    toolset_streams(raw_dwg_data.as_deref(), *raw_dwg_handle_bits, *raw_dwg_version, *handle, false, target)
+}
+
+/// A toolset entity with no DXF class body, no cached proxy graphics, and no
+/// DWG body a proxy entity can carry to `target`. The DXF writer leaves it
+/// out and continues with the rest of the drawing.
+pub(crate) fn dxf_skips_aec_entity(entity: &EntityType, target: crate::types::DxfVersion) -> bool {
+    if let EntityType::RasterImage(image) = entity {
+        return image.stored_class.is_some()
+            && image.common.graphic_data.as_deref().is_none_or(|g| g.is_empty());
+    }
     let EntityType::Extended(entity) = entity else {
         return false;
     };
-    let ExtendedEntityData::Arch(data) = &entity.data else {
+    let Some((_, data)) = entity.data.toolset_record() else {
         return false;
     };
     data.raw_dxf_codes.is_none()
@@ -34,6 +123,30 @@ pub(crate) fn dxf_skips_arch_entity(entity: &EntityType) -> bool {
             .graphic_data
             .as_deref()
             .is_none_or(|graphics| graphics.is_empty())
+        && toolset_streams(
+            data.raw_dwg_data.as_deref(),
+            data.dwg_handle_bits,
+            data.dwg_source_version,
+            entity.common.handle,
+            true,
+            target,
+        )
+        .is_none()
+}
+
+/// A toolset object with no DXF class body and no DWG body a proxy object
+/// can carry to `target`.
+pub(crate) fn dxf_skips_toolset_object(object: &crate::classes::ToolsetObject, target: crate::types::DxfVersion) -> bool {
+    object.raw_dxf_codes.is_none()
+        && toolset_streams(
+            object.raw_dwg_data.as_deref(),
+            object.raw_dwg_handle_bits,
+            object.raw_dwg_version,
+            object.handle,
+            false,
+            target,
+        )
+        .is_none()
 }
 
 /// Discards the output and counts the records (group 0) written in the
@@ -83,7 +196,7 @@ impl DxfStreamWriter for ClassCountWriter {
     fn write_bool(&mut self, _: i32, _: bool) -> Result<()> {
         Ok(())
     }
-    fn write_handle(&mut self, _: i32, _: crate::types::Handle) -> Result<()> {
+    fn write_handle(&mut self, _: i32, _: Handle) -> Result<()> {
         Ok(())
     }
     fn write_binary(&mut self, _: i32, _: &[u8]) -> Result<()> {
@@ -98,48 +211,69 @@ impl DxfStreamWriter for ClassCountWriter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DxfOmission {
     /// Handle of the skipped record.
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     /// DXF class name, such as `AEC_WALL` or `AEC_WALL_STYLE`.
     pub name: String,
     /// Why the record was left out.
     pub reason: String,
 }
 
-/// Arch records this writer will leave out of a DXF that is not R12.
+/// Toolset records this writer will leave out of a DXF that is not R12.
 ///
-/// Entities that still have proxy graphics are written as `ACAD_PROXY_ENTITY`
-/// and are not listed. Objects and entities with a stored DXF class body are
-/// written as that class. R12 has no proxy entity, so an R12 save still fails
-/// while any Arch record remains.
-pub(crate) fn architecture_omissions(document: &CadDocument) -> Vec<DxfOmission> {
+/// Records with proxy graphics or a DWG body a proxy can carry are written
+/// as `ACAD_PROXY_ENTITY` or `ACAD_PROXY_OBJECT` and are not listed, unless
+/// that body refers to a record the DXF leaves out. Records with a stored DXF
+/// class body are written as that class. R12 has no proxy entity, so an R12
+/// save still fails while any toolset record remains.
+pub(crate) fn aec_omissions(
+    document: &CadDocument,
+    target: crate::types::DxfVersion,
+) -> Vec<DxfOmission> {
+    let mut sink = ClassCountWriter::default();
+    let mut section = SectionWriter::new(&mut sink, 0, 0);
+    section.set_version(target);
+    section.build_valid_handles(document);
+    let kept = section.valid_handles();
+    let target = SectionWriter::<ClassCountWriter>::writable_version(target);
+    let reason = |unreadable: bool| {
+        if unreadable {
+            "no DXF body, proxy graphics, or readable DWG body"
+        } else {
+            "its DWG body refers to a record the DXF leaves out"
+        }
+        .to_string()
+    };
     let mut omitted = Vec::new();
     for entity in document.entities() {
-        if !dxf_skips_arch_entity(entity) {
+        let handle = entity.common().handle;
+        let name = match entity {
+            EntityType::RasterImage(image) => image.stored_class.as_deref().map(|class| class.dxf_name.clone()),
+            EntityType::Extended(entity) => entity.data.toolset_record().map(|(_, data)| data.dxf_name.clone()),
+            _ => None,
+        };
+        let Some(name) = name else {
+            continue;
+        };
+        if kept.contains(&handle) {
             continue;
         }
-        let EntityType::Extended(entity) = entity else {
-            continue;
-        };
-        let ExtendedEntityData::Arch(data) = &entity.data else {
-            continue;
-        };
         omitted.push(DxfOmission {
-            handle: entity.common.handle,
-            name: data.dxf_name.clone(),
-            reason: "no DXF body and no proxy graphics".to_string(),
+            handle,
+            name,
+            reason: reason(dxf_skips_aec_entity(entity, target)),
         });
     }
-    for (_, object) in crate::document::in_key_order(&document.objects) {
-        let ObjectType::Arch(object) = object else {
+    for (handle, object) in crate::document::in_key_order(&document.objects) {
+        let Some((_, object)) = object.toolset_record() else {
             continue;
         };
-        if object.raw_dxf_codes.is_some() {
+        if kept.contains(handle) {
             continue;
         }
         omitted.push(DxfOmission {
-            handle: object.handle,
+            handle: *handle,
             name: object.dxf_name.clone(),
-            reason: "no DXF body".to_string(),
+            reason: reason(dxf_skips_toolset_object(object, target)),
         });
     }
     omitted
@@ -228,11 +362,38 @@ impl<'a> DxfWriter<'a> {
 
     /// Arch records a non-R12 save leaves out. Empty when the target is R12,
     /// because that save fails instead of omitting them.
-    pub fn omitted_architecture_records(&self) -> Vec<DxfOmission> {
+    pub fn omitted_aec_records(&self) -> Vec<DxfOmission> {
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return Vec::new();
         }
-        architecture_omissions(self.document)
+        aec_omissions(
+            self.document,
+            SectionWriter::<ClassCountWriter>::writable_version(self.version.unwrap_or(self.document.version)),
+        )
+    }
+
+    /// Objects kept only as their DWG record that this writer leaves out: a
+    /// class of the CAD program that is not decoded, and an application's
+    /// object whose record does not read or refers to a record the DXF leaves
+    /// out. An application's other objects are written as `ACAD_PROXY_OBJECT`.
+    pub fn omitted_opaque_objects(&self) -> Vec<DxfOmission> {
+        let mut sink = ClassCountWriter::default();
+        let mut section = SectionWriter::new(&mut sink, 0, 0);
+        section.set_version(self.version.unwrap_or(self.document.version));
+        section.build_valid_handles(self.document);
+        let kept = section.valid_handles();
+        crate::document::in_key_order(&self.document.objects)
+            .into_iter()
+            .filter(|(handle, _)| !kept.contains(handle))
+            .filter_map(|(handle, object)| match object {
+                ObjectType::Unknown { type_name, raw_dxf_codes: None, .. } => Some(DxfOmission {
+                    handle: *handle,
+                    name: type_name.clone(),
+                    reason: "no DXF body, and no DWG record a proxy object can carry".to_string(),
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Proxy objects read from DXF whose stored data cannot be decoded back
@@ -270,7 +431,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to a file
     pub fn write_to_file<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        self.validate_architecture_records()?;
+        self.validate_aec_records()?;
         let file = File::create(path)?;
         let writer = BufWriter::new(file);
         self.write_to_writer(writer)
@@ -278,7 +439,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Write to any writer
     pub fn write_to_writer<W: Write>(&self, writer: W) -> Result<()> {
-        self.validate_architecture_records()?;
+        self.validate_aec_records()?;
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return self.write_r12(writer);
         }
@@ -303,6 +464,7 @@ impl<'a> DxfWriter<'a> {
         // compatibility promotion local to binary output; ASCII and DWG
         // continue to preserve the requested legacy version and code page.
         let output_version = self.output_version();
+        crate::objects::validate_action_lists(self.document, output_version)?;
         let encoding = if output_version < crate::types::DxfVersion::AC1021 {
             crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
         } else {
@@ -331,26 +493,26 @@ impl<'a> DxfWriter<'a> {
         Ok(())
     }
 
-    fn validate_architecture_records(&self) -> Result<()> {
+    fn validate_aec_records(&self) -> Result<()> {
         if self.version != Some(crate::types::DxfVersion::AC1009) {
             return Ok(());
         }
-        let reason = "R12 does not support Arch classes";
+        let reason = "R12 does not support toolset classes";
         for entity in self.document.entities() {
             if let EntityType::Extended(entity) = entity {
-                if let ExtendedEntityData::Arch(data) = &entity.data {
+                if let Some((toolset, data)) = entity.data.toolset_record() {
                     return Err(crate::error::DxfError::NotImplemented(format!(
-                        "Cannot export Arch entity {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
-                        data.dxf_name, entity.common.handle,
+                        "Cannot export {} entity {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
+                        toolset.name(), data.dxf_name, entity.common.handle,
                     )));
                 }
             }
         }
         for (_, object) in crate::document::in_key_order(&self.document.objects) {
-            if let ObjectType::Arch(object) = object {
+            if let Some((toolset, object)) = object.toolset_record() {
                 return Err(crate::error::DxfError::NotImplemented(format!(
-                    "Cannot export Arch object {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
-                    object.dxf_name, object.handle,
+                    "Cannot export {} object {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
+                    toolset.name(), object.dxf_name, object.handle,
                 )));
             }
         }
@@ -377,6 +539,7 @@ impl<'a> DxfWriter<'a> {
         // DXF and DWG share the same ownership graph. Repair table-backed
         // entities before either writer snapshots handles, otherwise an
         // ACAD_TABLE can emit a null/nonexistent block-record pointer.
+        crate::io::dwg::dwg_writer::prepare_unique_parts(&mut prepared);
         crate::io::dwg::dwg_writer::prepare_database_references(&mut prepared);
         crate::io::dwg::dwg_writer::prepare_xdata_apps(&mut prepared);
         // An in-place table rename leaves the entry keyed under its old name,
@@ -399,6 +562,9 @@ impl<'a> DxfWriter<'a> {
             crate::objects::prepare_table_entity_roundtrip(&mut prepared);
         }
         crate::objects::prepare_table_recompose_data(&mut prepared);
+        if output_version >= crate::types::DxfVersion::AC1015 {
+            crate::document::vertex_ids::prepare_vertex_ids(&mut prepared, output_version);
+        }
         // Before R2018 a multiline attribute is written the way AutoCAD
         // down-saves it: one line per attribute plus an ACAD_MLATT record.
         if (crate::types::DxfVersion::AC1015..crate::types::DxfVersion::AC1032)
@@ -407,6 +573,7 @@ impl<'a> DxfWriter<'a> {
         {
             super::multiline_attributes::split(prepared.to_mut());
         }
+        super::multiline_attributes::drop_line_dictionaries(&mut prepared);
         self.write_prepared_dxf(writer, prepared.as_ref(), output_version)
     }
 
@@ -447,6 +614,7 @@ impl<'a> DxfWriter<'a> {
         let mut section_writer = SectionWriter::new(writer, handle_start, handle_seed);
         section_writer.set_version(output_version);
         section_writer.build_valid_handles(document);
+        section_writer.keep_empty_hatch_flags(self.document);
         section_writer.gather_owned_dictionaries(document);
         if let Some(counts) = class_counts {
             section_writer.set_class_instance_counts(counts);
@@ -506,7 +674,7 @@ impl<'a> DxfWriter<'a> {
 
     /// Get a reference to the document
     pub fn document(&self) -> &CadDocument {
-        &self.document
+        self.document
     }
 }
 
@@ -539,8 +707,9 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                         count += 1;
                     }
                 }
-                // SEQEND always written
-                count += 1;
+                if polyline.seqend_handle.is_none_or(|h| h.is_null()) {
+                    count += 1;
+                }
             }
             EntityType::PolyfaceMesh(mesh) => {
                 for vertex in &mesh.vertices {
@@ -563,11 +732,12 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                         count += 1;
                     }
                 }
-                // SEQEND always needs a handle
-                count += 1;
+                if mesh.seqend_handle.is_none_or(|h| h.is_null()) {
+                    count += 1;
+                }
             }
-            EntityType::Insert(insert) => {
-                if insert.has_attributes() {
+            EntityType::Insert(insert)
+                if insert.has_attributes() => {
                     count += insert
                         .attributes
                         .iter()
@@ -576,16 +746,21 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                     // SEQEND for attribute sequence
                     count += 1;
                 }
-            }
             _ => {}
         }
     }
 
-    // Count SortEntitiesTable sort entries (allocate_handle used for each)
+    // Count SortEntitiesTable sort entries (allocate_handle used for each),
+    // and the entities of its block it does not list: they get one as well.
     #[expect(clippy::iter_over_hash_type, reason = "a sum")]
     for obj in document.objects.values() {
         if let ObjectType::SortEntitiesTable(table) = obj {
             count += table.len() as u64;
+            let block = document.block_records.iter().find(|r| r.handle == table.block_owner_handle);
+            if let Some(block) = block {
+                let listed: HashSet<Handle> = table.entries().map(|entry| entry.entity_handle).collect();
+                count += block.entity_handles.iter().filter(|&handle| !listed.contains(handle)).count() as u64;
+            }
         }
     }
 
@@ -611,6 +786,11 @@ fn compute_max_handle(document: &CadDocument) -> u64 {
         if h >= max {
             max = h + 1;
         }
+        if let EntityType::PolygonMesh(mesh) = entity {
+            for child in mesh.child_handles() {
+                max = max.max(child.value().saturating_add(1));
+            }
+        }
         if let EntityType::Insert(insert) = entity {
             for attribute in &insert.attributes {
                 max = max.max(attribute.common.handle.value().saturating_add(1));
@@ -618,7 +798,7 @@ fn compute_max_handle(document: &CadDocument) -> u64 {
         }
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-    for (handle, _) in &document.objects {
+    for handle in document.objects.keys() {
         let h = handle.value();
         if h >= max {
             max = h + 1;

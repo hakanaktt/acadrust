@@ -13,14 +13,15 @@
 //! boundaries along feature lines have no writer (§3i-a); target entries
 //! need a subassembly with targets (stock subassemblies have no writer,
 //! §3l) and are out of scope.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
-use acadrust::classes::civil::pkt::{
+use acadrust::classes::ToolsetEntity;
+use acadrust::classes::aec::civil::pkt::{
     chain, layout, link, new_part_name, parameter_double, parameter_grade, parameter_side,
     point_delta, point_slope, read_pkt, shape, write_pkt, PktPackage, PktSide, PktValue,
     PointTargets,
 };
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     add_alignment_with_curves, add_assembly, add_corridor_with, add_pkt_subassembly,
     add_profile, ensure_civil, CorridorBaseline, CorridorBoundary, CorridorDefinition,
     CorridorRegion, CorridorSurfaceDefinition, CurveStations, ParameterValue, PktSource,
@@ -54,14 +55,14 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     back
 }
 
-fn entity(doc: &CadDocument, handle: Handle) -> ArchEntityData {
+fn entity(doc: &CadDocument, handle: Handle) -> ToolsetEntity {
     let EntityType::Extended(e) = doc
         .get_entity(handle)
         .unwrap_or_else(|| panic!("entity {:#x} missing", handle.value()))
     else {
         panic!("handle {:#x} is not an extended entity", handle.value());
     };
-    let ExtendedEntityData::Arch(data) = &e.data else {
+    let ExtendedEntityData::Civil(data) = &e.data else {
         panic!("handle {:#x} is not an Arch entity", handle.value());
     };
     data.clone()
@@ -107,7 +108,7 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
         &mut doc,
         "AL1",
         &[v2(0.0, 0.0), v2(150.0, 0.0), v2(300.0, 60.0)],
-        &[acadrust::classes::civil::VertexCurve::None],
+        &[acadrust::classes::aec::civil::VertexCurve::None],
         None,
     )
     .unwrap();
@@ -137,9 +138,11 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
         target_curves: TargetCurveStations::None,
         target_curve_mid_ordinate: 0.1,
     };
-    let mut along_targets = RegionFrequency::default();
-    along_targets.target_curves = TargetCurveStations::ByCurvature;
-    along_targets.along_target_curves = 7.0;
+    let along_targets = RegionFrequency {
+        target_curves: TargetCurveStations::ByCurvature,
+        along_target_curves: 7.0,
+        ..RegionFrequency::default()
+    };
 
     // The writer sorts the added stations and the surface codes and
     // closes the boundary polygon; the wanted definition below does the

@@ -115,7 +115,7 @@ fn dwg_writer_stores_v400_solids_as_v700_sab() {
     for version in [DxfVersion::AC1018, DxfVersion::AC1024, DxfVersion::AC1032] {
         let mut drawing = CadDocument::with_version(version);
         drawing
-            .add_entity(EntityType::Solid3D(Solid3D::from_sat(&sat)))
+            .add_entity(EntityType::Solid3D(Box::new(Solid3D::from_sat(&sat))))
             .unwrap();
         let bytes = DwgWriter::write_to_vec(&drawing).unwrap();
         let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();

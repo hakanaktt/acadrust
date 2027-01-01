@@ -2,6 +2,7 @@
 
 use super::TableEntry;
 use crate::types::{Color, Handle, LineWeight, Transparency};
+use crate::xdata::XDataValue;
 
 /// Layer flags
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +50,22 @@ impl Default for LayerFlags {
 /// The application name is part of the file schema and is therefore
 /// load-bearing rather than descriptive.
 pub const LAYER_DESCRIPTION_APP: &str = "AcAecLayerStandard";
+
+/// The two strings of the description's record, where the `stored` one holds
+/// another description. The second is the description; the first, the name of
+/// the layer standard (`NCSv2`), stays as it is stored.
+pub(crate) fn changed_description(
+    stored: &[XDataValue],
+    description: &str,
+) -> Option<[XDataValue; 2]> {
+    let mut strings = stored.iter().filter_map(|value| match value {
+        XDataValue::String(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let standard = strings.next().unwrap_or_default();
+    (strings.next().unwrap_or_default() != description)
+        .then(|| [standard, description].map(|text| XDataValue::String(text.to_string())))
+}
 
 /// A layer table entry
 #[derive(Debug, Clone, PartialEq)]

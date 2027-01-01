@@ -25,7 +25,7 @@ fn an_attribute_is_invisible_when_either_flag_hides_it() {
         let mut attribute = AttributeEntity::simple("TAG", "value");
         attribute.common.invisible = entity_flag;
         attribute.flags.invisible = attribute_flag;
-        let entity = EntityType::AttributeEntity(attribute);
+        let entity = EntityType::AttributeEntity(Box::new(attribute));
 
         assert_eq!(
             entity.as_entity().is_invisible(),
@@ -41,7 +41,7 @@ fn an_attribute_definition_is_invisible_when_either_flag_hides_it() {
         let mut definition = AttributeDefinition::simple("TAG");
         definition.common.invisible = entity_flag;
         definition.flags.invisible = attribute_flag;
-        let entity = EntityType::AttributeDefinition(definition);
+        let entity = EntityType::AttributeDefinition(Box::new(definition));
 
         assert_eq!(
             entity.as_entity().is_invisible(),
@@ -59,10 +59,10 @@ fn drawing_with_hidden_attributes() -> (CadDocument, Handle, Handle) {
     attribute.flags.invisible = true;
     let mut insert = Insert::new("*Model_Space", Vector3::ZERO);
     insert.attributes.push(attribute);
-    let insert = document.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let definition = document
         .add_entity(EntityType::AttributeDefinition(
-            AttributeDefinition::invisible("TAG", "default"),
+            Box::new(AttributeDefinition::invisible("TAG", "default")),
         ))
         .unwrap();
 

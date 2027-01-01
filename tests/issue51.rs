@@ -557,7 +557,7 @@ fn handle_less_records_receive_handles_on_read() {
         );
     }
     #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
-    for (handle, _) in doc.objects.iter() {
+    for handle in doc.objects.keys() {
         assert!(
             !handle.is_null(),
             "object still stored under the NULL handle key"

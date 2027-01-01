@@ -51,7 +51,7 @@ fn attach_with(
     doc.block_records.add(record).unwrap();
     let mut insert = Insert::new(name.to_string(), at);
     insert.common.layer = layer.to_string();
-    doc.add_entity(EntityType::Insert(insert)).unwrap()
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap()
 }
 
 /// Move entity `handle` of model space into block `block`.
@@ -128,6 +128,19 @@ fn a_supplied_dxf_xref_is_drawn_at_the_insert() {
     let wall = stroke_at(&scene, 90.0, 0.0);
     assert_eq!(wall.source.selection_handle(), insert);
     assert!((wall.points.last().unwrap().x - 91.0).abs() < 1e-9);
+}
+
+#[test]
+fn byblock_linework_of_an_xref_takes_the_layer_the_xref_is_inserted_on() {
+    let (doc, _) = host();
+    let mut file = xref_drawing();
+    let mut line = Line::from_coords(0.0, 2.0, 0.0, 1.0, 2.0, 0.0);
+    line.common.layer = "WALL".to_string();
+    line.common.color = Color::ByBlock;
+    file.add_entity(EntityType::Line(line)).unwrap();
+    let scene = compile(&doc, &with_xrefs(vec![("ground floor.dwg", dxf(&file))]));
+    assert_eq!(stroke_at(&scene, 90.0, 0.0).style.rgb, [255, 0, 0]);
+    assert_eq!(stroke_at(&scene, 90.0, 2.0).style.rgb, [0, 255, 0]);
 }
 
 #[test]
@@ -338,10 +351,10 @@ fn an_xref_inserted_inside_a_host_block_is_drawn() {
     let inner = attach(&mut doc, "REF", "ground floor.dwg", Vector3::ZERO, "0");
     move_into(&mut doc, inner, "WRAP");
     let outer = doc
-        .add_entity(EntityType::Insert(Insert::new(
+        .add_entity(EntityType::Insert(Box::new(Insert::new(
             "WRAP".to_string(),
             Vector3::new(0.0, 50.0, 0.0),
-        )))
+        ))))
         .unwrap();
     let scene = compile(
         &doc,
@@ -482,7 +495,7 @@ fn a_viewport_culls_no_attribute_of_a_block_inside_an_xref() {
     attribute.height = 1.0;
     let mut nested = Insert::new("INNER", Vector3::ZERO);
     nested.attributes.push(attribute);
-    xref.add_entity(EntityType::Insert(nested)).unwrap();
+    xref.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
 
     let mut doc = CadDocument::new();
     doc.header.quick_text_mode = true;

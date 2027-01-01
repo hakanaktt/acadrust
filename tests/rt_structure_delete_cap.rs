@@ -17,19 +17,24 @@
 //! object census does not move at all: no part definition is
 //! regenerated on this save (the pipe pair's save regenerates one).
 //!
-//! TWO differences of the application's save stay named and skipped,
-//! each pinned by an assertion that turns red when someone completes
-//! it: the network's rebuilt record keeps the before-file's payload
-//! byte at offset 252 where the application's moves it (a field the
-//! reader does not map), and the profile view's rebuilt record drops
-//! both of the gone graph part's references while the application nulls
-//! its graph-list slot in place and drops only the tail entry (one
-//! reference longer).
+//! TWO differences of the application's save stay named on this pair,
+//! pinned by assertions that turn red when someone completes them:
+//! the network's two cached summary spans stay the before-file's bytes
+//! where the application's save moves them (fields the reader does not
+//! map), and the record's cached preview keeps the before-file's bytes
+//! — the crown band the application re-caches onto the first surviving
+//! structure's surface (the display cache; no model says which
+//! structure each preview polyline draws, so the writer keeps the
+//! before-file's box — a stale box until the application regenerates
+//! it). The network's other data-stream fields are written the
+//! application's way, and no part definition is regenerated on this
+//! save.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
 //! an empty folder. Skipped without `ENTDEL_CAP_DIR`.
-use acadrust::classes::civil::create::remove_structure;
+#![cfg(feature = "civil")]
+use acadrust::classes::aec::civil::create::remove_structure;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -67,7 +72,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -77,7 +82,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 /// The arch object's whole stored record at `handle`.
 fn object_record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone(),
+        Some(ObjectType::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -86,7 +91,7 @@ fn object_record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 fn strings_of(doc: &CadDocument, handle: u64) -> Option<Vec<String>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.decode().strings.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.decode().strings.clone()),
             _ => None,
         },
         _ => None,
@@ -99,7 +104,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -112,7 +117,7 @@ fn class_counts(doc: &CadDocument) -> BTreeMap<String, usize> {
     let mut map: BTreeMap<String, usize> = BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 *map.entry(a.dxf_name.clone()).or_insert(0) += 1;
             }
         }
@@ -126,7 +131,7 @@ fn object_census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.dxf_name.starts_with("AECC") => Some(format!(
+            ObjectType::Civil(a) if a.dxf_name.starts_with("AECC") => Some(format!(
                 "{} {:X} owner={:X} reactors={:?} xdict={:?}",
                 a.dxf_name,
                 h.value(),
@@ -144,7 +149,7 @@ fn entities_naming(doc: &CadDocument, handle: u64) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.typed_handles().iter().any(|(h, _)| *h == handle) => {
+                ExtendedEntityData::Civil(a) if a.typed_handles().iter().any(|(h, _)| *h == handle) => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -303,17 +308,54 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let app_network = record_of(&after, NETWORK).expect("the application's network record");
     let before_network = record_of(&before, NETWORK).expect("the before-file's network record");
     assert_eq!(rebuilt_network.len(), app_network.len(), "the rebuilt network record is the application's length");
-    assert_ne!(rebuilt_network, app_network, "named skip: the rebuilt network record differs from the application's");
-    assert_eq!(
-        rebuilt_network[252], before_network[252],
-        "named skip: the rebuilt network record carries the before-file's payload byte at 252"
-    );
+    // Everywhere but the named gaps the record is the application's bit
+    // for bit; in the gaps the before-file's bytes — the two cached
+    // summary spans and the cached preview's crown band (the display
+    // cache), pinned red-when-fixed in `rt_named_gap_pins.rs`.
+    const CROWN_SPANS: [(usize, usize); 9] = [
+        (252, 260),
+        (276, 284),
+        (336, 344),
+        (408, 416),
+        (432, 440),
+        (468, 476),
+        (492, 500),
+        (648, 656),
+        (672, 680),
+    ];
+    for index in 0..app_network.len() {
+        if (740..744).contains(&index)
+            || (766..775).contains(&index)
+            || CROWN_SPANS.iter().any(|&(from, to)| (from..to).contains(&index))
+        {
+            continue;
+        }
+        assert_eq!(
+            rebuilt_network[index], app_network[index],
+            "the rebuilt network byte {index} is the application's (but for the named gaps)"
+        );
+    }
+    for &(from, to) in &[(740usize, 744usize), (766usize, 775usize)] {
+        assert_eq!(
+            &rebuilt_network[from..to],
+            &before_network[from..to],
+            "the rebuilt network keeps the before-file's payload bytes {from}..{to} (the named gap)"
+        );
+    }
+    for &(from, to) in &CROWN_SPANS {
+        assert_eq!(
+            &rebuilt_network[from..to],
+            &before_network[from..to],
+            "the rebuilt network keeps the before-file's crown-band bytes {from}..{to} (the named gap)"
+        );
+    }
+    assert_eq!(rebuilt_network[252], 0x6f, "the rebuilt network record carries the before-file's payload byte at 252 (the preview stays the before-file's bytes)");
     assert_eq!(app_network[252], 0x8e, "the application's save moves the payload byte at 252");
     assert_eq!(before_network[252], 0x6f, "the before-file's payload byte at 252");
     let rebuilt_view = record_of(&doc, VIEW).expect("the profile view's rebuilt record");
     let app_view = record_of(&after, VIEW).expect("the application's profile view record");
-    assert_eq!(rebuilt_view.len(), 1557, "the rebuilt profile view drops both of the gone graph part's references");
-    assert_ne!(rebuilt_view, app_view, "named skip: the rebuilt profile view differs from the application's");
+    assert_eq!(rebuilt_view.len(), 1558, "the rebuilt profile view is the application's length");
+    assert_eq!(rebuilt_view, app_view, "the rebuilt profile view is the application's record bit for bit");
     assert_eq!(
         strings_of(&doc, VIEW),
         strings_of(&after, VIEW),
@@ -395,7 +437,7 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let mut broken = DwgReader::from_file(cap.join(BEFORE)).unwrap().read().unwrap();
     match broken.get_entity_mut(Handle::new(OTHER_STRUCTURE)) {
         Some(EntityType::Extended(x)) => match &mut x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 // The stored record truncated: the re-encode rebuilds the
                 // record's tail (the handle stream), so the roundtrip is
                 // no longer bit for bit and the qualification must refuse.

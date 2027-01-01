@@ -103,11 +103,11 @@ impl MeshFaceBudget {
 fn probe_host_memory() -> (Option<u64>, Option<u64>) {
     #[cfg(windows)]
     {
-        return windows_memory();
+        windows_memory()
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
-        return linux_memory();
+        linux_memory()
     }
     #[cfg(any(
         target_os = "macos",
@@ -118,7 +118,7 @@ fn probe_host_memory() -> (Option<u64>, Option<u64>) {
         target_os = "dragonfly"
     ))]
     {
-        return (unix_physical_bytes(), None);
+        (unix_physical_bytes(), None)
     }
     #[cfg(not(any(
         windows,

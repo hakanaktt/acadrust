@@ -23,7 +23,7 @@ const SOLID_HISTORY: &str = "ACAD_SOLID_HIST";
 /// Returns the document, the solid, its history object and the record.
 fn document(version: DxfVersion, keys: &[&str]) -> (CadDocument, Handle, Handle, Handle) {
     let mut doc = CadDocument::with_version(version);
-    let solid = doc.add_entity(EntityType::Solid3D(Solid3D::new())).unwrap();
+    let solid = doc.add_entity(EntityType::Solid3D(Box::new(Solid3D::new()))).unwrap();
     let history = doc
         .create_solid_history(
             solid,

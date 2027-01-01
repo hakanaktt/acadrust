@@ -71,7 +71,7 @@ impl Sheet {
     fn text(&mut self, text: &str, at: Vector3, height: f64) {
         let mut e = Text::with_value(text, at).with_height(height);
         e.common.layer = "_ATLAS_LABELS".into();
-        self.doc.add_entity(EntityType::Text(e)).unwrap();
+        self.doc.add_entity(EntityType::Text(Box::new(e))).unwrap();
     }
     fn slot(&mut self, name: &str, minimum: DxfVersion, note: &str) -> (String, Vector3, bool) {
         let i = self.cases.len();
@@ -201,7 +201,7 @@ impl Sheet {
         if with_attribute {
             attdef_handle = self
                 .doc
-                .add_entity(EntityType::AttributeDefinition(attdef))
+                .add_entity(EntityType::AttributeDefinition(Box::new(attdef)))
                 .unwrap();
         }
         let mut insert = Insert::new(&block_name, origin + p(30., 45.));
@@ -217,7 +217,7 @@ impl Sheet {
             attr.attdef_handle = attdef_handle;
             insert.attributes.push(attr);
         }
-        let handle = self.doc.add_entity(EntityType::Insert(insert)).unwrap();
+        let handle = self.doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
         self.cases.last_mut().unwrap()["expected"] =
             json!([if array { "MINSERT" } else { "INSERT" }]);
         self.cases.last_mut().unwrap()["handle"] = json!(format!("{:X}", handle.value()));
@@ -250,7 +250,7 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     s.add(
         "ELLIPSE",
         AC1012,
-        EntityType::Ellipse(Ellipse::from_center_axes(p(55., 40.), p(35., 0.), 0.5)),
+        EntityType::Ellipse(Box::new(Ellipse::from_center_axes(p(55., 40.), p(35., 0.), 0.5))),
     );
     let mut lw = LwPolyline::from_points(xy());
     lw.close();
@@ -265,23 +265,23 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     for v in [p(20., 20.), p(60., 30.), p(90., 65.)] {
         pl.add_vertex(Vertex2D::new(v));
     }
-    s.add("POLYLINE2D", AC1012, EntityType::Polyline2D(pl));
+    s.add("POLYLINE2D", AC1012, EntityType::Polyline2D(Box::new(pl)));
     s.add(
         "POLYLINE3D",
         AC1012,
-        EntityType::Polyline3D(Polyline3D::from_points(vec![
+        EntityType::Polyline3D(Box::new(Polyline3D::from_points(vec![
             p(20., 20.),
             Vector3::new(60., 30., 20.),
             p(90., 65.),
-        ])),
+        ]))),
     );
     s.add(
         "SPLINE",
         AC1012,
-        EntityType::Spline(Spline::from_control_points(
+        EntityType::Spline(Box::new(Spline::from_control_points(
             3,
             vec![p(20., 20.), p(35., 65.), p(75., 15.), p(100., 55.)],
-        )),
+        ))),
     );
     let mut helix = Helix::new();
     helix.axis_base_point = p(50., 40.);
@@ -300,7 +300,7 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     s.add(
         "TEXT",
         AC1012,
-        EntityType::Text(Text::with_value("CAD 012345", p(12., 40.)).with_height(7.)),
+        EntityType::Text(Box::new(Text::with_value("CAD 012345", p(12., 40.)).with_height(7.))),
     );
     let mut mt = MText::with_value("Text\\P{\\C1;Red} and {\\C3;green}", p(12., 65.));
     mt.height = 4.;
@@ -309,7 +309,7 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     let mut ad = AttributeDefinition::constant("TAG", "ATTDEF");
     ad.insertion_point = p(20., 40.);
     ad.height = 5.;
-    s.add("ATTDEF", AC1012, EntityType::AttributeDefinition(ad));
+    s.add("ATTDEF", AC1012, EntityType::AttributeDefinition(Box::new(ad)));
     s.block("INSERT", false, false);
     s.block("MINSERT", false, true);
     s.block("ATTRIB", true, false);
@@ -399,22 +399,22 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     s.add(
         "SOLID",
         AC1012,
-        EntityType::Solid(Solid::new(
+        EntityType::Solid(Box::new(Solid::new(
             p(20., 20.),
             p(85., 20.),
             p(20., 60.),
             p(70., 65.),
-        )),
+        ))),
     );
     s.add(
         "3DFACE",
         AC1012,
-        EntityType::Face3D(Face3D::new(
+        EntityType::Face3D(Box::new(Face3D::new(
             p(20., 20.),
             p(85., 20.),
             Vector3::new(70., 65., 15.),
             p(20., 60.),
-        )),
+        ))),
     );
     for (name, pattern) in [("HATCH_SOLID", false), ("HATCH_PATTERN", true)] {
         let mut hatch = Hatch::solid();
@@ -437,11 +437,11 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     s.add(
         "LEADER",
         AC1012,
-        EntityType::Leader(Leader::from_vertices(vec![
+        EntityType::Leader(Box::new(Leader::from_vertices(vec![
             p(20., 20.),
             p(50., 55.),
             p(90., 55.),
-        ])),
+        ]))),
     );
     s.add(
         "MULTILEADER",
@@ -455,19 +455,19 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     s.add(
         "MLINE",
         AC1012,
-        EntityType::MLine(MLine::from_points(&[p(20., 20.), p(65., 20.), p(95., 65.)])),
+        EntityType::MLine(Box::new(MLine::from_points(&[p(20., 20.), p(65., 20.), p(95., 65.)]))),
     );
     s.add(
         "TOLERANCE",
         AC1012,
-        EntityType::Tolerance(Tolerance::with_text(p(15., 40.), "{\\Fgdt;p}%%v0.5")),
+        EntityType::Tolerance(Box::new(Tolerance::with_text(p(15., 40.), "{\\Fgdt;p}%%v0.5"))),
     );
     let mut pf = PolyfaceMesh::new();
     let a = pf.add_vertex_xyz(20., 20., 0.);
     let b = pf.add_vertex_xyz(90., 20., 0.);
     let c = pf.add_vertex_xyz(55., 65., 20.);
     pf.add_triangle(a, b, c);
-    s.add("POLYFACE", AC1012, EntityType::PolyfaceMesh(pf));
+    s.add("POLYFACE", AC1012, EntityType::PolyfaceMesh(Box::new(pf)));
     let mut pm = PolygonMeshEntity::new();
     pm.m_vertex_count = 2;
     pm.n_vertex_count = 2;
@@ -484,15 +484,15 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     s.add(
         "MESH",
         AC1024,
-        EntityType::Mesh(Mesh::from_triangles(
+        EntityType::Mesh(Box::new(Mesh::from_triangles(
             vec![p(20., 20.), p(90., 20.), Vector3::new(55., 65., 20.)],
             &[(0, 1, 2)],
-        )),
+        ))),
     );
     s.add(
         "WIPEOUT",
         AC1014,
-        EntityType::Wipeout(Wipeout::rectangular(p(25., 25.), 60., 35.)),
+        EntityType::Wipeout(Box::new(Wipeout::rectangular(p(25., 25.), 60., 35.))),
     );
     let mut table = Table::new(p(15., 65.), 3, 2);
     for column in &mut table.columns {
@@ -539,18 +539,18 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
         s.add(
             name,
             AC1012,
-            EntityType::Solid3D(Solid3D::from_sat(&sat.to_sat_string())),
+            EntityType::Solid3D(Box::new(Solid3D::from_sat(&sat.to_sat_string()))),
         );
     }
     s.add(
         "REGION",
         AC1012,
-        EntityType::Region(Region::from_sat(&polygon_sat())),
+        EntityType::Region(Box::new(Region::from_sat(&polygon_sat()))),
     );
     s.add(
         "BODY",
         AC1012,
-        EntityType::Body(Body::from_sat(&polygon_sat())),
+        EntityType::Body(Box::new(Body::from_sat(&polygon_sat()))),
     );
     for kind in [SurfaceKind::Generic, SurfaceKind::Plane, SurfaceKind::Nurb] {
         let mut surface = Surface::new(kind);
@@ -582,7 +582,7 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
     shape.shape_name = "BOX".into();
     shape.style_name = "ATLAS_SHAPES".into();
     shape.style_handle = Some(sh);
-    s.add("SHAPE", AC1012, EntityType::Shape(shape));
+    s.add("SHAPE", AC1012, EntityType::Shape(Box::new(shape)));
     let (layer, origin, included) = s.slot("IMAGE", AC1014, "Uses assets/checker.bmp");
     if included {
         let dictionary = s.dictionary("ACAD_IMAGE_DICT");
@@ -616,7 +616,7 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
         s.doc
             .objects
             .insert(reactor.handle, ObjectType::ImageDefinitionReactor(reactor));
-        s.doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        s.doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
         s.cases.last_mut().unwrap()["expected"] = json!(["IMAGE"]);
     }
     for (name, kind, file, minimum) in [
@@ -655,7 +655,7 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
             u.set_scale(0.2);
             u.definition_handle = dh;
             u.common.layer = layer;
-            s.doc.add_entity(EntityType::Underlay(u)).unwrap();
+            s.doc.add_entity(EntityType::Underlay(Box::new(u))).unwrap();
             s.cases.last_mut().unwrap()["expected"] = json!([name]);
         }
     }
@@ -670,8 +670,10 @@ fn build(version: DxfVersion, assets: &Path) -> Sheet {
         view.perspective = true;
         let vh = view.handle;
         s.doc.views.add(view).unwrap();
-        let mut common = EntityCommon::default();
-        common.layer = layer;
+        let common = EntityCommon {
+            layer,
+            ..EntityCommon::default()
+        };
         s.doc
             .add_entity(EntityType::Extended(Box::new(ExtendedEntity {
                 common,

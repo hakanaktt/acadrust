@@ -219,7 +219,7 @@ fn read_history_node_base(reader: &mut DwgMergedReader) -> SolidHistoryNodeBase 
     }
 }
 
-fn read_inline_history_modeler(
+pub(super) fn read_inline_history_modeler(
     reader: &mut DwgMergedReader,
 ) -> Option<crate::entities::solid3d::AcisData> {
     let start = reader.position_in_bits();
@@ -271,17 +271,11 @@ fn read_history_entity(
     // There is no bit-length prefix and no wireframe tail. Later writers
     // use the sized embedded-entity form, which does not start with the
     // ACIS/ASM signature, so that form stays on the path below.
-    if matches!(type_code, 37 | 38 | 39) {
+    if matches!(type_code, 37..=39) {
         if let Some(acis_data) = read_inline_history_modeler(reader) {
-            return Some(if type_code == 37 {
-                let mut region = crate::entities::Region::new();
-                region.acis_data = acis_data;
-                crate::entities::EmbeddedEntity::Region(region)
-            } else {
-                crate::entities::EmbeddedEntity::Body {
-                    type_code,
-                    acis_data,
-                }
+            return Some(crate::entities::EmbeddedEntity::Body {
+                type_code,
+                acis_data,
             });
         }
     }
@@ -411,6 +405,8 @@ pub fn read_solid_history_data(
             | "ACSH_CONE_CLASS"
             | "ACSH_PYRAMID_CLASS"
             | "ACSH_TORUS_CLASS"
+            | "ACSH_SUBENT_COLOR_CLASS"
+            | "ACSH_SUBENT_MATERIAL_CLASS"
             | "ACSH_BOOLEAN_CLASS"
             | "ACSH_CHAMFER_CLASS"
             | "ACSH_FILLET_CLASS"
@@ -473,6 +469,27 @@ pub fn read_solid_history_data(
             radius: reader.read_bit_double(),
             top_radius: reader.read_bit_double(),
         })),
+        "ACSH_SUBENT_COLOR_CLASS" => {
+            SolidHistoryOperation::SubentColor(Box::new(SolidHistorySubentColor {
+                base,
+                operation_major: reader.read_bit_long(),
+                operation_minor: reader.read_bit_long(),
+                ordinal: reader.read_bit_long(),
+                operand: reader.read_bit_long(),
+                enabled: reader.read_bit(),
+                color: reader.read_cm_color(),
+            }))
+        }
+        "ACSH_SUBENT_MATERIAL_CLASS" => {
+            SolidHistoryOperation::SubentMaterial(Box::new(SolidHistorySubentMaterial {
+                base,
+                operation_major: reader.read_bit_long(),
+                operation_minor: reader.read_bit_long(),
+                ordinal: reader.read_bit_long(),
+                operand: reader.read_bit_long(),
+                material: Handle::from(reader.read_handle()),
+            }))
+        }
         "ACSH_TORUS_CLASS" => SolidHistoryOperation::Torus(Box::new(SolidHistoryTorus {
             base,
             operation_major: reader.read_bit_long(),
@@ -1224,10 +1241,15 @@ mod tests {
         writer.write_bit_long(0); // no path entity
         let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
         let profile = read_history_entity(&mut reader, dwg, dxf).expect("profile");
-        let EmbeddedEntity::Region(region) = profile else {
-            panic!("profile should be a region");
+        // `Region` would be saved in the sized form this record does not use.
+        let EmbeddedEntity::Body {
+            type_code: 37,
+            acis_data,
+        } = profile
+        else {
+            panic!("profile should keep the bare modeler body form");
         };
-        assert_eq!(region.acis_data.sab_data, sab);
+        assert_eq!(acis_data.sab_data, sab);
         assert!(read_history_entity(&mut reader, dwg, dxf).is_none());
         reader.check_error().expect("history profile");
     }

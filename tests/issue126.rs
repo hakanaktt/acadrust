@@ -9,7 +9,7 @@ fn record_fields(dxf: &[u8], entity_type: &str) -> BTreeMap<i32, String> {
     let source = String::from_utf8(dxf.to_vec()).unwrap();
     let lines: Vec<_> = source.lines().map(str::trim).collect();
     let pairs: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|p| (p[0].parse::<i32>().unwrap(), p[1]))
         .collect();
     let start = pairs
@@ -99,7 +99,7 @@ fn heavy_polyline_writes_ocs_normal_and_mirrored_mtext_writes_wcs_direction() {
         polyline.add_vertex(Vertex2D::new(point));
     }
     document
-        .add_entity(EntityType::Polyline2D(polyline))
+        .add_entity(EntityType::Polyline2D(Box::new(polyline)))
         .unwrap();
 
     let mut mtext = MText::with_value("mirrored", Vector3::ZERO);

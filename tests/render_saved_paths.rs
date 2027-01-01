@@ -50,12 +50,12 @@ fn listed(root: &Path) -> CompileOptions {
 
 fn with_image(path: &str) -> CadDocument {
     let mut doc = CadDocument::new();
-    doc.add_entity(EntityType::RasterImage(RasterImage::new(
+    doc.add_entity(EntityType::RasterImage(Box::new(RasterImage::new(
         path,
         Vector3::ZERO,
         2.0,
         2.0,
-    )))
+    ))))
     .unwrap();
     doc
 }
@@ -66,10 +66,10 @@ fn with_xref(path: &str) -> CadDocument {
     record.xref_path = path.to_string();
     record.flags.is_xref = true;
     doc.block_records.add(record).unwrap();
-    doc.add_entity(EntityType::Insert(Insert::new(
+    doc.add_entity(EntityType::Insert(Box::new(Insert::new(
         "attached".to_string(),
         Vector3::ZERO,
-    )))
+    ))))
     .unwrap();
     doc
 }
@@ -192,7 +192,7 @@ fn a_nested_reference_is_looked_up_from_its_folder_inside_the_listed_ones() {
         record.flags.is_xref = true;
         first.block_records.add(record).unwrap();
         first
-            .add_entity(EntityType::Insert(Insert::new(name.to_string(), Vector3::ZERO)))
+            .add_entity(EntityType::Insert(Box::new(Insert::new(name.to_string(), Vector3::ZERO))))
             .unwrap();
     }
     save(&first, listed_dir.join("a").join("first.dxf"));

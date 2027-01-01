@@ -93,11 +93,11 @@ impl SatParser {
 
         let num_records = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
         let num_bodies = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        // Bit 0 is the history; AutoCAD's text of release 212 has 26 here.
         let has_history = parts
             .get(3)
             .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0)
-            != 0;
+            .is_some_and(|word| word & 1 != 0);
 
         Ok(HeaderInfo {
             version: SatVersion::from_sat_number(version_num),
@@ -174,7 +174,7 @@ impl SatParser {
         let normal = parts
             .get(1)
             .and_then(|s| s.parse().ok())
-            .unwrap_or(9.9999999999999995e-07);
+            .unwrap_or(1e-6);
         let resfit = parts.get(2).and_then(|s| s.parse().ok());
         Ok((spatial, normal, resfit))
     }
@@ -199,7 +199,7 @@ impl SatParser {
         // word can be split across entries (e.g., "reversed" → "rev\nersed").
         // Since records are '#'-terminated, newlines within record text are
         // purely DXF line-boundary artifacts and can be safely removed.
-        let remaining = remaining.replace('\n', "").replace('\r', "");
+        let remaining = remaining.replace(['\n', '\r'], "");
 
         // Split by '#' to get individual records, then heal splits that landed
         // inside a string.
@@ -834,14 +834,14 @@ mod tests {
         let (spatial, normal, resfit) =
             SatParser::parse_tolerance_line("1e-06 9.9999999999999995e-07").unwrap();
         assert!((spatial - 1e-06).abs() < 1e-20);
-        assert!((normal - 9.9999999999999995e-07).abs() < 1e-20);
+        assert!((normal - 1e-6).abs() < 1e-20);
         assert!(resfit.is_none());
 
         // With resfit value (v7+ format)
         let (spatial, normal, resfit) =
             SatParser::parse_tolerance_line("1e-06 9.9999999999999995e-07 1e-10").unwrap();
         assert!((spatial - 1e-06).abs() < 1e-20);
-        assert!((normal - 9.9999999999999995e-07).abs() < 1e-20);
+        assert!((normal - 1e-6).abs() < 1e-20);
         assert!((resfit.unwrap() - 1e-10).abs() < 1e-24);
     }
 

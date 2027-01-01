@@ -211,3 +211,28 @@ fn r2018_cell_style_map_preserves_inherited_text_style() {
 
     assert_eq!(cell.cell_style.content_format.text_style, Handle::NULL);
 }
+
+/// AutoCAD finds the tables of an R2000 drawing through the recompose record of the root dictionary: it lists
+/// each table, and each table has its roundtrip record. Saving the drawing read back changes neither.
+#[test]
+fn an_r2000_dwg_lists_its_tables_for_recomposing() {
+    let listed = |doc: &CadDocument| -> Vec<Handle> {
+        let key = "ACDB_RECOMPOSE_DATA";
+        let record = doc.named_objects_dictionary().and_then(|root| root.get(key)).expect(key);
+        let Some(ObjectType::XRecord(record)) = doc.objects.get(&record) else {
+            panic!("{key} is not a record");
+        };
+        record.entries.iter().filter(|e| e.code == 330).filter_map(|e| e.value.as_handle()).collect()
+    };
+    let mut doc = CadDocument::with_version(DxfVersion::AC1015);
+    let table = doc.add_entity(EntityType::Table(Box::new(sample_table()))).unwrap();
+    for pass in ["first save", "second save"] {
+        let bytes = DwgWriter::write_to_vec(&doc).expect("DWG write");
+        doc = DwgReader::from_stream(Cursor::new(bytes)).read().expect("DWG read");
+        assert_eq!(listed(&doc), [table], "{pass}");
+        let contents = doc.objects.values().filter(|o| matches!(o, ObjectType::TableContent(_))).count();
+        assert_eq!(contents, 1, "{pass}");
+        let Some(EntityType::Table(read)) = doc.get_entity(table) else { panic!("{pass}: no table") };
+        assert_table(read, pass);
+    }
+}

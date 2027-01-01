@@ -579,10 +579,12 @@ mod tests {
     #[test]
     fn test_to_bytes_field_offsets() {
         // Verify specific fields land at their spec-defined byte offsets
-        let mut meta = Dwg21CompressedMetadata::default();
-        meta.header_size = 0x70;
-        meta.header_crc64 = 0xDEAD_BEEF_CAFE_BABE;
-        meta.file_size = 0x1234;
+        let meta = Dwg21CompressedMetadata {
+            header_size: 0x70,
+            header_crc64: 0xDEAD_BEEF_CAFE_BABE,
+            file_size: 0x1234,
+            ..Dwg21CompressedMetadata::default()
+        };
 
         let bytes = meta.to_bytes();
 

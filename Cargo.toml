@@ -1,6 +1,6 @@
 [package]
 name = "acadrust"
-version = "0.6.9"
+version = "0.7.0"
 edition = "2021"
 authors = ["Hakan AK"]
 description = "A pure Rust library for reading and writing CAD files in DXF format (ASCII and Binary) and DWG format (Binary)."
@@ -17,12 +17,26 @@ default = ["parallel"]
 parallel = ["dep:rayon"]
 serde = ["dep:serde", "bitflags/serde", "indexmap/serde"]
 import = ["dep:quick-xml", "dep:serde_json"]
-# Scene compiler: resolves an entity tree into strokes, fills, and glyphs. No GPU.
-render = ["dep:earcut", "dep:fontdue", "dep:image", "dep:ttf-parser"]
+# Pure scene compiler + SHX stroke geometry (no fontdue/image).
+render-compile = ["dep:earcut"]
+# Full scene compiler + TTF/image helpers (existing behavior).
+render = ["render-compile", "dep:fontdue", "dep:image", "dep:ttf-parser"]
 # The wgpu draw path (`Renderer`, `render_rgba`) on top of the compiler.
 gpu = ["render", "dep:wgpu", "dep:pollster"]
 # GLB (binary glTF 2.0) export of 3D solids and meshes, built on the scene compiler.
-export = ["render", "dep:serde_json"]
+export = ["render-compile", "dep:serde_json"]
+# Vertical toolset classes. Off by default: without a toolset's feature its
+# records stay unknown entities and objects and are saved back unchanged.
+# `aec` carries the AEC platform classes Arch, MEP, and Civil build on.
+aec = []
+arch = ["aec"]
+mep = ["aec"]
+civil = ["aec"]
+mechanical = []
+plant = []
+map = []
+raster = []
+toolsets = ["aec", "arch", "mep", "civil", "mechanical", "plant", "map", "raster"]
 
 [dependencies]
 # Enum dispatch
@@ -30,10 +44,8 @@ whichever = { version = "0.7", default-features = false }
 
 # Error handling
 thiserror = "2"
-anyhow = "1.0"
 
 # Binary parsing
-nom = "7.1"
 memchr = "2"
 byteorder = "1.5"
 
@@ -81,10 +93,27 @@ memmap2 = "0.9"
 rayon = { version = "1", optional = true }
 
 [dev-dependencies]
+anyhow = "1.0"
 criterion = "0.5"
 proptest = "1.4"
 serde_json = { version = "1", features = ["float_roundtrip"] }
 winit = "0.30"
+
+[[example]]
+name = "architecture"
+required-features = ["arch"]
+
+[[example]]
+name = "architecture_create"
+required-features = ["arch"]
+
+[[example]]
+name = "aec_blank"
+required-features = ["arch"]
+
+[[example]]
+name = "watershed_style_acceptance"
+required-features = ["civil"]
 
 [[example]]
 name = "render_view"

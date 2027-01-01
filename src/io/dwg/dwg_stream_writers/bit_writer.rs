@@ -76,6 +76,23 @@ impl DwgBitWriter {
         crate::io::dxf::code_page::encode_legacy_string(text, self.encoding)
     }
 
+    /// The text of an MTEXT, whose fonts may name another code page before
+    /// R2007.
+    pub(crate) fn write_mtext_text(&mut self, text: &str) {
+        if self.version.uses_unicode_text() {
+            self.write_variable_text(text);
+            return;
+        }
+        let mut bytes = crate::io::dxf::code_page::encode_legacy_mtext(text, self.encoding);
+        if bytes.len() > i16::MAX as usize {
+            // Escapes made it too long for the record: letters of another set
+            // are better than no text.
+            bytes = self.encode_legacy_text(text);
+        }
+        self.write_bit_short(bytes.len() as i16);
+        self.write_bytes(&bytes);
+    }
+
     /// Get the DWG version.
     pub fn version(&self) -> DwgVersion {
         self.version
@@ -417,8 +434,8 @@ impl DwgBitWriter {
 
         self.write_3bits(size);
         let bytes = (value as u64).to_le_bytes();
-        for i in 0..size as usize {
-            self.write_byte(bytes[i]);
+        for &byte in &bytes[..size as usize] {
+            self.write_byte(byte);
         }
     }
 
@@ -558,10 +575,10 @@ impl DwgBitWriter {
     pub fn write_object_type(&mut self, value: i16) {
         if self.version.uses_compact_object_type() {
             // R2010+ compact encoding
-            if value >= 0 && value <= 255 {
+            if (0..=255).contains(&value) {
                 self.write_2bits(0);
                 self.write_byte(value as u8);
-            } else if value >= 0x1F0 && value <= 0x2EF {
+            } else if (0x1F0..=0x2EF).contains(&value) {
                 self.write_2bits(1);
                 self.write_byte((value - 0x1F0) as u8);
             } else {
@@ -631,8 +648,8 @@ impl DwgBitWriter {
         // Write handle bytes in big-endian order
         let bytes = handle.to_be_bytes();
         let start = (8 - byte_count) as usize;
-        for i in start..8 {
-            self.write_byte(bytes[i]);
+        for &byte in &bytes[start..] {
+            self.write_byte(byte);
         }
     }
 
@@ -657,8 +674,8 @@ impl DwgBitWriter {
         self.write_byte(code | byte_count);
         let bytes = offset.to_be_bytes();
         let start = (8 - byte_count) as usize;
-        for i in start..8 {
-            self.write_byte(bytes[i]);
+        for &byte in &bytes[start..] {
+            self.write_byte(byte);
         }
     }
 
@@ -731,8 +748,8 @@ impl DwgBitWriter {
                 self.write_byte((form.code << 4) | byte_count);
                 let bytes = offset.to_be_bytes();
                 let start = 8 - byte_count as usize;
-                for i in start..8 {
-                    self.write_byte(bytes[i]);
+                for &byte in &bytes[start..] {
+                    self.write_byte(byte);
                 }
             }
             _ => {
@@ -741,8 +758,8 @@ impl DwgBitWriter {
                 self.write_byte((form.code << 4) | byte_count);
                 let bytes = handle.to_be_bytes();
                 let start = 8 - byte_count as usize;
-                for i in start..8 {
-                    self.write_byte(bytes[i]);
+                for &byte in &bytes[start..] {
+                    self.write_byte(byte);
                 }
             }
         }
@@ -807,6 +824,19 @@ impl DwgBitWriter {
         transparency: &Transparency,
         is_book_color: bool,
     ) {
+        self.write_en_color_with_index(color, transparency, is_book_color, 0);
+    }
+
+    /// [`Self::write_en_color_with_book`], with the colour index a record
+    /// stored beside its true colour (the word's low bits; most records
+    /// store 0 there, some keep the nearest index).
+    pub fn write_en_color_with_index(
+        &mut self,
+        color: &Color,
+        transparency: &Transparency,
+        is_book_color: bool,
+        true_color_index: u16,
+    ) {
         if !self.version.supports_true_color() {
             self.write_bit_short(color.approximate_index());
             return;
@@ -821,7 +851,7 @@ impl DwgBitWriter {
         let mut word = if is_book_color {
             0xC000 | (color.approximate_index() as u16 & 0x1FFF)
         } else if packed_rgb.is_some() {
-            0x8000
+            0x8000 | (true_color_index & 0x1FFF)
         } else {
             color.approximate_index() as u16 & 0x1FFF
         };

@@ -6,8 +6,9 @@
 //! A parcel references its style as its fourth body handle; the style's
 //! record keeps its name, then the name template
 //! (`<[167804933(...)]> : <[16809985]>` — style name, number).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::parcel_name;
+use acadrust::classes::aec::civil::parcel_name;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::Handle;
 use acadrust::DwgReader;
@@ -26,7 +27,7 @@ fn parcel_names(doc: &acadrust::CadDocument) -> Vec<(i32, Option<String>)> {
     let mut out = Vec::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() {
                     let number = a.parcel_face().map(|f| f.0).unwrap_or(-1);
                     out.push((number, parcel_name(doc, Handle::new(x.common.handle.value()))));
@@ -77,9 +78,9 @@ fn a_parcels_stored_name_reads_directly() {
 #[test]
 fn a_styleless_default_parcels_name_reads_none() {
     let mut doc = acadrust::CadDocument::new();
-    acadrust::classes::civil::ensure_civil(&mut doc).unwrap();
-    let site = acadrust::classes::civil::add_site(&mut doc, "S", "").unwrap();
-    let parcel = acadrust::classes::civil::add_parcel(
+    acadrust::classes::aec::civil::ensure_civil(&mut doc).unwrap();
+    let site = acadrust::classes::aec::civil::add_site(&mut doc, "S", "").unwrap();
+    let parcel = acadrust::classes::aec::civil::add_parcel(
         &mut doc,
         site,
         &[acadrust::types::Vector2::new(0.0, 0.0), acadrust::types::Vector2::new(100.0, 0.0), acadrust::types::Vector2::new(100.0, 100.0)],

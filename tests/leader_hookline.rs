@@ -98,7 +98,7 @@ fn dwg_and_dxf_give_the_same_leader() {
         let mut out = CadDocument::with_version(version);
         let mut leader = from_dxf.clone();
         leader.common.handle = acadrust::Handle::NULL;
-        out.add_entity(EntityType::Leader(leader)).unwrap();
+        out.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
         let bytes = DwgWriter::write_to_vec(&out).expect("write dwg");
         let read = DwgReader::from_stream(Cursor::new(bytes))
             .read()
@@ -123,7 +123,7 @@ fn r14_arrowhead_field_is_not_the_hook() {
     // hook follows from the geometry, as in later versions.
     let round_trip = |leader: Leader| {
         let mut out = CadDocument::with_version(DxfVersion::AC1014);
-        out.add_entity(EntityType::Leader(leader)).unwrap();
+        out.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
         let bytes = DwgWriter::write_to_vec(&out).expect("write dwg");
         let read = DwgReader::from_stream(Cursor::new(bytes))
             .read()
@@ -215,7 +215,7 @@ fn exploded_leader_keeps_its_hook() {
     // dimension style before the last vertex, as it did when that point was
     // a vertex.
     let mut document = with_entities(HOOKED);
-    let leader = EntityType::Leader(leader_of(&document).clone());
+    let leader = EntityType::Leader(Box::new(leader_of(&document).clone()));
     let parts = document.explode_entity(&leader);
     let line = parts
         .iter()

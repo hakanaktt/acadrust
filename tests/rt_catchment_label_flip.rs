@@ -1,7 +1,7 @@
 //! The captured flip (the appcheck8 capture's catchuseries stages,
 //! `P3_catchu_3.dwg` → `P4_catchu_4.dwg`): opening P3 and flipping the
 //! area label `0x2032` through
-//! [`flip_catchment_area_label`](acadrust::classes::civil::flip_catchment_area_label)
+//! [`flip_catchment_area_label`](acadrust::classes::aec::civil::flip_catchment_area_label)
 //! — the application's own edit, `Flipped: false → true`
 //! (`catchu_P4_change.txt`) — leaves the edited record equal to the
 //! application's P4 record BIT FOR BIT. A0's classification of the
@@ -18,7 +18,8 @@
 //! `Flipped = true`. The stage files' md5s are verified against the
 //! capture's `MANIFEST.md5` before anything is compared, so the test
 //! fails against an empty folder. Skipped without `CATCHU_CAP_DIR`.
-use acadrust::classes::civil::flip_catchment_area_label;
+#![cfg(feature = "civil")]
+use acadrust::classes::aec::civil::flip_catchment_area_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -41,17 +42,17 @@ fn md5_hex(b: &[u8]) -> String {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
     }
 }
 
-fn typed_of(doc: &CadDocument, handle: u64) -> acadrust::classes::civil::CatchmentAreaLabel {
+fn typed_of(doc: &CadDocument, handle: u64) -> acadrust::classes::aec::civil::CatchmentAreaLabel {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.catchment_area_label().expect("the label decodes"),
+            ExtendedEntityData::Civil(a) => a.catchment_area_label().expect("the label decodes"),
             _ => panic!("label {handle:X}: not an architecture record"),
         },
         _ => panic!("label {handle:X}: missing"),
@@ -65,7 +66,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -145,7 +146,7 @@ fn the_captured_flip_rebuilds_the_application_s_record() {
         .expect("the flip block is present");
     assert_eq!(
         flip_block.properties.iter().find(|p| p.id == 6).map(|p| &p.value),
-        Some(&acadrust::classes::civil::LabelValue::Byte(1)),
+        Some(&acadrust::classes::aec::civil::LabelValue::Byte(1)),
         "the flip block carries byte 1"
     );
     assert_eq!(

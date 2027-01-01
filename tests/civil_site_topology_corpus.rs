@@ -8,6 +8,7 @@
 //! the slots-above edges head (the container-unknowns inventory's
 //! 2026-12-01 finding, 39 records over 23 drawings) decode with their
 //! recorded edge ids.
+#![cfg(feature = "civil")]
 
 use acadrust::objects::ObjectType;
 use acadrust::{CadDocument, DwgReader};
@@ -95,7 +96,7 @@ fn the_site_container_topology_census_holds() {
             .objects
             .values()
             .filter_map(|o| match o {
-                ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURE_STYLE" => Some(a.handle.value()),
+                ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE" => Some(a.handle.value()),
                 _ => None,
             })
             .collect();
@@ -106,7 +107,7 @@ fn the_site_container_topology_census_holds() {
                 .objects
                 .values()
                 .find_map(|o| match o {
-                    ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURE_STYLE" && a.handle.value() == h => Some(a.topology()),
+                    ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE" && a.handle.value() == h => Some(a.topology()),
                     _ => None,
                 })
                 .expect("the handle's object");

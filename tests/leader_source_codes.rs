@@ -16,7 +16,7 @@ fn replace_dxf_values(drawing: &CadDocument, record: &str, changes: &[(i32, &str
     let text = String::from_utf8(DxfWriter::new(drawing).write_to_vec().unwrap()).unwrap();
     let lines: Vec<_> = text.lines().collect();
     let mut pairs: Vec<_> = lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|p| (p[0].trim().parse::<i32>().unwrap(), p[1]))
         .collect();
     let start = pairs
@@ -60,10 +60,10 @@ fn assert_warned(stats: &ReadStats, handle: u64, values: &[&str]) {
 fn dxf_unknown_leader_enums_warn_without_dropping_entities_or_styles() {
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
     let leader = document
-        .add_entity(EntityType::Leader(Leader::two_point(
+        .add_entity(EntityType::Leader(Box::new(Leader::two_point(
             Vector3::ZERO,
             Vector3::UNIT_X,
-        )))
+        ))))
         .unwrap();
     let multileader = document
         .add_entity(EntityType::MultiLeader(Box::new(MultiLeader::with_text(
@@ -147,7 +147,7 @@ fn dwg_unknown_leader_enum_warns_and_preserves_later_fields() {
     let mut leader = Leader::two_point(Vector3::ZERO, Vector3::new(3.0, 4.0, 0.0));
     leader.path_type = LeaderPathType::Spline;
     let vertices = leader.vertices.clone();
-    let handle = document.add_entity(EntityType::Leader(leader)).unwrap();
+    let handle = document.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
     let (bytes, handles, _, _) = DwgObjectWriter::new(&document).unwrap().write();
     let offset = handles
         .iter()

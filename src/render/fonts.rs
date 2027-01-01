@@ -25,6 +25,7 @@ const EXTENSIONS: [&str; 5] = ["shx", "shp", "ttf", "ttc", "otf"];
 /// Largest font file read.
 const MAX_FONT_BYTES: u64 = 256 * 1024 * 1024;
 /// Largest table of a font read for the index.
+#[cfg(feature = "render")]
 const MAX_TABLE_BYTES: usize = 16 * 1024 * 1024;
 /// Most faces of one collection that are indexed.
 const MAX_COLLECTION_FACES: usize = 256;
@@ -193,8 +194,10 @@ enum Source {
 struct Loaded {
     bytes: Option<Option<Arc<[u8]>>>,
     shx: Option<Option<ShxFont>>,
+    #[cfg(feature = "render")]
     ttf: HashMap<u32, Option<Arc<fontdue::Font>>>,
     faces: Option<Arc<[FaceEntry]>>,
+    #[cfg(feature = "render")]
     coverage: HashMap<u32, Arc<[(u32, u32)]>>,
 }
 
@@ -439,6 +442,7 @@ impl FontLibrary {
 
     /// Face `index` of the TrueType, OpenType or collection file called
     /// `name`, parsed once.
+    #[cfg(feature = "render")]
     pub(crate) fn ttf(&self, name: &str, index: u32) -> Option<Arc<fontdue::Font>> {
         let (layer, place) = self.owner(name)?;
         let mut state = layer.state();
@@ -545,6 +549,7 @@ impl FontLibrary {
 
     /// The ranges of code points face `index` of the file called `name` has a
     /// glyph for, sorted.
+    #[cfg(feature = "render")]
     pub(crate) fn coverage(&self, name: &str, index: u32) -> Arc<[(u32, u32)]> {
         let Some((layer, place)) = self.owner(name) else {
             return Arc::from([]);
@@ -574,6 +579,7 @@ impl FontLibrary {
     /// serif, fixed pitch), then any face. Of several as near, the one
     /// nearest in weight and slant, then the first in lookup order. Found
     /// once a character and face.
+    #[cfg(feature = "render")]
     pub(crate) fn face_with_char(&self, ch: char, own: Option<&FaceEntry>) -> Option<FaceEntry> {
         let key = (ch, own.map(FaceEntry::key).unwrap_or_default());
         if let Some(known) = self.state().stand_ins.get(&key) {
@@ -845,6 +851,7 @@ fn nearest(faces: &[FaceEntry], name: &str, bold: bool, italic: bool) -> Option<
 }
 
 /// True when `ranges`, sorted, hold the code point of `ch`.
+#[cfg(feature = "render")]
 pub(crate) fn covers(ranges: &[(u32, u32)], ch: char) -> bool {
     let code = u32::from(ch);
     let after = ranges.partition_point(|&(first, _)| first <= code);
@@ -933,8 +940,13 @@ fn describe(reader: &mut Reader, file: &str, path: &Path) -> Vec<FaceEntry> {
     let mut faces = Vec::with_capacity(offsets.len());
     for (index, offset) in offsets.into_iter().enumerate() {
         // A face without names is still the face its file name finds.
-        let names = table(reader, offset, b"name", MAX_TABLE_BYTES).unwrap_or_default();
-        let (families, typographic) = family_names_of(&names);
+        #[cfg(feature = "render")]
+        let (families, typographic) = {
+            let names = table(reader, offset, b"name", MAX_TABLE_BYTES).unwrap_or_default();
+            family_names_of(&names)
+        };
+        #[cfg(not(feature = "render"))]
+        let (families, typographic): (Vec<String>, Vec<String>) = Default::default();
         let os2 = table(reader, offset, b"OS/2", 96).unwrap_or_default();
         let head = table(reader, offset, b"head", 54).unwrap_or_default();
         let post = table(reader, offset, b"post", 32).unwrap_or_default();
@@ -966,6 +978,7 @@ fn describe(reader: &mut Reader, file: &str, path: &Path) -> Vec<FaceEntry> {
 
 /// The family names (name 1) and typographic family names (name 16) of a
 /// `name` table, in lower case, the English ones first.
+#[cfg(feature = "render")]
 fn family_names_of(table: &[u8]) -> (Vec<String>, Vec<String>) {
     let Some(table) = ttf_parser::name::Table::parse(table) else {
         return (Vec::new(), Vec::new());
@@ -1054,9 +1067,11 @@ fn generic_of(os2: &[u8], post: &[u8], name: &str) -> Generic {
 /// subtables of a real font list between them. A table made to list
 /// billions (a format 12 group may claim all 32 bits, many times over) is
 /// read up to here.
+#[cfg(feature = "render")]
 const MAX_CMAP_VISITS: usize = 4 * 0x11_0000;
 
 /// The sorted ranges of code points face `index` of a file has a glyph for.
+#[cfg(feature = "render")]
 fn coverage_of(reader: &mut Reader, index: u32) -> Option<Vec<(u32, u32)>> {
     let offset = *face_offsets(reader).get(index as usize)?;
     let data = table(reader, offset, b"cmap", MAX_TABLE_BYTES)?;
@@ -1070,6 +1085,7 @@ fn coverage_of(reader: &mut Reader, index: u32) -> Option<Vec<(u32, u32)>> {
 ///
 /// `ttf_parser` walks these lists itself (`Subtable::codepoints`) without a
 /// way to stop, and keeps them private: they are read here from the bytes.
+#[cfg(feature = "render")]
 fn cmap_listed_ranges(cmap: &[u8], record: usize) -> Option<Vec<(u32, u32)>> {
     let offset = be32(cmap, 4 + 8 * record + 4)? as usize;
     let subtable = cmap.get(offset..)?;
@@ -1105,6 +1121,7 @@ fn cmap_listed_ranges(cmap: &[u8], record: usize) -> Option<Vec<(u32, u32)>> {
 /// The sorted ranges of code points the Unicode subtables of a `cmap` table
 /// have a glyph for, and how many code points were looked at
 /// ([`MAX_CMAP_VISITS`] at most).
+#[cfg(feature = "render")]
 fn cmap_coverage(data: &[u8]) -> Option<(Vec<(u32, u32)>, usize)> {
     let cmap = ttf_parser::cmap::Table::parse(data)?;
     let mut codes: Vec<u32> = Vec::new();

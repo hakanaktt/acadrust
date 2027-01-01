@@ -193,10 +193,10 @@ fn all_declared_text_field_carriers_refuse() {
     let mut user = DimensionAligned::default();
     user.base.user_text = Some("%<field>".into());
     for e in [
-        EntityType::Text(text),
+        EntityType::Text(Box::new(text)),
         EntityType::MText(Box::new(mtext)),
-        EntityType::AttributeEntity(attr),
-        EntityType::AttributeDefinition(def),
+        EntityType::AttributeEntity(Box::new(attr)),
+        EntityType::AttributeDefinition(Box::new(def)),
         EntityType::Dimension(Box::new(Dimension::Aligned(dim))),
         EntityType::Dimension(Box::new(Dimension::Aligned(user))),
     ] {
@@ -226,7 +226,7 @@ fn multiline_attribute_flags_and_embedded_payloads_refuse_independently() {
                 } else {
                     v.mtext_flag = MTextFlag::MultiLine;
                 }
-                EntityType::AttributeDefinition(v)
+                EntityType::AttributeDefinition(Box::new(v))
             } else {
                 let mut v = AttributeEntity::default();
                 if embedded {
@@ -234,7 +234,7 @@ fn multiline_attribute_flags_and_embedded_payloads_refuse_independently() {
                 } else {
                     v.mtext_flag = MTextFlag::MultiLine;
                 }
-                EntityType::AttributeEntity(v)
+                EntityType::AttributeEntity(Box::new(v))
             };
             let mut d = CadDocument::new();
             d.add_entity(e).unwrap();
@@ -288,10 +288,10 @@ fn signed_attribute_thickness_is_scalar_and_preserved() {
         let mut attribute = AttributeEntity::new("scalar".into(), "value".into());
         attribute.thickness = thickness;
         let def = d
-            .add_entity(EntityType::AttributeDefinition(definition))
+            .add_entity(EntityType::AttributeDefinition(Box::new(definition)))
             .unwrap();
         let attr = d
-            .add_entity(EntityType::AttributeEntity(attribute))
+            .add_entity(EntityType::AttributeEntity(Box::new(attribute)))
             .unwrap();
         let before = (
             d.get_entity(def).unwrap().clone(),

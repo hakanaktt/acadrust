@@ -834,7 +834,7 @@ fn polyline2d_default_widths_apply_where_no_vertex_has_one() {
     ];
     poly.start_width = 2.0;
     poly.end_width = 2.0;
-    let scene = compiled_entity(EntityType::Polyline2D(poly.clone()));
+    let scene = compiled_entity(EntityType::Polyline2D(Box::new(poly.clone())));
     assert!((fill_area(&scene) - 40.0).abs() < 1e-9, "filled {}", fill_area(&scene));
     // Vertex widths, once present, are the widths: the second segment
     // tapers from 2 to nothing.
@@ -842,7 +842,7 @@ fn polyline2d_default_widths_apply_where_no_vertex_has_one() {
     poly.vertices[0].end_width = 2.0;
     poly.vertices[1].start_width = 2.0;
     poly.vertices[1].end_width = 0.0;
-    let scene = compiled_entity(EntityType::Polyline2D(poly));
+    let scene = compiled_entity(EntityType::Polyline2D(Box::new(poly)));
     assert!((fill_area(&scene) - 30.0).abs() < 1e-9, "filled {}", fill_area(&scene));
 }
 
@@ -976,7 +976,7 @@ fn reaches(scene: &Scene, x: f64, y: f64) -> bool {
 #[test]
 fn fit_polyline_draws_its_curve_and_the_frame_only_with_splframe() {
     let mut doc = doc();
-    doc.add_entity(EntityType::Polyline2D(fit_polyline(0.0))).unwrap();
+    doc.add_entity(EntityType::Polyline2D(Box::new(fit_polyline(0.0)))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(reaches(&scene, 5.0, 3.0), "the fitted curve");
     assert!(!reaches(&scene, 5.0, 8.0), "the frame control point is drawn");
@@ -988,7 +988,7 @@ fn fit_polyline_draws_its_curve_and_the_frame_only_with_splframe() {
     assert_eq!(scene.strokes.len(), 2);
 
     // With a width the band follows the fitted vertices only.
-    let scene = compiled_entity(EntityType::Polyline2D(fit_polyline(1.0)));
+    let scene = compiled_entity(EntityType::Polyline2D(Box::new(fit_polyline(1.0))));
     assert!(scene_covers(&scene, 2.5, 1.5) && !scene_covers(&scene, 5.0, 7.5));
 }
 
@@ -1000,7 +1000,7 @@ fn fit_polyline3d_draws_its_curve_and_the_frame_only_with_splframe() {
         poly.vertices.last_mut().unwrap().flags = flags | 32;
     }
     let mut doc = doc();
-    doc.add_entity(EntityType::Polyline3D(poly)).unwrap();
+    doc.add_entity(EntityType::Polyline3D(Box::new(poly))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(reaches(&scene, 5.0, 3.0) && !reaches(&scene, 5.0, 8.0));
     assert_eq!(scene.strokes.len(), 1);
@@ -1078,7 +1078,7 @@ fn cubics(scene: &Scene) -> Vec<[Vector3; 4]> {
 #[test]
 fn fit_point_spline_is_a_c2_chord_length_interpolation() {
     let points = [(0.0, 0.0), (1.0, 2.0), (7.0, 3.0), (10.0, 0.0)];
-    let spans = cubics(&compiled_entity(EntityType::Spline(fit_spline(&points))));
+    let spans = cubics(&compiled_entity(EntityType::Spline(Box::new(fit_spline(&points)))));
     assert_eq!(spans.len(), 3);
     let chord: Vec<f64> = points
         .windows(2)
@@ -1110,7 +1110,7 @@ fn fit_point_spline_honours_end_tangents_and_parameterization() {
     let mut spline = fit_spline(&[(0.0, 0.0), (5.0, 5.0), (10.0, 0.0)]);
     spline.begin_tangent = Vector3::new(0.0, 3.0, 0.0);
     spline.end_tangent = Vector3::new(0.0, -0.5, 0.0);
-    let spans = cubics(&compiled_entity(EntityType::Spline(spline)));
+    let spans = cubics(&compiled_entity(EntityType::Spline(Box::new(spline))));
     let leaves = (spans[0][1] - spans[0][0]).normalize();
     let arrives = (spans[1][3] - spans[1][2]).normalize();
     assert!((leaves - Vector3::new(0.0, 1.0, 0.0)).length() < 1e-9, "leaves along {leaves:?}");
@@ -1121,7 +1121,7 @@ fn fit_point_spline_honours_end_tangents_and_parameterization() {
     let handle = |parameterization: i32| {
         let mut spline = fit_spline(&uneven);
         spline.knot_parameterization = parameterization;
-        let spans = cubics(&compiled_entity(EntityType::Spline(spline)));
+        let spans = cubics(&compiled_entity(EntityType::Spline(Box::new(spline))));
         // Uniform: equal parameter spans, so the handles on both sides of a
         // fit point are equally long.
         ((spans[0][3] - spans[0][2]).length(), (spans[1][1] - spans[1][0]).length())
@@ -1139,7 +1139,7 @@ fn fit_point_spline_honours_end_tangents_and_parameterization() {
 fn closed_fit_point_spline_is_smooth_all_the_way_round() {
     let mut spline = fit_spline(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]);
     spline.flags.closed = true;
-    let spans = cubics(&compiled_entity(EntityType::Spline(spline)));
+    let spans = cubics(&compiled_entity(EntityType::Spline(Box::new(spline))));
     assert_eq!(spans.len(), 4, "a span back to the first fit point");
     let (first, last) = (&spans[0], &spans[3]);
     assert!((last[3] - first[0]).length() < 1e-9);
@@ -1160,7 +1160,7 @@ fn periodic_spline_draws_the_whole_closed_curve() {
     spline.flags.periodic = true;
     spline.control_points = (0..7).map(|i| Vector3::new(ring[i % 4].0, ring[i % 4].1, 0.0)).collect();
     spline.knots = (0..11).map(f64::from).collect();
-    let spans = cubics(&compiled_entity(EntityType::Spline(spline)));
+    let spans = cubics(&compiled_entity(EntityType::Spline(Box::new(spline))));
     assert_eq!(spans.len(), 4);
     // A uniform cubic B-spline starts at (c0 + 4 c1 + c2) / 6.
     let start = Vector3::new((0.0 + 40.0 + 10.0) / 6.0, (0.0 + 0.0 + 10.0) / 6.0, 0.0);
@@ -1184,7 +1184,7 @@ fn cv_frame_visible_does_not_close_the_curve() {
         ],
     );
     spline.cv_frame_visible = true;
-    let scene = compiled_entity(EntityType::Spline(spline));
+    let scene = compiled_entity(EntityType::Spline(Box::new(spline)));
     let curve = scene
         .strokes
         .iter()
@@ -1350,20 +1350,20 @@ fn point_solid_and_text_thickness() {
         Vector3::new(4.0, 4.0, 0.0),
     );
     solid.thickness = 2.0;
-    let scene = compiled_entity(EntityType::Solid(solid.clone()));
+    let scene = compiled_entity(EntityType::Solid(Box::new(solid.clone())));
     assert_eq!(scene.fills.len(), 2, "the solid and its top face");
     assert!(scene.fills.iter().any(|fill| fill.triangles.iter().all(|p| (p.z - 2.0).abs() < 1e-9)));
     assert_eq!(scene.strokes.len(), 4, "an edge at each corner");
     let mut doc = doc();
-    doc.add_entity(EntityType::Solid(solid)).unwrap();
+    doc.add_entity(EntityType::Solid(Box::new(solid))).unwrap();
     let scene = compile(&doc, &shaded());
     assert!((fill_area(&scene) - (16.0 * 2.0 + 16.0 * 2.0)).abs() < 1e-9, "two faces and four walls, got {}", fill_area(&scene));
 
     // Text in a stroke font: every stroke has its copy.
-    let flat = compiled_entity(EntityType::Text(Text::with_value("L", Vector3::ZERO).with_height(10.0)));
+    let flat = compiled_entity(EntityType::Text(Box::new(Text::with_value("L", Vector3::ZERO).with_height(10.0))));
     let mut text = Text::with_value("L", Vector3::ZERO).with_height(10.0);
     text.thickness = 2.0;
-    let thick = compiled_entity(EntityType::Text(text));
+    let thick = compiled_entity(EntityType::Text(Box::new(text)));
     assert!(!flat.strokes.is_empty(), "the built-in font draws strokes");
     assert!(thick.strokes.len() >= flat.strokes.len() * 2, "{} strokes for {} flat ones", thick.strokes.len(), flat.strokes.len());
     assert_eq!(z_range(&thick), (0.0, 2.0));
@@ -1381,7 +1381,7 @@ fn proxy_scene_with(doc: &mut CadDocument, commands: Vec<Cmd>) -> Scene {
     };
     let mut unknown = UnknownEntity::new("CUSTOM");
     unknown.common.graphic_data = Some(graphics.encode_checked().unwrap());
-    doc.add_entity(EntityType::Unknown(unknown)).unwrap();
+    doc.add_entity(EntityType::Unknown(Box::new(unknown))).unwrap();
     compile(doc, &CompileOptions::default())
 }
 
@@ -1607,7 +1607,7 @@ fn proxy_records_that_are_not_drawn_are_reported_once() {
     let mut unknown = UnknownEntity::new("CUSTOM");
     unknown.common.graphic_data = Some(graphics.encode_checked().unwrap());
     let mut doc = doc();
-    doc.add_entity(EntityType::Unknown(unknown)).unwrap();
+    doc.add_entity(EntityType::Unknown(Box::new(unknown))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert_eq!(scene.strokes.len(), 1);
     assert_eq!(scene.fallbacks.len(), 1);
@@ -1620,6 +1620,7 @@ use crate::entities::{RasterImage, Wipeout};
 use crate::objects::{ObjectType, RasterVariables};
 
 /// A 2 x 2 BMP (red, green / blue, white) in a folder of its own.
+#[cfg(feature = "render")]
 fn image_dir(test: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("acadrust-fill-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1652,6 +1653,7 @@ fn set_image_frame(doc: &mut CadDocument, mode: i16) {
     doc.objects.insert(settings.handle, ObjectType::RasterVariables(settings));
 }
 
+#[cfg(feature = "render")]
 fn swatch() -> RasterImage {
     RasterImage::with_size("swatch.bmp", Vector3::ZERO, 2.0, 2.0, 8.0, 8.0)
 }
@@ -1665,18 +1667,20 @@ fn has_frame(scene: &Scene, corners: &[(f64, f64)]) -> bool {
     })
 }
 
+#[cfg(feature = "render")]
 const SWATCH_CORNERS: [(f64, f64); 4] = [(0.0, 0.0), (8.0, 0.0), (8.0, 8.0), (0.0, 8.0)];
 
 /// IMAGEFRAME: 0 hides the frame, 1 shows and plots it, 2 shows it on
 /// screen only.
+#[cfg(feature = "render")]
 #[test]
 fn image_frame_follows_imageframe_in_model_space_and_on_a_sheet() {
     let dir = image_dir("frame");
     for (mode, model, sheet) in [(0, false, false), (1, true, true), (2, true, false)] {
         let mut doc = doc();
         set_image_frame(&mut doc, mode);
-        doc.add_entity(EntityType::RasterImage(swatch())).unwrap();
-        doc.add_entity_to_layout(EntityType::RasterImage(swatch()), "Layout1").unwrap();
+        doc.add_entity(EntityType::RasterImage(Box::new(swatch()))).unwrap();
+        doc.add_entity_to_layout(EntityType::RasterImage(Box::new(swatch())), "Layout1").unwrap();
         let scene = compile(&doc, &with_images(&dir));
         assert_eq!(scene.pictures.len(), 1, "IMAGEFRAME {mode}: the picture");
         assert_eq!(has_frame(&scene, &SWATCH_CORNERS), model, "IMAGEFRAME {mode} in model space");
@@ -1690,13 +1694,14 @@ fn image_frame_follows_imageframe_in_model_space_and_on_a_sheet() {
 
 /// "Show image" off leaves the frame; clipping cuts the picture and the
 /// frame follows the clip boundary; an inverted clip keeps the outside.
+#[cfg(feature = "render")]
 #[test]
 fn image_display_flags_and_clipping() {
     use crate::entities::{ClipBoundary, ClipMode, ImageDisplayFlags};
     let dir = image_dir("flags");
     let compiled = |image: RasterImage| {
         let mut doc = doc();
-        doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
         compile(&doc, &with_images(&dir))
     };
     let mut hidden = swatch();
@@ -1742,7 +1747,7 @@ fn image_display_flags_and_clipping() {
 fn missing_image_shows_its_frame_and_file_name() {
     let mut doc = doc();
     let image = RasterImage::with_size("C:\\photos\\site plan.png", Vector3::ZERO, 2.0, 2.0, 80.0, 40.0);
-    doc.add_entity(EntityType::RasterImage(image)).unwrap();
+    doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.pictures.is_empty());
     assert!(has_frame(&scene, &[(0.0, 0.0), (80.0, 0.0), (80.0, 40.0), (0.0, 40.0)]));
@@ -1761,7 +1766,7 @@ fn missing_image_shows_its_frame_and_file_name() {
     let mut plotted = doc;
     set_image_frame(&mut plotted, 2);
     let image = RasterImage::with_size("missing.png", Vector3::ZERO, 2.0, 2.0, 80.0, 40.0);
-    plotted.add_entity_to_layout(EntityType::RasterImage(image), "Layout1").unwrap();
+    plotted.add_entity_to_layout(EntityType::RasterImage(Box::new(image)), "Layout1").unwrap();
     let options = CompileOptions { space: DisplaySpace::Layout("Layout1".to_string()), ..CompileOptions::default() };
     assert!(compile(&plotted, &options).strokes.is_empty());
 }
@@ -1774,8 +1779,8 @@ fn wipeout_frame_follows_wipeoutframe() {
     for (mode, model, sheet) in [(0, false, false), (1, true, true), (2, true, false)] {
         let mut doc = doc();
         doc.set_wipeout_frame(mode);
-        doc.add_entity(EntityType::Wipeout(Wipeout::polygonal(&triangle, 0.0))).unwrap();
-        doc.add_entity_to_layout(EntityType::Wipeout(Wipeout::polygonal(&triangle, 0.0)), "Layout1").unwrap();
+        doc.add_entity(EntityType::Wipeout(Box::new(Wipeout::polygonal(&triangle, 0.0)))).unwrap();
+        doc.add_entity_to_layout(EntityType::Wipeout(Box::new(Wipeout::polygonal(&triangle, 0.0))), "Layout1").unwrap();
         let scene = compile(&doc, &CompileOptions::default());
         assert_eq!(scene.fills.len(), 1, "the mask");
         assert!(scene.fills[0].background);
@@ -1788,7 +1793,7 @@ fn wipeout_frame_follows_wipeoutframe() {
     }
     // Without the setting AutoCAD shows the frame.
     let mut doc = doc();
-    doc.add_entity(EntityType::Wipeout(Wipeout::rectangular(Vector3::ZERO, 4.0, 2.0))).unwrap();
+    doc.add_entity(EntityType::Wipeout(Box::new(Wipeout::rectangular(Vector3::ZERO, 4.0, 2.0)))).unwrap();
     assert!(has_frame(&compile(&doc, &CompileOptions::default()), &[(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)]));
 }
 
@@ -1835,7 +1840,7 @@ fn pdf_underlay(test: &str, content: &[u8], edit: impl FnOnce(&mut Underlay)) ->
     underlay.x_scale = 72.0;
     underlay.y_scale = 72.0;
     edit(&mut underlay);
-    doc.add_entity(EntityType::Underlay(underlay)).unwrap();
+    doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap();
     let options = with_images(&dir);
     (doc, options, dir)
 }
@@ -1876,7 +1881,7 @@ fn pdf_underlay_frame_follows_pdfframe_and_frame() {
         underlay.definition_handle = handle;
         underlay.x_scale = 72.0;
         underlay.y_scale = 72.0;
-        doc.add_entity_to_layout(EntityType::Underlay(underlay), "Layout1").unwrap();
+        doc.add_entity_to_layout(EntityType::Underlay(Box::new(underlay)), "Layout1").unwrap();
         options.space = DisplaySpace::Layout("Layout1".to_string());
         assert_eq!(has_frame(&compile(&doc, &options), &PAGE), sheet, "{setting:?} on a sheet");
         std::fs::remove_dir_all(dir).unwrap();
@@ -1970,7 +1975,7 @@ fn mesh_is_drawn_smoothed_at_its_subdivision_level() {
             .map(|face| MeshFace::new(face.to_vec()))
             .collect();
         mesh.subdivision_level = level;
-        compiled_entity(EntityType::Mesh(mesh))
+        compiled_entity(EntityType::Mesh(Box::new(mesh)))
     };
     let reach = |scene: &Scene| {
         scene

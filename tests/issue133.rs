@@ -85,11 +85,11 @@ fn fixture(version: DxfVersion) -> Fixture {
     let mut orphans = BTreeSet::new();
     for mut entity in [
         EntityType::Line(Line::from_coords(0.0, 2.0, 0.0, 10.0, 2.0, 0.0)),
-        EntityType::Solid(Solid::triangle(
+        EntityType::Solid(Box::new(Solid::triangle(
             Vector3::ZERO,
             Vector3::new(1.0, 0.5, 0.0),
             Vector3::new(1.0, -0.5, 0.0),
-        )),
+        ))),
         EntityType::MText(Box::new(label)),
     ] {
         entity.common_mut().owner_handle = erased.handle;

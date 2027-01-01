@@ -4,11 +4,12 @@
 //! point flags, faces on the segment sides, the alignment's edge flags,
 //! and the arc's bulge and tangent points (the solver's own geometry,
 //! compared within 1e-6; every other number bit-exact).
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_alignment_on_site, add_site};
+use acadrust::classes::aec::civil::{add_alignment_on_site, add_site};
 use acadrust::types::{Handle, Vector2};
 
 /// The site entity named `name` (an `AECC_PARCEL` whose first texts are
@@ -25,7 +26,7 @@ fn site_named(back: &acadrust::CadDocument, name: &str) -> (Handle, String, Stri
 }
 
 /// The site's container record: the `AECC_FEATURE_STYLE` the site owns.
-fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::arch::ArchObject {
+fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::ToolsetObject {
     rt_data::rt_data_objects(back, "AECC_FEATURE_STYLE")
         .into_iter()
         .find(|c| c.owner == site)
@@ -47,7 +48,7 @@ fn a_site_and_a_straight_alignment_read_back_exact() {
     let site = add_site(&mut doc, "S1", "site one").unwrap();
     let v = [(0.0, 0.0), (100.0, 0.0), (200.0, 80.0)];
     let verts: Vec<Vector2> = v.iter().map(|(x, y)| Vector2::new(*x, *y)).collect();
-    add_alignment_on_site(&mut doc, site, "AL1", &verts, &[acadrust::classes::civil::VertexCurve::None], None).unwrap();
+    add_alignment_on_site(&mut doc, site, "AL1", &verts, &[acadrust::classes::aec::civil::VertexCurve::None], None).unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);
     let (site_h, name, description) = site_named(&back, "S1");
@@ -92,7 +93,7 @@ fn an_alignment_with_a_free_arc_carries_its_bulge() {
     let mut doc = rt_data::rt_data_drawing();
     let site = add_site(&mut doc, "S2", "").unwrap();
     let verts = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(100.0, 50.0)];
-    add_alignment_on_site(&mut doc, site, "AL2", &verts, &[acadrust::classes::civil::VertexCurve::Arc(30.0)], None).unwrap();
+    add_alignment_on_site(&mut doc, site, "AL2", &verts, &[acadrust::classes::aec::civil::VertexCurve::Arc(30.0)], None).unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);
     let (site_h, _, _) = site_named(&back, "S2");

@@ -7,125 +7,91 @@
 
 use std::collections::HashMap;
 
-use super::CadDocument;
+use super::{clear_subentity_links, CadDocument};
+use crate::entities::modification::explode as ex;
+use crate::entities::modification::transform::is_reflecting;
 use crate::entities::{
-    Block, BlockEnd, EntityCommon, EntityType, Insert, Line, MLine, MultiLeader,
+    Block, BlockEnd, Entity, EntityCommon, EntityType, Insert, LeaderContentType, Line, MLine,
+    MirrorOptions, MultiLeader,
 };
 use crate::tables::BlockRecord;
-use crate::types::{Handle, Transform, Vector3};
+use crate::types::{Handle, Matrix3, Transform, Vector3};
 
 impl CadDocument {
-    /// Expand MULTILEADER block content after resolving the referenced block.
-    /// Text and leader geometry are produced by the detached entity path;
-    /// block content needs the document's block table and base point.
+    /// The pieces of a MULTILEADER as `explode` leaves them, with its blocks: a
+    /// reference for each arrowhead that is one, and for its block content.
     pub(crate) fn explode_multileader_with_context(&self, leader: &MultiLeader) -> Vec<EntityType> {
-        let mut parts = EntityType::MultiLeader(Box::new(leader.clone())).explode();
-        for root in &leader.context.leader_roots {
-            for line in &root.lines {
-                let arrow_handle = if line
-                    .override_flags
-                    .contains(crate::entities::LeaderLinePropertyOverrideFlags::ARROWHEAD)
-                {
-                    line.arrowhead_handle
-                } else {
-                    leader.arrowhead_handle
-                };
-                let Some(arrow_handle) = arrow_handle.filter(|handle| !handle.is_null()) else {
-                    continue;
-                };
-                let Some(tip) = line.points.first().copied() else {
-                    continue;
-                };
-                let Some(next) = line.points.get(1).copied() else {
-                    continue;
-                };
-                let Some(record) = self
-                    .block_records
-                    .iter()
-                    .find(|record| record.handle == arrow_handle)
-                    .cloned()
-                else {
-                    continue;
-                };
-                let base = self
-                    .get_entity(record.block_entity_handle)
-                    .and_then(|entity| match entity {
-                        EntityType::Block(block) => Some(block.base_point),
-                        _ => None,
-                    })
-                    .unwrap_or(record.base_point);
-                let source: Vec<EntityType> = record
-                    .entity_handles
-                    .iter()
-                    .filter_map(|handle| self.get_entity(*handle).cloned())
-                    .map(|mut entity| {
-                        entity
-                            .as_entity_mut()
-                            .apply_transform(&Transform::from_translation(base * -1.0));
-                        entity
-                    })
-                    .collect();
-                let size = if line
-                    .override_flags
-                    .contains(crate::entities::LeaderLinePropertyOverrideFlags::ARROWHEAD_SIZE)
-                {
-                    line.arrowhead_size
-                } else {
-                    leader.context.arrowhead_size
-                };
-                let direction = next - tip;
-                let mut insert = Insert::new(record.name, tip)
-                    .with_uniform_scale(size.max(0.0))
-                    .with_rotation(direction.y.atan2(direction.x));
-                insert.common = leader.common.clone();
-                parts.extend(insert.explode_with_transform(&source, &insert.get_transform(), true));
-            }
-        }
-        if leader.content_type != crate::entities::LeaderContentType::Block {
-            return parts;
-        }
-        let Some(block_handle) = leader
-            .block_content_handle
-            .or(leader.context.block_content_handle)
-        else {
-            return parts;
-        };
-        let Some(record) = self
-            .block_records
-            .iter()
-            .find(|record| record.handle == block_handle)
-            .cloned()
-        else {
-            return parts;
-        };
-        let base = self
-            .get_entity(record.block_entity_handle)
-            .and_then(|entity| match entity {
-                EntityType::Block(block) => Some(block.base_point),
-                _ => None,
-            })
-            .unwrap_or(record.base_point);
-        let source: Vec<EntityType> = record
-            .entity_handles
-            .iter()
-            .filter_map(|handle| self.get_entity(*handle).cloned())
-            .map(|mut entity| {
-                entity
-                    .as_entity_mut()
-                    .apply_transform(&Transform::from_translation(base * -1.0));
-                entity
-            })
-            .collect();
-        let mut insert = Insert::new(record.name, leader.context.block_content_location)
-            .with_scale(
-                leader.context.block_content_scale.x * leader.scale_factor,
-                leader.context.block_content_scale.y * leader.scale_factor,
-                leader.context.block_content_scale.z * leader.scale_factor,
-            )
-            .with_rotation(leader.context.block_rotation + leader.block_rotation);
-        insert.normal = leader.context.block_content_normal;
-        parts.extend(insert.explode_with_transform(&source, &insert.get_transform(), true));
+        let mut parts = ex::explode_multileader_native(leader, &|block| self.block_name(block));
+        parts.extend(self.multileader_block(leader).map(|ins| EntityType::Insert(Box::new(ins))));
         parts
+    }
+
+    /// [`Self::explode_multileader_with_context`] with the pieces of `flatten`.
+    pub(crate) fn flatten_multileader_with_context(&self, leader: &MultiLeader) -> Vec<EntityType> {
+        let mut parts = ex::explode_multileader(leader, &|block| self.block_name(block));
+        parts.extend(self.multileader_block(leader).map(|ins| EntityType::Insert(Box::new(ins))));
+        parts
+    }
+
+    fn block_name(&self, handle: Handle) -> Option<String> {
+        let record = self.block_records.iter().find(|record| record.handle == handle)?;
+        Some(record.name.clone())
+    }
+
+    /// The block a MULTILEADER shows, as a reference to it: at the place, the
+    /// scale and the angle its context keeps, with a value for each definition
+    /// of the block that is not constant.
+    fn multileader_block(&self, leader: &MultiLeader) -> Option<Insert> {
+        if leader.content_type != LeaderContentType::Block {
+            return None;
+        }
+        let context = &leader.context;
+        let handle = leader.block_content_handle.or(context.block_content_handle)?;
+        let record = self.block_records.iter().find(|record| record.handle == handle)?;
+        let normal = ex::plane_normal(leader);
+        let at = Matrix3::arbitrary_axis(normal).transpose() * context.block_content_location;
+        let scale = context.block_content_scale;
+        let mut insert = Insert::new(record.name.clone(), at)
+            .with_scale(scale.x, scale.y, scale.z)
+            .with_rotation(context.block_rotation)
+            .with_normal(normal);
+        insert.common = ex::inherit_common(&leader.common);
+        if leader.block_content_color != crate::types::Color::ByBlock {
+            insert.common.color = leader.block_content_color;
+            insert.common.color_name = None;
+            insert.common.color_book_handle = None;
+        }
+        let base = match self.get_entity(record.block_entity_handle) {
+            Some(EntityType::Block(block)) => block.base_point,
+            _ => record.base_point,
+        };
+        let place = Transform::from_translation(-base).then(&insert.get_transform());
+        let members = record.entity_handles.iter().filter_map(|member| self.get_entity(*member));
+        let definitions = members.filter_map(|member| match member {
+            EntityType::AttributeDefinition(definition) => Some(definition),
+            _ => None,
+        });
+        for (index, definition) in definitions.enumerate() {
+            if definition.flags.constant {
+                continue;
+            }
+            let value = leader.block_attributes.iter().find(|value| {
+                match value.attribute_definition_handle.filter(|handle| !handle.is_null()) {
+                    Some(handle) => handle == definition.common.handle,
+                    None => value.index as usize == index + 1,
+                }
+            });
+            let value = value.map(|value| value.text.clone());
+            let mut attribute = crate::entities::AttributeEntity::from_definition(definition, value);
+            // A mirrored block mirrors its values as MIRRTEXT says.
+            let options = MirrorOptions { mirror_text: self.header.mirror_text, ..Default::default() };
+            match is_reflecting(&place) {
+                true => attribute.apply_mirror_with_options(&place, options),
+                false => attribute.apply_transform(&place),
+            }
+            insert.attributes.push(attribute);
+        }
+        Some(insert)
     }
 
     /// Explode an MLINE after resolving its MLINESTYLE object from the
@@ -208,7 +174,7 @@ impl CadDocument {
                 );
                 solid.common =
                     crate::entities::modification::explode::inherit_common(&mline.common);
-                parts.push(EntityType::Solid(solid));
+                parts.push(EntityType::Solid(Box::new(solid)));
             }
         }
 
@@ -219,9 +185,7 @@ impl CadDocument {
         // native LINE result for the common custom-style case.
         let style_flags = style.map(|style| style.flags);
         let cap_line = |at_start: bool| {
-            let Some(flags) = style_flags else {
-                return None;
-            };
+            let flags = style_flags?;
             let square = if at_start {
                 flags.start_square_cap
             } else {
@@ -266,9 +230,7 @@ impl CadDocument {
             Some(EntityType::Line(line))
         };
         let cap_arc = |at_start: bool| {
-            let Some(flags) = style_flags else {
-                return None;
-            };
+            let flags = style_flags?;
             let round = if at_start {
                 flags.start_round_cap
             } else {
@@ -531,7 +493,7 @@ impl CadDocument {
         let mut marker = Block::new(&name, Vector3::ZERO);
         marker.common.handle = marker_handle;
         marker.common.owner_handle = record_handle;
-        self.add_entity(EntityType::Block(marker)).ok()?;
+        self.add_entity(EntityType::Block(Box::new(marker))).ok()?;
         for mut entity in geometry {
             let old = entity.common().handle;
             let fresh = self.allocate_handle();
@@ -554,7 +516,7 @@ impl CadDocument {
 
         let mut fallback = Insert::new(name, Vector3::ZERO);
         fallback.common = common.clone();
-        Some(EntityType::Insert(fallback))
+        Some(EntityType::Insert(Box::new(fallback)))
     }
 
     /// Assign fresh entity and compound-child identities and clone each
@@ -599,6 +561,7 @@ impl CadDocument {
                 }
                 nested.view_rep_handle = None;
                 nested.seqend_handle = nested.seqend_handle.map(|_| self.allocate_handle());
+                clear_subentity_links(&mut nested.seqend_data);
             }
         }
     }
@@ -636,7 +599,7 @@ mod tests {
 
         let mut block = Block::new("B", Vector3::ZERO);
         block.common.owner_handle = owner;
-        let block_handle = document.add_entity(EntityType::Block(block)).unwrap();
+        let block_handle = document.add_entity(EntityType::Block(Box::new(block))).unwrap();
         document
             .block_records
             .get_mut("B")
@@ -657,12 +620,12 @@ mod tests {
         let (mut document, mut insert, _, _) = document_with_line();
         document.block_records.get_mut("B").unwrap().flags.is_xref = true;
         assert!(document
-            .explode_entity(&EntityType::Insert(insert.clone()))
+            .explode_entity(&EntityType::Insert(Box::new(insert.clone())))
             .is_empty());
         document.block_records.get_mut("B").unwrap().flags.is_xref = false;
         insert = insert.with_array(2, 1, 5.0, 0.0);
         assert!(document
-            .explode_entity(&EntityType::Insert(insert))
+            .explode_entity(&EntityType::Insert(Box::new(insert)))
             .is_empty());
     }
 
@@ -682,7 +645,7 @@ mod tests {
             MLine::from_points(&[Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0)]);
         mline.style_name = "CAPS".to_string();
         mline.style_handle = Some(style_handle);
-        let parts = document.explode_entity(&EntityType::MLine(mline));
+        let parts = document.explode_entity(&EntityType::MLine(Box::new(mline)));
         let lines: Vec<_> = parts
             .iter()
             .filter(|part| matches!(part, EntityType::Line(_)))
@@ -715,7 +678,7 @@ mod tests {
             MLine::from_points(&[Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 0.0)]);
         mline.style_name = "ROUND".to_string();
         mline.style_handle = Some(style_handle);
-        let parts = document.explode_entity(&EntityType::MLine(mline));
+        let parts = document.explode_entity(&EntityType::MLine(Box::new(mline)));
         assert_eq!(
             parts
                 .iter()
@@ -735,7 +698,7 @@ mod tests {
     #[test]
     fn context_explode_assigns_fresh_owner_and_handle() {
         let (mut document, insert, _owner, source_handle) = document_with_line();
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         assert_eq!(parts.len(), 1);
         let line = match &parts[0] {
             EntityType::Line(value) => value,
@@ -751,6 +714,123 @@ mod tests {
     }
 
     #[test]
+    fn context_explode_renews_a_nested_insert_marker_without_source_links() {
+        use crate::entities::SubentityData;
+        use crate::objects::Dictionary;
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let (mut document, insert, owner, reactor) = document_with_line();
+        let mut block = BlockRecord::new("NESTED");
+        block.handle = document.allocate_handle();
+        document.block_records.add(block).unwrap();
+
+        let marker = document.allocate_handle();
+        let dictionary_handle = document.allocate_handle();
+        let mut dictionary = Dictionary::new();
+        dictionary.handle = dictionary_handle;
+        dictionary.owner = marker;
+        document
+            .objects
+            .insert(dictionary_handle, ObjectType::Dictionary(dictionary));
+        let mut record = ExtendedDataRecord::new("MARKER_DATA");
+        record.add_value(XDataValue::Integer16(29));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let mut nested = Insert::new("NESTED", Vector3::UNIT_X);
+        nested.common.owner_handle = owner;
+        nested.seqend_handle = Some(marker);
+        nested.seqend_data = Some(Box::new(SubentityData {
+            extended_data: extended_data.clone(),
+            reactors: vec![reactor],
+            xdictionary_handle: Some(dictionary_handle),
+        }));
+        let source = document.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
+
+        let parts = document.explode_insert_with_context(&insert);
+        let nested = parts
+            .iter()
+            .find_map(|part| match part {
+                EntityType::Insert(nested) => Some(nested),
+                _ => None,
+            })
+            .expect("nested INSERT in the exploded parts");
+        assert_ne!(nested.common.handle, source);
+        let fresh_marker = nested.seqend_handle.expect("new marker handle");
+        assert!(fresh_marker.is_valid());
+        assert_ne!(fresh_marker, marker);
+        assert_ne!(fresh_marker, nested.common.handle);
+        let data = nested.seqend_data.as_ref().unwrap();
+        assert_eq!(data.extended_data, extended_data);
+        assert!(data.reactors.is_empty(), "nested marker kept source reactors");
+        assert_eq!(
+            data.xdictionary_handle, None,
+            "nested marker kept source dictionary"
+        );
+    }
+
+    #[test]
+    fn context_explode_preserves_vertex_and_end_data_without_source_links() {
+        use crate::entities::{Polyline2D, SubentityData, Vertex2D};
+        use crate::objects::Dictionary;
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let (mut document, insert, owner, reactor) = document_with_line();
+        let mut record = ExtendedDataRecord::new("DETACHED_DATA");
+        record.add_value(XDataValue::Integer16(7));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let mut make_data = |handle| {
+            let mut dictionary = Dictionary::new();
+            dictionary.handle = document.allocate_handle();
+            dictionary.owner = handle;
+            let dictionary_handle = dictionary.handle;
+            document
+                .objects
+                .insert(dictionary_handle, ObjectType::Dictionary(dictionary));
+            Box::new(SubentityData {
+                extended_data: extended_data.clone(),
+                reactors: vec![reactor],
+                xdictionary_handle: Some(dictionary_handle),
+            })
+        };
+
+        let mut polyline = Polyline2D::new();
+        polyline.common.owner_handle = owner;
+        let mut vertex = Vertex2D::new(Vector3::ZERO);
+        vertex.handle = Handle::new(0x100);
+        vertex.subentity = Some(make_data(vertex.handle));
+        polyline.add_vertex(vertex);
+        let marker = Handle::new(0x101);
+        polyline.seqend_handle = Some(marker);
+        polyline.seqend_data = Some(make_data(marker));
+        let source = document.add_entity(EntityType::Polyline2D(Box::new(polyline))).unwrap();
+
+        let parts = document.explode_insert_with_context(&insert);
+        let copy = parts
+            .iter()
+            .find_map(|part| match part {
+                EntityType::Polyline2D(p) => Some(p),
+                _ => None,
+            })
+            .expect("exploded 2D polyline");
+        assert_ne!(copy.common.handle, source);
+        assert!(copy.vertices[0].handle.is_null());
+        assert_eq!(copy.seqend_handle, None);
+        for (slot, metadata) in [
+            ("VERTEX", copy.vertices[0].subentity.as_deref()),
+            ("SEQEND", copy.seqend_data.as_deref()),
+        ] {
+            let metadata = metadata.unwrap();
+            assert_eq!(metadata.extended_data, extended_data, "{slot} extended data");
+            assert!(metadata.reactors.is_empty(), "{slot} kept source reactors");
+            assert_eq!(
+                metadata.xdictionary_handle, None,
+                "{slot} kept source dictionary"
+            );
+        }
+    }
+
+    #[test]
     fn context_explode_clones_entity_extension_dictionary() {
         let (mut document, insert, _, source_handle) = document_with_line();
         let source_dict = document.ensure_extension_dictionary(source_handle);
@@ -761,7 +841,7 @@ mod tests {
         );
         assert!(document.objects.contains_key(&source_record));
 
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         let line = match &parts[0] {
             EntityType::Line(value) => value,
             _ => panic!("expected line"),
@@ -790,12 +870,12 @@ mod tests {
         attribute.common.handle = Handle::new(0x1201);
         attribute.common.owner_handle = nested.common.handle;
         nested.attributes.push(attribute);
-        document.add_entity(EntityType::Insert(nested)).unwrap();
+        document.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
 
         // The helper's block member list now contains the line and nested
         // INSERT.  The source nested record remains untouched after EXPLODE.
         insert.common.owner_handle = document.header.model_space_block_handle;
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         let output = parts
             .iter()
             .find_map(|part| match part {
@@ -825,7 +905,7 @@ mod tests {
             document.block_records.add(record).unwrap();
             let mut marker = Block::new("CHILD", Vector3::ZERO);
             marker.common.owner_handle = owner;
-            let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+            let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
             document
                 .block_records
                 .get_mut("CHILD")
@@ -843,7 +923,7 @@ mod tests {
             document.block_records.add(record).unwrap();
             let mut marker = Block::new("PARENT", Vector3::ZERO);
             marker.common.owner_handle = owner;
-            let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+            let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
             document
                 .block_records
                 .get_mut("PARENT")
@@ -854,10 +934,10 @@ mod tests {
         let mut nested =
             Insert::new("CHILD", Vector3::ZERO).with_rotation(std::f64::consts::FRAC_PI_4);
         nested.common.owner_handle = parent_owner;
-        document.add_entity(EntityType::Insert(nested)).unwrap();
+        document.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
         let mut outer = Insert::new("PARENT", Vector3::ZERO).with_scale(2.0, 1.0, 1.0);
         outer.common.owner_handle = document.header.model_space_block_handle;
-        let parts = document.explode_entity(&EntityType::Insert(outer));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(outer)));
         let fallback = parts
             .iter()
             .find_map(|part| match part {
@@ -881,7 +961,7 @@ mod tests {
         document.block_records.add(record).unwrap();
         let mut marker = Block::new("MODEL", Vector3::ZERO);
         marker.common.owner_handle = owner;
-        let marker_handle = document.add_entity(EntityType::Block(marker)).unwrap();
+        let marker_handle = document.add_entity(EntityType::Block(Box::new(marker))).unwrap();
         document
             .block_records
             .get_mut("MODEL")
@@ -889,14 +969,14 @@ mod tests {
             .block_entity_handle = marker_handle;
         let mut solid = crate::entities::Solid3D::new();
         solid.common.owner_handle = owner;
-        document.add_entity(EntityType::Solid3D(solid)).unwrap();
+        document.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
         let mut line = Line::from_points(Vector3::ZERO, Vector3::new(1.0, 0.0, 0.0));
         line.common.owner_handle = owner;
         document.add_entity(EntityType::Line(line)).unwrap();
 
         let mut insert = Insert::new("MODEL", Vector3::ZERO).with_scale(2.0, 1.0, 1.0);
         insert.common.owner_handle = document.header.model_space_block_handle;
-        let parts = document.explode_entity(&EntityType::Insert(insert));
+        let parts = document.explode_entity(&EntityType::Insert(Box::new(insert)));
         assert!(parts.iter().any(|part| matches!(part, EntityType::Line(_))));
         let fallback = parts
             .iter()

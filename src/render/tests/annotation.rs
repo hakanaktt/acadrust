@@ -103,10 +103,10 @@ fn frame_document(text: &str) -> CadDocument {
     style.dimscale = 1.0;
     style.dimclrd = 1;
     style.dimclrt = 3;
-    doc.add_entity(EntityType::Tolerance(Tolerance::with_text(
+    doc.add_entity(EntityType::Tolerance(Box::new(Tolerance::with_text(
         Vector3::new(10.0, 20.0, 0.0),
         text,
-    )))
+    ))))
     .unwrap();
     doc
 }
@@ -210,7 +210,7 @@ fn tolerance_frame_turns_with_its_direction() {
     style.dimscale = 1.0;
     let mut tolerance = Tolerance::with_text(Vector3::ZERO, "A");
     tolerance.direction = Vector3::UNIT_Y;
-    doc.add_entity(EntityType::Tolerance(tolerance)).unwrap();
+    doc.add_entity(EntityType::Tolerance(Box::new(tolerance))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     // The frame's left end, across the direction, through the insertion point.
     assert!(has_segment(&scene, (-1.5, 0.0), (1.5, 0.0)));
@@ -285,7 +285,7 @@ fn mline_draws_every_style_element_at_its_offset() {
     mline.justification = MLineJustification::Bottom;
     mline.scale_factor = 2.0;
     mline.close();
-    doc.add_entity(EntityType::MLine(mline)).unwrap();
+    doc.add_entity(EntityType::MLine(Box::new(mline))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
@@ -323,7 +323,7 @@ fn mline_caps_joints_and_fill_follow_the_style() {
     style.fill_color = Color::GREEN;
     let style = add_mline_style(&mut doc, style);
     let mline = mline_of(style, "CAPS", 2, &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]);
-    doc.add_entity(EntityType::MLine(mline)).unwrap();
+    doc.add_entity(EntityType::MLine(Box::new(mline))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     // The two elements, mitered at the corner.
@@ -365,7 +365,7 @@ fn mline_stored_segment_parameters_place_and_break_the_elements() {
     mline.vertices[0].segments[1].parameters = vec![-1.0, 1.0];
     mline.vertices[1].segments[0].parameters = vec![0.0, 0.0];
     mline.vertices[1].segments[1].parameters = vec![-1.0, 0.0];
-    doc.add_entity(EntityType::MLine(mline)).unwrap();
+    doc.add_entity(EntityType::MLine(Box::new(mline))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     assert!(has_segment(&scene, (0.0, 0.0), (2.0, 0.0)));
@@ -385,7 +385,7 @@ fn mline_element_takes_its_own_linetype() {
     style.add_element(MLineStyleElement::full(-0.5, Color::ByLayer, "DASHED"));
     let style = add_mline_style(&mut doc, style);
     let mline = mline_of(style, "DASH", 2, &[(0.0, 0.0), (10.0, 0.0)]);
-    doc.add_entity(EntityType::MLine(mline)).unwrap();
+    doc.add_entity(EntityType::MLine(Box::new(mline))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     assert!(
@@ -414,7 +414,7 @@ fn tolerance_without_a_style_takes_the_sizes_its_record_stores() {
         tolerance.dimension_style_name = "MISSING".to_string();
         tolerance.text_height = height;
         tolerance.dimension_gap = gap;
-        doc.add_entity(EntityType::Tolerance(tolerance)).unwrap();
+        doc.add_entity(EntityType::Tolerance(Box::new(tolerance))).unwrap();
         compile(&doc, &CompileOptions::default())
     };
     let stored = frame(2.0, 0.5);
@@ -490,11 +490,11 @@ fn leader_dot_arrowhead_is_a_dot_of_dimasz() {
     style.dimasz = 2.0;
     style.dimscale = 1.5;
     style.dimldrblk = dot;
-    doc.add_entity(EntityType::Leader(leader_of(&[
+    doc.add_entity(EntityType::Leader(Box::new(leader_of(&[
         (0.0, 0.0, 0.0),
         (20.0, 0.0, 0.0),
         (30.0, 10.0, 0.0),
-    ])))
+    ]))))
     .unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
@@ -535,7 +535,7 @@ fn leader_takes_the_arrowhead_its_own_overrides_name() {
         .common
         .extended_data
         .add_record(handle_overrides(&[(341, dot)]));
-    doc.add_entity(EntityType::Leader(leader)).unwrap();
+    doc.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     // A dot DIMASZ across is centred on the tip: it reaches behind it,
     // where the arrow has nothing.
@@ -549,11 +549,11 @@ fn leader_arrow_is_dimasz_long_and_left_out_on_a_short_first_segment() {
         let style = standard_dimstyle(&mut doc);
         style.dimasz = 2.0;
         style.dimscale = 1.0;
-        doc.add_entity(EntityType::Leader(leader_of(&[
+        doc.add_entity(EntityType::Leader(Box::new(leader_of(&[
             (0.0, 0.0, 0.0),
             (first, 0.0, 0.0),
             (first + 5.0, 5.0, 0.0),
-        ])))
+        ]))))
         .unwrap();
         compile(&doc, &CompileOptions::default())
     };
@@ -585,7 +585,7 @@ fn leader_hook_line_runs_one_arrow_toward_the_annotation() {
     style.dimscale = 1.0;
     let mut leader = leader_of(&[(0.0, 0.0, 0.0), (10.0, 10.0, 0.0)]);
     leader.hookline_enabled = true;
-    doc.add_entity(EntityType::Leader(leader)).unwrap();
+    doc.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     // The last vertex is where the hook ends: the leader's last segment
     // runs to one arrow before it, and nothing is drawn past it.
@@ -601,7 +601,7 @@ fn spline_leader_passes_through_its_vertices_and_keeps_its_elevation() {
     let mut leader = leader_of(&[(0.0, 0.0, 5.0), (10.0, 10.0, 5.0), (20.0, 10.0, 5.0)]);
     leader.path_type = LeaderPathType::Spline;
     leader.arrow_enabled = false;
-    doc.add_entity(EntityType::Leader(leader)).unwrap();
+    doc.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(!scene.strokes.is_empty());
     for (x, y) in [(0.0, 0.0), (10.0, 10.0), (20.0, 10.0)] {
@@ -652,7 +652,7 @@ fn mleader_block_content_is_inserted_with_its_attribute_values() {
         .with_height(0.5);
     definition.common.owner_handle = block;
     let definition = doc
-        .add_entity(EntityType::AttributeDefinition(definition))
+        .add_entity(EntityType::AttributeDefinition(Box::new(definition)))
         .unwrap();
 
     let mut leader = callout(MultiLeaderBuilder::new().block(block, Vector3::new(14.0, 10.0, 0.0)));

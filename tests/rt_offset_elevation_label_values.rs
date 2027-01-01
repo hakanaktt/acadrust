@@ -1,7 +1,7 @@
 //! The captured values edit (the appcheck8-probe lane's oel series,
 //! stages `P0_oel_0.dwg` → `P1_oel_1.dwg`): opening P0 and setting the
 //! three labels' offset and elevation through
-//! [`set_offset_elevation_label_values`](acadrust::classes::civil::set_offset_elevation_label_values)
+//! [`set_offset_elevation_label_values`](acadrust::classes::aec::civil::set_offset_elevation_label_values)
 //! — label `0x1F61` to offset 2.0 / elevation 100.0, `0x1F67` to
 //! 2.5 / 100.125 and `0x1F68` to -1.0 / 99.5, the application's own
 //! walked numbers (`oel_P1_walk_after.txt`) — leaves each edited
@@ -22,7 +22,8 @@
 //! capture's `MANIFEST.md5` before anything is compared, and the
 //! rebuilt drawing is round-tripped through `OEL_WORK_DIR`. Skipped
 //! without `OEL_CAP_DIR`.
-use acadrust::classes::civil::set_offset_elevation_label_values;
+#![cfg(feature = "civil")]
+use acadrust::classes::aec::civil::set_offset_elevation_label_values;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::DwgReader;
@@ -46,7 +47,7 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
+fn aec_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => Some(&x.data),
         _ => None,
@@ -55,8 +56,8 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
 
 /// The handle's raw record bytes (entities).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
-    match arch_of(doc, handle) {
-        Some(ExtendedEntityData::Arch(a)) => a.raw_dwg_data.clone(),
+    match aec_of(doc, handle) {
+        Some(ExtendedEntityData::Civil(a)) => a.raw_dwg_data.clone(),
         _ => None,
     }
 }
@@ -65,7 +66,7 @@ fn label_handles(doc: &CadDocument) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -105,7 +106,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -185,8 +186,8 @@ fn the_captured_values_edit_rebuilds_the_application_s_records() {
 
     // The typed reads carry the walked numbers.
     for (h, offset, elevation) in EDITS {
-        match arch_of(&doc, h) {
-            Some(ExtendedEntityData::Arch(a)) => {
+        match aec_of(&doc, h) {
+            Some(ExtendedEntityData::Civil(a)) => {
                 let typed = a.offset_elevation_label().expect("the edited record decodes");
                 assert_eq!(typed.offset, offset, "label {h:X}: the offset is the walked number");
                 assert_eq!(typed.elevation, elevation, "label {h:X}: the elevation is the walked number");
@@ -231,8 +232,8 @@ fn the_captured_values_edit_rebuilds_the_application_s_records() {
     std::fs::remove_file(&rt_path).unwrap();
     assert_eq!(label_handles(&back), theirs, "the round trip keeps the label set");
     for (h, offset, elevation) in EDITS {
-        match arch_of(&back, h) {
-            Some(ExtendedEntityData::Arch(a)) => {
+        match aec_of(&back, h) {
+            Some(ExtendedEntityData::Civil(a)) => {
                 let typed = a.offset_elevation_label().expect("the round-tripped record decodes");
                 assert_eq!(typed.offset, offset, "label {h:X}: the offset survives the save");
                 assert_eq!(typed.elevation, elevation, "label {h:X}: the elevation survives the save");

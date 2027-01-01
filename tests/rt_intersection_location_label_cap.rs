@@ -25,8 +25,9 @@
 //! gap (LABEL_CRUD row 3), unchanged here.
 //!
 //! Skipped without `LB75_CAP_DIR`.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::create::add_intersection_location_label;
+use acadrust::classes::aec::civil::create::add_intersection_location_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -112,7 +113,7 @@ fn ents(doc: &CadDocument) -> BTreeMap<u64, Ent> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some((
+                ExtendedEntityData::Civil(a) => Some((
                     x.common.handle.value(),
                     Ent {
                         dxf: a.dxf_name.clone(),
@@ -140,8 +141,8 @@ fn census(doc: &CadDocument) -> (BTreeMap<String, usize>, BTreeMap<String, usize
     }
     let mut o = BTreeMap::new();
     #[expect(clippy::iter_over_hash_type, reason = "the counts do not depend on order")]
-    for (_h, obj) in &doc.objects {
-        if let ObjectType::Arch(a) = obj {
+    for obj in doc.objects.values() {
+        if let ObjectType::Civil(a) = obj {
             *o.entry(a.dxf_name.clone()).or_default() += 1;
         }
     }

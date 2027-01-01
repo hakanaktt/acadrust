@@ -54,7 +54,7 @@ fn multiline_definition_protects_embedded_handles_without_changing_content() {
         .reactors
         .push(Handle::new(high));
     let handle = document
-        .add_entity(EntityType::AttributeDefinition(value))
+        .add_entity(EntityType::AttributeDefinition(Box::new(value)))
         .unwrap();
     let before = document.get_entity(handle).unwrap().clone();
     assert!(
@@ -85,10 +85,10 @@ fn standalone_and_inline_multiline_attributes_protect_their_embedded_carriers() 
         if inline {
             let mut insert = Insert::new("B", Vector3::ZERO);
             insert.attributes.push(value);
-            document.add_entity(EntityType::Insert(insert)).unwrap();
+            document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
         } else {
             document
-                .add_entity(EntityType::AttributeEntity(value))
+                .add_entity(EntityType::AttributeEntity(Box::new(value)))
                 .unwrap();
         }
         assert!(
@@ -116,7 +116,7 @@ fn raw_or_field_backings_inside_multiline_text_still_refuse_atomically() {
             _ => panic!("the regression constructs only four carrier cases"),
         }
         document
-            .add_entity(EntityType::AttributeDefinition(value))
+            .add_entity(EntityType::AttributeDefinition(Box::new(value)))
             .unwrap();
         assert_refused_without_mutation(document);
     }
@@ -130,7 +130,7 @@ fn embedded_numeric_identity_is_protected_without_becoming_a_separate_record() {
     value.mtext_flag = MTextFlag::ConstantMultiLine;
     value.embedded_mtext.as_mut().unwrap().common.handle = Handle::new(high);
     document
-        .add_entity(EntityType::AttributeDefinition(value))
+        .add_entity(EntityType::AttributeDefinition(Box::new(value)))
         .unwrap();
     assert!(
         document

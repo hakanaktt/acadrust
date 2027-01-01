@@ -104,6 +104,9 @@ fn plan_range(
     let end = start
         .checked_add(width)
         .ok_or(HandleReservationError::Exhausted)?;
+    if (start..end).contains(&Handle::RESERVED) {
+        return Err(HandleReservationError::Exhausted);
+    }
     Ok(HandleReservation { start, end, count })
 }
 
@@ -150,6 +153,18 @@ mod tests {
         assert_eq!(r.end, u64::MAX);
         plan_range(r.end, r.end, 0, 1).unwrap_err();
         assert_eq!(plan_range(0, 0, 0, 1).unwrap().get(0).unwrap().value(), 1);
+    }
+
+    /// A range is consecutive numbers, and each must be a handle's value.
+    #[test]
+    fn a_range_does_not_cover_the_value_no_handle_holds() {
+        let reserved = Handle::RESERVED;
+        plan_range(reserved - 2, 1, 0, 3).unwrap_err();
+        plan_range(reserved, 1, 0, 1).unwrap_err();
+        let below = plan_range(reserved - 2, 1, 0, 2).unwrap();
+        assert!(below.into_iter().map(|handle| handle.value()).eq([reserved - 2, reserved - 1]));
+        let above = plan_range(1, 1, reserved, 2).unwrap();
+        assert!(above.into_iter().map(|handle| handle.value()).eq([reserved + 1, reserved + 2]));
     }
 
     #[test]

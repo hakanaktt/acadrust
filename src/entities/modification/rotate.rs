@@ -200,8 +200,10 @@ mod tests {
         let mut light = Light::new();
         light.position = Vector3::new(3.0, 2.0, 1.0);
         light.target = Vector3::new(4.0, 2.0, 1.0);
-        let mut photometric = LightPhotometricData::default();
-        photometric.web_rotation = Vector3::UNIT_X;
+        let photometric = LightPhotometricData {
+            web_rotation: Vector3::UNIT_X,
+            ..LightPhotometricData::default()
+        };
         light.photometric_data = Some(photometric);
         let mut entity = EntityType::Light(Box::new(light));
         entity.rotate(Vector3::new(2.0, 2.0, 0.0), FRAC_PI_2);
@@ -225,7 +227,7 @@ mod tests {
             ..SectionSymbolPoint::new()
         });
         section.sync_display_fields();
-        let mut entity = EntityType::SectionSymbol(section);
+        let mut entity = EntityType::SectionSymbol(Box::new(section));
         entity.rotate(Vector3::ZERO, FRAC_PI_2);
         let EntityType::SectionSymbol(section) = entity else {
             panic!("expected EntityType::SectionSymbol")
@@ -241,7 +243,7 @@ mod tests {
         border.min = [1.0, 0.0];
         border.max = [3.0, 2.0];
         border.center = [2.0, 1.0];
-        let mut entity = EntityType::ViewBorder(border);
+        let mut entity = EntityType::ViewBorder(Box::new(border));
         entity.rotate(Vector3::ZERO, FRAC_PI_2);
         let EntityType::ViewBorder(border) = entity else {
             panic!("expected EntityType::ViewBorder")
@@ -257,7 +259,7 @@ mod tests {
     fn rotation_preserves_unknown_payload() {
         let mut unknown = UnknownEntity::new("CUSTOM_GEOMETRY");
         unknown.raw_dwg_data = Some(vec![1, 2, 3]);
-        let mut entity = EntityType::Unknown(unknown);
+        let mut entity = EntityType::Unknown(Box::new(unknown));
         let original = entity.clone();
         entity.rotate_about_axis(Vector3::new(1.0, 2.0, 3.0), Vector3::UNIT_X, FRAC_PI_2);
         assert_eq!(entity, original);

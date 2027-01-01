@@ -24,8 +24,10 @@ use std::fmt::Write;
 /// valid in MTEXT. MTEXT uses `\L`/`\l`, `\O`/`\o`, `\K`/`\k` instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum SpecialChar {
     /// Degree symbol (°) — `%%d`
+    #[default]
     Degree,
     /// Plus-minus symbol (±) — `%%p`
     PlusMinus,
@@ -68,11 +70,6 @@ impl SpecialChar {
     }
 }
 
-impl Default for SpecialChar {
-    fn default() -> Self {
-        SpecialChar::Degree
-    }
-}
 
 // ============================================================================
 // Stroke Flags (Underline, Overline, Strikethrough)
@@ -426,8 +423,10 @@ impl core::fmt::Display for TabStop {
 /// Represents an ACAD Color Index (ACI) color, true-color RGB, or ByLayer/ByBlock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub enum MTextColor {
     /// No color specified (inherits from entity or parent)
+    #[default]
     None,
     /// ACAD Color Index (1–255)
     Index(u16),
@@ -439,11 +438,6 @@ pub enum MTextColor {
     ByBlock,
 }
 
-impl Default for MTextColor {
-    fn default() -> Self {
-        MTextColor::None
-    }
-}
 
 impl MTextColor {
     /// Create from an ACI index (0–256).
@@ -1463,8 +1457,10 @@ mod tests {
         let props = SpanProperties::default();
         assert!(props.is_empty());
 
-        let mut props = SpanProperties::default();
-        props.color = Some(MTextColor::Index(1));
+        let props = SpanProperties {
+            color: Some(MTextColor::Index(1)),
+            ..SpanProperties::default()
+        };
         assert!(!props.is_empty());
 
         let mut props = SpanProperties::default();
@@ -1475,9 +1471,11 @@ mod tests {
     #[test]
     fn test_span_properties_merge() {
         let mut props = SpanProperties::default();
-        let mut other = SpanProperties::default();
-        other.color = Some(MTextColor::Index(3));
-        other.height = Some(MTextScalar::Absolute(0.5));
+        let mut other = SpanProperties {
+            color: Some(MTextColor::Index(3)),
+            height: Some(MTextScalar::Absolute(0.5)),
+            ..SpanProperties::default()
+        };
         other.set_underline(true);
 
         props.merge(&other);
@@ -1502,8 +1500,10 @@ mod tests {
         let mut doc = MTextDocument::new();
         let mut para = MTextParagraph::new();
 
-        let mut props = SpanProperties::default();
-        props.color = Some(MTextColor::Index(1));
+        let props = SpanProperties {
+            color: Some(MTextColor::Index(1)),
+            ..SpanProperties::default()
+        };
         para.push_span(MTextSpan::new("Red", props));
 
         para.push_span(MTextSpan::plain(" Normal"));
@@ -1536,8 +1536,10 @@ mod tests {
     #[test]
     fn test_serialize_preserves_same_color_across_paragraphs() {
         let mut doc = MTextDocument::new();
-        let mut props = SpanProperties::default();
-        props.color = Some(MTextColor::Index(1));
+        let props = SpanProperties {
+            color: Some(MTextColor::Index(1)),
+            ..SpanProperties::default()
+        };
 
         let mut para1 = MTextParagraph::new();
         para1.push_span(MTextSpan::new("First", props.clone()));
@@ -1567,14 +1569,18 @@ mod tests {
     fn test_serialize_color_change_between_paragraphs() {
         let mut doc = MTextDocument::new();
 
-        let mut props1 = SpanProperties::default();
-        props1.color = Some(MTextColor::Index(1));
+        let props1 = SpanProperties {
+            color: Some(MTextColor::Index(1)),
+            ..SpanProperties::default()
+        };
         let mut para1 = MTextParagraph::new();
         para1.push_span(MTextSpan::new("Red", props1));
         doc.push_paragraph(para1);
 
-        let mut props2 = SpanProperties::default();
-        props2.color = Some(MTextColor::Index(5));
+        let props2 = SpanProperties {
+            color: Some(MTextColor::Index(5)),
+            ..SpanProperties::default()
+        };
         let mut para2 = MTextParagraph::new();
         para2.push_span(MTextSpan::new("Blue", props2));
         doc.push_paragraph(para2);

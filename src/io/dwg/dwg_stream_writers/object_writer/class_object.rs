@@ -401,6 +401,26 @@ impl DwgObjectWriter<'_> {
                 // lets the host rebuild it from the semantic object list.
                 self.writer.write_bit_long(0);
             }
+            ClassObjectData::VisualLispData(value) => {
+                let text = self.writer.encode_legacy_text(&value.text);
+                self.writer.write_bit_long(value.flags);
+                self.writer.write_bit_long(text.len() as i32);
+                self.writer.write_bit_long(value.values.len() as i32);
+                for value in &value.values {
+                    match value {
+                        VisualLispValue::Object(handle) => {
+                            self.writer.write_byte(1);
+                            self.writer
+                                .write_handle(DwgReferenceType::HardPointer, handle.value());
+                        }
+                        VisualLispValue::Real(real) => {
+                            self.writer.write_byte(2);
+                            self.writer.write_bit_double(*real);
+                        }
+                    }
+                }
+                self.writer.write_bytes(&text);
+            }
             ClassObjectData::LayerFilter(value) => {
                 self.writer.write_bit_long(value.names.len() as i32);
                 for name in &value.names {
@@ -422,7 +442,10 @@ impl DwgObjectWriter<'_> {
             ClassObjectData::VbaProject(value) => {
                 let data = value.storage.encode();
                 self.writer.write_bit_long(data.len() as i32);
-                self.writer.write_bytes(&data);
+                // From R2004 on the bytes are in the AcDb:VBAProject section.
+                if !self.version.r2004_plus() {
+                    self.writer.write_bytes(&data);
+                }
             }
             ClassObjectData::SectionManager(value) => {
                 self.writer.write_bit(value.is_live);

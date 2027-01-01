@@ -96,7 +96,7 @@ fn nested_document(version: DxfVersion) -> CadDocument {
                 (index == 0 || explicit_handles).then_some(existing);
             insert.attributes.push(attribute);
         }
-        document.add_entity(EntityType::Insert(insert)).unwrap();
+        document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     }
     document
 }

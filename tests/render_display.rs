@@ -133,7 +133,7 @@ fn document_with_material() -> (CadDocument, Handle) {
     face.common.color = Color::Index(1);
     face.common.material_flags = 3;
     face.common.material_handle = Some(handle);
-    let face = doc.add_entity(EntityType::Face3D(face)).unwrap();
+    let face = doc.add_entity(EntityType::Face3D(Box::new(face))).unwrap();
     (doc, face)
 }
 

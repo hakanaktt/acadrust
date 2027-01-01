@@ -195,7 +195,7 @@ fn field_diff(orig: &str, rt: &str) -> Vec<String> {
 
 fn print_document_summary(label: &str, doc: &CadDocument) {
     println!("╔══════════════════════════════════════════════════════════════╗");
-    println!("║  {}  ║", format!("{:<56}", label));
+    println!("║  {:<56}  ║", label);
     println!("╠══════════════════════════════════════════════════════════════╣");
     println!("║  Version:    {:?}", doc.version);
     println!("║  Entities:   {}", doc.entity_count());
@@ -781,7 +781,7 @@ fn deep_polyface_mesh(orig: &CadDocument, rt: &CadDocument) {
         .entities()
         .filter_map(|e| {
             if let EntityType::PolyfaceMesh(m) = e {
-                Some(m)
+                Some(m.as_ref())
             } else {
                 None
             }
@@ -791,7 +791,7 @@ fn deep_polyface_mesh(orig: &CadDocument, rt: &CadDocument) {
         .entities()
         .filter_map(|e| {
             if let EntityType::PolyfaceMesh(m) = e {
-                Some(m)
+                Some(m.as_ref())
             } else {
                 None
             }

@@ -27,7 +27,7 @@ fn tagged_reference(version: DxfVersion, array: bool) -> (CadDocument, Handle) {
         .push(doc.add_entity(EntityType::Circle(circle)).unwrap());
     let definition = AttributeDefinition::new("TAG".into(), "Tag".into(), "default".into());
     record.entity_handles.push(
-        doc.add_entity(EntityType::AttributeDefinition(definition))
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(definition)))
             .unwrap(),
     );
     doc.block_records.add(record).unwrap();
@@ -39,7 +39,7 @@ fn tagged_reference(version: DxfVersion, array: bool) -> (CadDocument, Handle) {
     insert
         .attributes
         .push(AttributeEntity::simple("TAG", "value"));
-    let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     (doc, handle)
 }
 
@@ -51,7 +51,7 @@ fn dwg_roundtrip(doc: &CadDocument, handle: Handle) -> Insert {
     let Some(EntityType::Insert(insert)) = read.get_entity(handle) else {
         panic!("{:?}: the block reference is missing", doc.version);
     };
-    insert.clone()
+    insert.as_ref().clone()
 }
 
 #[test]

@@ -59,12 +59,12 @@ fn kinds() -> Vec<(&'static str, EntityType)> {
         ),
         (
             "3DFACE",
-            EntityType::Face3D(Face3D::new(
+            EntityType::Face3D(Box::new(Face3D::new(
                 Vector3::new(0.0, 0.0, 0.0),
                 Vector3::new(4.0, 0.0, 0.0),
                 Vector3::new(4.0, 4.0, 0.0),
                 Vector3::new(0.0, 4.0, 0.0),
-            )),
+            ))),
         ),
         (
             "LWPOLYLINE",

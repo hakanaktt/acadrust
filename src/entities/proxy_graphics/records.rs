@@ -217,7 +217,7 @@ impl Input<'_> {
             }
             units.push(unit);
         }
-        while self.offset % 4 != 0 {
+        while !self.offset.is_multiple_of(4) {
             // Alignment bytes in CAD-authored records can contain arbitrary
             // allocator residue. They are not characters or source semantics.
             self.bytes::<1>()?;
@@ -238,7 +238,7 @@ impl Input<'_> {
             }
             bytes.push(byte);
         }
-        while self.offset % 4 != 0 {
+        while !self.offset.is_multiple_of(4) {
             self.bytes::<1>()?;
         }
         Ok(bytes)
@@ -517,7 +517,7 @@ fn text(output: &mut Vec<u8>, value: &str) -> Option<()> {
     for unit in value.encode_utf16().chain(std::iter::once(0)) {
         output.extend_from_slice(&unit.to_le_bytes());
     }
-    while output.len() % 4 != 0 {
+    while !output.len().is_multiple_of(4) {
         output.push(0);
     }
     Some(())
@@ -529,7 +529,7 @@ fn byte_text(output: &mut Vec<u8>, value: &[u8]) -> Option<()> {
     }
     output.extend_from_slice(value);
     output.push(0);
-    while output.len() % 4 != 0 {
+    while !output.len().is_multiple_of(4) {
         output.push(0);
     }
     Some(())

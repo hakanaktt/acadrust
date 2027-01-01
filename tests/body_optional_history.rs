@@ -52,7 +52,7 @@ fn r2007_body_accepts_absent_history_but_rejects_a_truncated_handle() {
         entity.dwg_type_code = 39;
         entity.raw_dwg_data = Some(raw);
         entity.dwg_source_version = Some(version);
-        doc.add_entity(EntityType::Unknown(entity)).unwrap();
+        doc.add_entity(EntityType::Unknown(Box::new(entity))).unwrap();
         let bytes = DwgWriter::write_to_vec(&doc).unwrap();
         let result = DwgReader::from_stream(Cursor::new(bytes)).read();
         if history == 2 {

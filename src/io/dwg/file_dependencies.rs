@@ -36,16 +36,16 @@ impl<'a> Reader<'a> {
             // Lengths count bytes, not characters.
             let wide = !data.is_empty()
                 && data.len() % 4 == 0
-                && data.chunks_exact(4).all(|b| b[2] == 0 && b[3] == 0);
+                && data.as_chunks::<4>().0.iter().all(|b| b[2] == 0 && b[3] == 0);
             let units = if wide {
-                data.chunks_exact(4)
+                data.as_chunks::<4>().0.iter()
                     .map(|b| u16::from_le_bytes([b[0], b[1]]))
                     .collect::<Vec<_>>()
             } else {
                 if data.len() % 2 != 0 {
                     return Err(invalid("odd Unicode byte length"));
                 }
-                data.chunks_exact(2)
+                data.as_chunks::<2>().0.iter()
                     .map(|b| u16::from_le_bytes([b[0], b[1]]))
                     .collect()
             };

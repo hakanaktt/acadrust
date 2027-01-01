@@ -20,10 +20,10 @@ fn doc_with(text: &str, page: &str, version: DxfVersion) -> CadDocument {
     let mut doc = CadDocument::with_version(version);
     doc.header.code_page = page.to_string();
     doc.header.dim_post = text.to_string();
-    doc.add_entity(EntityType::Text(Text::with_value(
+    doc.add_entity(EntityType::Text(Box::new(Text::with_value(
         text,
         Vector3::new(0.0, 0.0, 0.0),
-    )))
+    ))))
     .unwrap();
     doc
 }

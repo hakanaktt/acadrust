@@ -13,9 +13,10 @@
 //! (equal stations) writes the application's kind-5 offset-sampled form;
 //! its section pins the same way, save the two link words at the one
 //! sub-tolerance joint the application keeps linked across.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
-use acadrust::classes::civil::{add_alignment, add_surface_profile, add_surface_profile_with_chain, add_tin_surface, ensure_civil};
+use acadrust::classes::ToolsetEntity;
+use acadrust::classes::aec::civil::{add_alignment, add_surface_profile, add_surface_profile_with_chain, add_tin_surface, ensure_civil};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::{DxfVersion, Handle, Vector2};
@@ -24,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -33,7 +34,7 @@ mod engine_support {
 }
 
 fn surface_engine() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
 }
 
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
@@ -46,10 +47,10 @@ fn drawing() -> CadDocument {
     doc
 }
 
-fn arch(doc: &CadDocument, h: Handle) -> ArchEntityData {
+fn arch(doc: &CadDocument, h: Handle) -> ToolsetEntity {
     match doc.get_entity(h) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("not an arch entity"),
         },
         _ => panic!("entity missing"),
@@ -158,7 +159,7 @@ fn the_captured_chain_round_trips_through_the_writer() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) if x.common.handle.value() == 0xd13 => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(a.profile_surface_chain()),
+                ExtendedEntityData::Civil(a) => Some(a.profile_surface_chain()),
                 _ => None,
             },
             _ => None,
@@ -247,7 +248,7 @@ fn the_captured_offset_chain_round_trips_through_the_writer() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(a.profile_surface_chain()),
+                ExtendedEntityData::Civil(a) => Some(a.profile_surface_chain()),
                 _ => None,
             },
             _ => None,

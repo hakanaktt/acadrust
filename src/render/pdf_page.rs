@@ -78,7 +78,7 @@ const MAX_OPERATORS: usize = 8_000_000;
 const MAX_WORK_BYTES: usize = 256 << 20;
 /// Most pixels of the pictures placed on one page: four pictures of the
 /// largest size that is read, 256 MiB as RGBA.
-const MAX_IMAGE_PIXELS: u64 = 4 * super::bitmap::MAX_PIXELS;
+const MAX_IMAGE_PIXELS: u64 = 4 * super::MAX_PIXELS;
 /// What one placement of a picture counts at least against
 /// [`MAX_IMAGE_PIXELS`], so that a page places 65,536 pictures at most.
 const MIN_PLACEMENT_PIXELS: u64 = 1024;
@@ -128,8 +128,8 @@ impl PdfPicture {
             Self::Rgba { width, height, .. } => u64::from(*width) * u64::from(*height),
             Self::Encoded(data) => jpeg_pixels(data)
                 .filter(|pixels| *pixels > 0)
-                .map_or(super::bitmap::MAX_PIXELS, |pixels| {
-                    pixels.min(super::bitmap::MAX_PIXELS)
+                .map_or(super::MAX_PIXELS, |pixels| {
+                    pixels.min(super::MAX_PIXELS)
                 }),
         }
     }
@@ -1421,12 +1421,21 @@ struct Path {
     subpaths: Vec<Vec<(f64, f64)>>,
     /// The current point in user space, for `v`.
     cursor: (f64, f64),
+    /// Closing a subpath puts the cursor back at its start. A following
+    /// line or curve starts a fresh subpath from that point.
+    start: (f64, f64),
+    closed: bool,
     /// A clip the next painting operator sets: `true` for even-odd.
     clip: Option<bool>,
 }
 
 impl Path {
     fn current(&mut self) -> Option<&mut Vec<(f64, f64)>> {
+        if self.closed {
+            let first = *self.subpaths.last()?.first()?;
+            self.subpaths.push(vec![first]);
+            self.closed = false;
+        }
         self.subpaths.last_mut()
     }
 }
@@ -1533,6 +1542,8 @@ impl Interpreter<'_, '_> {
                     if let Some(&[x, y]) = take(2) {
                         path.subpaths.push(vec![apply(&state.ctm, (x, y))]);
                         path.cursor = (x, y);
+                        path.start = path.cursor;
+                        path.closed = false;
                         self.points += 1;
                     }
                 }
@@ -1597,6 +1608,8 @@ impl Interpreter<'_, '_> {
                             corner(0.0, 0.0),
                         ]);
                         path.cursor = (x, y);
+                        path.start = path.cursor;
+                        path.closed = true;
                         self.points += 4;
                     }
                 }
@@ -2067,7 +2080,7 @@ fn image_layout(dict: &Dict) -> Option<ImageLayout> {
             .map(|value| value as usize)
     };
     let (width, height) = (size("Width")?, size("Height")?);
-    if (width as u64) * (height as u64) > super::bitmap::MAX_PIXELS {
+    if (width as u64) * (height as u64) > super::MAX_PIXELS {
         return None;
     }
     let mask = matches!(lookup(dict, "ImageMask"), Some(Obj::Bool(true)));
@@ -2097,11 +2110,13 @@ fn image_layout(dict: &Dict) -> Option<ImageLayout> {
 }
 
 fn close(path: &mut Path) {
-    if let Some(subpath) = path.current() {
+    if let Some(subpath) = path.subpaths.last_mut() {
         if let Some(first) = subpath.first().copied() {
             if subpath.last() != Some(&first) {
                 subpath.push(first);
             }
+            path.cursor = path.start;
+            path.closed = true;
         }
     }
 }
@@ -3021,7 +3036,7 @@ pub(crate) mod tests {
         assert_eq!(jpeg_pixels(&[]), None);
         assert_eq!(
             PdfPicture::Encoded(vec![0xFF, 0xD8, 0xFF, 0xD9]).pixels(),
-            crate::render::bitmap::MAX_PIXELS
+            crate::render::MAX_PIXELS
         );
     }
 
@@ -3075,5 +3090,38 @@ pub(crate) mod tests {
         let (vectors, spent) = interpret(&one_page(&content, "", |_| {}), 0).unwrap();
         assert!(vectors.truncated);
         assert_eq!(spent.points, MAX_POINTS + 1);
+    }
+
+    /// The strokes of a content stream.
+    fn strokes(stream: &str) -> Vec<Vec<(f64, f64)>> {
+        page(stream.as_bytes()).strokes.into_iter().map(|stroke| stroke.points).collect()
+    }
+
+    #[test]
+    fn a_line_after_a_rectangle_or_a_closed_path_starts_where_that_began() {
+        let after_rectangle = strokes("5 5 10 10 re 0 0 l S");
+        assert_eq!(after_rectangle.len(), 2);
+        assert_eq!(after_rectangle[1], [(5.0, 5.0), (0.0, 0.0)]);
+        let after_close = strokes("1 1 m 4 1 l 4 4 l h 0 0 l S");
+        assert_eq!(after_close, [vec![(1.0, 1.0), (4.0, 1.0), (4.0, 4.0), (1.0, 1.0)], vec![(1.0, 1.0), (0.0, 0.0)]]);
+        // The point of an `m` nothing was drawn from is dropped.
+        assert_eq!(strokes("9 9 m 5 5 10 10 re 0 0 l S")[1], [(5.0, 5.0), (0.0, 0.0)]);
+    }
+
+    #[test]
+    fn a_curve_goes_on_from_the_placed_end_of_the_one_before_it() {
+        // Two straight curves in a row under a doubling, moving matrix.
+        let drawn = strokes("2 0 0 2 100 0 cm 0 0 m 1 0 2 0 3 0 c 4 0 5 0 6 0 c S");
+        let [curve] = &drawn[..] else { panic!("{drawn:?}") };
+        assert_eq!((curve[CURVE_STEPS], curve[2 * CURVE_STEPS]), ((106.0, 0.0), (112.0, 0.0)));
+        assert!(curve.windows(2).all(|p| p[0].0 < p[1].0), "{curve:?}");
+    }
+
+    #[test]
+    fn curves_with_one_control_point_left_out_are_read() {
+        let full = strokes("0 0 m 0 0 2 4 6 0 c S");
+        assert_eq!(strokes("0 0 m 2 4 6 0 v S"), full);
+        let full = strokes("0 0 m 2 4 6 0 6 0 c S");
+        assert_eq!(strokes("0 0 m 2 4 6 0 y S"), full);
     }
 }

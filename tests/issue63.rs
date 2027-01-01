@@ -136,7 +136,7 @@ fn plain_polyline() -> Polyline2D {
 #[test]
 fn plain_polyline2d_downsaves_to_lwpolyline_r2000_plus() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Polyline2D(plain_polyline()))
+    doc.add_entity(EntityType::Polyline2D(Box::new(plain_polyline())))
         .unwrap();
 
     let output = write_text(&doc);
@@ -188,8 +188,8 @@ fn plain_polyline2d_downsaves_to_lwpolyline_r2000_plus() {
 fn spline_fit_polyline2d_keeps_legacy_form() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let mut pl = plain_polyline();
-    pl.flags = pl.flags | PolylineFlags::SPLINE_FIT;
-    doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
+    pl.flags |= PolylineFlags::SPLINE_FIT;
+    doc.add_entity(EntityType::Polyline2D(Box::new(pl))).unwrap();
 
     let output = write_text(&doc);
     assert!(
@@ -205,8 +205,8 @@ fn spline_fit_polyline2d_keeps_legacy_form() {
 fn polyface_mesh_flags_keep_legacy_form() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
     let mut pl = plain_polyline();
-    pl.flags = pl.flags | PolylineFlags::POLYFACE_MESH;
-    doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
+    pl.flags |= PolylineFlags::POLYFACE_MESH;
+    doc.add_entity(EntityType::Polyline2D(Box::new(pl))).unwrap();
 
     let output = write_text(&doc);
     assert!(has_record(&output, "POLYLINE"));
@@ -216,7 +216,7 @@ fn polyface_mesh_flags_keep_legacy_form() {
 #[test]
 fn r14_output_keeps_legacy_polyline_form() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1014);
-    doc.add_entity(EntityType::Polyline2D(plain_polyline()))
+    doc.add_entity(EntityType::Polyline2D(Box::new(plain_polyline())))
         .unwrap();
 
     let output = write_text(&doc);
@@ -232,7 +232,7 @@ fn r14_output_keeps_legacy_polyline_form() {
 #[test]
 fn empty_polyline2d_still_downsaves_without_children() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    doc.add_entity(EntityType::Polyline2D(Polyline2D::new()))
+    doc.add_entity(EntityType::Polyline2D(Box::new(Polyline2D::new())))
         .unwrap();
 
     let output = write_text(&doc);

@@ -22,7 +22,7 @@ fn drawing() -> CadDocument {
     doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
     let mut tolerance = Tolerance::new();
     tolerance.text = TOLERANCE.to_string();
-    doc.add_entity(EntityType::Tolerance(tolerance)).unwrap();
+    doc.add_entity(EntityType::Tolerance(Box::new(tolerance))).unwrap();
     doc
 }
 

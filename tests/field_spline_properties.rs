@@ -47,7 +47,7 @@ fn a_rational_spline_circle_measures_as_the_circle() {
     circle.flags.closed = true;
     circle.flags.rational = true;
     let mut doc = CadDocument::new();
-    let handle = doc.add_entity(EntityType::Spline(circle)).unwrap();
+    let handle = doc.add_entity(EntityType::Spline(Box::new(circle))).unwrap();
 
     assert_eq!(
         property(&doc, handle, "Area").as_deref(),
@@ -71,7 +71,7 @@ fn an_open_spline_measures_its_arc_and_the_area_its_chord_closes() {
         ],
     );
     let mut doc = CadDocument::new();
-    let handle = doc.add_entity(EntityType::Spline(arch)).unwrap();
+    let handle = doc.add_entity(EntityType::Spline(Box::new(arch))).unwrap();
 
     // ∫₀² (2x − x²) dx = 4/3; ∫₀² √(1 + (2 − 2x)²) dx = √5 + asinh(2) / 2.
     assert_eq!(property(&doc, handle, "Area").as_deref(), Some("1.3333"));
@@ -93,7 +93,7 @@ fn a_spline_known_only_by_fit_points_is_not_measured() {
         Vector3::new(2.0, 0.0, 0.0),
     ];
     let mut doc = CadDocument::new();
-    let handle = doc.add_entity(EntityType::Spline(fitted)).unwrap();
+    let handle = doc.add_entity(EntityType::Spline(Box::new(fitted))).unwrap();
 
     assert_eq!(property(&doc, handle, "Area"), None);
     assert_eq!(property(&doc, handle, "Length"), None);

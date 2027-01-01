@@ -128,7 +128,7 @@ pub(super) fn read_text(text: &str, base: Option<&Path>, options: &ReadOptions) 
                 }
                 let need_new = parts
                     .last()
-                    .map_or(true, |p| p.object != object || p.group != group);
+                    .is_none_or(|p| p.object != object || p.group != group);
                 if need_new {
                     parts.push(Part {
                         object: object.clone(),
@@ -139,15 +139,12 @@ pub(super) fn read_text(text: &str, base: Option<&Path>, options: &ReadOptions) 
                     });
                 }
                 let part = parts.last_mut().unwrap();
-                let material_slot = match &material {
-                    None => None,
-                    Some(name) => Some(*material_index.entry(name.clone()).or_insert_with(|| {
+                let material_slot = material.as_ref().map(|name| *material_index.entry(name.clone()).or_insert_with(|| {
                         scene
                             .materials
                             .push(Material::named(name, [0.8, 0.8, 0.8, 1.0]));
                         scene.materials.len() - 1
-                    })),
-                };
+                    }));
                 if part.current == usize::MAX || part.groups[part.current].material != material_slot
                 {
                     part.current =

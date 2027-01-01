@@ -1,5 +1,6 @@
 //! The parcel segment table's anchor-point reader tests (the parcelstyle4
 //! move captures; capture-gated — no capture byte ships in the tree).
+#![cfg(feature = "civil")]
 
 use acadrust::entities::extended_entity::ExtendedEntityData;
 use acadrust::entities::EntityType;
@@ -9,7 +10,7 @@ fn table_at(path: &str, handle: u64) -> Option<[(f64, f64); 2]> {
     let doc = DwgReader::from_file(path).unwrap().read().unwrap();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if x.common.handle.value() == handle {
                     return a.segment_table_anchor_points();
                 }

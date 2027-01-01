@@ -15,7 +15,7 @@ fn assert_vertex_layer(source_layer: &str, expected_layer: &str) {
             vertex.layer = source_layer.into();
             polyline.add_vertex_full(vertex);
         }
-        doc.add_entity(EntityType::Polyline3D(polyline)).unwrap();
+        doc.add_entity(EntityType::Polyline3D(Box::new(polyline))).unwrap();
         let bytes = DwgWriter::write_to_vec(&doc).unwrap();
         let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
         let result = read

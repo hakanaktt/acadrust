@@ -10,7 +10,7 @@
 use super::safe_count;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_version::DwgVersion;
-use crate::types::{Color, DxfVersion, Vector2, Vector3};
+use crate::types::{Color, DxfVersion, Handle, Vector2, Vector3};
 
 // ════════════════════════════════════════════════════════════════════════
 //  Result structs for each table entry type
@@ -265,6 +265,12 @@ pub struct VPortData {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AppIdData {
     pub name: String,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub xref_reference: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub xref_resolved: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub xref_dependent: bool,
     pub unknown_byte: u8,
     pub xref_handle: u64,
 }
@@ -445,6 +451,27 @@ pub fn read_table_control(reader: &mut DwgMergedReader) -> TableControlData {
         entry_count,
         entry_handles,
     }
+}
+
+/// Read the DIMSTYLE_CONTROL body and return its additional pointers in order.
+pub(crate) fn read_dimstyle_control(
+    reader: &mut DwgMergedReader,
+    version: DwgVersion,
+) -> Vec<Handle> {
+    let entry_count = safe_count(reader.read_bit_long(), reader);
+    let pointer_count = if version.r2000_plus() {
+        reader.read_byte()
+    } else {
+        0
+    };
+
+    // The builder reads the dimension style records separately.
+    for _ in 0..entry_count {
+        reader.read_handle();
+    }
+    (0..pointer_count)
+        .map(|_| Handle::from(reader.read_handle()))
+        .collect()
 }
 
 /// Read VX_CONTROL (R13-R2000).
@@ -631,7 +658,9 @@ fn extract_text_strings(
     for seg in segments.iter_mut() {
         // DWG convention: bit 0x02 = text element (0x04 = shape)
         if seg.dwg_flags & 0x02 != 0 {
-            let start = (seg.shape_number as usize).min(cap.saturating_sub(1));
+            // R2007+ counts the offset in UTF-16 code units, earlier versions in bytes
+            let unit = if unicode { 2 } else { 1 };
+            let start = (seg.shape_number.max(0) as usize).saturating_mul(unit).min(cap.saturating_sub(1));
             if unicode {
                 // UTF-16LE: read 2-byte code units until the [0x00, 0x00] null.
                 let mut code_units: Vec<u16> = Vec::new();
@@ -753,7 +782,8 @@ pub fn read_view(reader: &mut DwgMergedReader, version: DwgVersion) -> ViewData 
     let perspective = reader.read_bit();
     let front_clipping = reader.read_bit();
     let back_clipping = reader.read_bit();
-    let front_clip_z = reader.read_bit();
+    // Set when the front clip is at the eye: the opposite of DXF bit 16.
+    let front_clip_z = !reader.read_bit();
 
     let render_mode = version.r2000_plus().then(|| reader.read_byte());
 
@@ -797,7 +827,7 @@ pub fn read_view(reader: &mut DwgMergedReader, version: DwgVersion) -> ViewData 
     } else {
         (0, 0, 0)
     };
-    let (base_ucs_handle, named_ucs_handle) = if version.r2000_plus() && ucs_associated {
+    let (named_ucs_handle, base_ucs_handle) = if version.r2000_plus() && ucs_associated {
         (reader.read_handle(), reader.read_handle())
     } else {
         (0, 0)
@@ -1070,13 +1100,16 @@ pub fn read_vport(reader: &mut DwgMergedReader, version: DwgVersion) -> VPortDat
 /// Read APPID table entry data.
 pub fn read_appid(reader: &mut DwgMergedReader, version: DwgVersion) -> AppIdData {
     let name = reader.read_variable_text();
-    read_xref_dependant_bits(reader, version);
+    let xref = read_xref_table_flags(reader, version);
 
     let unknown_byte = reader.read_byte();
     let xref_handle = reader.read_handle();
 
     AppIdData {
         name,
+        xref_reference: xref.reference,
+        xref_resolved: xref.resolved,
+        xref_dependent: xref.dependent,
         unknown_byte,
         xref_handle,
     }
@@ -1604,6 +1637,45 @@ mod tests {
         assert_eq!(ctrl.paper_space_handle, 0xA1);
     }
 
+    /// The fourth view mode bit is set when the front clip is at the eye,
+    /// the opposite of DXF group 71 bit 16.
+    #[test]
+    fn view_front_clip_bit_is_the_opposite_of_dxf_bit_16() {
+        for at_eye in [true, false] {
+            let mut reader = make_reader(DwgVersion::AC15, DxfVersion::AC1015, |w| {
+                w.write_variable_text("V1");
+                w.write_bit(false); // xref referenced
+                w.write_bit_short(0); // xref index
+                w.write_bit(false); // xref dependent
+                w.write_bit_double(10.0); // height
+                w.write_bit_double(20.0); // width
+                w.write_2raw_double(Vector2 { x: 1.0, y: 2.0 }); // center
+                w.write_3bit_double(Vector3::ZERO); // target
+                w.write_3bit_double(Vector3::UNIT_Z); // direction
+                w.write_bit_double(0.0); // twist
+                w.write_bit_double(50.0); // lens length
+                w.write_bit_double(0.0); // front clip
+                w.write_bit_double(0.0); // back clip
+                w.write_bit(true); // perspective
+                w.write_bit(false); // front clipping
+                w.write_bit(true); // back clipping
+                w.write_bit(at_eye);
+                w.write_byte(0); // render mode
+                w.write_bit(false); // paper space
+                w.write_bit(false); // associated UCS
+                w.write_handle(DwgReferenceType::HardPointer, 0); // xref
+            });
+            let view = read_view(&mut reader, DwgVersion::AC15);
+            assert_eq!(view.name, "V1");
+            assert_eq!(
+                (view.perspective, view.front_clipping, view.back_clipping),
+                (true, false, true)
+            );
+            // This field goes to `View::front_clip_at_eye`, DXF bit 16.
+            assert_eq!(view.front_clip_z, !at_eye, "front clip at eye: {at_eye}");
+        }
+    }
+
     #[test]
     fn test_layer_roundtrip_r2000() {
         let dwg = DwgVersion::AC15;
@@ -1678,5 +1750,17 @@ mod tests {
 
         let app = read_appid(&mut reader, dwg);
         assert_eq!(app.name, "ACAD");
+    }
+
+    /// R2007+ counts a linetype text's offset in UTF-16 code units, as BricsCAD writes it: "/" at 0, "F" at 2 (byte 4).
+    #[test]
+    fn a_linetype_text_offset_is_in_code_units_from_2007() {
+        let mut area = [0u8; 512];
+        area[0] = b'/';
+        area[4] = b'F';
+        let seg = |shape_number| LinetypeSegment { length: 0.0, shape_number, offset_x: 0.0, offset_y: 0.0, scale: 1.0, rotation: 0.0, dwg_flags: 2, text: String::new() };
+        let mut segments = vec![seg(0), seg(2)];
+        extract_text_strings(&mut segments, &area, true, |_| String::new());
+        assert_eq!(segments.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["/", "F"]);
     }
 }

@@ -43,7 +43,7 @@ fn host() -> (CadDocument, Handle) {
     doc.block_records.add(record).unwrap();
     let mut insert = Insert::new("REF", Vector3::ZERO);
     insert.common.layer = "HOST".to_string();
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     (doc, insert)
 }
 

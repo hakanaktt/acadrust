@@ -203,10 +203,10 @@ fn document(
     }
 
     let entity = doc
-        .add_entity(EntityType::Text(Text::with_value(
+        .add_entity(EntityType::Text(Box::new(Text::with_value(
             "annotative".to_string(),
             Vector3::new(1.0, 2.0, 0.0),
-        )))
+        ))))
         .expect("add entity");
     let extension = doc.ensure_extension_dictionary(entity);
     let manager = dictionary(&mut doc, extension, false);

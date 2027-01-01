@@ -14,10 +14,10 @@ const LATE: [DxfVersion; 2] = [DxfVersion::AC1021, DxfVersion::AC1032];
 fn doc_with(text: &str, version: DxfVersion) -> CadDocument {
     let mut doc = CadDocument::with_version(version);
     doc.header.code_page = "ANSI_1252".to_string();
-    doc.add_entity(EntityType::Text(Text::with_value(
+    doc.add_entity(EntityType::Text(Box::new(Text::with_value(
         text,
         Vector3::new(0.0, 0.0, 0.0),
-    )))
+    ))))
     .unwrap();
     doc
 }

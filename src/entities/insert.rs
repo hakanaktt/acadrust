@@ -1,7 +1,8 @@
 //! Insert entity (block reference)
 
+use crate::document::clear_subentity_links;
 use crate::entities::{Arc, Ellipse};
-use crate::entities::{AttributeEntity, Entity, EntityCommon, EntityType};
+use crate::entities::{AttributeEntity, Entity, EntityCommon, EntityType, SubentityData};
 use crate::types::{
     BoundingBox3D, Color, Handle, LineWeight, Matrix3, Matrix4, Transform, Vector3,
 };
@@ -55,6 +56,9 @@ pub struct Insert {
     /// to the INSERT/ATTRIB handle chain. Preserve its source handle when the
     /// insert came from a file; newly created inserts leave it unset.
     pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl Insert {
@@ -83,6 +87,7 @@ impl Insert {
             attributes: Vec::new(),
             view_rep_handle: None,
             seqend_handle: None,
+            seqend_data: None,
         }
     }
 
@@ -195,10 +200,14 @@ impl Insert {
     // ── Queries ─────────────────────────────────────────────────
 
     /// True when the insert has attribute entities attached.
-    ///
-    /// Corresponds to DXF group code 66.
     pub fn has_attributes(&self) -> bool {
         !self.attributes.is_empty()
+    }
+
+    /// DXF group 66 and the DWG sequence flag also cover an explicitly
+    /// terminated sequence whose last attribute has been removed.
+    pub(crate) fn has_attribute_sequence(&self) -> bool {
+        self.has_attributes() || self.seqend_handle.is_some_and(|h| !h.is_null())
     }
 
     /// Check if this is an array insert (MINSERT)
@@ -434,11 +443,12 @@ impl Insert {
             }
             insert.view_rep_handle = None;
             insert.seqend_handle = None;
+            clear_subentity_links(&mut insert.seqend_data);
         }
     }
 
-    /// Drop a modeler copy's link to its source's solid history.  The
-    /// history graph is hard-owned by the member in the block definition, so
+    /// Drop source solid history and heavy-polyline record identities from a copy.
+    /// The history graph is hard-owned by the member in the block definition, so
     /// a copy naming it would share it: deleting the copy's history would
     /// delete the definition's, and both would claim it at DWG save time.
     pub(crate) fn detach_exploded_history(entity: &mut EntityType) {
@@ -449,15 +459,32 @@ impl Insert {
             EntityType::Surface(surface) => surface.history_handle = None,
             // A heavy polyline's VERTEX and SEQEND records belong to the source;
             // the copy's are allocated when written.
+            EntityType::PolygonMesh(mesh) => {
+                for vertex in &mut mesh.vertices {
+                    vertex.common.handle = Handle::NULL;
+                    vertex.common.owner_handle = Handle::NULL;
+                }
+                mesh.seqend_handle = None;
+                clear_subentity_links(&mut mesh.seqend_data);
+            }
+            EntityType::PolyfaceMesh(mesh) => {
+                mesh.seqend_handle = None;
+                clear_subentity_links(&mut mesh.seqend_data);
+            }
             EntityType::Polyline2D(polyline) => {
                 for vertex in &mut polyline.vertices {
                     vertex.handle = Handle::NULL;
+                    clear_subentity_links(&mut vertex.subentity);
                 }
                 polyline.seqend_handle = None;
+                clear_subentity_links(&mut polyline.seqend_data);
             }
             EntityType::Polyline3D(polyline) => {
+                polyline.seqend_handle = None;
+                clear_subentity_links(&mut polyline.seqend_data);
                 for vertex in &mut polyline.vertices {
                     vertex.handle = Handle::NULL;
+                    clear_subentity_links(&mut vertex.subentity);
                 }
             }
             _ => {}
@@ -551,7 +578,7 @@ impl Insert {
                     };
                     super::transform::transform_ellipse(&mut ellipse, transform);
                     self.resolve_properties(&mut ellipse.common);
-                    Some(EntityType::Ellipse(ellipse))
+                    Some(EntityType::Ellipse(Box::new(ellipse)))
                 }
             }
 
@@ -725,7 +752,7 @@ impl Insert {
         };
         super::transform::transform_ellipse(&mut ellipse, transform);
         self.resolve_properties(&mut ellipse.common);
-        EntityType::Ellipse(ellipse)
+        EntityType::Ellipse(Box::new(ellipse))
     }
 
     /// The entities of this insert's block, read from `document` and moved
@@ -846,6 +873,7 @@ impl Insert {
             attributes: _,
             view_rep_handle: _,
             seqend_handle: _,
+            seqend_data: _,
         } = self;
     }
 }
@@ -856,6 +884,121 @@ mod tests {
     use crate::entities::{AttributeDefinition, Block, BlockEnd, Circle, Line};
     use crate::types::Transparency;
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+    #[test]
+    fn detached_polygon_marker_keeps_extended_data_without_source_links() {
+        use crate::entities::PolygonMeshEntity;
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let marker = Handle::new(0x72);
+        let mut record = ExtendedDataRecord::new("MARKER_DATA");
+        record.add_value(XDataValue::Integer16(29));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let mut mesh = PolygonMeshEntity::new();
+        mesh.seqend_handle = Some(marker);
+        mesh.seqend_data = Some(Box::new(SubentityData {
+            extended_data: extended_data.clone(),
+            reactors: vec![Handle::new(0x70)],
+            xdictionary_handle: Some(Handle::new(0x71)),
+        }));
+        let mut copy = EntityType::PolygonMesh(mesh);
+        Insert::detach_exploded_identity(&mut copy);
+        let EntityType::PolygonMesh(copy) = copy else {
+            panic!("expected polygon mesh");
+        };
+        assert_eq!(copy.seqend_handle, None);
+        let marker = copy.seqend_data.unwrap();
+        assert_eq!(marker.extended_data, extended_data);
+        assert!(
+            marker.reactors.is_empty(),
+            "polygon marker kept source reactors"
+        );
+        assert_eq!(
+            marker.xdictionary_handle, None,
+            "polygon marker kept source dictionary"
+        );
+    }
+
+    #[test]
+    fn detached_insert_parts_keep_subrecord_data_but_not_source_links() {
+        use crate::entities::{PolyfaceMesh, Polyline2D, Polyline3D, Vertex2D, Vertex3DPolyline};
+        use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
+
+        let mut record = ExtendedDataRecord::new("DETACHED_DATA");
+        record.add_value(XDataValue::Integer16(7));
+        let mut extended_data = ExtendedData::default();
+        extended_data.add_record(record);
+        let data = SubentityData {
+            extended_data,
+            reactors: vec![Handle::new(0x70)],
+            xdictionary_handle: Some(Handle::new(0x71)),
+        };
+        let marker = Handle::new(0x72);
+        let corner = Handle::new(0x73);
+        let mut p2 = Polyline2D::new();
+        let mut v2 = Vertex2D::new(Vector3::ZERO);
+        v2.handle = corner;
+        v2.subentity = Some(Box::new(data.clone()));
+        p2.add_vertex(v2);
+        p2.seqend_handle = Some(marker);
+        p2.seqend_data = Some(Box::new(data.clone()));
+        let mut p3 = Polyline3D::new();
+        let mut v3 = Vertex3DPolyline::new(Vector3::ZERO);
+        v3.handle = corner;
+        v3.subentity = Some(Box::new(data.clone()));
+        p3.vertices.push(v3);
+        p3.seqend_handle = Some(marker);
+        p3.seqend_data = Some(Box::new(data.clone()));
+        let mut mesh = PolyfaceMesh::new();
+        mesh.seqend_handle = Some(marker);
+        mesh.seqend_data = Some(Box::new(data.clone()));
+        let mut insert = Insert::new("B", Vector3::ZERO);
+        insert.seqend_handle = Some(marker);
+        insert.seqend_data = Some(Box::new(data.clone()));
+
+        for (name, source) in [
+            ("2D polyline", EntityType::Polyline2D(Box::new(p2))),
+            ("3D polyline", EntityType::Polyline3D(Box::new(p3))),
+            ("polyface mesh", EntityType::PolyfaceMesh(Box::new(mesh))),
+            ("insert", EntityType::Insert(Box::new(insert))),
+        ] {
+            let mut copy = source.clone();
+            Insert::detach_exploded_identity(&mut copy);
+            let check = |slot: &str, handle: Handle, metadata: Option<&SubentityData>| {
+                let metadata = metadata.unwrap();
+                assert_eq!(
+                    metadata.extended_data, data.extended_data,
+                    "{name} {slot} extended data"
+                );
+                assert!(
+                    metadata.reactors.is_empty(),
+                    "{name} {slot} kept source reactors"
+                );
+                assert_eq!(
+                    metadata.xdictionary_handle, None,
+                    "{name} {slot} kept source dictionary"
+                );
+                assert!(handle.is_null(), "{name} {slot} kept source handle");
+            };
+            let (handle, metadata) = match &copy {
+                EntityType::Polyline2D(p) => {
+                    let v = &p.vertices[0];
+                    check("VERTEX", v.handle, v.subentity.as_deref());
+                    (p.seqend_handle, p.seqend_data.as_deref())
+                }
+                EntityType::Polyline3D(p) => {
+                    let v = &p.vertices[0];
+                    check("VERTEX", v.handle, v.subentity.as_deref());
+                    (p.seqend_handle, p.seqend_data.as_deref())
+                }
+                EntityType::PolyfaceMesh(p) => (p.seqend_handle, p.seqend_data.as_deref()),
+                EntityType::Insert(p) => (p.seqend_handle, p.seqend_data.as_deref()),
+                _ => panic!("unexpected source entity"),
+            };
+            check("SEQEND", handle.unwrap_or(Handle::NULL), metadata);
+        }
+    }
 
     #[test]
     fn huge_minsert_does_not_prereserve_full_array() {
@@ -893,7 +1036,7 @@ mod tests {
             insert.column_count = columns;
             insert.column_spacing = 10.0;
         }
-        doc.add_entity(EntityType::Insert(insert)).unwrap();
+        doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write dwg");
         let back = DwgReader::from_stream(std::io::Cursor::new(bytes))
@@ -901,7 +1044,7 @@ mod tests {
             .expect("read dwg");
         back.entities()
             .filter_map(|e| match e {
-                EntityType::Insert(i) => Some(i.clone()),
+                EntityType::Insert(i) => Some(i.as_ref().clone()),
                 _ => None,
             })
             .collect()
@@ -977,16 +1120,16 @@ mod tests {
     #[test]
     fn explode_skips_block_markers_and_restores_attdefs() {
         let block_entities = vec![
-            EntityType::Block(Block::new("TestBlock", Vector3::ZERO)),
+            EntityType::Block(Box::new(Block::new("TestBlock", Vector3::ZERO))),
             EntityType::Line(Line::from_points(
                 Vector3::ZERO,
                 Vector3::new(1.0, 0.0, 0.0),
             )),
-            EntityType::AttributeDefinition(AttributeDefinition::new(
+            EntityType::AttributeDefinition(Box::new(AttributeDefinition::new(
                 "TAG".into(),
                 "prompt".into(),
                 "default".into(),
-            )),
+            ))),
             EntityType::BlockEnd(BlockEnd::new()),
         ];
 
@@ -1018,7 +1161,7 @@ mod tests {
         definition.common.color = Color::ByBlock;
         definition.common.line_weight = LineWeight::ByBlock;
         definition.flags.constant = true;
-        let input = vec![EntityType::AttributeDefinition(definition.clone())];
+        let input = vec![EntityType::AttributeDefinition(Box::new(definition.clone()))];
         let mut insert = Insert::new("B", Vector3::new(100.0, 100.0, 0.0))
             .with_uniform_scale(2.0)
             .with_rotation(FRAC_PI_2)
@@ -1067,7 +1210,7 @@ mod tests {
         document.block_records.add(record).unwrap();
         let mut block = Block::new("B", Vector3::new(10.0, 5.0, 0.0));
         block.common.owner_handle = owner;
-        let marker = document.add_entity(EntityType::Block(block)).unwrap();
+        let marker = document.add_entity(EntityType::Block(Box::new(block))).unwrap();
         document
             .block_records
             .get_mut("B")
@@ -1078,7 +1221,7 @@ mod tests {
         definition.common.owner_handle = owner;
         definition.insertion_point = Vector3::new(12.0, 8.0, 0.0);
         document
-            .add_entity(EntityType::AttributeDefinition(definition))
+            .add_entity(EntityType::AttributeDefinition(Box::new(definition)))
             .unwrap();
         let insert = Insert::new("b", Vector3::new(100.0, 100.0, 0.0))
             .with_uniform_scale(2.0)

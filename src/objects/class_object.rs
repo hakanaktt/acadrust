@@ -101,6 +101,7 @@ pub enum ClassObjectData {
     ObjectDataDictionary(ObjectDataDictionary),
     ObjectDataDescriptor(ObjectDataDescriptor),
     ObjectDataRecord(ObjectDataRecord),
+    VisualLispData(VisualLispData),
 }
 
 impl ClassObjectData {
@@ -160,6 +161,7 @@ impl ClassObjectData {
             Self::ObjectDataDictionary(_) => "IRD_DSC_DICT",
             Self::ObjectDataDescriptor(_) => "IRD_DSC_RECORD",
             Self::ObjectDataRecord(_) => "IRD_OBJ_RECORD",
+            Self::VisualLispData(_) => "VLO-VL",
         }
     }
 
@@ -171,6 +173,13 @@ impl ClassObjectData {
                 }
             }
             Self::ObjectDataRecord(value) => visit(&mut value.table),
+            Self::VisualLispData(value) => {
+                for value in &mut value.values {
+                    if let VisualLispValue::Object(handle) = value {
+                        visit(handle);
+                    }
+                }
+            }
             Self::Empty
             | Self::ObjectDataDescriptor(_)
             | Self::LayerFilter(_)
@@ -691,6 +700,25 @@ pub struct SpatialIndex {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LayerFilter {
     pub names: Vec<String>,
+}
+
+/// What AutoLISP's `vlax-ldata-put` keeps under a key: a printed list whose
+/// real numbers and objects are held apart, by their number:
+/// `(1 (&VLO-R . 0) (&VLO-E . 1) "text")`.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VisualLispData {
+    /// -64512 in every file seen (DXF 90).
+    pub flags: i32,
+    pub values: Vec<VisualLispValue>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum VisualLispValue {
+    Real(f64),
+    Object(Handle),
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

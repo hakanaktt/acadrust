@@ -379,8 +379,8 @@ impl<'a> Cfb<'a> {
             if std::mem::replace(&mut fat_seen[fs as usize], true) {
                 return None; // a FAT sector listed twice
             }
-            for c in sec.chunks_exact(4) {
-                fat.push(u32::from_le_bytes(c.try_into().unwrap()));
+            for c in sec.as_chunks::<4>().0 {
+                fat.push(u32::from_le_bytes(*c));
             }
         }
         if fat.is_empty() {
@@ -401,14 +401,14 @@ impl<'a> Cfb<'a> {
         // Directory.
         let dirdata = chain(dir_start);
         let mut dir = Vec::new();
-        for e in dirdata.chunks_exact(128) {
+        for e in dirdata.as_chunks::<128>().0 {
             let name_len = u16::from_le_bytes(e[64..66].try_into().unwrap()) as usize;
-            if name_len < 2 || name_len > 64 {
+            if !(2..=64).contains(&name_len) {
                 continue;
             }
             let units: Vec<u16> = e[..name_len - 2]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<2>().0.iter()
+                .map(|c| u16::from_le_bytes(*c))
                 .collect();
             dir.push(DirEntry {
                 name: String::from_utf16_lossy(&units),
@@ -422,8 +422,8 @@ impl<'a> Cfb<'a> {
         let mut minifat: Vec<u32> = Vec::new();
         for n in chain_ids(minifat_start, &fat).into_iter().take(num_minifat.max(1)) {
             let Some(sec) = sector(n) else { break };
-            for c in sec.chunks_exact(4) {
-                minifat.push(u32::from_le_bytes(c.try_into().unwrap()));
+            for c in sec.as_chunks::<4>().0 {
+                minifat.push(u32::from_le_bytes(*c));
             }
         }
         let ministream = dir

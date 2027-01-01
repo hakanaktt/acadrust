@@ -943,13 +943,15 @@ mod tests {
 
     #[test]
     fn header_roundtrip_preserves_variables_and_locators() {
-        let mut h = HeaderVariables::default();
-        h.model_space_insertion_base = Vector3::new(12.0, 34.0, 56.0);
-        h.linetype_scale = 2.5;
-        h.user_int3 = -24;
-        h.dim_arrow_block1 = "ARROW".into();
-        h.handle_seed = 0x12345678;
-        h.code_page = "ANSI_1252".into();
+        let h = HeaderVariables {
+            model_space_insertion_base: Vector3::new(12.0, 34.0, 56.0),
+            linetype_scale: 2.5,
+            user_int3: -24,
+            dim_arrow_block1: "ARROW".into(),
+            handle_seed: 0x12345678,
+            code_page: "ANSI_1252".into(),
+            ..HeaderVariables::default()
+        };
         let layout = HeaderLayout::default();
         let tables = [TableLocator::default(); 10];
         let refs = HeaderReferences {

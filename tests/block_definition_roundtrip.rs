@@ -112,7 +112,7 @@ fn a_layout_block_record_never_gets_the_attribute_flag() {
     for version in [DxfVersion::AC1018, DxfVersion::AC1032] {
         let mut doc = CadDocument::with_version(version);
         let attdef = AttributeDefinition::new("TAG".into(), "Prompt".into(), String::new());
-        doc.add_entity(EntityType::AttributeDefinition(attdef))
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(attdef)))
             .unwrap();
         let saved = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&doc).unwrap()))
             .read()

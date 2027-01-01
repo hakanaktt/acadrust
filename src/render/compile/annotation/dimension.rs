@@ -216,7 +216,7 @@ impl Compiler<'_> {
                 }
                 let parts = self.with_named_arrows(parts, &arrows, &style, normal);
                 // Built as the block's content: ByBlock is the dimension's own.
-                let inside = Frame::from_insert(frame, &base.common);
+                let inside = Frame::from_insert(self.doc, frame, &base.common);
                 self.draw_parts(entity, parts, &inside, transform, path);
                 true
             }

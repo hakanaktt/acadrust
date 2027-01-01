@@ -187,6 +187,8 @@ impl<'a> SemanticInventoryV1<'a> {
             objects,
             block_visibility_params: _,
             context_scales: _,
+            legacy_mtext: _,
+            recomposed_layers: _,
             block_representations: _,
             fields: _,
             summary_info,
@@ -204,16 +206,25 @@ impl<'a> SemanticInventoryV1<'a> {
             r12_header_raw: _,
             r12_table_usage: _,
             r12_block_tags: _,
+            r12_paper_markers: _,
             raw_acds_fingerprint: _,
             raw_records: _,
             original_objects: _,
             raw_record_owners: _,
             dwg_data_store_handles: _,
             civil_session_edges: _,
+            civil_session_graded: _,
             civil_session_crossed: _,
+            civil_session_faces: _,
+            #[cfg(feature = "civil")]
+            civil_kept_records: _,
             section_view_style: _,
             view_rep_refs: _,
             section_view_reps: _,
+            source_hatch_links: _,
+            unresolved_dictionary_slots: _,
+            source_orphan_xrecords: _,
+            folded_records: _,
             next_handle: _,
         } = self.document;
 
@@ -464,8 +475,23 @@ fn classify_object(object: &ObjectType) -> SemanticObjectV1<'_> {
         | ObjectType::FieldList(_)
         | ObjectType::RegisteredClass(_)
         | ObjectType::DgnLineStyle(_)
-        | ObjectType::ProxyObject(_)
-        | ObjectType::Arch(_) => SemanticObjectV1::Typed(object),
+        | ObjectType::ProxyObject(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "aec")]
+        ObjectType::Aec(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "arch")]
+        ObjectType::Arch(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "mep")]
+        ObjectType::Mep(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "civil")]
+        ObjectType::Civil(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "mechanical")]
+        ObjectType::Mechanical(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "plant")]
+        ObjectType::Plant(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "map")]
+        ObjectType::Map(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "raster")]
+        ObjectType::Raster(_) => SemanticObjectV1::Typed(object),
     }
 }
 

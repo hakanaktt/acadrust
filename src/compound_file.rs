@@ -358,7 +358,7 @@ impl<'a> CompoundDecoder<'a> {
                 return None; // a FAT sector listed twice
             }
             let bytes = sector(sector_index)?;
-            fat.extend(bytes.chunks_exact(4).filter_map(|chunk| read_u32(chunk, 0)));
+            fat.extend(bytes.as_chunks::<4>().0.iter().filter_map(|chunk| read_u32(chunk, 0)));
         }
         if fat.is_empty() {
             return None;
@@ -371,11 +371,11 @@ impl<'a> CompoundDecoder<'a> {
         let directory_start = read_u32(data, 48)?;
         let directory_bytes = regular_chain(directory_start);
         let mut directory = Vec::new();
-        for bytes in directory_bytes.chunks_exact(128) {
+        for bytes in directory_bytes.as_chunks::<128>().0 {
             let name_length = read_u16(bytes, 64)? as usize;
             let name = if (2..=64).contains(&name_length) {
                 let units: Vec<u16> = bytes[..name_length - 2]
-                    .chunks_exact(2)
+                    .as_chunks::<2>().0.iter()
                     .filter_map(|chunk| read_u16(chunk, 0))
                     .collect();
                 String::from_utf16_lossy(&units)
@@ -407,7 +407,7 @@ impl<'a> CompoundDecoder<'a> {
         let mini_fat_count = read_u32(data, 64)? as usize;
         let mini_fat_bytes = regular_chain(mini_fat_start);
         let mini_fat = mini_fat_bytes
-            .chunks_exact(4)
+            .as_chunks::<4>().0.iter()
             .take(mini_fat_count.saturating_mul(sector_size / 4))
             .filter_map(|chunk| read_u32(chunk, 0))
             .collect();
@@ -890,7 +890,7 @@ fn decode_scalar(variant_type: u32, data: &[u8]) -> (CompoundPropertyValue, usiz
             match bytes {
                 Some(bytes) => {
                     let units: Vec<u16> = bytes
-                        .chunks_exact(2)
+                        .as_chunks::<2>().0.iter()
                         .filter_map(|chunk| read_u16(chunk, 0))
                         .take_while(|unit| *unit != 0)
                         .collect();
@@ -947,7 +947,7 @@ fn encode_property_set(set: &CompoundPropertySet) -> Vec<u8> {
     let mut output = vec![0u8; table_size];
     write_u32(&mut output, 4, set.properties.len() as u32);
     for (index, property) in set.properties.iter().enumerate() {
-        while output.len() % 4 != 0 {
+        while !output.len().is_multiple_of(4) {
             output.push(0);
         }
         let offset = output.len();
@@ -964,7 +964,7 @@ fn encode_property_set(set: &CompoundPropertySet) -> Vec<u8> {
         write_u32(&mut output, table_offset + 4, offset as u32);
         output.extend_from_slice(&bytes);
     }
-    while output.len() % 4 != 0 {
+    while !output.len().is_multiple_of(4) {
         output.push(0);
     }
     let size = output.len() as u32;
@@ -1063,7 +1063,7 @@ fn encode_scalar(property: &CompoundPropertyValue) -> (u32, Vec<u8>) {
             let mut body = (values.len() as u32).to_le_bytes().to_vec();
             for value in values {
                 body.extend_from_slice(&encode_scalar(value).1);
-                while body.len() % 4 != 0 {
+                while !body.len().is_multiple_of(4) {
                     body.push(0);
                 }
             }

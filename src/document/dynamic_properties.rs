@@ -425,15 +425,26 @@ impl CadDocument {
                     let action = graph
                         .nodes
                         .iter()
-                        .filter_map(|n| match self.objects.get(&n.expression) {
+                        .find_map(|n| match self.objects.get(&n.expression) {
                             Some(ObjectType::DynamicBlock(DynamicBlockObject {
                                 data: DynamicBlockData::LookupAction(a),
                                 ..
                             })) if a.action.element.eval.node_id == p.index => Some(a),
                             _ => None,
-                        })
-                        .next()
-                        .ok_or_else(|| format!("Missing lookup action for {}", p.lookup_name))?;
+                        });
+                    // Without an action the property is there, but empty.
+                    let Some(action) = action else {
+                        add(
+                            &p.parameter.parameter,
+                            &p.lookup_name,
+                            &p.lookup_description,
+                            0,
+                            BlockEvalValue::Text(String::new()),
+                            vec![],
+                        );
+                        result.last_mut().unwrap().read_only = true;
+                        continue;
+                    };
                     let id = p.parameter.parameter.element.eval.node_id;
                     let (column, descriptor) = action
                         .columns

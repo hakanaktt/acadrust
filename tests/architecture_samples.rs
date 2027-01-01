@@ -1,9 +1,10 @@
 //! Optional checks against local ACAD Arch project drawings.
 //! Run with `--ignored` after supplying the named fixtures.
+#![cfg(feature = "arch")]
 
-use acadrust::classes::arch::{is_architecture_name, reshape_rectangle, ArchKind};
+use acadrust::classes::aec::arch::{reshape_rectangle, ArchKind};
+use acadrust::classes::Toolset;
 use acadrust::entities::{EntityType, ExtendedEntityData};
-use acadrust::objects::ObjectType;
 use acadrust::types::Vector3;
 use acadrust::{DwgReader, DwgWriter};
 
@@ -24,8 +25,8 @@ fn masonry_shell_walls_round_trip_after_move() {
     let mut styled = 0usize;
     #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for object in doc.objects.values() {
-        if let ObjectType::Arch(object) = object {
-            assert!(is_architecture_name(&object.dxf_name));
+        if let Some((toolset, object)) = object.toolset_record() {
+            assert!(matches!(toolset, Toolset::Aec | Toolset::Arch));
             assert!(object.raw_dwg_data.is_some());
             styled += 1;
         }
@@ -41,7 +42,7 @@ fn masonry_shell_walls_round_trip_after_move() {
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Wall {
+        if data.arch_kind() != ArchKind::Wall {
             continue;
         }
         walls += 1;
@@ -68,7 +69,7 @@ fn masonry_shell_walls_round_trip_after_move() {
         panic!("wall class payload missing");
     };
     assert_eq!(data.dxf_name, "AEC_WALL");
-    assert_eq!(data.kind, ArchKind::Wall);
+    assert_eq!(data.arch_kind(), ArchKind::Wall);
     assert_eq!(data.profiles[0][0], expected);
 }
 
@@ -87,7 +88,7 @@ fn masonry_shell_wall_rejects_preview_only_reshape() {
         let ExtendedEntityData::Arch(data) = &entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Wall
+        if data.arch_kind() != ArchKind::Wall
             || data.profiles.first().map(|profile| profile.len()) != Some(5)
         {
             continue;
@@ -122,7 +123,7 @@ fn autocad_keeps_architecture_entities_after_save() {
         let ExtendedEntityData::Arch(data) = &entity.data else {
             continue;
         };
-        match data.kind {
+        match data.arch_kind() {
             ArchKind::Wall => walls += 1,
             ArchKind::Door => doors += 1,
             ArchKind::WindowAssembly => assemblies += 1,

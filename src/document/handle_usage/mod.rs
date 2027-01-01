@@ -93,6 +93,8 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         objects: _,
         block_visibility_params: _,
         context_scales: _,
+        legacy_mtext: _,
+        recomposed_layers: _,
         block_representations: _,
         fields: _,
         summary_info: _,
@@ -105,18 +107,27 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         reactors_by_handle: _,
         block_entity_handles: _,
         dwg_source_version: _,
+        source_hatch_links: _,
+        unresolved_dictionary_slots: _,
+        source_orphan_xrecords: _,
+        folded_records: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
         r12_table_usage: _,
         r12_block_tags: _,
+        r12_paper_markers: _,
         raw_records: _,
         original_objects: _,
         raw_record_owners: _,
         raw_acds_fingerprint: _,
         dwg_data_store_handles: _,
         civil_session_edges: _,
+        civil_session_graded: _,
         civil_session_crossed: _,
+        civil_session_faces: _,
+        #[cfg(feature = "civil")]
+        civil_kept_records: _,
         section_view_style: _,
         view_rep_refs: _,
         section_view_reps: _,
@@ -195,9 +206,21 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     for k in d.r12_table_usage.keys() {
         u.protect(*k);
     }
-    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
-    for k in d.r12_block_tags.keys() {
+    for k in d.r12_block_tags.keys().chain(d.r12_paper_markers.keys()) {
         u.protect(*k);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for ((owner, _), (_, target)) in &d.unresolved_dictionary_slots {
+        u.protect(*owner);
+        u.protect(*target);
+    }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
+    for (child, info) in &d.folded_records {
+        u.protect(*child);
+        u.protect(info.owner);
+        if let Some((_, Some(handle))) = &info.linetype {
+            u.protect(*handle);
+        }
     }
     #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {
@@ -212,6 +235,17 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         u.protect(*h);
         entities::xdata(v, &mut u)?;
     }
+    for (h, v) in crate::document::in_key_order(&d.source_orphan_xrecords) {
+        u.location = AuditLocation::Object { handle: *h };
+        u.prefix = format!("source_orphan_xrecords[{h}].");
+        u.protect(*h);
+        u.protect(v.handle);
+        u.protect(v.owner);
+        u.refs(&v.reactors);
+        u.optional(v.xdictionary_handle);
+        objects::xrecord(v, &mut u)?;
+    }
+    u.location = AuditLocation::Document;
     u.prefix.clear();
     if d.entity_index.len() != d.entities.len() {
         return Err(u.bad("entity_index.length", None));

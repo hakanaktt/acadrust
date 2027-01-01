@@ -16,9 +16,10 @@
 //!
 //! Runs only when `S3FIX14_CAP_DIR` is set (the stages folder holding
 //! `appcheck3/` and `sectionedit/`).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
-use acadrust::classes::civil::{
+use acadrust::classes::ToolsetEntity;
+use acadrust::classes::aec::civil::{
     add_alignment, add_sample_line, add_sample_line_group, add_section_offset_label_group, add_section_view,
     add_sections, add_tin_surface, ensure_civil, SectionGradeBreakGroup, SectionOffsetLabelGroup, SectionOffsetPosition,
 };
@@ -30,7 +31,7 @@ use acadrust::types::{DxfVersion, Handle, Vector2, Vector3};
 /// `civil_roundtrip_align` precedent): building the rebuild test's
 /// section view needs one.
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -192,11 +193,11 @@ fn stage(rel: &str) -> Option<acadrust::CadDocument> {
 }
 
 /// The arch entities of `doc` of one dxf name.
-fn arch_of<'a>(doc: &'a acadrust::CadDocument, dxf: &str) -> Vec<&'a ArchEntityData> {
+fn aec_of<'a>(doc: &'a acadrust::CadDocument, dxf: &str) -> Vec<&'a ToolsetEntity> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == dxf => Some(a),
+                ExtendedEntityData::Civil(a) if a.dxf_name == dxf => Some(a),
                 _ => None,
             },
             _ => None,
@@ -205,8 +206,8 @@ fn arch_of<'a>(doc: &'a acadrust::CadDocument, dxf: &str) -> Vec<&'a ArchEntityD
 }
 
 /// The one arch entity of `doc` of one dxf name.
-fn the_one(doc: &acadrust::CadDocument, dxf: &str) -> ArchEntityData {
-    let mut v = arch_of(doc, dxf);
+fn the_one(doc: &acadrust::CadDocument, dxf: &str) -> ToolsetEntity {
+    let mut v = aec_of(doc, dxf);
     assert_eq!(v.len(), 1, "{dxf}: one record in the stage");
     v.swap_remove(0).clone()
 }
@@ -215,7 +216,7 @@ fn the_one(doc: &acadrust::CadDocument, dxf: &str) -> ArchEntityData {
 /// alignment, the group, the line, the surface, the section, the view
 /// — and their handles.
 fn with_view(tag: &str) -> (acadrust::CadDocument, Handle, Handle) {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
     let v = Vector2::new;
     let mut doc = acadrust::CadDocument::new();
     doc.version = DxfVersion::AC1032;
@@ -302,7 +303,7 @@ fn the_app_saved_grade_break_groups_read_with_their_stored_labels() {
         let Some(doc) = stage(rel) else { return };
         let mut saved: Vec<SectionGradeBreakGroup> = Vec::new();
         let mut corpus = 0;
-        for a in arch_of(&doc, "AECC_SECTION_GRADEBREAK_LABEL_GROUP") {
+        for a in aec_of(&doc, "AECC_SECTION_GRADEBREAK_LABEL_GROUP") {
             let g = a
                 .section_grade_break_group()
                 .unwrap_or_else(|| panic!("{rel}: every grade-break record of the stage decodes"));
@@ -339,7 +340,7 @@ fn the_app_saved_grade_break_groups_read_with_their_stored_labels() {
 fn the_control_stage_offset_group_still_reads() {
     let Some(doc) = stage("sectionedit/SE_BASE.dwg") else { return };
     let mut groups: Vec<SectionOffsetLabelGroup> = Vec::new();
-    for a in arch_of(&doc, "AECC_SECTION_OFFSET_LABEL_GROUP") {
+    for a in aec_of(&doc, "AECC_SECTION_OFFSET_LABEL_GROUP") {
         groups.push(a.section_offset_label_group().expect("the control stage's record decodes"));
     }
     assert_eq!(groups.len(), 2, "SE_BASE's offset groups");
@@ -361,7 +362,7 @@ fn the_control_stage_offset_group_still_reads() {
         assert_eq!(l.unknown_double, 100.0, "the control's second double key");
     }
     assert_eq!(groups.iter().find(|g| g.labels.is_empty()).map(|g| g.settings.doubles[0]), Some(0.125), "the empty control group reads too");
-    for a in arch_of(&doc, "AECC_SECTION_OFFSET_LABEL_GROUP") {
+    for a in aec_of(&doc, "AECC_SECTION_OFFSET_LABEL_GROUP") {
         assert_eq!(a.section_grade_break_group(), None, "the offset class does not read as a grade-break group");
     }
 }
@@ -388,7 +389,7 @@ fn the_app_saved_offset_group_rebuilds_field_for_field() {
     let refs: Vec<(u64, u8)> = {
         match work.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
+                ExtendedEntityData::Civil(a) => a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
                 _ => panic!("not arch"),
             },
             _ => panic!("the written entity is missing"),
@@ -407,7 +408,7 @@ fn the_app_saved_offset_group_rebuilds_field_for_field() {
     std::fs::remove_file(&path).unwrap();
     let written = match back.get_entity(h) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("not arch"),
         },
         _ => panic!("the written entity is missing"),

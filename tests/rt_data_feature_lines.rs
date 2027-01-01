@@ -11,12 +11,13 @@
 //! lines with the new line's elevation and the crossed edge's 0x80 mark
 //! and 0x400 crossing points.
 
-#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg_attr(feature = "civil", expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does"))]
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_feature_line_vertices, add_site, FeatureLineVertex};
+use acadrust::classes::aec::civil::{add_feature_line_vertices, add_site, FeatureLineVertex};
 use acadrust::types::{Handle, Vector2, Vector3};
 
 fn site_of(back: &acadrust::CadDocument, name: &str) -> Handle {
@@ -30,7 +31,7 @@ fn site_of(back: &acadrust::CadDocument, name: &str) -> Handle {
     panic!("site {name} missing");
 }
 
-fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::arch::ArchObject {
+fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::ToolsetObject {
     rt_data::rt_data_objects(back, "AECC_FEATURE_STYLE")
         .into_iter()
         .find(|c| c.owner == site)
@@ -215,9 +216,9 @@ fn the_feature_line_section_of_a_container_this_crate_writes_is_its_first() {
     assert_eq!(ft.edges, t.edges);
     assert_eq!(ft.edge_ids, t.edge_ids);
     assert_eq!(ft.next_node, t.next_node);
-    let verts = acadrust::classes::civil::feature_line_vertices(&back, fl1).expect("FL1's vertices");
+    let verts = acadrust::classes::aec::civil::feature_line_vertices(&back, fl1).expect("FL1's vertices");
     assert_eq!(verts.iter().map(|v| (v.point.x, v.point.y, v.point.z)).collect::<Vec<_>>(), vec![(0.0, 0.0, 4.0), (30.0, 0.0, 5.0)]);
-    let verts = acadrust::classes::civil::feature_line_vertices(&back, fl2).expect("FL2's vertices");
+    let verts = acadrust::classes::aec::civil::feature_line_vertices(&back, fl2).expect("FL2's vertices");
     assert_eq!(verts.iter().map(|v| (v.point.x, v.point.y, v.point.z)).collect::<Vec<_>>(), vec![(0.0, 10.0, 6.0), (30.0, 10.0, 7.0)]);
 }
 
@@ -232,8 +233,8 @@ fn the_feature_line_section_of_a_container_this_crate_writes_is_its_first() {
 const APP_PLAIN_PAIR: &str = "7c809cb46a2f812a481d20320300200010082a08808000000000000b2800000000000002ca049020000000000101fd000000000000005940920600000000006031200000000000000d28124100000000000207c400000000000001a50252068148086000020081526480a0280a0485205555204180000802054c120680a02812148255520480a0280a0c8120320722c80a0280a0280a0280a0280a0280a0280a03555010060109cb4d0109cb550109cb4101414148822d48821148820d4881f54882394882294881f948822548821d414882354881f14882054881fd4881ed48821548823148820148822148288bf";
 const APP_CROSSED_PAIR: &str = "7c809cb46a2f812a481d2032030020001008320a808000000000000b2800000000000002ca049020000000000101fd000000000000005940920600000000006031200000000000000928124100000000000207c400000000000001a5024828000000000080de800000000000002ca04a40d029012c000040103a4c90140501830040000415014050242902aaa9022c000040103a6c90340501830040000415014050242904aaa409014050141901406459014050140501405014050140501406aaa0200c0213969a021396aa0213968202828291045a91042291041a9103ea9104729104529103f291044a91043a8291046a9103e291040a9103fa9103da91042a910462910402910442905117";
 
-fn app_container(hex: &str, handle_bits: i64) -> acadrust::classes::arch::ArchObject {
-    let mut o = acadrust::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", Handle::new(0x72D1), Handle::new(0x72D0));
+fn app_container(hex: &str, handle_bits: i64) -> acadrust::classes::ToolsetObject {
+    let mut o = acadrust::classes::ToolsetObject::new("AECC_FEATURE_STYLE", Handle::new(0x72D1), Handle::new(0x72D0));
     o.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex")).collect());
     o.raw_dwg_handle_bits = handle_bits;
     o
@@ -312,7 +313,7 @@ fn the_writers_crossing_form_matches_the_application_s_pair() {
         };
         let back = rt_data::rt_data_roundtrip(&doc);
         let t = container_of(&back, site_of(&back, "OR_S")).topology().expect("topology");
-        let other = acadrust::classes::civil::feature_line_vertices(&back, fl2).expect("FL2 reads back");
+        let other = acadrust::classes::aec::civil::feature_line_vertices(&back, fl2).expect("FL2 reads back");
         if crossed {
             assert_eq!(t.next_node, 6);
             assert_eq!(t.edge_flags, vec![0x1_0030 | 0x80, 0x1_0030 | 0x80], "the application's crossed marks");
@@ -335,7 +336,7 @@ fn the_writers_crossing_form_matches_the_application_s_pair() {
             assert_eq!(other.iter().map(|v| (v.point.x, v.point.y)).collect::<Vec<_>>(), vec![(150.0, 200.0), (450.0, 200.0)]);
         }
         assert_eq!(t.next_key, 1, "no elevation points: no keys, like the application's pair");
-        assert_eq!(t.edges.iter().flatten().all(|v| v.key == 0 && v.z == 0.0), true);
+        assert!(t.edges.iter().flatten().all(|v| v.key == 0 && v.z == 0.0));
         // The one field apart (see the test comment): the application's
         // pair keeps 6 in both states, the crate's disjoint case keeps 14.
         if !crossed {

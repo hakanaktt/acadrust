@@ -27,7 +27,7 @@ fn drawing() -> (CadDocument, Handle, Handle, Handle) {
     def.mtext_flag = MTextFlag::MultiLine;
     def.embedded_mtext = Some(Box::new(MText::with_value("D one\\PD two", Vector3::ZERO)));
     let def = doc
-        .add_entity(EntityType::AttributeDefinition(def))
+        .add_entity(EntityType::AttributeDefinition(Box::new(def)))
         .unwrap();
     let mut att = AttributeEntity::simple("NOTE", "A one\\PA two");
     att.height = 2.5;
@@ -36,7 +36,7 @@ fn drawing() -> (CadDocument, Handle, Handle, Handle) {
     att.embedded_mtext = Some(Box::new(MText::with_value("A one\\PA two", Vector3::ZERO)));
     let mut insert = Insert::new("LABML", Vector3::new(10.0, 10.0, 0.0));
     insert.attributes.push(att);
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 1.0, 0.0);
     let line = doc.add_entity(EntityType::Line(line)).unwrap();
     (doc, def, insert, line)

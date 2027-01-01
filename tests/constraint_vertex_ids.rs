@@ -178,7 +178,7 @@ fn ignores_non_edge_subentity_dependencies() {
 fn dxf_pairs(text: &str) -> Vec<(i32, String)> {
     let lines: Vec<&str> = text.lines().collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|chunk| {
             (
                 chunk[0].trim().parse().expect("group code"),

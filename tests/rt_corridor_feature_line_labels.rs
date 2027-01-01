@@ -15,19 +15,20 @@
 //! Corridor-5a before and after the labels were added through the
 //! application's own commands), read from the directory named by
 //! `CORRIDORLABELS_CAP_DIR`.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{
+use acadrust::classes::aec::civil::{
     auto_corridor_feature_line_vertices, label_style, GeneralSegmentBody, SegmentLabelKind,
 };
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 
 /// Every AEC entity of one drawing, by handle.
-fn arch_entities(doc: &acadrust::CadDocument) -> Vec<(u64, acadrust::classes::arch::ArchEntityData)> {
+fn aec_entities(doc: &acadrust::CadDocument) -> Vec<(u64, acadrust::classes::ToolsetEntity)> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some((x.common.handle.value(), a.clone())),
+                ExtendedEntityData::Civil(a) => Some((x.common.handle.value(), a.clone())),
                 _ => None,
             },
             _ => None,
@@ -38,15 +39,15 @@ fn arch_entities(doc: &acadrust::CadDocument) -> Vec<(u64, acadrust::classes::ar
 /// Per-class entity counts of one drawing.
 fn census(doc: &acadrust::CadDocument) -> std::collections::BTreeMap<String, usize> {
     let mut counts = std::collections::BTreeMap::new();
-    for (_, a) in arch_entities(doc) {
+    for (_, a) in aec_entities(doc) {
         *counts.entry(a.dxf_name).or_default() += 1;
     }
     counts
 }
 
 /// All records of one class, by handle.
-fn of_class(doc: &acadrust::CadDocument, dxf: &str) -> Vec<(u64, acadrust::classes::arch::ArchEntityData)> {
-    arch_entities(doc).into_iter().filter(|(_, a)| a.dxf_name == dxf).collect()
+fn of_class(doc: &acadrust::CadDocument, dxf: &str) -> Vec<(u64, acadrust::classes::ToolsetEntity)> {
+    aec_entities(doc).into_iter().filter(|(_, a)| a.dxf_name == dxf).collect()
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn the_corridor_feature_lines_decode_by_their_fields() {
         // topology edge carries the points.
         let container = a.auto_corridor_feature_line_container().expect("site container");
         let container = match doc.objects.get(&acadrust::types::Handle::new(container)) {
-            Some(acadrust::objects::ObjectType::Arch(o)) => o,
+            Some(acadrust::objects::ObjectType::Civil(o)) => o,
             other => panic!("container {container:X} is {other:?}"),
         };
         assert_eq!(container.dxf_name, "AECC_FEATURE_STYLE");

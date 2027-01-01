@@ -34,7 +34,7 @@ fn doc() -> CadDocument {
     doc.add_entity(line).unwrap();
     let mut insert = Insert::new("B", Vector3::new(5.0, 0.0, 0.0));
     insert.common.layer = "NoPlot".to_string();
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     doc
 }
 

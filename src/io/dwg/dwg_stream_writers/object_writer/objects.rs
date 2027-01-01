@@ -197,7 +197,7 @@ fn transcode_xrecord_xdata(
             let bytes = &encoded[..encoded.len().min(u16::MAX as usize)];
             out.extend_from_slice(&(bytes.len() as u16).to_le_bytes());
             out.push(target_code_page);
-            out.extend_from_slice(&bytes);
+            out.extend_from_slice(bytes);
         }
     }
     out.extend_from_slice(&raw[p..]);
@@ -271,12 +271,8 @@ fn encode_xrecord_entries(
 /// dropped.
 fn matrix_to_dxf_4x3(m: &crate::types::Matrix4) -> [f64; 12] {
     let mut out = [0.0; 12];
-    let mut i = 0;
-    for row in 0..3 {
-        for col in 0..4 {
-            out[i] = m.m[row][col];
-            i += 1;
-        }
+    for (chunk, row) in out.as_chunks_mut::<4>().0.iter_mut().zip(&m.m) {
+        *chunk = *row;
     }
     out
 }
@@ -333,7 +329,12 @@ pub(crate) fn object_class_names(object: &ObjectType) -> Vec<std::borrow::Cow<'_
                 Cow::Owned(format!("ACDB{canonical}")),
             ];
         }
-        _ => return Vec::new(),
+        // An application's record keeps its class: without it the number it
+        // is written with names another class, or none.
+        other => match other.toolset_record() {
+            Some((_, record)) => &record.dxf_name,
+            None => return Vec::new(),
+        },
     };
     vec![Cow::Borrowed(name)]
 }
@@ -477,8 +478,37 @@ impl DwgObjectWriter<'_> {
             }
             ObjectType::DgnLineStyle(value) => self.write_dgn_line_style_object(value),
             ObjectType::ProxyObject(value) => self.write_proxy_object(value),
+            #[cfg(feature = "aec")]
+            ObjectType::Aec(value) => {
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "arch")]
             ObjectType::Arch(value) => {
-                self.write_architecture_object(value);
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "mep")]
+            ObjectType::Mep(value) => {
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "civil")]
+            ObjectType::Civil(value) => {
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "mechanical")]
+            ObjectType::Mechanical(value) => {
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "plant")]
+            ObjectType::Plant(value) => {
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "map")]
+            ObjectType::Map(value) => {
+                self.write_aec_object(value);
+            }
+            #[cfg(feature = "raster")]
+            ObjectType::Raster(value) => {
+                self.write_aec_object(value);
             }
             ObjectType::VisualStyle(v) => self.write_visual_style(v),
             ObjectType::Material(m) => self.write_material(m),
@@ -807,21 +837,27 @@ impl DwgObjectWriter<'_> {
     }
 
     fn write_proxy_object(&mut self, value: &ProxyObject) {
+        // Data in DXF format (70 1) is not a class body.
+        let revived = (!value.from_dxf && value.dxf_data.is_empty())
+            .then(|| self.revived_proxy_class(value.class_id, value.dwg_version, false))
+            .flatten();
         self.write_common_non_entity_data(
-            common::OBJ_PROXY_OBJECT,
+            revived.unwrap_or(common::OBJ_PROXY_OBJECT),
             value.handle,
             value.owner,
             &value.reactors,
             &value.xdictionary_handle,
         );
-        self.write_proxy_fields(
-            common::OBJ_PROXY_OBJECT,
-            value.class_id,
-            &value.dxf_subclass,
-            value.dwg_version,
-            value.maintenance_version,
-            value.from_dxf,
-        );
+        if revived.is_none() {
+            self.write_proxy_fields(
+                common::OBJ_PROXY_OBJECT,
+                value.class_id,
+                &value.dxf_subclass,
+                value.dwg_version,
+                value.maintenance_version,
+                value.from_dxf,
+            );
+        }
         let payload = value.payload.data();
         for bit_index in 0..value.payload.bit_count as usize {
             let byte = payload.get(bit_index / 8).copied().unwrap_or(0);
@@ -932,30 +968,8 @@ impl DwgObjectWriter<'_> {
         // A visual style filed in the pre-R2010 layout must say so: the
         // reader rejects the record unless it carries the ACAD
         // `AcDbSavedByObjectVersion` marker that announces the down-level
-        // object version. The marker is a label and its value: it updates the
-        // pair already there, or goes in as one unit ahead of the style's own
-        // ACAD values, which are kept as they are.
-        let extra: Vec<(u64, Vec<u8>)> = if self.version.r2010_plus() {
-            Vec::new()
-        } else {
-            use crate::xdata::XDataValue;
-            let mut acad = crate::xdata::ExtendedDataRecord::new("ACAD");
-            acad.values = self
-                .existing_xdata_values(value.handle, "ACAD")
-                .unwrap_or_default();
-            let label = XDataValue::String("AcDbSavedByObjectVersion".to_string());
-            match acad.values.iter().position(|value| *value == label) {
-                Some(index)
-                    if matches!(acad.values.get(index + 1), Some(XDataValue::Integer16(_))) =>
-                {
-                    acad.values[index + 1] = XDataValue::Integer16(0);
-                }
-                _ => {
-                    acad.values.splice(0..0, [label, XDataValue::Integer16(0)]);
-                }
-            }
-            self.encode_xdata_record(&acad).into_iter().collect()
-        };
+        // object version.
+        let extra = self.object_version_mark(value.handle, !self.version.r2010_plus());
         self.write_common_non_entity_data_replacing_eed(
             type_code,
             value.handle,
@@ -1587,7 +1601,43 @@ impl DwgObjectWriter<'_> {
                 ObjectType::TableStyle(_) => {
                     self.document.classes.get_by_name("TABLESTYLE").is_some()
                 }
+                #[cfg(feature = "aec")]
+                ObjectType::Aec(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "arch")]
                 ObjectType::Arch(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "mep")]
+                ObjectType::Mep(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "civil")]
+                ObjectType::Civil(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "mechanical")]
+                ObjectType::Mechanical(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "plant")]
+                ObjectType::Plant(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "map")]
+                ObjectType::Map(value) => {
+                    value.raw_dwg_data.is_some()
+                        && self.raw_passthrough_compatible(value.raw_dwg_version)
+                }
+                #[cfg(feature = "raster")]
+                ObjectType::Raster(value) => {
                     value.raw_dwg_data.is_some()
                         && self.raw_passthrough_compatible(value.raw_dwg_version)
                 }
@@ -1617,14 +1667,35 @@ impl DwgObjectWriter<'_> {
     fn write_dictionary(&mut self, dict: &Dictionary) {
         // A pre-R2000 source can legitimately carry newer class-based objects
         // and their NOD entries. Preserve them on a same-version round trip;
-        // only strip the newer roots during an actual down-conversion.
-        let preserve_source_schema = self.version.r13_14_only()
+        // only strip the newer roots during an actual down-conversion to R13.
+        // AutoCAD keeps them in its own R14 files, and its AUDIT finds each
+        // layout missing from a drawing without `ACAD_LAYOUT`.
+        let preserve_source_schema = self.dxf_version == DxfVersion::AC1014
+            || self.version.r13_14_only()
+                && self.document.dwg_source_version == Some(self.dxf_version);
+        // The reader keeps explicit null slots, including repeated empty
+        // names. Preserve their positions on modern same-version rewrites.
+        let preserve_null = self.version.r2000_plus()
             && self.document.dwg_source_version == Some(self.dxf_version);
         let entries: Vec<&(String, Handle)> = if self.version.r2000_plus() || preserve_source_schema
         {
             dict.entries
                 .iter()
-                .filter(|(_, h)| !h.is_null() && self.is_writable_object(h))
+                .enumerate()
+                .filter_map(|(index, entry)| {
+                    let h = entry.1;
+                    let keep = if h.is_null() {
+                        preserve_null
+                    } else if self.document.unresolved_dictionary_slots.get(&(dict.handle, index))
+                        == Some(entry)
+                    {
+                        // Handle reuse must not attach an unrelated new entity.
+                        preserve_null && !self.live_handles.contains(&h.value())
+                    } else {
+                        self.is_writable_object(&h)
+                    };
+                    keep.then_some(entry)
+                })
                 .collect()
         } else {
             dict.entries
@@ -1679,8 +1750,8 @@ impl DwgObjectWriter<'_> {
             self.writer
                 .write_handle(DwgReferenceType::SoftOwnership, handle.value());
 
-            // Enqueue referenced objects
-            if !handle.is_null() {
+            // An unresolved slot has no object to serialize.
+            if !handle.is_null() && self.is_writable_object(handle) {
                 self.object_queue.push_back(*handle);
             }
         }

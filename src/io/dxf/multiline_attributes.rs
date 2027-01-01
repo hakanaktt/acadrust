@@ -6,18 +6,20 @@
 //! with an `ACAD_MLATT` XRECORD (type, the other lines, the real tag and the
 //! MTEXT) and an `ACAD_XREC_ROUNDTRIP` XRECORD (`ACAD_MATT_HEIGHT`).
 
-use crate::document::CadDocument;
+use std::borrow::Cow;
+
+use crate::document::{objects_owned_by, CadDocument};
 use crate::entities::attribute_definition::MTextFlag;
 use crate::entities::attribute_entity::multiline_attribute_placement;
 use crate::entities::mtext::{AttachmentPoint, DrawingDirection};
 use crate::entities::{
-    AttributeDefinition, AttributeEntity, EntityType, HorizontalAlignment, MText,
+    AttributeDefinition, AttributeEntity, EntityCommon, EntityType, HorizontalAlignment, MText,
     VerticalAlignment,
 };
 use crate::objects::{
     Dictionary, DictionaryCloningFlags, ObjectType, XRecord, XRecordEntry, XRecordValue,
 };
-use crate::types::{Handle, Vector3};
+use crate::types::{Color, Handle, Vector3};
 
 const MLATT: &str = "ACAD_MLATT";
 const ROUNDTRIP: &str = "ACAD_XREC_ROUNDTRIP";
@@ -126,16 +128,31 @@ fn add_records(
     if !m.style.is_empty() {
         entries.push(XRecordEntry::string(7, &m.style));
     }
-    if m.rotation != 0.0 {
-        entries.push(XRecordEntry::point3d(
-            11,
-            m.rotation.cos(),
-            m.rotation.sin(),
-            0.0,
-        ));
+    let point = |code, p: Vector3| XRecordEntry::point3d(code, p.x, p.y, p.z);
+    if m.normal != Vector3::UNIT_Z {
+        entries.push(point(210, m.normal));
+    }
+    let x_direction = m.x_direction();
+    if x_direction != Vector3::UNIT_X {
+        entries.push(point(11, x_direction));
     }
     entries.push(XRecordEntry::int16(73, m.line_spacing_style as i16));
     entries.push(XRecordEntry::double(44, m.line_spacing_factor));
+    // the mask (background fill), as the embedded object of an R2018 DXF has it
+    if m.background_fill_flags != 0 {
+        entries.push(XRecordEntry::int32(90, m.background_fill_flags));
+        match m.background_color {
+            Color::Index(i) => entries.push(XRecordEntry::int16(63, i16::from(i))),
+            Color::ByBlock => entries.push(XRecordEntry::int16(63, 0)),
+            Color::Rgb { r, g, b } => {
+                entries.push(XRecordEntry::int16(63, 256));
+                entries.push(XRecordEntry::int32(421, i32::from_be_bytes([0, r, g, b])));
+            }
+            _ => entries.push(XRecordEntry::int16(63, 256)),
+        }
+        entries.push(XRecordEntry::double(45, m.background_scale));
+        entries.push(XRecordEntry::int32(441, m.background_transparency));
+    }
     // An attribute that already has an extension dictionary keeps it.
     let dictionary = existing
         .filter(|h| matches!(doc.objects.get(h), Some(ObjectType::Dictionary(_))))
@@ -217,8 +234,12 @@ fn split_attrib(doc: &mut CadDocument, a: &AttributeEntity) -> Vec<AttributeEnti
         &l,
         a.common.xdictionary_handle,
     ));
-    for line in &mut out[1..] {
-        line.common.xdictionary_handle = Some(new_dictionary(doc, line.common.handle));
+    let main = out[0].common.xdictionary_handle;
+    for (n, line) in out.iter_mut().enumerate().skip(1) {
+        line.common.xdictionary_handle = Some(
+            take_line_dictionary(doc, main, n, line.common.handle)
+                .unwrap_or_else(|| new_dictionary(doc, line.common.handle)),
+        );
     }
     out
 }
@@ -259,10 +280,71 @@ fn split_attdef(doc: &mut CadDocument, a: &AttributeDefinition) -> Vec<Attribute
         &l,
         a.common.xdictionary_handle,
     ));
-    for line in &mut out[1..] {
-        line.common.xdictionary_handle = Some(new_dictionary(doc, line.common.handle));
+    let main = out[0].common.xdictionary_handle;
+    for (n, line) in out.iter_mut().enumerate().skip(1) {
+        line.common.xdictionary_handle = Some(
+            take_line_dictionary(doc, main, n, line.common.handle)
+                .unwrap_or_else(|| new_dictionary(doc, line.common.handle)),
+        );
     }
     out
+}
+
+/// Key, in the first line's dictionary, of the dictionary line `n` (1 = the second line) had in the file.
+fn line_key(n: usize) -> String {
+    format!("{LINE_DICTIONARY}{n}")
+}
+
+const LINE_DICTIONARY: &str = "ACAD_MLATT_LINE_";
+
+/// Write side: the dictionary a later line had when the file was read (its field, for one) goes back to that line.
+fn take_line_dictionary(
+    doc: &mut CadDocument,
+    main: Option<Handle>,
+    n: usize,
+    line: Handle,
+) -> Option<Handle> {
+    let main = main?;
+    let key = line_key(n);
+    let Some(ObjectType::Dictionary(d)) = doc.objects.get_mut(&main) else {
+        return None;
+    };
+    let found = d.get(&key)?;
+    d.entries.retain(|(k, _)| *k != key);
+    match doc.objects.get_mut(&found) {
+        Some(ObjectType::Dictionary(l)) => {
+            l.owner = line;
+            Some(found)
+        }
+        _ => None,
+    }
+}
+
+/// Read side: the later lines' dictionaries that hold something (a field), moved under the first line's dictionary so a
+/// write gives each line its own back. Returns the ones to keep and the empty ones to drop.
+fn stash_line_dictionaries(
+    doc: &mut CadDocument,
+    main: Handle,
+    lines: &[Option<Handle>],
+) -> (bool, Vec<Handle>) {
+    let mut drop = Vec::new();
+    let mut kept = false;
+    for (n, dictionary) in lines.iter().enumerate() {
+        let Some(dictionary) = *dictionary else { continue };
+        let busy = matches!(doc.objects.get(&dictionary), Some(ObjectType::Dictionary(d)) if !d.entries.is_empty());
+        if !busy {
+            drop.push(dictionary);
+            continue;
+        }
+        if let Some(ObjectType::Dictionary(l)) = doc.objects.get_mut(&dictionary) {
+            l.owner = main;
+        }
+        if let Some(ObjectType::Dictionary(d)) = doc.objects.get_mut(&main) {
+            d.add_entry(line_key(n + 1), dictionary);
+            kept = true;
+        }
+    }
+    (kept, drop)
 }
 
 fn is_multiline(flag: bool, embedded: Option<&MText>) -> bool {
@@ -325,11 +407,11 @@ pub(crate) fn split(doc: &mut CadDocument) {
         let mut lines = split_attdef(doc, &a).into_iter();
         let first = lines.next().expect("one line at least");
         if let Some(EntityType::AttributeDefinition(e)) = doc.get_entity_mut(a.common.handle) {
-            *e = first;
+            **e = first;
         }
         let mut after = a.common.handle;
         for line in lines {
-            let Ok(handle) = doc.add_entity(EntityType::AttributeDefinition(line)) else {
+            let Ok(handle) = doc.add_entity(EntityType::AttributeDefinition(Box::new(line))) else {
                 continue;
             };
             // Keep the lines together in the block, in order.
@@ -343,6 +425,73 @@ pub(crate) fn split(doc: &mut CadDocument) {
                 record.entity_handles.insert(at, handle);
             }
             after = handle;
+        }
+    }
+}
+
+/// Write side, after any [`split`]: the later lines' dictionaries [`merge`] kept that no line took back (a save as R2018, an
+/// attribute that is one line now) are of no use to the file, so they go, with what they own. Call it on the writer's copy: a
+/// later save before R2018 needs the caller's.
+pub(crate) fn drop_line_dictionaries(document: &mut Cow<'_, CadDocument>) {
+    let is_line = |key: &str| key.starts_with(LINE_DICTIONARY);
+    let holders: Vec<Handle> = document
+        .objects
+        .iter()
+        .filter(|(_, o)| matches!(o, ObjectType::Dictionary(d) if d.entries.iter().any(|(k, _)| is_line(k))))
+        .map(|(h, _)| *h)
+        .collect();
+    if holders.is_empty() {
+        return;
+    }
+    let doc = document.to_mut();
+    let mut lines = Vec::new();
+    let mut empty = Vec::new();
+    for holder in holders {
+        if let Some(ObjectType::Dictionary(d)) = doc.objects.get_mut(&holder) {
+            lines.extend(
+                d.entries
+                    .iter()
+                    .filter(|(k, _)| is_line(k))
+                    .map(|(_, h)| *h),
+            );
+            d.entries.retain(|(k, _)| !is_line(k));
+            // As `merge`: a dictionary with nothing left in it is not kept.
+            if d.entries.is_empty() {
+                empty.push(holder);
+            }
+        }
+    }
+    let mut doomed = objects_owned_by(doc, |owner| lines.contains(&owner));
+    doomed.extend(lines);
+    doomed.extend(&empty);
+    // Any object goes this way, and a field also leaves the FIELDLIST.
+    doc.remove_fields(&doomed);
+    let emptied = |common: &EntityCommon| {
+        common
+            .xdictionary_handle
+            .is_some_and(|h| empty.contains(&h))
+    };
+    let holding: Vec<Handle> = doc
+        .entities()
+        .filter(|e| match e {
+            EntityType::Insert(i) => i.attributes.iter().any(|a| emptied(&a.common)),
+            _ => emptied(e.common()),
+        })
+        .map(|e| e.common().handle)
+        .collect();
+    for handle in holding {
+        let Some(entity) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        if let EntityType::Insert(i) = entity {
+            for a in i.attributes.iter_mut().filter(|a| emptied(&a.common)) {
+                a.common.xdictionary_handle = None;
+                a.common.raw_record = None;
+            }
+            i.common.raw_record = None;
+        } else {
+            entity.common_mut().xdictionary_handle = None;
+            entity.common_mut().raw_record = None;
         }
     }
 }
@@ -389,7 +538,6 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
         rectangle_width: 0.0,
         ..MText::new()
     };
-    let mut rotation = None;
     for e in body {
         let real = match e.value {
             XRecordValue::Double(v) => Some(v),
@@ -405,9 +553,8 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
             (10, XRecordValue::Point3D(x, y, z)) => {
                 mtext.insertion_point = Vector3::new(*x, *y, *z)
             }
-            (11, XRecordValue::Point3D(x, y, z)) if *x != 0.0 || *y != 0.0 => {
-                rotation = Some(y.atan2(*x));
-                mtext.dwg_x_direction = Some(Vector3::new(*x, *y, *z));
+            (11, XRecordValue::Point3D(x, y, z)) if (*x, *y, *z) != (0.0, 0.0, 0.0) => {
+                mtext.set_x_direction(Vector3::new(*x, *y, *z));
             }
             (210, XRecordValue::Point3D(x, y, z)) => mtext.normal = Vector3::new(*x, *y, *z),
             (40, _) => mtext.height = real.unwrap_or(mtext.height),
@@ -441,11 +588,24 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
                     mtext.line_spacing_style = crate::entities::LineSpacingStyle::from(v);
                 }
             }
+            (90, XRecordValue::Int32(v)) => mtext.background_fill_flags = *v,
+            (63, _) => {
+                if let Some(v) = short {
+                    mtext.background_color = match v {
+                        0 => Color::ByBlock,
+                        1..=255 => Color::Index(v as u8),
+                        _ => Color::ByLayer,
+                    };
+                }
+            }
+            (421, XRecordValue::Int32(v)) => {
+                let [_, r, g, b] = v.to_be_bytes();
+                mtext.background_color = Color::Rgb { r, g, b };
+            }
+            (45, _) => mtext.background_scale = real.unwrap_or(mtext.background_scale),
+            (441, XRecordValue::Int32(v)) => mtext.background_transparency = *v,
             _ => {}
         }
-    }
-    if let Some(r) = rotation {
-        mtext.rotation = r;
     }
     Some(Record {
         kind,
@@ -542,19 +702,9 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
             _ => {}
         }
     }
-    let line_dictionaries = |doc: &CadDocument, handles: &[Handle]| -> Vec<Handle> {
-        handles
-            .iter()
-            .filter_map(|h| {
-                let e = doc.get_entity(*h)?;
-                e.common().xdictionary_handle
-            })
-            .collect()
-    };
     let mut keep_dictionaries = Vec::new();
-    for (handle, (mut record, drop, keep)) in attdefs {
+    for (handle, (mut record, drop, mut keep)) in attdefs {
         drop_objects.extend(drop);
-        keep_dictionaries.extend(keep);
         // Only other ATTDEF lines of the same block, never this one or
         // whatever else a broken 340 names.
         let owner = doc.get_entity(handle).map(|e| e.common().owner_handle);
@@ -575,8 +725,28 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
         if record.mtext.value.is_empty() {
             record.mtext.value = shown.clone();
         }
-        drop_objects.extend(line_dictionaries(doc, &record.others));
+        let dictionaries: Vec<Option<Handle>> = record
+            .others
+            .iter()
+            .map(|h| {
+                let e = doc.get_entity(*h)?;
+                e.common().xdictionary_handle
+            })
+            .collect();
+        let main = doc.get_entity(handle).and_then(|e| e.common().xdictionary_handle);
+        let (stashed, empty) = match main {
+            Some(main) => stash_line_dictionaries(doc, main, &dictionaries),
+            None => (false, dictionaries.iter().flatten().copied().collect()),
+        };
+        drop_objects.extend(empty);
+        if stashed {
+            if let Some(main) = main {
+                drop_objects.retain(|h| *h != main);
+                keep = Some(main);
+            }
+        }
         drop_lines.extend(&record.others);
+        keep_dictionaries.extend(keep);
         if let Some(EntityType::AttributeDefinition(a)) = doc.get_entity_mut(handle) {
             if placement_from_mtext
                 && is_default_placement(a.horizontal_alignment, a.vertical_alignment)
@@ -606,14 +776,23 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
             }
         }
     }
+    // dictionaries that hold something (a field), found before the inserts are borrowed
+    let busy: std::collections::HashSet<Handle> = if inserts.is_empty() {
+        Default::default()
+    } else {
+        doc.objects
+            .iter()
+            .filter(|(_, o)| matches!(o, ObjectType::Dictionary(d) if !d.entries.is_empty()))
+            .map(|(h, _)| *h)
+            .collect()
+    };
+    let mut stash: Vec<(Handle, Vec<Option<Handle>>)> = Vec::new();
     for (handle, found) in inserts {
         let Some(EntityType::Insert(insert)) = doc.get_entity_mut(handle) else {
             continue;
         };
         let mut gone = Vec::new();
-        for (n, (mut record, drop, keep)) in found {
-            drop_objects.extend(drop);
-            keep_dictionaries.extend(keep);
+        for (n, (mut record, mut drop, mut keep)) in found {
             // Only other attributes of this INSERT, never this one.
             let own = insert.attributes[n].common.handle;
             record
@@ -634,6 +813,27 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
                 record.mtext.value = shown.clone();
             }
             gone.extend(record.others.iter().copied());
+            let lines: Vec<Option<Handle>> = record
+                .others
+                .iter()
+                .map(|h| {
+                    insert
+                        .attributes
+                        .iter()
+                        .find(|o| o.common.handle == *h)
+                        .and_then(|o| o.common.xdictionary_handle)
+                })
+                .collect();
+            let main = insert.attributes[n].common.xdictionary_handle;
+            if let Some(main) = main {
+                if lines.iter().flatten().any(|d| busy.contains(d)) {
+                    drop.retain(|h| *h != main);
+                    keep = Some(main);
+                }
+                stash.push((main, lines));
+            }
+            drop_objects.extend(drop);
+            keep_dictionaries.extend(keep);
             let a = &mut insert.attributes[n];
             if placement_from_mtext
                 && is_default_placement(a.horizontal_alignment, a.vertical_alignment)
@@ -662,16 +862,13 @@ pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
                 a.common.xdictionary_handle = None;
             }
         }
-        drop_objects.extend(
-            insert
-                .attributes
-                .iter()
-                .filter(|a| gone.contains(&a.common.handle))
-                .filter_map(|a| a.common.xdictionary_handle),
-        );
         insert
             .attributes
             .retain(|a| !gone.contains(&a.common.handle));
+    }
+    for (main, lines) in stash {
+        let (_, empty) = stash_line_dictionaries(doc, main, &lines);
+        drop_objects.extend(empty);
     }
     for handle in drop_lines {
         doc.remove_entity(handle);
@@ -724,7 +921,7 @@ mod dwg_tests {
         mtext.height = 0.5;
         mtext.attachment_point = AttachmentPoint::MiddleLeft;
         def.embedded_mtext = Some(Box::new(mtext));
-        doc.add_entity(EntityType::AttributeDefinition(def)).unwrap();
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(def))).unwrap();
         split(&mut doc);
         let dwg = DwgWriter::write_to_vec(&doc).unwrap();
         let back = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
@@ -764,7 +961,7 @@ mod dwg_tests {
         att.embedded_mtext = Some(Box::new(mtext));
         let mut insert = crate::entities::Insert::new("LABML", Vector3::new(10.0, 10.0, 0.0));
         insert.attributes.push(att);
-        let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+        let handle = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
         // the way AutoCAD stores it before R2018
         split(&mut doc);
         match doc.get_entity(handle) {

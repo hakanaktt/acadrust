@@ -38,6 +38,7 @@ use crate::io::dwg::dwg21_metadata::{Dwg21CompressedMetadata, METADATA_SIZE};
 use crate::io::dwg::reed_solomon::{
     reed_solomon_encode, RS_DATA_K, RS_DATA_PRIM_POLY, RS_N, RS_SYSTEM_K, RS_SYSTEM_PRIM_POLY,
 };
+use crate::io::dwg::size_limits::MAX_DATA_PAGE_SIZE;
 use crate::types::DxfVersion;
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -112,11 +113,11 @@ impl CrcRandomEncoder {
 
         // MT-style init for entries 2..624
         let mut value = table[1];
-        for i in 2..0x270usize {
+        for (i, entry) in table.iter_mut().enumerate().skip(2) {
             value = ((value >> 30) ^ value)
                 .wrapping_mul(0x6c078965)
                 .wrapping_add(i as u32);
-            table[i] = value;
+            *entry = value;
         }
 
         let mut encoder = Self {
@@ -240,9 +241,8 @@ impl CrcRandomEncoder {
                 self.table[self.index]
             };
             let bytes = val.to_le_bytes();
-            for j in 0..(buffer.len() - buf_idx) {
-                buffer[buf_idx + j] = bytes[j];
-            }
+            let rest = buffer.len() - buf_idx;
+            buffer[buf_idx..].copy_from_slice(&bytes[..rest]);
         }
     }
 }
@@ -358,7 +358,7 @@ fn get_system_page_size(data_size: u64) -> u64 {
 
     // The page should fit the data at least 2 times (with RS overhead)
     let file_page_size =
-        ((aligned * 2) + RS_SYSTEM_K as u64 - 1) / RS_SYSTEM_K as u64 * RS_N as u64;
+        (aligned * 2).div_ceil(RS_SYSTEM_K as u64) * RS_N as u64;
 
     if file_page_size < MIN_SYSTEM_PAGE_SIZE as u64 {
         MIN_SYSTEM_PAGE_SIZE as u64
@@ -375,7 +375,7 @@ fn get_system_page_size(data_size: u64) -> u64 {
 fn encode_value(value: u64, control: u64) -> u64 {
     let shift = (control & 0x1F) as u32;
     if shift != 0 {
-        (value << shift) | (value >> (64 - shift))
+        value.rotate_left(shift)
     } else {
         value
     }
@@ -390,7 +390,7 @@ fn encode_value(value: u64, control: u64) -> u64 {
 /// (format sections 5.4 and 5.13.1); those bytes are not stored before parity.
 fn rs_encode_data_page_non_interleaved(data: &[u8], random_seed: u64) -> Vec<u8> {
     let aligned_size = (data.len() + CRC_BLOCK_SIZE - 1) & !(CRC_BLOCK_SIZE - 1);
-    let factor = (aligned_size + RS_DATA_K - 1) / RS_DATA_K;
+    let factor = aligned_size.div_ceil(RS_DATA_K);
     let mut padded = vec![0u8; factor * RS_DATA_K];
     padded[..data.len()].copy_from_slice(data);
     CrcRandomEncoder::new(random_seed).fill_random(&mut padded[aligned_size..]);
@@ -419,7 +419,7 @@ fn rs_encode_data_page_interleaved(data: &[u8], _encoding: u64) -> Vec<u8> {
     // total_size = (compressed_size + 7) & ~7   (CRC block alignment)
     // factor = ceil(total_size / block_size)
     let total_size = (data.len() + CRC_BLOCK_SIZE - 1) & !(CRC_BLOCK_SIZE - 1);
-    let factor = (total_size + block_size - 1) / block_size;
+    let factor = total_size.div_ceil(block_size);
 
     // Pad data to factor × block_size bytes
     let padded_len = factor * block_size;
@@ -447,6 +447,10 @@ fn rs_encode_data_page_interleaved(data: &[u8], _encoding: u64) -> Vec<u8> {
 pub struct DwgFileHeaderWriterAC21 {
     /// DXF version being written.
     version: DxfVersion,
+    /// Maintenance release used by this file and its auxiliary header.
+    pub(crate) maintenance_version: u8,
+    /// Declared DWG code page, independent of the UTF-16 string encoding.
+    pub(crate) code_page: u16,
     /// Section info records, keyed by section name.
     sections: Vec<AC21SectionInfo>,
     /// Page map: all pages written so far.
@@ -475,6 +479,11 @@ impl DwgFileHeaderWriterAC21 {
 
         Ok(Self {
             version,
+            maintenance_version:
+                crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_maintenance_version(
+                    version,
+                ) as u8,
+            code_page: crate::io::dxf::code_page::dwg_code_page_index("ANSI_1252"),
             sections: Vec::new(),
             page_records: Vec::new(),
             crc_seed: 0,
@@ -515,6 +524,10 @@ impl DwgFileHeaderWriterAC21 {
             // Preview image offsets address contiguous bytes in the file.
             // Splitting it would insert RS parity in the middle of the image.
             max_page_size = max_page_size.max(align32(data.len()) as u64);
+        }
+        if name == names::VBA_PROJECT {
+            // No fixed page size: it follows the project.
+            max_page_size = align32(data.len() - 20 + 0x80).min(MAX_DATA_PAGE_SIZE) as u64;
         }
 
         let mut section = AC21SectionInfo {
@@ -607,7 +620,7 @@ impl DwgFileHeaderWriterAC21 {
             self.build_page_map_ordered(page_map_page_id, page_map2_page_id, pm_page_size as i64);
 
         // Write page map pages at current end-of-file position
-        let pm_abs_offset = output.seek(SeekFrom::Current(0))?;
+        let pm_abs_offset = output.stream_position()?;
         let page_map_result = self.write_system_page_at(
             output,
             &page_map_data,
@@ -615,7 +628,7 @@ impl DwgFileHeaderWriterAC21 {
             page_map_page_id,
             pm_page_size,
         )?;
-        let pm_abs_offset2 = output.seek(SeekFrom::Current(0))?;
+        let pm_abs_offset2 = output.stream_position()?;
         let _page_map2_result = self.write_system_page_at(
             output,
             &page_map_data,
@@ -625,34 +638,36 @@ impl DwgFileHeaderWriterAC21 {
         )?;
 
         // ── Step 4: Build compressed metadata ──
-        let mut metadata = Dwg21CompressedMetadata::default();
-        metadata.file_size = 0; // Patched after writing header copy
-
-        // Pages map fields — offsets relative to data start (RESERVED_HEADER_SIZE)
-        metadata.pages_map_crc_compressed = page_map_result.crc_compressed;
-        metadata.pages_map_correction_factor = page_map_result.correction_factor;
-        // pages_map_crc_seed is set later by the CRC random encoder (§5.2.1.1.4)
-        metadata.pages_map_offset = pm_abs_offset - RESERVED_HEADER_SIZE as u64;
-        metadata.pages_map_id = page_map_page_id as u64;
-        metadata.map2_offset = pm_abs_offset2 - RESERVED_HEADER_SIZE as u64;
-        metadata.map2_id = page_map2_page_id as u64;
-        metadata.pages_map_size_compressed = page_map_result.compressed_size;
-        metadata.pages_map_size_uncompressed = page_map_result.uncompressed_size;
         // Total pages = data pages + section map pages + page map pages
         let total_pages = self.page_records.len() as u64 + 2; // +2 for page map pages
-        metadata.pages_amount = total_pages;
-        metadata.pages_max_id = (self.next_page_id - 1) as u64;
-        metadata.pages_map_crc_uncompressed = page_map_result.crc_uncompressed;
+        let mut metadata = Dwg21CompressedMetadata {
+            file_size: 0, // Patched after writing header copy
 
-        // Sections map fields
-        metadata.sections_amount = (self.sections.len() + 1) as u64; // +1 per spec
-        metadata.sections_map_crc_uncompressed = section_map_result.crc_uncompressed;
-        metadata.sections_map_size_compressed = section_map_result.compressed_size;
-        metadata.sections_map2_id = section_map2_result.page_id as u64;
-        metadata.sections_map_id = section_map_result.page_id as u64;
-        metadata.sections_map_size_uncompressed = section_map_result.uncompressed_size;
-        metadata.sections_map_crc_compressed = section_map_result.crc_compressed;
-        metadata.sections_map_correction_factor = section_map_result.correction_factor;
+            // Pages map fields — offsets relative to data start (RESERVED_HEADER_SIZE)
+            pages_map_crc_compressed: page_map_result.crc_compressed,
+            pages_map_correction_factor: page_map_result.correction_factor,
+            // pages_map_crc_seed is set later by the CRC random encoder (§5.2.1.1.4)
+            pages_map_offset: pm_abs_offset - RESERVED_HEADER_SIZE as u64,
+            pages_map_id: page_map_page_id as u64,
+            map2_offset: pm_abs_offset2 - RESERVED_HEADER_SIZE as u64,
+            map2_id: page_map2_page_id as u64,
+            pages_map_size_compressed: page_map_result.compressed_size,
+            pages_map_size_uncompressed: page_map_result.uncompressed_size,
+            pages_amount: total_pages,
+            pages_max_id: (self.next_page_id - 1) as u64,
+            pages_map_crc_uncompressed: page_map_result.crc_uncompressed,
+
+            // Sections map fields
+            sections_amount: (self.sections.len() + 1) as u64, // +1 per spec
+            sections_map_crc_uncompressed: section_map_result.crc_uncompressed,
+            sections_map_size_compressed: section_map_result.compressed_size,
+            sections_map2_id: section_map2_result.page_id as u64,
+            sections_map_id: section_map_result.page_id as u64,
+            sections_map_size_uncompressed: section_map_result.uncompressed_size,
+            sections_map_crc_compressed: section_map_result.crc_compressed,
+            sections_map_correction_factor: section_map_result.correction_factor,
+            ..Dwg21CompressedMetadata::default()
+        };
 
         // CRC/random fields (spec §5.2.1.1 — order is critical for RNG state)
         // §5.2.1.1.1: RandomSeed IS the CRC encoder's seed (input, not output)
@@ -730,11 +745,11 @@ impl DwgFileHeaderWriterAC21 {
 
         // Write file header copy at end of file
         output.seek(SeekFrom::End(0))?;
-        let header2_offset = output.seek(SeekFrom::Current(0))?;
+        let header2_offset = output.stream_position()?;
         output.write_all(&file_header_page)?;
 
         // ── Step 6: Patch file size and header2_offset ──
-        let file_size = output.seek(SeekFrom::Current(0))?;
+        let file_size = output.stream_position()?;
         metadata.file_size = file_size;
         metadata.header2_offset = header2_offset - RESERVED_HEADER_SIZE as u64;
 
@@ -823,7 +838,7 @@ impl DwgFileHeaderWriterAC21 {
         self.next_page_id += 1;
 
         let aligned_size = align32(page.bytes.len());
-        let offset = output.seek(SeekFrom::Current(0))?;
+        let offset = output.stream_position()?;
         output.write_all(&page.bytes)?;
         let padding = aligned_size - page.bytes.len();
         if padding > 0 {
@@ -883,16 +898,14 @@ impl DwgFileHeaderWriterAC21 {
         // correction_factor = floor(max_factor * RS_SYSTEM_K / align8(compressed_size))
         // This maximizes error correction redundancy, matching ref file behavior.
         let aligned_comp = ((page_data.len() as u64 + 7) & !7) as usize;
-        let correction_factor: u64 = if aligned_comp == 0 {
-            1
-        } else {
-            let max_rs_blocks = target_page_size / RS_N; // floor(target / 255)
-            let max_data_capacity = max_rs_blocks * RS_SYSTEM_K;
-            let cf = max_data_capacity / aligned_comp;
-            cf.max(2) as u64 // minimum correction factor of 2
+        let max_rs_blocks = target_page_size / RS_N; // floor(target / 255)
+        let max_data_capacity = max_rs_blocks * RS_SYSTEM_K;
+        let correction_factor: u64 = match max_data_capacity.checked_div(aligned_comp) {
+            Some(cf) => cf.max(2) as u64, // minimum correction factor of 2
+            None => 1,
         };
         let total_size = aligned_comp * correction_factor as usize;
-        let factor = (total_size + RS_SYSTEM_K - 1) / RS_SYSTEM_K;
+        let factor = total_size.div_ceil(RS_SYSTEM_K);
 
         // RS-encode with RS(255, 239)
         let mut padded_data = vec![0u8; factor * RS_SYSTEM_K];
@@ -948,7 +961,7 @@ impl DwgFileHeaderWriterAC21 {
         // Page size must accommodate the encoded data
         let page_size = align32(encoded.len()).max(target_page_size);
 
-        let offset = output.seek(SeekFrom::Current(0))?;
+        let offset = output.stream_position()?;
         output.write_all(&encoded)?;
         let padding = page_size - encoded.len();
         if padding > 0 {
@@ -1083,6 +1096,13 @@ impl DwgFileHeaderWriterAC21 {
                 stream.write_u64::<LittleEndian>(page.checksum)?;
                 stream.write_u64::<LittleEndian>(page.crc)?;
             }
+        }
+
+        // The header counts one descriptor more than the named sections: an
+        // empty, unnamed one ends the map. Without it AutoCAD reads past the
+        // end and aborts on some sizes.
+        for field in [0, 0xF800, 0, 0, 0, 0, 4, 0] {
+            stream.write_u64::<LittleEndian>(field)?;
         }
 
         Ok(stream)
@@ -1254,8 +1274,8 @@ impl DwgFileHeaderWriterAC21 {
             // 0x06: 5 bytes of 0x00
             cursor.write_all(&[0u8; 5])?;
 
-            // 0x0B: Maintenance release version (0x19 matches ACAD 2007)
-            cursor.write_all(&[0x19u8])?;
+            // 0x0B: Maintenance release version
+            cursor.write_all(&[self.maintenance_version])?;
 
             // 0x0C: Byte 0x03 (constant, matches AC18 and ACAD reference files)
             cursor.write_all(&[0x03u8])?;
@@ -1269,10 +1289,10 @@ impl DwgFileHeaderWriterAC21 {
             cursor.write_all(&[0x1Bu8])?;
 
             // 0x12: Maintenance release version (app)
-            cursor.write_all(&[0x19u8])?;
+            cursor.write_all(&[self.maintenance_version])?;
 
             // 0x13: Codepage (2 bytes)
-            cursor.write_u16::<LittleEndian>(30)?; // ANSI_1252
+            cursor.write_u16::<LittleEndian>(self.code_page)?;
 
             // 0x15: 3 zero bytes
             cursor.write_all(&[0u8; 3])?;
@@ -1438,7 +1458,7 @@ mod tests {
         for data_size in [8, 100, 500, 1000, 5000, 10000, 50000u64] {
             let ps = get_system_page_size(data_size);
             assert!(
-                ps == 0x400 || ps % PAGE_ALIGN_SIZE as u64 == 0,
+                ps == 0x400 || ps.is_multiple_of(PAGE_ALIGN_SIZE as u64),
                 "Page size {ps:#X} for data_size {data_size} not aligned"
             );
         }
@@ -1548,10 +1568,10 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
         writer
-            .add_section(&mut output, names::CLASSES, &vec![0xBB; 200])
+            .add_section(&mut output, names::CLASSES, &[0xBB; 200])
             .unwrap();
 
         assert_eq!(writer.sections.len(), 2);
@@ -1564,7 +1584,7 @@ mod tests {
         let mut output = Cursor::new(Vec::new());
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
-        let result = writer.add_section(&mut output, "AcDb:Nonexistent", &vec![0; 10]);
+        let result = writer.add_section(&mut output, "AcDb:Nonexistent", &[0; 10]);
         assert!(result.is_err());
     }
 
@@ -1576,7 +1596,7 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
 
         let map_data = writer.build_section_map().unwrap();
@@ -1584,8 +1604,13 @@ mod tests {
         // Should have: 0x40 header + UTF-16LE name + null term + page records
         // "AcDb:Header" = 11 chars → (11 + 1) × 2 = 24 bytes for name data
         // 1 page → 7 × 8 = 56 bytes
-        // Total: 0x40 + 24 + 56 = 144 bytes
-        assert_eq!(map_data.len(), 0x40 + 24 + 56);
+        // The empty descriptor that ends the map → 0x40 bytes
+        assert_eq!(map_data.len(), 0x40 + 24 + 56 + 0x40);
+        let last: Vec<u64> = map_data[0x40 + 24 + 56..]
+            .as_chunks::<8>().0.iter()
+            .map(|field| u64::from_le_bytes(*field))
+            .collect();
+        assert_eq!(last, [0, 0xF800, 0, 0, 0, 0, 4, 0]);
 
         // Verify hash code at offset 0x18
         let hash = u64::from_le_bytes(map_data[0x18..0x20].try_into().unwrap());
@@ -1608,7 +1633,7 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::CLASSES, &vec![0xBB; 50])
+            .add_section(&mut output, names::CLASSES, &[0xBB; 50])
             .unwrap();
 
         let map_data = writer.build_section_map().unwrap();
@@ -1619,7 +1644,7 @@ mod tests {
         // Read name bytes starting at 0x40
         let name_bytes = &map_data[0x40..0x40 + name_len];
         let words: Vec<u16> = name_bytes
-            .chunks_exact(2)
+            .as_chunks::<2>().0.iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         let name = String::from_utf16_lossy(&words)
@@ -1634,7 +1659,7 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
 
         let map_data = writer.build_page_map_ordered(100, 101, 0x400);
@@ -1670,28 +1695,28 @@ mod tests {
 
         // Add minimal sections
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
         writer
-            .add_section(&mut output, names::CLASSES, &vec![0xBB; 50])
+            .add_section(&mut output, names::CLASSES, &[0xBB; 50])
             .unwrap();
         writer
-            .add_section(&mut output, names::SUMMARY_INFO, &vec![0; 10])
+            .add_section(&mut output, names::SUMMARY_INFO, &[0; 10])
             .unwrap();
         writer
-            .add_section(&mut output, names::PREVIEW, &vec![0xCC; 20])
+            .add_section(&mut output, names::PREVIEW, &[0xCC; 20])
             .unwrap();
         writer
-            .add_section(&mut output, names::APP_INFO, &vec![0xDD; 30])
+            .add_section(&mut output, names::APP_INFO, &[0xDD; 30])
             .unwrap();
         writer
-            .add_section(&mut output, names::AUX_HEADER, &vec![0; 50])
+            .add_section(&mut output, names::AUX_HEADER, &[0; 50])
             .unwrap();
         writer
             .add_section(&mut output, names::ACDB_OBJECTS, &vec![0xEE; 300])
             .unwrap();
         writer
-            .add_section(&mut output, names::HANDLES, &vec![0xFF; 100])
+            .add_section(&mut output, names::HANDLES, &[0xFF; 100])
             .unwrap();
 
         writer.write_file(&mut output).unwrap();
@@ -1715,13 +1740,13 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
         writer
-            .add_section(&mut output, names::CLASSES, &vec![0xBB; 50])
+            .add_section(&mut output, names::CLASSES, &[0xBB; 50])
             .unwrap();
         writer
-            .add_section(&mut output, names::PREVIEW, &vec![0xCC; 20])
+            .add_section(&mut output, names::PREVIEW, &[0xCC; 20])
             .unwrap();
 
         writer.write_file(&mut output).unwrap();
@@ -1739,7 +1764,7 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
 
         writer.write_file(&mut output).unwrap();
@@ -1760,7 +1785,7 @@ mod tests {
         let mut writer = DwgFileHeaderWriterAC21::new(DxfVersion::AC1021, &mut output).unwrap();
 
         writer
-            .add_section(&mut output, names::HEADER, &vec![0xAA; 100])
+            .add_section(&mut output, names::HEADER, &[0xAA; 100])
             .unwrap();
 
         writer.write_file(&mut output).unwrap();
@@ -1816,8 +1841,8 @@ mod tests {
         ] {
             let data: Vec<u8> = (0..size).map(|i| (i * 73 + 11) as u8).collect();
             let page = encode_data_page(&data, 1, false);
-            let aligned = (size + 7) & !7;
-            let blocks = (aligned + RS_DATA_K - 1) / RS_DATA_K;
+            let aligned: usize = (size + 7) & !7;
+            let blocks = aligned.div_ceil(RS_DATA_K);
             assert_eq!(page.bytes.len(), aligned + blocks * 4, "size={size}");
             assert_eq!(&page.bytes[..size], &data);
             assert!(page.bytes[size..aligned].iter().all(|&b| b == 0));
@@ -1925,8 +1950,8 @@ mod tests {
         let encoded = rs_encode_data_page_interleaved(&original, 4);
 
         // Reader's decode parameters: all data pages use block_size=251
-        let total_size = (300 + 7) & !7; // 304
-        let factor = (total_size + 251 - 1) / 251; // ceil(304/251) = 2
+        let total_size: usize = (300 + 7) & !7; // 304
+        let factor = total_size.div_ceil(251); // ceil(304/251) = 2
         assert_eq!(encoded.len(), factor * 255);
 
         let mut decoded = vec![0u8; total_size];
@@ -1944,8 +1969,8 @@ mod tests {
         let encoded = encode_data_page(&original, 1, false).bytes;
 
         // Reader's decode parameters for encoding=1:
-        let total_size = (200 + 7) & !7; // 200 (already aligned)
-        let factor = (total_size + 251 - 1) / 251; // ceil(200/251) = 1
+        let total_size: usize = (200 + 7) & !7; // 200 (already aligned)
+        let factor = total_size.div_ceil(251); // ceil(200/251) = 1
         assert_eq!(encoded.len(), total_size + factor * 4);
 
         let decoded = reed_solomon_decode_compact(&encoded, original.len());

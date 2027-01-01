@@ -13,42 +13,12 @@ use crate::entities::hatch::{
     BoundaryEdge, BoundaryPath, EllipticArcEdge, Hatch, HatchStyleType, LineEdge,
     PolylineEdge, SplineEdge,
 };
-use crate::entities::{EntityCommon, EntityType, Line, Point};
-use crate::types::{Handle, Matrix3, Vector2, Vector3};
+use super::inherit_common;
+use crate::entities::{EntityType, Line, Point};
+use crate::types::{Matrix3, Vector2, Vector3};
 
 const EPS: f64 = 1.0e-9;
 const INTERSECTION_EPS: f64 = 1.0e-7;
-
-// Kept local so this module remains independently testable while the parent
-// dispatch is being wired.  Its fields intentionally match explode.rs's
-// shared `inherit_common` helper.
-fn inherit_common(source: &EntityCommon) -> EntityCommon {
-    EntityCommon {
-        handle: Handle::NULL,
-        layer: source.layer.clone(),
-        layer_handle: source.layer_handle,
-        color: source.color,
-        line_weight: source.line_weight,
-        linetype: source.linetype.clone(),
-        linetype_scale: source.linetype_scale,
-        transparency: source.transparency,
-        color_name: source.color_name.clone(),
-        color_book_handle: source.color_book_handle,
-        linetype_handle: source.linetype_handle,
-        full_visual_style_handle: source.full_visual_style_handle,
-        face_visual_style_handle: source.face_visual_style_handle,
-        edge_visual_style_handle: source.edge_visual_style_handle,
-        material_flags: source.material_flags,
-        material_handle: source.material_handle,
-        shadow_flags: source.shadow_flags,
-        plotstyle_flags: source.plotstyle_flags,
-        plotstyle_handle: source.plotstyle_handle,
-        entity_mode: source.entity_mode,
-        invisible: source.invisible,
-        owner_handle: source.owner_handle,
-        ..EntityCommon::new()
-    }
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
@@ -304,6 +274,7 @@ fn emit_line(result: &mut Vec<EntityType>, a: Vector2, b: Vector2, hatch: &Hatch
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the output list, one pattern line's span and dash lengths, and the hatch the dashes inherit from")]
 fn emit_dashes(
     result: &mut Vec<EntityType>,
     origin: Vector2,
@@ -373,7 +344,7 @@ fn path_polygon(path: &BoundaryPath, bounds: &mut Bounds) -> Vec<Vector2> {
             bounds.add(p);
             if polygon
                 .last()
-                .map_or(true, |q: &Vector2| q.distance(&p) > 1e-8)
+                .is_none_or(|q: &Vector2| q.distance(&p) > 1e-8)
             {
                 polygon.push(p);
             }
@@ -457,7 +428,7 @@ fn polyline_samples(e: &PolylineEdge) -> Vec<Vector2> {
             for j in 0..=n {
                 let t = start + if ccw { 1.0 } else { -1.0 } * sweep.abs() * j as f64 / n as f64;
                 let p = center + Vector2::new(radius * t.cos(), radius * t.sin());
-                if out.last().map_or(true, |q: &Vector2| q.distance(&p) > 1e-8) {
+                if out.last().is_none_or(|q: &Vector2| q.distance(&p) > 1e-8) {
                     out.push(p);
                 }
             }
@@ -680,11 +651,12 @@ fn intersect_line_segment(p: Vector2, d: Vector2, e: &LineEdge, out: &mut Vec<f6
     let q = e.start - p;
     let t = q.cross(&v) / den;
     let u = q.cross(&d) / den;
-    if u >= -INTERSECTION_EPS && u <= 1.0 + INTERSECTION_EPS {
+    if (-INTERSECTION_EPS..=1.0 + INTERSECTION_EPS).contains(&u) {
         out.push(t);
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the ray and the arc it intersects, plus the output list")]
 fn intersect_circle_arc(
     p: Vector2,
     d: Vector2,
@@ -1062,11 +1034,11 @@ fn interior_point(poly: &[Vector2]) -> Vector2 {
     let mut xs: Vec<f64> = (0..poly.len())
         .filter_map(|i| {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-            ((a.y > y) != (b.y > y)).then(|| a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
+            ((a.y > y) != (b.y > y)).then_some(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y))
         })
         .collect();
     xs.sort_by(f64::total_cmp);
-    xs.chunks_exact(2)
+    xs.as_chunks::<2>().0.iter()
         .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
         .map_or(poly[0], |span| Vector2::new((span[0] + span[1]) / 2.0, y))
 }

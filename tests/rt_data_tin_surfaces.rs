@@ -7,18 +7,19 @@
 //! fresh identifier), so the tests compare operations, texts and sources
 //! but not `TinDefinition::id`; they assert only that it reads back as 16
 //! bytes.
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
+use acadrust::classes::aec::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, set_tin_surface_definitions, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
 use acadrust::entities::{EntityType, LwPolyline, LwVertex};
 use acadrust::types::{Handle, Vector2, Vector3};
 use acadrust::CadDocument;
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
 mod engine_support {
-    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::classes::aec::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
     pub use acadrust::types::{Vector2, Vector3};
     pub mod engine {
         use super::*;
@@ -27,7 +28,7 @@ mod engine_support {
 }
 
 fn surface_engine() {
-    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+    acadrust::classes::aec::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
 }
 
 fn pts3() -> Vec<Vector3> {
@@ -174,7 +175,7 @@ fn the_snapshot_keeps_the_triangulation_before_it() {
         assert!(snapshot.vertices.iter().any(|v| v.position == *p), "snapshot point {p:?} bit-exact, unraised");
     }
     // Same triangles in both.
-    let tri = |t: &acadrust::classes::civil::TinSurface| t.triangles.iter().map(|t| t.vertices).collect::<Vec<_>>();
+    let tri = |t: &acadrust::classes::aec::civil::TinSurface| t.triangles.iter().map(|t| t.vertices).collect::<Vec<_>>();
     assert_eq!(tri(&tin), tri(&snapshot));
 }
 
@@ -241,7 +242,7 @@ fn polyline(doc: &mut CadDocument, points: &[(f64, f64)], closed: bool) -> Handl
     doc.add_entity(EntityType::LwPolyline(line)).expect("add polyline")
 }
 
-fn surface_of(doc: &CadDocument) -> (Handle, Vec<TinDefinition>, acadrust::classes::civil::TinSurface) {
+fn surface_of(doc: &CadDocument) -> (Handle, Vec<TinDefinition>, acadrust::classes::aec::civil::TinSurface) {
     let (handle, data) = rt_data::rt_data_entities(doc, "AECC_TIN_SURFACE").into_iter().next().expect("one surface");
     let (defs, _) = data.tin_definitions().expect("definitions read back");
     (handle, defs, data.tin_surface().expect("mesh reads back"))
@@ -307,8 +308,8 @@ fn point_edits_are_recorded_and_built() {
     let mut other = rt_data::rt_data_drawing();
     captured_surface(&mut other);
     let source = surface_of(&other).2;
-    let props = acadrust::classes::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
-    let copy = acadrust::classes::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
+    let props = acadrust::classes::aec::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
+    let copy = acadrust::classes::aec::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
     add_tin_surface_edit(&mut other, copy, TinOperation::Raise(1.0)).unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);
@@ -373,16 +374,58 @@ fn the_edit_refusals() {
     // the boundary's source must be a line, polyline or feature line
     let mut text = acadrust::entities::Text::new();
     text.value = "not a line".into();
-    let text = doc.add_entity(EntityType::Text(text)).unwrap();
+    let text = doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     assert!(add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Outer, false, &[text], 1.0, "B").is_err());
     // the shell (a surface without a definitions block) is not updated
     let shell = add_empty_tin_surface(&mut doc, "Shell", None).unwrap();
     assert!(add_tin_surface_boundary(&mut doc, shell, TinBoundaryType::Outer, false, &[stray], 1.0, "B").is_err());
-    // at most 31 definitions: 30 appends fill the surface, the next refuses
-    for i in 0..30 {
-        let h = polyline(&mut doc, &[(50.0 + i as f64, 50.0), (60.0 + i as f64, 50.0), (60.0 + i as f64, 60.0), (50.0 + i as f64, 60.0)], true);
+}
+
+/// The definitions head packs the count past 31: every one of them reads
+/// back, and the surface can be edited again.
+#[test]
+fn a_surface_holds_more_than_31_definitions() {
+    surface_engine();
+    let mut doc = rt_data::rt_data_drawing();
+    let (surface, _) = captured_surface(&mut doc);
+    let first = surface_of(&doc).1.len();
+    for i in 0..70 {
+        let x = 50.0 + i as f64;
+        let h = polyline(&mut doc, &[(x, 50.0), (x + 10.0, 50.0), (x + 10.0, 60.0), (x, 60.0)], true);
         add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Hide, true, &[h], 1.0, &format!("B{i}")).unwrap();
+        // Around both places where the count takes another whole 32.
+        if [30, 31, 32, 33, 63, 64, 65].contains(&(first + i + 1)) {
+            let back = rt_data::rt_data_roundtrip(&doc);
+            assert_eq!(surface_of(&back).1.len(), first + i + 1);
+        }
     }
-    let h = polyline(&mut doc, &[(90.0, 90.0), (95.0, 90.0), (95.0, 95.0), (90.0, 95.0)], true);
-    assert!(add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Hide, true, &[h], 1.0, "B31").is_err());
+    let back = rt_data::rt_data_roundtrip(&doc);
+    let (_, defs, tin) = surface_of(&back);
+    assert_eq!(defs.len(), first + 70);
+    for (i, d) in defs[first..].iter().enumerate() {
+        assert_eq!(d.texts, vec![format!("B{i}")]);
+    }
+    assert_eq!(tin.vertices.len(), surface_of(&doc).2.vertices.len());
+}
+
+/// A detached surface keeps each line as an object whose source is gone
+/// (null), the line itself with the definition: building it again uses it.
+#[test]
+fn a_line_whose_source_is_gone_is_built_from_the_definition() {
+    surface_engine();
+    let mut doc = rt_data::rt_data_drawing();
+    let (surface, _) = captured_surface(&mut doc);
+    let (mut defs, line) = (surface_of(&doc).1.clone(), vec![Vector3::new(31.25, 31.5, 7.0), Vector3::new(33.75, 32.5, 9.0)]);
+    let lines = TinLines { objects: 1, polylines: vec![line.clone()], mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
+    defs.push(TinDefinition { operation: TinOperation::Breaklines(TinBreaklineType::Standard, lines.clone()), id: [0; 16], texts: vec!["Legs".into()], sources: vec![0] });
+    set_tin_surface_definitions(&mut doc, surface, &defs, true).unwrap();
+    let back = rt_data::rt_data_roundtrip(&doc);
+    let (_, read, tin) = surface_of(&back);
+    assert_eq!(read.len(), defs.len());
+    let last = read.last().unwrap();
+    assert_eq!(last.operation, TinOperation::Breaklines(TinBreaklineType::Standard, lines));
+    assert_eq!(last.sources, vec![0]);
+    for p in &line {
+        assert!(tin.vertices.iter().any(|v| &v.position == p), "{p:?} in the mesh");
+    }
 }

@@ -226,6 +226,7 @@ impl SabWriter {
         // carry); measured: 21800 bodies are rejected with 0/1/4/8 and
         // restored with 12, 22300 bodies restore with 12 too.
         let mut history: u32 = if header.has_history { 1 } else { 0 };
+        history |= super::release::header_bits(header);
         if Self::is_asm(header) {
             history |= 12;
         }
@@ -374,7 +375,7 @@ impl SabWriter {
         let mut active_steps = layout.steps;
 
         // Skip the first Pointer token (v700 unknown/$-1) to count geometry tokens
-        let geom_start = tokens.iter().position(|t| Self::is_numeric(t));
+        let geom_start = tokens.iter().position(Self::is_numeric);
 
         while i < tokens.len() {
             // ACIS subtype names and geometry keywords use identifier tags,
@@ -848,7 +849,7 @@ impl SabWriter {
                 return Vec::new();
             };
             let values = position + 1..position + 1 + count;
-            if tokens.get(values.clone()).map_or(true, |values| {
+            if tokens.get(values.clone()).is_none_or(|values| {
                 values.iter().any(|value| value.as_float().is_none())
             }) {
                 return Vec::new();
@@ -1101,7 +1102,7 @@ impl SabReader {
         let mut pos = if data.starts_with(SAB_MAGIC) {
             SAB_MAGIC.len()
         } else if data.starts_with(ASM_BINARY_FILE_MAGIC) {
-            SAB_MAGIC.len() // 15 = 14-byte ASM magic + 1 trailing byte
+            ASM_BINARY_FILE_MAGIC.len() + 1 // 14-byte ASM magic + 1 trailing byte
         } else {
             return Err(SabError::InvalidMagic);
         };
@@ -1213,7 +1214,7 @@ impl SabReader {
         // We collect all 0x0E subtypes, then read the final 0x0D base type,
         // and join them with hyphens to reconstruct the SAT entity type name.
         let mut subtype_parts: Vec<String> = Vec::new();
-        let entity_type;
+        
 
         // Collect all subtype prefixes (0x0E)
         while pos < data.len() && data[pos] == tags::SUBTYPE {
@@ -1235,12 +1236,12 @@ impl SabReader {
         pos = new_pos;
 
         // Reconstruct compound name: subtypes joined with hyphens + base type
-        if subtype_parts.is_empty() {
-            entity_type = base_type;
+        let entity_type = if subtype_parts.is_empty() {
+            base_type
         } else {
             subtype_parts.push(base_type);
-            entity_type = subtype_parts.join("-");
-        }
+            subtype_parts.join("-")
+        };
 
         let subtype_name = entity_type
             .contains('-')
@@ -1585,7 +1586,7 @@ fn name_spline_keywords(entity_type: &str, tokens: &mut [SatToken]) {
 ///   - edge sense: `forward` / `reversed`
 ///   - surface sense: `forward_v` / `reversed_v`
 ///   - surface bounds: `I` (infinite) / `F` (finite)
-fn convert_sab_booleans(entity_type: &str, tokens: &mut Vec<SatToken>) {
+fn convert_sab_booleans(entity_type: &str, tokens: &mut [SatToken]) {
     match base_entity_type(entity_type) {
         "face" => {
             // Modern faces end in sense, sidedness, and containment. The
@@ -2031,7 +2032,7 @@ mod tests {
             ["no_rotate", "no_reflect", "no_shear"]
         );
         let text = roundtrip.to_sat_string();
-        assert!(text.starts_with("21200 2 1 1\n"));
+        assert!(text.starts_with("21200 2 1 26\n"));
         assert!(text.contains(" forward double out #\n"));
         assert!(text.contains(" no_rotate no_reflect no_shear #\n"));
     }
@@ -2270,7 +2271,7 @@ mod tests {
                 let mut drawing = crate::CadDocument::with_version(version);
                 let solid = crate::entities::Solid3D::from_sat(&doc.to_sat_string());
                 drawing
-                    .add_entity(crate::EntityType::Solid3D(solid))
+                    .add_entity(crate::EntityType::Solid3D(Box::new(solid)))
                     .unwrap();
                 let bytes = crate::DwgWriter::write_to_vec(&drawing).unwrap();
                 let read = crate::DwgReader::from_stream(std::io::Cursor::new(bytes))

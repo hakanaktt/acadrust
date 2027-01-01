@@ -52,7 +52,11 @@ fn synthetic_r2010_inline_group_loads_and_roundtrips_after_edit() {
             }
         }
     }
-    let expected = group(&document).clone();
+    // The hand-made fixture has the later form of an action in its R2010 file;
+    // it is written in that of the version, 1, as AutoCAD's own have.
+    let mut expected = group(&document).clone();
+    assert_eq!(expected.action.class_version, 2);
+    expected.action.class_version = 1;
     let dwg = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&document).unwrap()))
         .read()
         .unwrap();

@@ -1,13 +1,14 @@
 //! The corpus sweep of the feature-line name grammar: every
 //! `AECC_FEATURE_LINE` record of the D013 corpus carries one text form —
 //! the schema's class name, then two reserved texts the corpus keeps
-//! empty, then the name — and [`ArchEntityData::feature_line_name`]
+//! empty, then the name — and [`ToolsetEntity::feature_line_name`]
 //! reads every record (the 25 the application left unnamed read
 //! `("", "")`, never a missed slot).
 //!
 //! Oracle: the Civil Tutorials Drawings corpus (D013) — all 30 feature
 //! lines across its eight carrier drawings (Grading-3/3A/4/5/6/7/8,
 //! Assembly-3a). Runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
@@ -49,7 +50,7 @@ fn corpus_feature_line_names_decode() {
         };
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_FEATURE_LINE" {
                 continue;
             }

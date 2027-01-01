@@ -57,7 +57,7 @@ fn main() -> anyhow::Result<()> {
     let mut shape = Shape::with_number(Vector3::ZERO, 132, 2.0);
     shape.style_handle = Some(style_handle);
     shape.style_name = "R12_SHAPES".into();
-    document.add_entity(EntityType::Shape(shape))?;
+    document.add_entity(EntityType::Shape(Box::new(shape)))?;
     document.header.menu_name = "C:\\R12Fixtures\\Menus\\acad".into();
     fs::write(
         output.join("shape-menu.dwg"),

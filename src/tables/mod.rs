@@ -140,6 +140,11 @@ impl<T: TableEntry> Table<T> {
         }
     }
 
+    /// Reorder entries stably without rebuilding keys for duplicate names.
+    pub(crate) fn sort_by_key(&mut self, key: impl Fn(&T) -> usize) {
+        self.entries.sort_by(|_, a, _, b| key(a).cmp(&key(b)));
+    }
+
     /// Get the table's handle
     pub fn handle(&self) -> Handle {
         self.handle

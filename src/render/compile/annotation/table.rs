@@ -659,16 +659,16 @@ impl Compiler<'_> {
             else {
                 continue;
             };
-            let mut value = EntityType::AttributeEntity(AttributeEntity::from_definition(
+            let mut value = EntityType::AttributeEntity(Box::new(AttributeEntity::from_definition(
                 definition,
                 Some(attribute.value.clone()),
-            ));
+            )));
             value.as_entity_mut().apply_transform(&placed);
             if let EntityType::AttributeEntity(mut value) = value {
                 value.common.handle = Handle::NULL;
-                insert.attributes.push(value);
+                insert.attributes.push(*value);
             }
         }
-        Some(EntityType::Insert(insert))
+        Some(EntityType::Insert(Box::new(insert)))
     }
 }

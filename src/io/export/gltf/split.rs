@@ -120,7 +120,7 @@ struct Tri {
 
 /// Check a triangle list: open, non-manifold and flipped edges, volume, box.
 pub fn check_mesh(triangles: &[Vector3]) -> MeshCheck {
-    let tris: Vec<[P; 3]> = triangles.chunks_exact(3).map(|t| [p(&t[0]), p(&t[1]), p(&t[2])]).collect();
+    let tris: Vec<[P; 3]> = triangles.as_chunks::<3>().0.iter().map(|t| [p(&t[0]), p(&t[1]), p(&t[2])]).collect();
     check(&tris)
 }
 
@@ -170,7 +170,7 @@ fn check(tris: &[[P; 3]]) -> MeshCheck {
 pub fn open_edges(triangles: &[Vector3]) -> Vec<(Vector3, Vector3)> {
     let mut directed: HashMap<(Key, Key), (P, P)> = HashMap::new();
     let mut uses: HashMap<(Key, Key), usize> = HashMap::new();
-    for t in triangles.chunks_exact(3) {
+    for t in triangles.as_chunks::<3>().0 {
         for i in 0..3 {
             let (a, b) = (p(&t[i]), p(&t[(i + 1) % 3]));
             let (ka, kb) = (key(&a), key(&b));
@@ -383,7 +383,7 @@ fn weld(tris: Vec<Tri>, eps: f64) -> Vec<Tri> {
 
 fn to_tris(triangles: &[Vector3], normals: &[Vector3]) -> Vec<Tri> {
     triangles
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .enumerate()
         .map(|(i, t)| {
             let pts = [p(&t[0]), p(&t[1]), p(&t[2])];
@@ -760,7 +760,7 @@ fn cap(tris: &mut Vec<Tri>, plane: &AxisPlane, bit: u64) -> usize {
                 hole_starts.push(ring_keys.len());
                 ring_keys.extend(holes[h].iter().copied());
             }
-            let coords: Vec<f64> = ring_keys.iter().flat_map(|k| flat(k)).collect();
+            let coords: Vec<f64> = ring_keys.iter().flat_map(&flat).collect();
             let indices = crate::render::earcut(&coords, &hole_starts);
             if indices.is_empty() {
                 failed += 1;
@@ -777,7 +777,7 @@ fn cap(tris: &mut Vec<Tri>, plane: &AxisPlane, bit: u64) -> usize {
                     tris.push(Tri { p: [c[0], c[2], c[1]], n: [normal_high; 3], sig: sig | bit });
                 }
             };
-            for t in indices.chunks_exact(3) {
+            for t in indices.as_chunks::<3>().0 {
                 let mut c = [point[&ring_keys[t[0]]], point[&ring_keys[t[1]]], point[&ring_keys[t[2]]]];
                 let g = cross(&sub(&c[1], &c[0]), &sub(&c[2], &c[0]));
                 if g[axis] < 0.0 {

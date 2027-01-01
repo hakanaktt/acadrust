@@ -3,8 +3,9 @@
 //! reproduces the application's edited record bit for bit and the
 //! application's reference list — the dragged label's null anchor pair
 //! included. Skipped without `BANDCATCHEDIT_CAP_DIR`.
-use acadrust::classes::civil::{set_band_section_label_group, BandSectionLabelGroupUpdate, LabelOverrideProperty, LabelOverrideValue};
-use acadrust::classes::arch::ArchEntityData;
+#![cfg(feature = "civil")]
+use acadrust::classes::aec::civil::{set_band_section_label_group, BandSectionLabelGroupUpdate, LabelOverrideProperty, LabelOverrideValue};
+use acadrust::classes::ToolsetEntity;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
@@ -12,10 +13,10 @@ use acadrust::types::Handle;
 const GROUP: u64 = 0x4964;
 const LABEL_INDEX: usize = 5;
 
-fn arch(doc: &acadrust::CadDocument, handle: u64) -> ArchEntityData {
+fn arch(doc: &acadrust::CadDocument, handle: u64) -> ToolsetEntity {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("the handle is not an arch entity"),
         },
         _ => panic!("the handle is not in the drawing"),
@@ -56,7 +57,7 @@ fn the_applied_drag_reproduces_the_application_record() {
         id: prop.id,
         set: prop.set,
         value: match prop.value {
-            acadrust::classes::civil::LabelValue::Offset(v) => LabelOverrideValue::Point(v),
+            acadrust::classes::aec::civil::LabelValue::Offset(v) => LabelOverrideValue::Point(v),
             ref other => panic!("not the captured drag value: {other:?}"),
         },
     }]];
@@ -88,7 +89,7 @@ fn the_applied_drag_reproduces_the_application_record() {
         assert_eq!(b.node.head, a.node.head, "label {i}'s node head");
         assert_eq!(b.node.ids, a.node.ids, "label {i}'s node ids");
         assert_eq!(b.node.nested, a.node.nested, "label {i}'s nested labels");
-        let expected: &[acadrust::classes::civil::LabelOverride] = if i == LABEL_INDEX { std::slice::from_ref(&after_record.labels[LABEL_INDEX].overrides[0]) } else { &[] };
+        let expected: &[acadrust::classes::aec::civil::LabelOverride] = if i == LABEL_INDEX { std::slice::from_ref(&after_record.labels[LABEL_INDEX].overrides[0]) } else { &[] };
         assert_eq!(b.overrides, expected, "label {i}'s overrides");
     }
     assert_eq!(built.settings, after_record.settings, "the settings");

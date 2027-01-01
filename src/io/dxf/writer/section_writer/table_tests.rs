@@ -154,7 +154,7 @@ fn group_values(table: &Table, code: &str) -> Vec<String> {
     let text = String::from_utf8(buf).expect("text DXF");
     let lines: Vec<&str> = text.lines().collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .filter(|pair| pair[0].trim() == code)
         .map(|pair| pair[1].trim().to_string())
         .collect()

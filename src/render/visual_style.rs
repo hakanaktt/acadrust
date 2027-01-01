@@ -317,8 +317,8 @@ impl ResolvedVisualStyle {
     /// face and edge fields, so a custom style still has a recipe.
     pub fn from_object(style: &VisualStyle) -> Self {
         let named = StandardVisualStyle::from_name(&style.description);
-        let mut resolved = if named.is_some() && style.properties.is_empty() {
-            Self::from_standard(named.unwrap())
+        let mut resolved = if let Some(kind) = named.filter(|_| style.properties.is_empty()) {
+            Self::from_standard(kind)
         } else {
             from_fields(style)
         };
@@ -385,9 +385,11 @@ fn display_styles(style: &VisualStyle) -> Option<i64> {
 
 /// Which style `compile` should start from.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default)]
 pub enum VisualStyleRequest {
     /// The `*Active` model-space viewport. A visual-style handle on it wins
     /// over its render-mode code.
+    #[default]
     ActiveViewport,
     /// A built-in AutoCAD visual style, independent of the active viewport.
     Standard(StandardVisualStyle),
@@ -395,11 +397,6 @@ pub enum VisualStyleRequest {
     Object(Handle),
 }
 
-impl Default for VisualStyleRequest {
-    fn default() -> Self {
-        Self::ActiveViewport
-    }
-}
 
 pub(crate) fn resolve(doc: &CadDocument, request: &VisualStyleRequest) -> ResolvedVisualStyle {
     match request {

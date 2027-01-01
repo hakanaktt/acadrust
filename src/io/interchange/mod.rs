@@ -269,7 +269,7 @@ impl Scene {
     /// Nodes that place a mesh, with their world transform.
     pub fn instances(&self) -> Vec<(usize, [f64; 16])> {
         (0..self.nodes.len())
-            .filter(|&i| self.nodes[i].mesh.map_or(false, |m| m < self.meshes.len()))
+            .filter(|&i| self.nodes[i].mesh.is_some_and(|m| m < self.meshes.len()))
             .map(|i| (i, self.world(i)))
             .collect()
     }
@@ -442,7 +442,7 @@ impl Scene {
                         && t[0] != t[2]
                 });
                 dropped += before - group.triangles.len();
-                if group.material.map_or(false, |m| m >= self.materials.len()) {
+                if group.material.is_some_and(|m| m >= self.materials.len()) {
                     group.material = None;
                 }
             }
@@ -450,10 +450,10 @@ impl Scene {
         }
         let node_count = self.nodes.len();
         for node in &mut self.nodes {
-            if node.mesh.map_or(false, |m| m >= self.meshes.len()) {
+            if node.mesh.is_some_and(|m| m >= self.meshes.len()) {
                 node.mesh = None;
             }
-            if node.parent.map_or(false, |p| p >= node_count) {
+            if node.parent.is_some_and(|p| p >= node_count) {
                 node.parent = None;
             }
         }

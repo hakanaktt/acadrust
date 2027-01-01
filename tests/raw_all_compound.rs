@@ -41,11 +41,11 @@ impl Drop for RawEnvironment {
 fn source_document(version: DxfVersion) -> (CadDocument, [Handle; 3]) {
     let mut document = CadDocument::with_version(version);
     let polyline3d = document
-        .add_entity(EntityType::Polyline3D(Polyline3D::from_points(vec![
+        .add_entity(EntityType::Polyline3D(Box::new(Polyline3D::from_points(vec![
             Vector3::new(1.0, 2.0, 3.0),
             Vector3::new(4.0, 5.0, 6.0),
             Vector3::new(7.0, 8.0, 9.0),
-        ])))
+        ]))))
         .unwrap();
 
     let mut polyline = Polyline2D::new();
@@ -57,7 +57,7 @@ fn source_document(version: DxfVersion) -> (CadDocument, [Handle; 3]) {
     );
     polyline.add_vertex(Vertex2D::new(Vector3::new(11.0, 13.0, 0.0)));
     let polyline2d = document
-        .add_entity(EntityType::Polyline2D(polyline))
+        .add_entity(EntityType::Polyline2D(Box::new(polyline)))
         .unwrap();
 
     let mut block = BlockRecord::new("AttributedBlock");
@@ -70,7 +70,7 @@ fn source_document(version: DxfVersion) -> (CadDocument, [Handle; 3]) {
     insert
         .attributes
         .push(AttributeEntity::simple("SECOND", "second value"));
-    let insert = document.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     (document, [polyline3d, polyline2d, insert])
 }
 

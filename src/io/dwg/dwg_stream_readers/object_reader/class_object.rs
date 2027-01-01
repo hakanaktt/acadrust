@@ -474,6 +474,30 @@ pub fn read_class_object_data(
         // re-written object made ACAD reject the drawing (issue #80). Leave it
         // to the opaque path, which carries the record through verbatim.
         "SPATIAL_INDEX" => return None,
+        "VLO-VL" => {
+            let flags = reader.read_bit_long();
+            let length = reader.read_bit_long().max(0) as usize;
+            let mut values = Vec::new();
+            for _ in 0..count(reader.read_bit_long(), reader) {
+                values.push(match reader.read_byte() {
+                    1 => VisualLispValue::Object(Handle::from(reader.read_handle())),
+                    2 => VisualLispValue::Real(reader.read_bit_double()),
+                    // Another kind of value: the record stays as it is.
+                    _ => return None,
+                });
+            }
+            if length > reader.remaining_bytes() {
+                return None;
+            }
+            // 8-bit text in every version.
+            let bytes = reader.read_bytes(length);
+            let text = reader.decode_legacy_text(&bytes);
+            ClassObjectData::VisualLispData(VisualLispData {
+                flags,
+                values,
+                text,
+            })
+        }
         "LAYERFILTER" => {
             let mut names = Vec::new();
             for _ in 0..count(reader.read_bit_long(), reader) {

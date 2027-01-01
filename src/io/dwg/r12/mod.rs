@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::io::{BufReader, Cursor};
 
 use crate::document::CadDocument;
-use crate::entities::EntityType;
+use crate::entities::{Dimension, EntityType};
 use crate::error::{DxfError, Result};
 use crate::io::dxf::{DxfReader, DxfStreamReader, DxfTextReader, DxfWriter};
 use crate::tables::{TableEntry, VxTableRecord};
@@ -31,9 +31,11 @@ use self::header::{
     BLOCK_ENTITIES_BEGIN, BLOCK_ENTITIES_END, ENTITIES_BEGIN, ENTITIES_END, EXTRA_ENTITIES_BEGIN,
     EXTRA_ENTITIES_END,
 };
+pub(crate) use self::tables::TableRecovery;
 use self::traversal::{reassemble_sections, SectionRecords};
 use std::fmt::Write as _;
 
+#[expect(clippy::too_many_arguments, reason = "the section's location fields from the header and the context its records decode in")]
 fn section_records(
     data: &[u8],
     field_start: u32,
@@ -250,11 +252,41 @@ pub(crate) fn read_document(
     font_resolver: Option<&ImportFontResolver>,
     code_page_override: Option<&str>,
 ) -> Result<CadDocument> {
+    read_document_with(data, font_resolver, code_page_override, None)
+}
+
+/// [`read_document`] for a file it refuses because of its tables: `recovery`
+/// takes what was wrong with them.
+pub(crate) fn recover_document(
+    data: &[u8],
+    font_resolver: Option<&ImportFontResolver>,
+    code_page_override: Option<&str>,
+    recovery: &mut TableRecovery,
+) -> Result<CadDocument> {
+    read_document_with(data, font_resolver, code_page_override, Some(recovery))
+}
+
+fn read_document_with(
+    data: &[u8],
+    font_resolver: Option<&ImportFontResolver>,
+    code_page_override: Option<&str>,
+    mut recovery: Option<&mut TableRecovery>,
+) -> Result<CadDocument> {
     let header = header::read_header_with_code_page(data, code_page_override)?;
     let revision = header.revision();
     let code_page = code_page_override.unwrap_or(header.variables.code_page.as_str());
-    let mut table_records = tables::decode_tables_for(data, &header.tables, code_page, revision)?;
+    let mut table_records = tables::decode_tables_for(
+        data,
+        &header.tables,
+        code_page,
+        revision,
+        recovery.as_deref_mut(),
+    )?;
+    // Rows may be missing from a damaged APPID table, so extended data may
+    // name an application that has none.
+    let unread_appids = recovery.is_some_and(|recovery| recovery.appid_rows.is_some());
     let mut tables = ensure_table_defaults(tables::entity_tables(&table_records));
+    tables.unread_appids = unread_appids;
     // R11 dimension blocks share one table name (`*D`) while each BLOCK entity
     // carries the distinct name (`*D0`, `*D1`, …). Dimensions address the table
     // by index, so the shared name has to be replaced before those indexes are
@@ -275,6 +307,7 @@ pub(crate) fn read_document(
         let names =
             adopt_distinct_block_names(&mut table_records[0], &preview, header.layout.blocks_start);
         tables = ensure_table_defaults(tables::entity_tables(&table_records));
+        tables.unread_appids = unread_appids;
         names
     } else {
         HashMap::new()
@@ -499,6 +532,30 @@ pub(crate) fn read_document(
     }
     document.synchronize_handle_allocator();
     document.dwg_source_version = Some(DxfVersion::AC1009);
+    // A native paper space row may point to a numbered BLOCK marker.
+    // The DXF bridge exposes the marker as the definition name. Keep the
+    // association by native address rather than inferring a numeric suffix.
+    for row in &table_records[0] {
+        if !row.string(2).eq_ignore_ascii_case("*PAPER_SPACE") || !row.has(90) {
+            continue;
+        }
+        let offset = row.integer(90, 0) as u32 & 0x3fff_ffff;
+        let Some(address) = header.layout.blocks_start.checked_add(offset) else {
+            continue;
+        };
+        let Some(marker) = blocks
+            .iter()
+            .find(|b| b.kind == "BLOCK" && b.native_address == Some(address))
+        else {
+            continue;
+        };
+        if let Some(definition) = document.block_records.get(marker.string(2)) {
+            document.r12_paper_markers.insert(
+                definition.handle,
+                (definition.name.clone(), row.string(2).to_owned()),
+            );
+        }
+    }
     document.r12_header_raw = Some(header.raw);
     document.r12_table_usage = table_usage;
     document.r12_block_tags = table_records[0]
@@ -684,7 +741,15 @@ fn complete_table_records(document: &CadDocument, records: &mut DxfRecords) {
         let Ok(handle) = u64::from_str_radix(record.string(5), 16) else {
             continue;
         };
-        record.native_block_tag = document.r12_block_tags.get(&Handle::new(handle)).copied();
+        let handle = Handle::new(handle);
+        record.native_block_tag = document.r12_block_tags.get(&handle).copied();
+        if let Some((_, original)) = document
+            .r12_paper_markers
+            .get(&handle)
+            .filter(|(name, _)| name == record.string(2))
+        {
+            record.native_block_name = Some(original.clone());
+        }
     }
     let system_space = |name: &str| {
         name.eq_ignore_ascii_case("*MODEL_SPACE") || name.eq_ignore_ascii_case("*PAPER_SPACE")
@@ -694,12 +759,13 @@ fn complete_table_records(document: &CadDocument, records: &mut DxfRecords) {
         !record.string(2).eq_ignore_ascii_case("BYLAYER")
             && !record.string(2).eq_ignore_ascii_case("BYBLOCK")
     });
-    // `AcadAnnotative` is synthesized for newer documents. Keep it when the
-    // drawing's extended data actually names the application; otherwise the
-    // entity encoder cannot resolve that reference.
+    // The native usage word distinguishes imported rows from defaults
+    // synthesized by the DXF bridge. Keep even unused imported registrations.
     let keep_annotative = records_reference_application(records, "ACADANNOTATIVE");
     records.tables[7].retain(|record| {
-        keep_annotative || !record.string(2).eq_ignore_ascii_case("ACADANNOTATIVE")
+        record.native_table_usage.is_some()
+            || keep_annotative
+            || !record.string(2).eq_ignore_ascii_case("ACADANNOTATIVE")
     });
     let mut in_system_space = false;
     records.blocks.retain(|record| {
@@ -791,6 +857,25 @@ fn prepare_compound_handles(document: &CadDocument, records: &mut [EntityRecord]
     }
 }
 
+/// The newer DXF has no group for the oblique angle of a linear dimension (it
+/// is refused there), the R12 record has one.
+fn prepare_oblique_angles(document: &CadDocument, records: &mut [EntityRecord]) {
+    for record in records
+        .iter_mut()
+        .filter(|record| record.kind == "DIMENSION" && !record.has(52))
+    {
+        let handle = u64::from_str_radix(record.string(5), 16).unwrap_or(0);
+        if let Some(EntityType::Dimension(dimension)) = document.get_entity(Handle::new(handle)) {
+            if let Dimension::Linear(linear) = &**dimension {
+                if linear.ext_line_rotation != 0.0 {
+                    let angle = linear.ext_line_rotation.to_degrees();
+                    record.pairs.push((52, angle.to_string()));
+                }
+            }
+        }
+    }
+}
+
 fn prepare_viewport_xdata(document: &CadDocument, records: &mut [EntityRecord]) -> Result<()> {
     for record in records
         .iter_mut()
@@ -811,7 +896,6 @@ fn prepare_viewport_xdata(document: &CadDocument, records: &mut [EntityRecord]) 
             // Parse a standard stream to retain all structured XDATA values.
             use crate::io::dxf::DxfStreamWriter;
             writer.flush()?;
-            drop(writer);
             let mut reader = DxfTextReader::new(BufReader::new(Cursor::new(buffer)))?;
             while let Some(pair) = reader.read_pair()? {
                 native.pairs.push((pair.code, pair.value_string));
@@ -969,6 +1053,8 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
     metadata::prepare(document, &mut records.blocks, &records.tables[2])?;
     prepare_compound_handles(document, &mut records.entities);
     prepare_compound_handles(document, &mut records.blocks);
+    prepare_oblique_angles(document, &mut records.entities);
+    prepare_oblique_angles(document, &mut records.blocks);
     prepare_viewport_xdata(document, &mut records.entities)?;
     prepare_viewport_xdata(document, &mut records.blocks)?;
     let mut variables = document.header.clone();

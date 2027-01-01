@@ -62,8 +62,10 @@ fn fixture_with_references(
         extras_start,
         extras_size: 0,
     };
-    let mut vars = crate::document::HeaderVariables::default();
-    vars.handle_seed = seed;
+    let vars = crate::document::HeaderVariables {
+        handle_seed: seed,
+        ..Default::default()
+    };
     let mut out = write_header(&vars, layout, &locators, references, 0, None).unwrap();
     out[0x4ec..0x4ee].copy_from_slice(&u16::from(seed != 0).to_le_bytes()); // HANDLING disabled: every entity receives an import handle.
     let crc = crate::io::dwg::crc::crc16(
@@ -727,4 +729,124 @@ fn space_markers_are_not_reissued_to_bridge_defaults() {
             assert!(!used.contains(&marker), "{name} marker {marker:?} reissued");
         }
     }
+}
+
+#[test]
+fn paper_space_table_and_block_marker_keep_their_distinct_names() {
+    let mut rows: [Vec<EntityRecord>; 10] = std::array::from_fn(|_| Vec::new());
+    rows[0] = vec![record("BLOCK", &[(2, "*PAPER_SPACE"), (90, "0")])];
+    rows[1] = vec![record("LAYER", &[(2, "0")])];
+    rows[3] = vec![record("LTYPE", &[(2, "CONTINUOUS")])];
+    let blocks = [
+        record("BLOCK", &[(2, "*PAPER_SPACE0"), (5, "201"), (8, "0")]),
+        record("ENDBLK", &[(5, "202"), (8, "0")]),
+    ];
+    let bytes = fixture(0x1000, &rows, &[], &blocks);
+    let doc = read_document(&bytes, None, None).unwrap();
+    let saved = write_document(&doc).unwrap();
+    let header = header::read_header(&saved).unwrap();
+    let native = tables::decode_tables(&saved, &header.tables, "ANSI_1252").unwrap();
+    assert_eq!(native[0].len(), 1);
+    assert_eq!(native[0][0].string(2), "*PAPER_SPACE");
+    let reopened = read_document(&saved, None, None).unwrap();
+    assert!(reopened.block_records.get("*PAPER_SPACE0").is_some());
+
+    let mut renamed = reopened;
+    renamed.block_records.rename("*PAPER_SPACE0", "Renamed").unwrap();
+    let saved = write_document(&renamed).unwrap();
+    let header = header::read_header(&saved).unwrap();
+    let native = tables::decode_tables(&saved, &header.tables, "ANSI_1252").unwrap();
+    assert_eq!(native[0][0].string(2), "Renamed");
+}
+
+#[test]
+fn a_damaged_appid_table_does_not_lose_the_drawing() {
+    let mut tables: [Vec<EntityRecord>; 10] = std::array::from_fn(|_| Vec::new());
+    tables[1] = vec![record("LAYER", &[(2, "0")])];
+    tables[3] = vec![record("LTYPE", &[(2, "CONTINUOUS")])];
+    tables[7] = ["ACAD", "FIRST", "SECOND"]
+        .map(|name| record("APPID", &[(2, name)]))
+        .to_vec();
+    let line = |app: &str| {
+        record(
+            "LINE",
+            &[
+                (8, "0"),
+                (10, "1"),
+                (20, "2"),
+                (11, "3"),
+                (21, "4"),
+                (1001, app),
+                (1000, app),
+            ],
+        )
+    };
+    let bytes = fixture(0, &tables, &[line("FIRST"), line("SECOND")], &[]);
+    let row = |bytes: &[u8], name: &[u8]| {
+        bytes
+            .windows(name.len())
+            .position(|window| window == name)
+            .unwrap()
+    };
+    let begin = row(&bytes, &header::TABLE_BEGIN[7]);
+    let second = begin + row(&bytes[begin..], b"SECOND");
+
+    let read = |bytes: &[u8]| {
+        crate::io::dwg::DwgReader::from_stream_with_options(
+            Cursor::new(bytes.to_vec()),
+            crate::io::dwg::DwgReadOptions::failsafe(),
+        )
+        .read_with_stats()
+        .unwrap()
+    };
+    // The application and the text of each line's extended data.
+    let xdata = |document: &CadDocument| {
+        document
+            .entities()
+            .map(|entity| {
+                let records = entity.common().extended_data.records();
+                assert_eq!(records.len(), 1);
+                (
+                    records[0].application_name.clone(),
+                    format!("{:?}", records[0].values),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let intact = read(&bytes);
+    let whole = xdata(&intact.document);
+    assert_eq!(whole.len(), 2, "{:?}", intact.stats.diagnostics);
+
+    // No sentinel, good rows: nothing is lost, and the table is reported.
+    let mut unmarked = bytes.clone();
+    unmarked[begin] ^= 1;
+    read_document(&unmarked, None, None).unwrap_err();
+    let outcome = read(&unmarked);
+    assert_eq!(xdata(&outcome.document), whole);
+    assert_eq!(outcome.stats.skipped_source_records, 0);
+    assert_eq!(
+        outcome.stats.diagnostics[0].section.as_deref(),
+        Some("APPID")
+    );
+
+    // One bad row: its extended data keeps its values, and the other its name.
+    let mut one = unmarked.clone();
+    one[second] ^= 1;
+    let outcome = read(&one);
+    let found = xdata(&outcome.document);
+    assert_eq!(found[0], whole[0]);
+    assert_eq!(found[1].1, whole[1].1);
+    assert_eq!(outcome.stats.skipped_source_records, 1);
+
+    // No good row: the applications still stay apart.
+    let mut none = unmarked;
+    for byte in &mut none[begin + 16..begin + 16 + 3 * 43] {
+        *byte = 0xa5;
+    }
+    let outcome = read(&none);
+    let found = xdata(&outcome.document);
+    assert_ne!(found[0].0, found[1].0);
+    assert_eq!((&found[0].1, &found[1].1), (&whole[0].1, &whole[1].1));
+    assert!(outcome.stats.record_stream_read);
+    assert_eq!(outcome.stats.skipped_source_records, 1);
 }

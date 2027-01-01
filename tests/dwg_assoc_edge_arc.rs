@@ -43,7 +43,10 @@ fn encode(version: DxfVersion, edge: &AssocEdgeActionParam) -> Vec<u8> {
 }
 
 fn round_trip(version: DxfVersion, edge: &AssocEdgeActionParam) {
-    let decoded = DwgReader::from_stream(Cursor::new(encode(version, edge)))
+    // An action parameter starts with 1 from R2013 on and 0 before.
+    let mut expected = edge.clone();
+    expected.single_dependency.action_param.is_r2013 = i16::from(version >= DxfVersion::AC1027);
+    let decoded = DwgReader::from_stream(Cursor::new(encode(version, &expected)))
         .read_with_stats()
         .expect("read synthetic edge");
     assert_eq!(decoded.stats.recovered_errors, 0, "{:?}", decoded.stats);
@@ -63,7 +66,7 @@ fn round_trip(version: DxfVersion, edge: &AssocEdgeActionParam) {
             }) => Some(value),
             _ => None,
         });
-    assert_eq!(actual, Some(edge));
+    assert_eq!(actual, Some(&expected));
 }
 
 #[test]
@@ -81,8 +84,11 @@ fn ellipse_and_lines_keep_their_layouts() {
         let mut edge = arc();
         edge.action_type = 17;
         edge.subcurve_kind = AssocSubcurveKind::Ellipse;
-        edge.curve
-            .extend([AssocCurveValue::Real(3.5), AssocCurveValue::Real(4.5)]);
+        edge.curve.push(AssocCurveValue::Real(3.5));
+        // The fifth real is stored from AC1027 on, as an arc's fourth is.
+        if version >= DxfVersion::AC1027 {
+            edge.curve.push(AssocCurveValue::Real(4.5));
+        }
         round_trip(version, &edge);
         for (kind, subcurve) in [
             (19, AssocSubcurveKind::Line),
@@ -187,7 +193,17 @@ fn incomplete_arcs_are_not_accepted_as_typed_edges() {
         assert_rejected(version, &two, "two scalars");
         assert_rejected(version, &one, "one scalar");
     }
+}
+
+/// An arc read from one version is saved as the other stores it: with a
+/// fourth scalar from AC1027 on, without it before.
+#[test]
+fn arcs_take_the_layout_of_the_version_they_are_saved_as() {
+    let three = arc();
+    let mut four = arc();
+    four.curve.push(AssocCurveValue::Real(0.0));
     for version in [DxfVersion::AC1027, DxfVersion::AC1032] {
-        assert_rejected(version, &arc(), "three scalars");
+        assert_eq!(decoded_edge(version, &three).expect("typed edge").curve, four.curve);
     }
+    assert_eq!(decoded_edge(DxfVersion::AC1024, &four).expect("typed edge").curve, three.curve);
 }

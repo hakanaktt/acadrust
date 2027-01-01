@@ -323,7 +323,7 @@ fn append_gltf_mesh(
         let mut mesh_entity = mesh;
         mesh_entity.common.layer = layer;
         mesh_entity.common.color = color;
-        doc.add_entity(EntityType::Mesh(mesh_entity))?;
+        doc.add_entity(EntityType::Mesh(Box::new(mesh_entity)))?;
     }
     Ok(())
 }
@@ -496,7 +496,7 @@ fn triangle_indices(indices: &[usize], mode: usize) -> Vec<[usize; 3]> {
             triangles
         }
         4 => indices
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|tri| [tri[0], tri[1], tri[2]])
             .collect(),
         _ => Vec::new(),
@@ -581,7 +581,7 @@ fn read_accessor_vec3(
             Some(o) => o,
             None => break,
         };
-        if offset.checked_add(12).map_or(true, |end| end > buffer.len()) {
+        if offset.checked_add(12).is_none_or(|end| end > buffer.len()) {
             break;
         }
         let x = f32::from_le_bytes([
@@ -692,7 +692,7 @@ fn read_accessor_scalar(
                     Some(o) => o,
                     None => break,
                 };
-                if offset.checked_add(2).map_or(true, |end| end > buffer.len()) {
+                if offset.checked_add(2).is_none_or(|end| end > buffer.len()) {
                     break;
                 }
                 let v = u16::from_le_bytes([buffer[offset], buffer[offset + 1]]);
@@ -706,7 +706,7 @@ fn read_accessor_scalar(
                     Some(o) => o,
                     None => break,
                 };
-                if offset.checked_add(4).map_or(true, |end| end > buffer.len()) {
+                if offset.checked_add(4).is_none_or(|end| end > buffer.len()) {
                     break;
                 }
                 let v = u32::from_le_bytes([

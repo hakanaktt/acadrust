@@ -99,7 +99,7 @@ impl Placement {
         let normal_map = linear
             .inverse()
             .map(|matrix| matrix.transpose())
-            .unwrap_or(Matrix3::identity());
+            .unwrap_or_default();
         Self {
             linear,
             normal_map,
@@ -379,8 +379,8 @@ fn orient_closed_shell(tess: &mut Tessellation) {
     }
     for (corners, normals) in tess
         .triangles
-        .chunks_exact_mut(3)
-        .zip(tess.normals.chunks_exact_mut(3))
+        .as_chunks_mut::<3>().0.iter_mut()
+        .zip(tess.normals.as_chunks_mut::<3>().0.iter_mut())
     {
         corners.swap(1, 2);
         normals.swap(1, 2);
@@ -407,7 +407,7 @@ pub(crate) fn facing_votes(triangles: &[Vector3]) -> (usize, usize) {
         },
     );
     let diagonal = (high - low).length();
-    if !(diagonal > 0.0) {
+    if diagonal.is_nan() || diagonal <= 0.0 {
         return (0, 0);
     }
     let mut largest = (0..count)
@@ -937,7 +937,7 @@ fn revolution_mapping(
                 .iter()
                 .map(|(&(u, v), point)| (evaluate(u, v) - **point).length())
                 .fold(0.0, f64::max);
-            if best.map_or(true, |(e, _, _)| error < e) {
+            if best.is_none_or(|(e, _, _)| error < e) {
                 best = Some((error, swap, turn));
             }
         }
@@ -1025,6 +1025,10 @@ fn loop_polyline(
 /// parameter triangulator. This keeps every trimmed spline face on the exact
 /// same sampled boundary as adjacent faces, while the p-curves provide the
 /// surface parameters needed to evaluate the interior.
+/// One coedge's p-curve: its parameter samples, its 3-D samples and whether
+/// the coedge is reversed.
+type PCurveSegment = (Vec<(f64, f64)>, Vec<Vector3>, bool);
+
 /// Which p-curve segments of one loop to reverse so that each starts where
 /// the previous one ends. `segments` holds each coedge's p-curve samples in
 /// stored order and whether the coedge is reversed.
@@ -1033,7 +1037,7 @@ fn loop_polyline(
 /// loop. Otherwise the first segment is tried both ways and each following
 /// segment takes the orientation whose start is nearest the previous end;
 /// the choice with the smaller total gap wins.
-fn parameter_segment_flips(segments: &[(Vec<(f64, f64)>, Vec<Vector3>, bool)]) -> Vec<bool> {
+fn parameter_segment_flips(segments: &[PCurveSegment]) -> Vec<bool> {
     let ends = |index: usize, flip: bool| {
         let uv = &segments[index].0;
         let (first, last) = (uv[0], uv[uv.len() - 1]);
@@ -1085,11 +1089,14 @@ fn parameter_segment_flips(segments: &[(Vec<(f64, f64)>, Vec<Vector3>, bool)]) -
     }
 }
 
+/// A loop in parameter space: its `(u, v)` points.
+type ParameterLoop = Vec<(f64, f64)>;
+
 fn spline_face_parameters(
     document: &SatDocument,
     face: &SatFace<'_>,
     edges: &HashMap<usize, Vec<Vector3>>,
-) -> Option<(Vec<Vec<(f64, f64)>>, Vec<Vec<Vector3>>)> {
+) -> Option<(Vec<ParameterLoop>, Vec<Vec<Vector3>>)> {
     let mut parameters = Vec::new();
     let mut boundaries = Vec::new();
     for loop_pointer in face_loops(document, face) {
@@ -1097,7 +1104,7 @@ fn spline_face_parameters(
         let loop_ = SatLoop::from_record(loop_record)?;
         let start = loop_.first_coedge();
         let mut cursor = start;
-        let mut segments: Vec<(Vec<(f64, f64)>, Vec<Vector3>, bool)> = Vec::new();
+        let mut segments: Vec<PCurveSegment> = Vec::new();
         let mut guard = 0;
         while !cursor.is_null() && guard < 256 {
             let coedge_record = document.resolve(cursor)?;
@@ -1408,6 +1415,11 @@ fn restore_dropped_ring_points(
     result
 }
 
+/// A triangulation in parameter space: the `(u, v)` points, the triangles
+/// by point index and each boundary point's source sample (`None` for an
+/// inserted point or a loop without sources).
+type ParameterMesh = (Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>);
+
 /// [`triangulate_parameters`] on a surface whose parameters are far from
 /// lengths: a patch ten times longer in 3-D along u than along v, say. The
 /// loops are scaled by the surface's mean speed along each parameter before
@@ -1419,7 +1431,7 @@ fn triangulate_in_lengths(
     point_at: &dyn Fn(f64, f64) -> Vector3,
     tolerance: f64,
     source_loops: &[Vec<Vector3>],
-) -> Option<(Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>)> {
+) -> Option<ParameterMesh> {
     let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     for &(u, v) in loops.iter().flatten() {
         low = (low.0.min(u), low.1.min(v));
@@ -1470,7 +1482,7 @@ fn triangulate_parameters(
     point_at: impl Fn(f64, f64) -> Vector3,
     tolerance: f64,
     source_loops: Option<&[Vec<Vector3>]>,
-) -> Option<(Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>)> {
+) -> Option<ParameterMesh> {
     let area = |ring: &Vec<(f64, f64)>| {
         (0..ring.len())
             .map(|index| {
@@ -1519,7 +1531,7 @@ fn triangulate_parameters(
         return None;
     }
     let uv_triangles = indices
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|triangle| [triangle[0], triangle[1], triangle[2]])
         // Nearly collinear trims can leave zero-area parameter triangles.
         // On a curved surface their three evaluated points need not be
@@ -1576,7 +1588,7 @@ fn triangulate_parameters(
                 }
                 let length_squared = (u1 - u0).powi(2) + (h1 - h0).powi(2);
                 if !boundary_edges.contains(&key)
-                    && longest.map_or(true, |(_, best_length)| length_squared > best_length)
+                    && longest.is_none_or(|(_, best_length)| length_squared > best_length)
                 {
                     longest = Some((key, length_squared));
                 }
@@ -1662,7 +1674,7 @@ fn orient_uv_ccw(parameters: &[(f64, f64)], triangles: &mut [[usize; 3]]) {
 /// collinear boundary restoration while keeping all boundary edges fixed.
 fn delaunay_flip_interior(
     parameters: &[(f64, f64)],
-    triangles: &mut Vec<[usize; 3]>,
+    triangles: &mut [[usize; 3]],
     boundary_edges: &std::collections::HashSet<(usize, usize)>,
 ) {
     if triangles.len() < 2 {
@@ -1812,7 +1824,7 @@ fn split_seamed_loop(
     let low = heights.iter().copied().fold(f64::INFINITY, f64::min);
     let high = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let span = high - low;
-    if !(span > 1e-8) {
+    if span.is_nan() || span <= 1e-8 {
         return None;
     }
     let eps = span * 1e-6;
@@ -3326,6 +3338,7 @@ fn facet_trimmed_spline(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes: the surface, the parameter point, its domain and the face's sense and placement")]
 fn spline_normal_at(
     patch: &SatBSplineSurface,
     u: f64,
@@ -3446,6 +3459,9 @@ fn facet_spline(
     }
 }
 
+/// A rational NURBS curve: degree, control points, weights and knots.
+type NurbsCurve = (usize, Vec<Vector3>, Vec<f64>, Vec<f64>);
+
 /// Extract one parameter line of a tensor-product B-spline surface as a
 /// rational NURBS curve in world space. `along_u` selects a curve that varies
 /// with U at fixed V; otherwise it varies with V at fixed U.
@@ -3454,7 +3470,7 @@ fn spline_isocurve(
     fixed: f64,
     along_u: bool,
     place: &Placement,
-) -> Option<(usize, Vec<Vector3>, Vec<f64>, Vec<f64>)> {
+) -> Option<NurbsCurve> {
     let columns = patch.control_count_u.max(1);
     let rows = patch.control_count_v.max(1);
     let (degree, knots, count) = if along_u {
@@ -3971,7 +3987,7 @@ fn spline_parameter_of(
 ) -> Option<(f64, f64)> {
     let low = *knots.get(degree)?;
     let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
-    if !(high - low > 1e-12) || control.is_empty() {
+    if (high - low).partial_cmp(&1e-12) != Some(std::cmp::Ordering::Greater) || control.is_empty() {
         return None;
     }
     let distance = |parameter: f64| (de_boor(degree, knots, control, parameter) - point).length();
@@ -4531,7 +4547,7 @@ mod tests {
             .find_map(|face| {
                 let surface = document.resolve(face.surface())?;
                 let plane = SatPlaneSurface::from_record(surface)?;
-                (plane.normal().2 > 0.5).then(|| surface.index)
+                (plane.normal().2 > 0.5).then_some(surface.index)
             })
             .unwrap();
         let record = document
@@ -4549,7 +4565,7 @@ mod tests {
 
     fn signed_volume(tess: &Tessellation) -> f64 {
         tess.triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|t| t[0].dot(&t[1].cross(&t[2])) / 6.0)
             .sum()
     }
@@ -4563,8 +4579,8 @@ mod tests {
         // The same shell, stored inside out: every face wound and lit inward.
         for (corners, normals) in tess
             .triangles
-            .chunks_exact_mut(3)
-            .zip(tess.normals.chunks_exact_mut(3))
+            .as_chunks_mut::<3>().0.iter_mut()
+            .zip(tess.normals.as_chunks_mut::<3>().0.iter_mut())
         {
             corners.swap(1, 2);
             normals.swap(1, 2);
@@ -4577,8 +4593,8 @@ mod tests {
         assert!((signed_volume(&tess) - 8000.0).abs() < 1e-6);
         for (corners, normals) in tess
             .triangles
-            .chunks_exact(3)
-            .zip(tess.normals.chunks_exact(3))
+            .as_chunks::<3>().0.iter()
+            .zip(tess.normals.as_chunks::<3>().0.iter())
         {
             let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
             assert!(normals.iter().all(|n| n.dot(&geometric) > 0.0));
@@ -4594,7 +4610,7 @@ mod tests {
         let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
         let mut triangles = Vec::new();
         let mut normals = Vec::new();
-        for (corners, n) in tess.triangles.chunks_exact(3).zip(tess.normals.chunks_exact(3)) {
+        for (corners, n) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.as_chunks::<3>().0.iter()) {
             if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
                 // Split each top triangle at its edge midpoints.
                 let [a, b, c] = [corners[0], corners[1], corners[2]];
@@ -4613,8 +4629,8 @@ mod tests {
         tess.face_ranges = vec![(0, tess.triangles.len() / 3, false), (0, 0, false), (0, 1, false)];
         for (corners, normals) in tess
             .triangles
-            .chunks_exact_mut(3)
-            .zip(tess.normals.chunks_exact_mut(3))
+            .as_chunks_mut::<3>().0.iter_mut()
+            .zip(tess.normals.as_chunks_mut::<3>().0.iter_mut())
         {
             corners.swap(1, 2);
             normals.swap(1, 2);
@@ -4635,7 +4651,7 @@ mod tests {
         let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
         let mut triangles = Vec::new();
         let mut normals = Vec::new();
-        for (corners, n) in tess.triangles.chunks_exact(3).zip(tess.normals.chunks_exact(3)) {
+        for (corners, n) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.as_chunks::<3>().0.iter()) {
             if corners.iter().all(|p| (p.x.abs() - 100.0).abs() < 1e-9) {
                 continue;
             }
@@ -4647,7 +4663,7 @@ mod tests {
         tess.normals = normals;
         tess.face_ranges = vec![(0, count / 2, false), (count / 2, count, false)];
         orient_closed_shell(&mut tess);
-        for (corners, normals) in tess.triangles.chunks_exact(3).zip(tess.normals.chunks_exact(3)) {
+        for (corners, normals) in tess.triangles.as_chunks::<3>().0.iter().zip(tess.normals.as_chunks::<3>().0.iter()) {
             let centroid = (corners[0] + corners[1] + corners[2]) / 3.0;
             let outward = Vector3::new(0.0, centroid.y, centroid.z);
             let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
@@ -4716,7 +4732,7 @@ mod tests {
             (p.y.atan2(p.x), p.z.atan2(rho - 6.0))
         };
         let mut parameter_area = 0.0;
-        for triangle in tess.triangles.chunks_exact(3) {
+        for triangle in tess.triangles.as_chunks::<3>().0 {
             let [a, b, c] = [triangle[0], triangle[1], triangle[2]].map(angles);
             let (b, c) = ((unwrap_angle(b.0, a.0), b.1), (unwrap_angle(c.0, a.0), c.1));
             parameter_area += ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / 2.0;
@@ -4861,8 +4877,8 @@ mod tests {
         let mut up = 0.0;
         for (corners, normals) in tess
             .triangles
-            .chunks_exact(3)
-            .zip(tess.normals.chunks_exact(3))
+            .as_chunks::<3>().0.iter()
+            .zip(tess.normals.as_chunks::<3>().0.iter())
         {
             if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
                 let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
@@ -4918,7 +4934,7 @@ mod tests {
     fn zero_edge_ranges_facet_like_stored_ones() {
         let area = |triangles: &[Vector3]| -> f64 {
             triangles
-                .chunks_exact(3)
+                .as_chunks::<3>().0.iter()
                 .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
                 .sum()
         };
@@ -5007,7 +5023,7 @@ mod tests {
     fn v400_edges_facet_like_modern_ones() {
         let area = |triangles: &[Vector3]| -> f64 {
             triangles
-                .chunks_exact(3)
+                .as_chunks::<3>().0.iter()
                 .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
                 .sum()
         };
@@ -5231,8 +5247,8 @@ mod tests {
         orient_triangles(&mut tess);
         for (corners, normals) in tess
             .triangles
-            .chunks_exact(3)
-            .zip(tess.normals.chunks_exact(3))
+            .as_chunks::<3>().0.iter()
+            .zip(tess.normals.as_chunks::<3>().0.iter())
         {
             let centroid = (corners[0] + corners[1] + corners[2]) / 3.0;
             let u = centroid.y.atan2(centroid.x);
@@ -5343,7 +5359,7 @@ mod tests {
             triangulate_cone_loop(&boundary, &frame, false, tolerance).unwrap();
         assert!(!triangles.is_empty());
         assert_eq!(triangles.len(), normals.len());
-        for (triangle, normal) in triangles.chunks_exact(3).zip(normals.chunks_exact(3)) {
+        for (triangle, normal) in triangles.as_chunks::<3>().0.iter().zip(normals.as_chunks::<3>().0.iter()) {
             let center = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
             let radius = center.x.hypot(center.y);
             assert!(
@@ -5398,7 +5414,7 @@ mod tests {
             &mut tess,
         );
         assert!(!tess.triangles.is_empty());
-        for triangle in tess.triangles.chunks_exact(3) {
+        for triangle in tess.triangles.as_chunks::<3>().0 {
             let first = frame.angle(triangle[0]);
             let angles = triangle
                 .iter()
@@ -5445,7 +5461,7 @@ mod tests {
         let (triangles, normals) = triangulate_plane(&[hole, outer], Vector3::UNIT_Z);
         assert!(!triangles.is_empty());
         assert_eq!(triangles.len(), normals.len());
-        assert!(triangles.chunks_exact(3).all(|triangle| {
+        assert!(triangles.as_chunks::<3>().0.iter().all(|triangle| {
             let center = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
             center.x.abs() > 1.0 || center.y.abs() > 1.0
         }));
@@ -5509,7 +5525,7 @@ mod tests {
 
     fn total_area(tess: &Tessellation) -> f64 {
         tess.triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|triangle| triangle_area(&triangle[0], &triangle[1], &triangle[2]))
             .sum()
     }
@@ -5847,7 +5863,7 @@ mod tests {
             tess.normals.extend([normal; 3]);
         }
         orient_triangles(&mut tess);
-        for (index, triangle) in tess.triangles.chunks_exact(3).enumerate() {
+        for (index, triangle) in tess.triangles.as_chunks::<3>().0.iter().enumerate() {
             let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
             assert!(geometric.z > 0.0, "triangle {index} was flipped");
         }
@@ -5861,7 +5877,7 @@ mod tests {
     fn trimmed_parameter_triangulation_is_the_same_every_time() {
         let ring = vec![(0.0, 0.0), (1.5, 0.0), (3.0, 0.0), (3.0, 4.0), (1.5, 4.0), (0.0, 4.0)];
         let point_at = |a: f64, h: f64| Vector3::new(5.0 * a.cos(), 5.0 * a.sin(), h);
-        let triangulate = || triangulate_parameters(&[ring.clone()], point_at, 0.01, None).unwrap();
+        let triangulate = || triangulate_parameters(std::slice::from_ref(&ring), point_at, 0.01, None).unwrap();
         let first = triangulate();
         assert!(first.0.len() > ring.len() + 4, "no midpoints inserted");
         for run in 1..8 {
@@ -5877,7 +5893,7 @@ mod tests {
         let point_at = |a: f64, h: f64| Vector3::new(0.5 * a.cos(), 0.5 * a.sin(), h);
         let sources: Vec<Vector3> = ring.iter().map(|&(a, h)| point_at(a, h)).collect();
         let (parameters, indices, _) =
-            triangulate_parameters(&[ring.clone()], point_at, 0.1, Some(&[sources])).unwrap();
+            triangulate_parameters(std::slice::from_ref(&ring), point_at, 0.1, Some(&[sources])).unwrap();
         let count = ring.len();
         let used: std::collections::HashSet<usize> = indices.iter().flatten().copied().collect();
         let unused: Vec<usize> = (0..count).filter(|index| !used.contains(index)).collect();
@@ -6101,7 +6117,7 @@ mod tests {
         facet_trimmed_spline(
             &patch,
             &[ring_uv],
-            &[boundary.clone()],
+            std::slice::from_ref(&boundary),
             Sense::Forward,
             &place,
             1.0,
@@ -6114,7 +6130,7 @@ mod tests {
                 "boundary sample dropped: {point:?}"
             );
         }
-        for tri in tess.triangles.chunks_exact(3) {
+        for tri in tess.triangles.as_chunks::<3>().0 {
             let angles: Vec<f64> = tri.iter().map(|p| p.y.atan2(p.x)).collect();
             let mut max_dtheta = 0.0_f64;
             for k in 0..3 {
@@ -6162,7 +6178,7 @@ mod tests {
         let mut tess = Tessellation::new();
         push_ruled(&first, &second, &frame, false, &mut tess);
         assert!(!tess.triangles.is_empty());
-        for tri in tess.triangles.chunks_exact(3) {
+        for tri in tess.triangles.as_chunks::<3>().0 {
             let a0 = frame.angle(tri[0]);
             let angles: Vec<f64> = tri
                 .iter()
@@ -6203,7 +6219,7 @@ mod tests {
 
         let (triangles, _) = triangulate_cone_loop(&boundary, &frame, false, 0.1).unwrap();
         assert!(!triangles.is_empty());
-        for tri in triangles.chunks_exact(3) {
+        for tri in triangles.as_chunks::<3>().0 {
             let a0 = frame.angle(tri[0]);
             let angles: Vec<f64> = tri
                 .iter()
@@ -6302,8 +6318,8 @@ mod audit {
                 let mut against = 0usize;
                 for (corners, normals) in tess
                     .triangles
-                    .chunks_exact(3)
-                    .zip(tess.normals.chunks_exact(3))
+                    .as_chunks::<3>().0.iter()
+                    .zip(tess.normals.as_chunks::<3>().0.iter())
                 {
                     let (a, b, c) = (corners[0], corners[1], corners[2]);
                     volume += a.dot(&b.cross(&c)) / 6.0;
@@ -6324,7 +6340,7 @@ mod audit {
                     *totals.entry(format!("{issue}\tsolid")).or_default() += 1;
                     let key = |p: Vector3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
                     let mut uses = HashMap::<([u64; 3], [u64; 3]), u32>::new();
-                    for t in tess.triangles.chunks_exact(3) {
+                    for t in tess.triangles.as_chunks::<3>().0 {
                         for side in 0..3 {
                             let (a, b) = (key(t[side]), key(t[(side + 1) % 3]));
                             *uses.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
@@ -6389,7 +6405,7 @@ mod trimmed_cone_band_tests {
 
     fn triangle_area_sum(triangles: &[Vector3]) -> f64 {
         triangles
-            .chunks_exact(3)
+            .as_chunks::<3>().0.iter()
             .map(|triangle| {
                 0.5 * (triangle[1] - triangle[0])
                     .cross(&(triangle[2] - triangle[0]))

@@ -66,7 +66,7 @@ fn with_wipeouts(n: usize) -> (CadDocument, Vec<Handle>) {
     let handles = (0..n)
         .map(|k| {
             let wipeout = Wipeout::rectangular(Vector3::new(20.0 * k as f64, 0.0, 0.0), 10.0, 10.0);
-            doc.add_entity(EntityType::Wipeout(wipeout)).unwrap()
+            doc.add_entity(EntityType::Wipeout(Box::new(wipeout))).unwrap()
         })
         .collect();
     (doc, handles)

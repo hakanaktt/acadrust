@@ -97,7 +97,7 @@ fn pieces_of_one_member_are_joined_again() {
     // No cap is left inside: the joined cube has only its outer faces.
     let area: f64 = split.members[0]
         .0
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
         .sum();
     assert!((area - 24.0).abs() < 1e-9, "area {area}");
@@ -156,7 +156,7 @@ fn seams_faceted_apart_are_closed_before_cutting() {
     // faces (T-junctions). One corner also carries rounding noise.
     let (cubes, _) = voxels(&block(0..2, 0..1, 0..1));
     let mut tris: Vec<Vector3> = Vec::new();
-    for t in cubes.chunks_exact(3) {
+    for t in cubes.as_chunks::<3>().0 {
         if t.iter().all(|p| p.y == 1.0) {
             continue;
         }
@@ -180,7 +180,7 @@ fn needle_triangles_go_and_their_crack_closes() {
     // As above, but the T-junctions are closed by flat triangles along the
     // seam: closed on paper, yet a GLB writer drops them and leaves a crack.
     let (cubes, _) = voxels(&block(0..2, 0..1, 0..1));
-    let mut tris: Vec<Vector3> = cubes.chunks_exact(3).filter(|t| !t.iter().all(|p| p.y == 1.0)).flatten().copied().collect();
+    let mut tris: Vec<Vector3> = cubes.as_chunks::<3>().0.iter().filter(|t| !t.iter().all(|p| p.y == 1.0)).flatten().copied().collect();
     let v = |x: f64, y: f64, z: f64| Vector3::new(x, y, z);
     for t in [
         [v(0.0, 1.0, 0.0), v(0.0, 1.0, 1.0), v(2.0, 1.0, 1.0)],
@@ -194,7 +194,7 @@ fn needle_triangles_go_and_their_crack_closes() {
     let normals = vec![Vector3::new(0.0, 0.0, 0.0); tris.len()];
     let (healed, _, _) = heal_cracks(&tris, &normals, 1e-4);
     assert_closed("healed", &healed, 2.0);
-    assert!(healed.chunks_exact(3).all(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() > 1e-9), "no flat triangle left");
+    assert!(healed.as_chunks::<3>().0.iter().all(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() > 1e-9), "no flat triangle left");
 }
 
 #[test]

@@ -43,15 +43,15 @@ fn source_document(version: DxfVersion) -> CadDocument {
     let mut document = CadDocument::with_version(version);
     let sat = build_box([0.0, 0.0, 0.0], 2.0, 3.0, 4.0).to_sat_string();
     document
-        .add_entity(EntityType::Solid3D(Solid3D::from_sat(&sat)))
+        .add_entity(EntityType::Solid3D(Box::new(Solid3D::from_sat(&sat))))
         .unwrap();
     let sat = build_box([10.0, 0.0, 0.0], 3.0, 4.0, 5.0).to_sat_string();
     document
-        .add_entity(EntityType::Region(Region::from_sat(&sat)))
+        .add_entity(EntityType::Region(Box::new(Region::from_sat(&sat))))
         .unwrap();
     let sat = build_box([20.0, 0.0, 0.0], 4.0, 5.0, 6.0).to_sat_string();
     document
-        .add_entity(EntityType::Body(Body::from_sat(&sat)))
+        .add_entity(EntityType::Body(Box::new(Body::from_sat(&sat))))
         .unwrap();
     let sat = build_box([30.0, 0.0, 0.0], 5.0, 6.0, 7.0).to_sat_string();
     let mut surface = Surface::new(SurfaceKind::Plane);

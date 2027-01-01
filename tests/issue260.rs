@@ -116,10 +116,10 @@ fn issue_260_dwg_from_the_escaped_dxf_holds_the_characters() {
 fn dxf_text_round_trip(value: &str) -> String {
     let mut doc = CadDocument::with_version(DxfVersion::AC1015);
     doc.header.code_page = "ANSI_1252".to_string();
-    doc.add_entity(EntityType::Text(Text::with_value(
+    doc.add_entity(EntityType::Text(Box::new(Text::with_value(
         value,
         Vector3::new(0.0, 0.0, 0.0),
-    )))
+    ))))
     .unwrap();
     let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
     let back = DxfReader::from_reader(Cursor::new(bytes))

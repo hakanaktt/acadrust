@@ -21,7 +21,7 @@ fn dashed_ellipse(start: f64, end: f64) -> CadDocument {
     ellipse.start_parameter = start;
     ellipse.end_parameter = end;
     ellipse.common.linetype = "DASHED".to_string();
-    doc.add_entity(EntityType::Ellipse(ellipse)).unwrap();
+    doc.add_entity(EntityType::Ellipse(Box::new(ellipse))).unwrap();
     doc
 }
 

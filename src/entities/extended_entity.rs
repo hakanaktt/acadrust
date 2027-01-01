@@ -34,13 +34,112 @@ pub enum ExtendedEntityData {
     Legacy(LegacyEntityData),
     DynamicBlock(crate::objects::DynamicBlockData),
     RegisteredClass(RegisteredClassEntityData),
-    /// ACAD Arch entity (wall, door, stair, space, and the other
-    /// AEC entities). The class record stays intact; profiles can be moved
-    /// and reshaped.
-    Arch(crate::classes::arch::ArchEntityData),
+    /// Entity of the AEC base platform.
+    #[cfg(feature = "aec")]
+    Aec(crate::classes::ToolsetEntity),
+    /// Entity of the Architecture toolset.
+    #[cfg(feature = "arch")]
+    Arch(crate::classes::ToolsetEntity),
+    /// Entity of the Mep toolset.
+    #[cfg(feature = "mep")]
+    Mep(crate::classes::ToolsetEntity),
+    /// Entity of the Civil toolset.
+    #[cfg(feature = "civil")]
+    Civil(crate::classes::ToolsetEntity),
+    /// Entity of the Mechanical toolset.
+    #[cfg(feature = "mechanical")]
+    Mechanical(crate::classes::ToolsetEntity),
+    /// Entity of the Plant toolset.
+    #[cfg(feature = "plant")]
+    Plant(crate::classes::ToolsetEntity),
+    /// Entity of the Map toolset.
+    #[cfg(feature = "map")]
+    Map(crate::classes::ToolsetEntity),
+    /// Entity of the Raster toolset.
+    #[cfg(feature = "raster")]
+    Raster(crate::classes::ToolsetEntity),
 }
 
 impl ExtendedEntityData {
+
+    /// The toolset record, for any toolset variant.
+    pub fn toolset_record(&self) -> Option<(crate::classes::Toolset, &crate::classes::ToolsetEntity)> {
+        match self {
+            #[cfg(feature = "aec")]
+            Self::Aec(record) => Some((crate::classes::Toolset::Aec, record)),
+            #[cfg(feature = "arch")]
+            Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
+            #[cfg(feature = "mep")]
+            Self::Mep(record) => Some((crate::classes::Toolset::Mep, record)),
+            #[cfg(feature = "civil")]
+            Self::Civil(record) => Some((crate::classes::Toolset::Civil, record)),
+            #[cfg(feature = "mechanical")]
+            Self::Mechanical(record) => Some((crate::classes::Toolset::Mechanical, record)),
+            #[cfg(feature = "plant")]
+            Self::Plant(record) => Some((crate::classes::Toolset::Plant, record)),
+            #[cfg(feature = "map")]
+            Self::Map(record) => Some((crate::classes::Toolset::Map, record)),
+            #[cfg(feature = "raster")]
+            Self::Raster(record) => Some((crate::classes::Toolset::Raster, record)),
+            _ => None,
+        }
+    }
+
+    /// The toolset record, for any toolset variant.
+    pub fn toolset_record_mut(&mut self) -> Option<(crate::classes::Toolset, &mut crate::classes::ToolsetEntity)> {
+        match self {
+            #[cfg(feature = "aec")]
+            Self::Aec(record) => Some((crate::classes::Toolset::Aec, record)),
+            #[cfg(feature = "arch")]
+            Self::Arch(record) => Some((crate::classes::Toolset::Arch, record)),
+            #[cfg(feature = "mep")]
+            Self::Mep(record) => Some((crate::classes::Toolset::Mep, record)),
+            #[cfg(feature = "civil")]
+            Self::Civil(record) => Some((crate::classes::Toolset::Civil, record)),
+            #[cfg(feature = "mechanical")]
+            Self::Mechanical(record) => Some((crate::classes::Toolset::Mechanical, record)),
+            #[cfg(feature = "plant")]
+            Self::Plant(record) => Some((crate::classes::Toolset::Plant, record)),
+            #[cfg(feature = "map")]
+            Self::Map(record) => Some((crate::classes::Toolset::Map, record)),
+            #[cfg(feature = "raster")]
+            Self::Raster(record) => Some((crate::classes::Toolset::Raster, record)),
+            _ => None,
+        }
+    }
+
+    /// The variant of `toolset` holding `record`; the record back when this
+    /// build does not have the toolset's feature.
+    #[expect(clippy::result_large_err, reason = "the error hands the record back by value; boxing it would change the signature of this public function")]
+    pub fn from_toolset(
+        toolset: crate::classes::Toolset,
+        record: crate::classes::ToolsetEntity,
+    ) -> Result<Self, crate::classes::ToolsetEntity> {
+        #[cfg_attr(
+            all(feature = "aec", feature = "arch", feature = "mep", feature = "civil", feature = "mechanical", feature = "plant", feature = "map", feature = "raster"),
+            expect(unreachable_patterns, reason = "with every toolset feature on, each toolset has its arm")
+        )]
+        match toolset {
+            #[cfg(feature = "aec")]
+            crate::classes::Toolset::Aec => Ok(Self::Aec(record)),
+            #[cfg(feature = "arch")]
+            crate::classes::Toolset::Arch => Ok(Self::Arch(record)),
+            #[cfg(feature = "mep")]
+            crate::classes::Toolset::Mep => Ok(Self::Mep(record)),
+            #[cfg(feature = "civil")]
+            crate::classes::Toolset::Civil => Ok(Self::Civil(record)),
+            #[cfg(feature = "mechanical")]
+            crate::classes::Toolset::Mechanical => Ok(Self::Mechanical(record)),
+            #[cfg(feature = "plant")]
+            crate::classes::Toolset::Plant => Ok(Self::Plant(record)),
+            #[cfg(feature = "map")]
+            crate::classes::Toolset::Map => Ok(Self::Map(record)),
+            #[cfg(feature = "raster")]
+            crate::classes::Toolset::Raster => Ok(Self::Raster(record)),
+            _ => Err(record),
+        }
+    }
+
     pub(crate) fn preserve_storage_data_from(&mut self, source: &Self) {
         match (self, source) {
             (Self::LayoutPrintConfig(value), Self::LayoutPrintConfig(source)) => {
@@ -52,12 +151,17 @@ impl ExtendedEntityData {
                 value.raw_dwg_version = source.raw_dwg_version;
                 value.raw_dxf_codes = source.raw_dxf_codes.clone();
             }
-            (Self::Arch(value), Self::Arch(source)) => {
-                value.raw_dwg_data = source.raw_dwg_data.clone();
-                value.raw_dxf_codes = source.raw_dxf_codes.clone();
-                value.dwg_source_version = source.dwg_source_version;
+            (value, source) => {
+                if let (Some((toolset, value)), Some((source_toolset, source))) =
+                    (value.toolset_record_mut(), source.toolset_record())
+                {
+                    if toolset == source_toolset {
+                        value.raw_dwg_data = source.raw_dwg_data.clone();
+                        value.raw_dxf_codes = source.raw_dxf_codes.clone();
+                        value.dwg_source_version = source.dwg_source_version;
+                    }
+                }
             }
-            _ => {}
         }
     }
 }
@@ -340,7 +444,22 @@ impl ExtendedEntity {
                 data.entity_dxf_name().unwrap_or("DYNAMICBLOCKENTITY")
             }
             ExtendedEntityData::RegisteredClass(data) => &data.dxf_name,
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "mep")]
+            ExtendedEntityData::Mep(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "civil")]
+            ExtendedEntityData::Civil(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "mechanical")]
+            ExtendedEntityData::Mechanical(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "plant")]
+            ExtendedEntityData::Plant(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "map")]
+            ExtendedEntityData::Map(data) => data.dxf_name.as_str(),
+            #[cfg(feature = "raster")]
+            ExtendedEntityData::Raster(data) => data.dxf_name.as_str(),
         }
     }
 }
@@ -369,8 +488,10 @@ impl Entity for ExtendedEntity {
                 vec![data.extents_min, data.extents_max]
             }
             ExtendedEntityData::PointCloudEx(data) => point_cloud_ex_corners(data).to_vec(),
-            ExtendedEntityData::Arch(data) => data.profiles.iter().flatten().copied().collect(),
-            _ => Vec::new(),
+            other => other
+                .toolset_record()
+                .map(|(_, data)| data.profiles.iter().flatten().copied().collect())
+                .unwrap_or_default(),
         };
         BoundingBox3D::from_points(&points).unwrap_or_default()
     }
@@ -399,9 +520,10 @@ impl Entity for ExtendedEntity {
                 // placement moves.
                 data.ucs_origin = data.ucs_origin + offset;
             }
+            #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(data) => {
                 #[expect(clippy::let_underscore_must_use, reason = "an arch entity it cannot move stays unchanged, as `translate` documents")]
-                let _: Result<(), crate::classes::arch::ArchEditError> = data.translate(&mut self.common.graphic_data, offset);
+                let _: Result<(), crate::classes::aec::arch::ArchEditError> = data.translate(&mut self.common.graphic_data, offset);
             }
             _ => {}
         }
@@ -495,9 +617,10 @@ impl Entity for ExtendedEntity {
                 data.ucs_y_direction = transform.apply_rotation(data.ucs_y_direction);
                 data.ucs_z_direction = transform.apply_rotation(data.ucs_z_direction);
             }
+            #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(data) => {
                 #[expect(clippy::let_underscore_must_use, reason = "an arch entity it cannot transform stays unchanged, as `transform_points` documents")]
-                let _: Result<(), crate::classes::arch::ArchEditError> = data.transform_points(&mut self.common.graphic_data, |point| {
+                let _: Result<(), crate::classes::aec::arch::ArchEditError> = data.transform_points(&mut self.common.graphic_data, |point| {
                     transform.apply(point)
                 });
                 return;
@@ -512,6 +635,22 @@ impl Entity for ExtendedEntity {
             | ExtendedEntityData::Legacy(_)
             | ExtendedEntityData::DynamicBlock(_)
             | ExtendedEntityData::RegisteredClass(_) => return,
+            // Toolsets whose class bodies are kept as stored: the record
+            // cannot follow a transform.
+            #[cfg(feature = "aec")]
+            ExtendedEntityData::Aec(_) => return,
+            #[cfg(feature = "mep")]
+            ExtendedEntityData::Mep(_) => return,
+            #[cfg(feature = "civil")]
+            ExtendedEntityData::Civil(_) => return,
+            #[cfg(feature = "mechanical")]
+            ExtendedEntityData::Mechanical(_) => return,
+            #[cfg(feature = "plant")]
+            ExtendedEntityData::Plant(_) => return,
+            #[cfg(feature = "map")]
+            ExtendedEntityData::Map(_) => return,
+            #[cfg(feature = "raster")]
+            ExtendedEntityData::Raster(_) => return,
         }
         self.common.raw_record = None;
     }

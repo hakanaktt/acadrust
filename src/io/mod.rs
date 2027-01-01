@@ -14,6 +14,7 @@ pub mod dxf;
 mod leader_codes;
 mod loft_parameters;
 mod loft_surface_curves;
+mod mtext_pieces;
 pub mod read;
 pub mod recover;
 mod r14_hatch;

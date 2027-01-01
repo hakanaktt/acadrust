@@ -101,7 +101,7 @@ fn dwg_preserves_compact_nonuniform_weighted_periodic_spline() {
     original.weights = vec![1., 2., 0.75, 1.25];
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
     document
-        .add_entity(EntityType::Spline(original.clone()))
+        .add_entity(EntityType::Spline(Box::new(original.clone())))
         .unwrap();
 
     let read = roundtrip_dwg(&document);

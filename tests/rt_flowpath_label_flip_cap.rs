@@ -1,7 +1,7 @@
 //! The captured flip (the fpud20 capture's guarded userclicks8 stages,
 //! `P2_fpud20_2.dwg` → `P3_fpud20_3.dwg`): opening P2 and flipping the
 //! flow path label `0x2031` through
-//! [`flip_flow_path_label`](acadrust::classes::civil::create::flowpath_label::flip_flow_path_label)
+//! [`flip_flow_path_label`](acadrust::classes::aec::civil::create::flowpath_label::flip_flow_path_label)
 //! — the application's own edit, `Flipped: false → true` (the cap19
 //! stage reads, `parity_lanes/cap19/out/CMP19.txt` sections P2 and P3:
 //! the flip's own stage pair; the stages accumulate, so P3 carries the
@@ -12,14 +12,19 @@
 //! settings, node or run bit moves. The crate's re-read of its own file
 //! carries the property and the decoded record equals P3's.
 //!
-//! The brief's from-stage P0 is proven UNCAPTURED here by refusal: P3's
-//! flip lives on the label the earlier stages dragged and restyled, so
-//! no stage shows the flip of an untouched flow path label, and the
-//! writer refuses P0's record by name (nothing written) instead of
-//! inventing its form. The stage files' md5s are verified against the
-//! capture's `MANIFEST.md5` before anything is compared, so the test
-//! fails against an empty folder. Skipped without `FPUD_CAP_DIR`.
-use acadrust::classes::civil::create::flip_flow_path_label;
+//! The brief's from-stage P0 is CAPTURED by the labelcap1 capture's
+//! LB61_update stages (the flip of the Annotate command's own untouched
+//! label `0x2031`): over P0's untouched record the writer writes the
+//! LB61_update form — the label's first override block born carrying
+//! the flip property alone, the block's two null slots appended to the
+//! reference stream — asserted structurally here, and rebuilt BIT FOR
+//! BIT against the captured stages by the `LB61_CAP_DIR` test
+//! (`rt_flowpath_label_flip_lb61_cap.rs`). The stage files' md5s are
+//! verified against the capture's `MANIFEST.md5` before anything is
+//! compared, so the test fails against an empty folder. Skipped without
+//! `FPUD_CAP_DIR`.
+#![cfg(feature = "civil")]
+use acadrust::classes::aec::civil::create::flip_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -41,7 +46,7 @@ fn md5_hex(b: &[u8]) -> String {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -49,10 +54,10 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 }
 
 /// The label's decoded record and reference stream.
-fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::civil::LabelGroupRecord, Vec<(u64, u8)>) {
+fn decoded_of(doc: &CadDocument, handle: u64) -> (acadrust::classes::aec::civil::LabelGroupRecord, Vec<(u64, u8)>) {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 let (record, _, _) = a.label_group_record_at().expect("the label decodes");
                 (record, a.typed_handles())
             }
@@ -68,7 +73,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -152,20 +157,26 @@ fn the_captured_flip_rebuilds_the_application_s_record() {
     assert_eq!(block.rc, 16, "the block carries the grammar's RC 8 x property count for two properties");
     assert_eq!(
         block.properties.first().map(|p| (p.id, p.set, &p.value)),
-        Some((6, 0x0CC0, &acadrust::classes::civil::LabelValue::Byte(1))),
+        Some((6, 0x0CC0, &acadrust::classes::aec::civil::LabelValue::Byte(1))),
         "the flip property is the block's first, {{id 6, set C0 0C, byte 1}}"
     );
 }
 
-/// THE BRIEF'S FROM-STAGE, PROVEN UNCAPTURED: opening P0 (the untouched
-/// label — no override block) and flipping `0x2031` is refused by name,
-/// nothing written; the captured flip form is the flip of the dragged
-/// label's one block, and P3's record cannot be rebuilt from P0 (it
-/// carries the earlier stages' drag and restyle — the cap19 reads'
-/// sections P1 and P2). The writer invents no bit for a form no stage
-/// shows.
+/// THE FROM-STAGE FLIP, NOW CAPTURED: the labelcap1 capture's guarded
+/// LB61_update stages (`LB61_update_1.dwg` → `LB61_update_2.dwg`, the
+/// flip of the Annotate command's own untouched label `0x2031`) supply
+/// the from-untouched form the fpud20 ladder never showed — the label's
+/// first override block born carrying the flip property alone (words
+/// `(0, 0)`, no preview bits, RC 8) and the block's two null slots
+/// appended to the reference stream (soft 0, hard 0), the same pair the
+/// fpud20 block was born with at its own creating stage (the P0 → P1
+/// drag). So over P0's untouched record the writer WRITES, and the
+/// written block is the LB61 form's shape; the bit-for-bit rebuild of
+/// the captured stage itself is the `LB61_CAP_DIR` test
+/// (`rt_flowpath_label_flip_lb61_cap.rs`). Still refused, by name:
+/// clearing a flip, and a record of another class.
 #[test]
-fn the_flip_of_the_untouched_label_is_refused_not_invented() {
+fn the_flip_of_the_untouched_label_writes_the_captured_form() {
     let Some(cap) = std::env::var_os("FPUD_CAP_DIR").map(PathBuf::from) else {
         eprintln!("FPUD_CAP_DIR unset: the captured-flip proof is skipped");
         return;
@@ -178,17 +189,58 @@ fn the_flip_of_the_untouched_label_is_refused_not_invented() {
     );
 
     let mut doc = DwgReader::from_file(cap.join(P0)).unwrap().read().unwrap();
-    let before = record_of(&doc, LABEL).expect("P0 carries the label");
-
-    let refused = flip_flow_path_label(&mut doc, Handle::new(LABEL), true);
+    assert!(record_of(&doc, LABEL).is_some(), "P0 carries the label");
+    let (before_record, before_refs) = decoded_of(&doc, LABEL);
     assert!(
-        matches!(refused, Err(acadrust::error::DxfError::Parse(_))),
-        "the flip of an untouched flow path label is refused by name (no stage shows its form), got {refused:?}"
+        before_record.labels[0].overrides.is_empty(),
+        "P0's label is the untouched one (no override block)"
     );
-    assert_eq!(record_of(&doc, LABEL), Some(before), "nothing was written");
 
-    // clearing a flip and a second flip are refused too (the writer's
-    // named refusals, over records the reader reads).
+    flip_flow_path_label(&mut doc, Handle::new(LABEL), true).expect("the writer flips the untouched label");
+
+    // The written form is the LB61_update form's shape: one override,
+    // one RC-8 block, the flip property alone, and the two appended
+    // null slots (soft 0, hard 0).
+    let (flipped_record, flipped_refs) = decoded_of(&doc, LABEL);
+    let overrides = &flipped_record.labels[0].overrides;
+    assert_eq!(overrides.len(), 1, "the untouched flip gives the label its first override");
+    assert_eq!(overrides[0].blocks.len(), 1, "the one block");
+    let block = &overrides[0].blocks[0];
+    assert_eq!((block.words, block.bits, block.rc), ((0, 0), 0b00, 8), "the block is the LB61_update form's");
+    assert_eq!(
+        block.properties.as_slice(),
+        &[acadrust::classes::aec::civil::LabelProperty {
+            id: 6,
+            set: 0x0CC0,
+            value: acadrust::classes::aec::civil::LabelValue::Byte(1)
+        }],
+        "the block carries the flip property alone"
+    );
+    assert_eq!(
+        flipped_refs.as_slice(),
+        &[before_refs.as_slice(), &[(0, 4), (0, 5)]].concat(),
+        "the reference stream gains the block's two null slots"
+    );
+    // Everything the flip does not touch carries: the node, the
+    // settings, the run — the record's own re-encode over the
+    // untouched record's body except the override.
+    assert_eq!(before_record.labels[0].node, flipped_record.labels[0].node, "the node carries");
+    assert_eq!(before_record.settings, flipped_record.settings, "the settings carry");
+    assert_eq!(
+        (before_record.residual.as_slice(), before_record.residual_bits),
+        (flipped_record.residual.as_slice(), flipped_record.residual_bits),
+        "the class run carries"
+    );
+
+    // A second flip is refused (the record now carries the flip
+    // property), and nothing was written by the refusals.
+    let second = flip_flow_path_label(&mut doc, Handle::new(LABEL), true);
+    assert!(
+        matches!(second, Err(acadrust::error::DxfError::Parse(_))),
+        "the second flip is refused by name, got {second:?}"
+    );
+    // clearing a flip and a record of another class are refused too
+    // (the writer's named refusals, over records the reader reads).
     let refused = flip_flow_path_label(&mut doc, Handle::new(LABEL), false);
     assert!(
         matches!(refused, Err(acadrust::error::DxfError::Parse(_))),

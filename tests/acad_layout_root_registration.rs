@@ -1,7 +1,7 @@
 //! Regression: the root dictionary's `ACAD_LAYOUT` registration must be
 //! restored when a pre-R2000 DWG is loaded (PaySwap finding F1).
 //!
-//! The R13/R14 DWG writer intentionally strips the root dictionary's
+//! The R13 DWG writer intentionally strips the root dictionary's
 //! `ACAD_LAYOUT` entry (that named-object-dictionary reference does not
 //! exist in the R14 format) while the layout dictionary itself survives as
 //! a regular object owned by the root. The reader must invert the strip
@@ -26,7 +26,7 @@ fn document_with_extra_layout() -> CadDocument {
     doc
 }
 
-fn root_dict<'a>(doc: &'a CadDocument) -> &'a acadrust::objects::Dictionary {
+fn root_dict(doc: &CadDocument) -> &acadrust::objects::Dictionary {
     match doc.objects.get(&doc.header.named_objects_dict_handle) {
         Some(ObjectType::Dictionary(dict)) => dict,
         _ => panic!("root named-objects dictionary missing"),
@@ -40,9 +40,7 @@ fn root_acad_layout_entry(doc: &CadDocument) -> Option<acadrust::Handle> {
 fn layout_dictionary_handle(doc: &CadDocument) -> acadrust::Handle {
     // The dictionary that owns LAYOUT objects is the ACAD_LAYOUT dictionary.
     let mut candidates: Vec<acadrust::Handle> = doc
-        .objects
-        .iter()
-        .filter_map(|(_handle, object)| match object {
+        .objects.values().filter_map(|object| match object {
             ObjectType::Layout(layout) if !layout.owner.is_null() => Some(layout.owner),
             _ => None,
         })

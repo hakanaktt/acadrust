@@ -170,6 +170,7 @@ pub enum RepairAction {
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Default)]
 pub struct RepairReport {
     pub before: AuditReport,
     pub after: AuditReport,
@@ -177,16 +178,6 @@ pub struct RepairReport {
     pub unresolved: Vec<AuditIssue>,
 }
 
-impl Default for RepairReport {
-    fn default() -> Self {
-        Self {
-            before: AuditReport::default(),
-            after: AuditReport::default(),
-            actions: Vec::new(),
-            unresolved: Vec::new(),
-        }
-    }
-}
 
 fn table_handles(
     document: &CadDocument,
@@ -829,8 +820,7 @@ impl CadDocument {
                 ObjectType::Dictionary(value) => value.owner,
                 ObjectType::DictionaryWithDefault(value) => value.owner,
                 ObjectType::Unknown { owner, .. } => *owner,
-                ObjectType::Arch(value) => value.owner,
-                _ => Handle::NULL,
+                other => other.toolset_record().map_or(Handle::NULL, |(_, value)| value.owner),
             };
             if !owner.is_null() {
                 owners.insert(*handle, owner);
@@ -1332,7 +1322,7 @@ mod tests {
     fn insert(block: &str, owner: Handle) -> EntityType {
         let mut insert = crate::entities::Insert::new(block, crate::types::Vector3::new(0.0, 0.0, 0.0));
         insert.common.owner_handle = owner;
-        EntityType::Insert(insert)
+        EntityType::Insert(Box::new(insert))
     }
 
     #[test]

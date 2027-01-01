@@ -47,7 +47,7 @@ fn drawing(version: DxfVersion) -> (CadDocument, Handle, Handle) {
         Vector3::new(2.0, 3.0, 0.0),
     )));
     let def = doc
-        .add_entity(EntityType::AttributeDefinition(def))
+        .add_entity(EntityType::AttributeDefinition(Box::new(def)))
         .unwrap();
     let mut att = AttributeEntity::simple("NOTE", "Alpha one\\PBeta two\\PGamma three");
     att.insertion_point = Vector3::new(12.0, 13.0, 0.0);
@@ -61,7 +61,7 @@ fn drawing(version: DxfVersion) -> (CadDocument, Handle, Handle) {
     )));
     let mut insert = Insert::new("LABML", Vector3::new(10.0, 10.0, 0.0));
     insert.attributes.push(att);
-    let insert = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     (doc, def, insert)
 }
 
@@ -77,7 +77,7 @@ fn round_trip(version: DxfVersion) -> (String, CadDocument, Handle, Handle) {
 
 fn attdef(doc: &CadDocument, handle: Handle) -> AttributeDefinition {
     match doc.get_entity(handle) {
-        Some(EntityType::AttributeDefinition(a)) => a.clone(),
+        Some(EntityType::AttributeDefinition(a)) => a.as_ref().clone(),
         _ => panic!("ATTDEF lost"),
     }
 }

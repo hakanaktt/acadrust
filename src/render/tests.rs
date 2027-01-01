@@ -90,7 +90,7 @@ fn byblock_and_layer_zero_follow_the_insert() {
     insert.rotation = FRAC_PI_2;
     insert.common.layer = "Walls".to_string();
     insert.common.color = Color::RED;
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     assert_eq!(scene.strokes.len(), 1);
@@ -102,6 +102,84 @@ fn byblock_and_layer_zero_follow_the_insert() {
     let end = stroke.points[1];
     assert!((start.x - 5.0).abs() < 1e-6 && (start.y - 5.0).abs() < 1e-6);
     assert!((end.x - 5.0).abs() < 1e-6 && (end.y - 15.0).abs() < 1e-6);
+}
+
+/// A ByBlock line on layer "Inner" in a block, its insert ByLayer on "Walls"; with `nested`, that
+/// insert is itself ByBlock on "Middle", in a block whose insert is the one on "Walls".
+fn byblock_line_on_its_own_layer(nested: bool) -> super::Scene {
+    let mut doc = doc();
+    add_layer(&mut doc, "Walls", Color::GREEN);
+    for name in ["Inner", "Middle"] {
+        add_layer(&mut doc, name, Color::BLUE);
+        doc.layers.get_mut(name).unwrap().line_weight = LineWeight::Value(18);
+        doc.layers.get_mut(name).unwrap().transparency = crate::types::Transparency::from_percent(0.5);
+        doc.layers.get_mut(name).unwrap().line_type = "DASHED".to_string();
+    }
+    add_dashed(&mut doc);
+    let walls = doc.layers.get_mut("Walls").unwrap();
+    walls.line_weight = LineWeight::Value(70);
+    walls.transparency = crate::types::Transparency::from_percent(0.2);
+    doc.header.lineweight_display = true;
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    line.common.layer = "Inner".to_string();
+    line.common.color = Color::ByBlock;
+    line.common.line_weight = LineWeight::ByBlock;
+    line.common.linetype = "ByBlock".to_string();
+    line.common.transparency = crate::types::Transparency::ByBlock;
+    add_block_line(&mut doc, "WIDGET", line);
+    let mut outer = Insert::new("WIDGET", Vector3::ZERO);
+    if nested {
+        let mut record = BlockRecord::new("HOLDER");
+        let handle = doc.allocate_handle();
+        record.set_handle(handle);
+        doc.block_records.add(record).unwrap();
+        let mut inner = Insert::new("WIDGET", Vector3::ZERO);
+        inner.common.owner_handle = handle;
+        inner.common.layer = "Middle".to_string();
+        inner.common.color = Color::ByBlock;
+        inner.common.line_weight = LineWeight::ByBlock;
+        inner.common.linetype = "ByBlock".to_string();
+        inner.common.transparency = crate::types::Transparency::ByBlock;
+        doc.add_entity(EntityType::Insert(Box::new(inner))).unwrap();
+        outer = Insert::new("HOLDER", Vector3::ZERO);
+    }
+    outer.common.layer = "Walls".to_string();
+    doc.add_entity(EntityType::Insert(Box::new(outer))).unwrap();
+    compile(&doc, &CompileOptions::default())
+}
+
+#[test]
+fn byblock_on_another_layer_takes_the_layer_of_the_insert() {
+    // As BricsCAD plots it: what is ByLayer on the insert is the insert's layer's, not the line's.
+    for nested in [false, true] {
+        let scene = byblock_line_on_its_own_layer(nested);
+        assert_eq!(scene.strokes.len(), 1, "one unbroken line, nested: {nested}");
+        let style = &scene.strokes[0].style;
+        assert_eq!(style.rgb, [0, 255, 0], "nested: {nested}");
+        assert!((style.opacity - 0.8).abs() < 0.01, "nested: {nested}, {}", style.opacity);
+        assert!((style.lineweight_mm - 0.7).abs() < 1e-9, "nested: {nested}, {}", style.lineweight_mm);
+        // Still on its own layer, to be frozen or switched off with it.
+        assert_eq!(style.layer, "Inner", "nested: {nested}");
+    }
+}
+
+#[test]
+fn byblock_linetype_is_continuous_where_the_layer_of_the_insert_is_missing() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    add_layer(&mut doc, "Inner", Color::BLUE);
+    doc.layers.get_mut("Inner").unwrap().line_type = "DASHED".to_string();
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    line.common.layer = "Inner".to_string();
+    line.common.linetype = "ByBlock".to_string();
+    add_block_line(&mut doc, "WIDGET", line);
+    let mut insert = Insert::new("WIDGET", Vector3::ZERO);
+    insert.common.layer = "Missing".to_string();
+    let insert = doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
+    assert_eq!(compile(&doc, &CompileOptions::default()).strokes.len(), 1);
+    // On a layer that is there, with that linetype, the same line is dashed.
+    doc.get_entity_mut(insert).unwrap().common_mut().layer = "Inner".to_string();
+    assert!(compile(&doc, &CompileOptions::default()).strokes.len() > 1);
 }
 
 #[test]
@@ -329,18 +407,18 @@ fn pick_screen_prefers_the_nearer_fill() {
     let mut doc = doc();
     doc.header.fill_mode = true;
     let far = doc
-        .add_entity(EntityType::Solid(Solid::triangle(
+        .add_entity(EntityType::Solid(Box::new(Solid::triangle(
             Vector3::new(-5.0, -5.0, 0.0),
             Vector3::new(5.0, -5.0, 0.0),
             Vector3::new(-5.0, 5.0, 0.0),
-        )))
+        ))))
         .unwrap();
     let near = doc
-        .add_entity(EntityType::Solid(Solid::triangle(
+        .add_entity(EntityType::Solid(Box::new(Solid::triangle(
             Vector3::new(-5.0, -5.0, 5.0),
             Vector3::new(5.0, -5.0, 5.0),
             Vector3::new(-5.0, 5.0, 5.0),
-        )))
+        ))))
         .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     let view = View {
@@ -363,10 +441,10 @@ fn picking_a_nested_line_selects_the_insert() {
     line.common.layer = "0".to_string();
     add_block_line(&mut doc, "WIDGET", line);
     let insert = doc
-        .add_entity(EntityType::Insert(Insert::new(
+        .add_entity(EntityType::Insert(Box::new(Insert::new(
             "WIDGET",
             Vector3::new(5.0, 5.0, 0.0),
-        )))
+        ))))
         .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     let view = View {
@@ -563,8 +641,10 @@ fn render_mode_and_named_style_both_resolve() {
     assert_eq!(resolved.edges, EdgeMode::Facet);
     assert_eq!(resolved.face_color, FaceColorMode::Mono);
 
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::RenderMode(ViewportRenderMode::HiddenLine);
+    let mut options = CompileOptions {
+        visual_style: VisualStyleRequest::RenderMode(ViewportRenderMode::HiddenLine),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.visual_style.kind, StandardVisualStyle::Hidden);
 
@@ -592,10 +672,12 @@ fn conceptual_keeps_entity_and_layer_colors() {
         g: 96,
         b: 200,
     };
-    doc.add_entity(EntityType::Solid(solid)).unwrap();
+    doc.add_entity(EntityType::Solid(Box::new(solid))).unwrap();
 
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
 
     let line = scene
@@ -625,10 +707,12 @@ fn conceptual_faces_use_the_entity_palette_color() {
         10.0,
     ));
     solid.common.color = Color::Index(3);
-    doc.add_entity(EntityType::Solid3D(solid)).unwrap();
+    doc.add_entity(EntityType::Solid3D(Box::new(solid))).unwrap();
 
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let image = match pollster::block_on(super::render_rgba(
         &doc,
         &View {
@@ -647,7 +731,7 @@ fn conceptual_faces_use_the_entity_palette_color() {
 
     let mut green_pixels = 0;
     let mut pure_green = 0;
-    for pixel in image.pixels.chunks_exact(4) {
+    for pixel in image.pixels.as_chunks::<4>().0 {
         let (r, g, b) = (pixel[0], pixel[1], pixel[2]);
         if g <= 120 || g <= r {
             continue;
@@ -708,7 +792,7 @@ fn offscreen_frame_draws_a_red_line() {
         Ok(image) => image,
     };
     let mut red_pixels = 0u32;
-    for pixel in image.pixels.chunks_exact(4) {
+    for pixel in image.pixels.as_chunks::<4>().0 {
         if pixel[0] > 80 && pixel[1] < 80 {
             red_pixels += 1;
         }
@@ -758,7 +842,7 @@ fn offscreen_frame_draws_a_zero_length_point() {
     };
     let red_pixels = image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|pixel| pixel[0] > 80 && pixel[1] < 80 && pixel[2] < 80)
         .count();
     assert!(red_pixels > 0, "zero-length point produced no red pixels");
@@ -1046,11 +1130,11 @@ fn point_plus_and_solid_fill() {
     doc.header.fill_mode = true;
     doc.add_entity(EntityType::Point(Point::from_coords(0.0, 0.0, 0.0)))
         .unwrap();
-    doc.add_entity(EntityType::Solid(Solid::triangle(
+    doc.add_entity(EntityType::Solid(Box::new(Solid::triangle(
         Vector3::new(0.0, 0.0, 0.0),
         Vector3::new(10.0, 0.0, 0.0),
         Vector3::new(0.0, 10.0, 0.0),
-    )))
+    ))))
     .unwrap();
     let mut face = Face3D::triangle(
         Vector3::new(0.0, 0.0, 1.0),
@@ -1058,7 +1142,7 @@ fn point_plus_and_solid_fill() {
         Vector3::new(0.0, 1.0, 1.0),
     );
     face.invisible_edges = InvisibleEdgeFlags::FIRST;
-    doc.add_entity(EntityType::Face3D(face)).unwrap();
+    doc.add_entity(EntityType::Face3D(Box::new(face))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
@@ -1082,7 +1166,7 @@ fn polyline_spline_and_solid_hatch() {
         Vertex2D::new(Vector3::new(0.0, 0.0, 0.0)),
         Vertex2D::new(Vector3::new(5.0, 0.0, 0.0)),
     ];
-    doc.add_entity(EntityType::Polyline2D(heavy)).unwrap();
+    doc.add_entity(EntityType::Polyline2D(Box::new(heavy))).unwrap();
     doc.add_entity(EntityType::Polyline(Polyline::from_points(vec![
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(4.0, 1.0, 2.0),
@@ -1091,8 +1175,8 @@ fn polyline_spline_and_solid_hatch() {
     let mut poly3 = Polyline3D::new();
     poly3.add_vertex(Vector3::new(0.0, 2.0, 0.0));
     poly3.add_vertex(Vector3::new(3.0, 2.0, 1.0));
-    doc.add_entity(EntityType::Polyline3D(poly3)).unwrap();
-    doc.add_entity(EntityType::Spline(Spline::from_control_points(
+    doc.add_entity(EntityType::Polyline3D(Box::new(poly3))).unwrap();
+    doc.add_entity(EntityType::Spline(Box::new(Spline::from_control_points(
         3,
         vec![
             Vector3::new(0.0, 3.0, 0.0),
@@ -1100,7 +1184,7 @@ fn polyline_spline_and_solid_hatch() {
             Vector3::new(2.0, 3.0, 0.0),
             Vector3::new(3.0, 4.0, 0.0),
         ],
-    )))
+    ))))
     .unwrap();
 
     let mut hatch = Hatch::solid();
@@ -1145,7 +1229,7 @@ fn ring(points: &[(f64, f64)]) -> BoundaryPath {
 }
 
 fn covered(fill: &super::Fill, x: f64, y: f64) -> bool {
-    fill.triangles.chunks_exact(3).any(|triangle| {
+    fill.triangles.as_chunks::<3>().0.iter().any(|triangle| {
         let a = triangle[0];
         let b = triangle[1];
         let c = triangle[2];
@@ -1231,10 +1315,56 @@ fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
     let area: f64 = scene
         .fills
         .iter()
-        .flat_map(|fill| fill.triangles.chunks_exact(3))
+        .flat_map(|fill| fill.triangles.as_chunks::<3>().0.iter())
         .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
         .sum();
     assert!((area - 200.0).abs() < 1e-6, "filled {area}, the two squares are 200");
+}
+
+#[test]
+fn a_hatch_loop_flagged_not_closed_with_unordered_edges_is_one_loop() {
+    // Closed, then missing its last bit at one corner.
+    for corner in [10.0, 9.9] {
+        unordered_square_is_hatched(corner);
+    }
+}
+
+fn unordered_square_is_hatched(corner: f64) {
+    // A square whose sides are stored out of order and in either direction,
+    // as some files write their "not closed" paths.
+    let mut path = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::NOT_CLOSED);
+    for (a, b) in [
+        ((0.0, 10.0), (10.0, 10.0)),
+        ((0.0, 0.0), (10.0, 0.0)),
+        ((10.0, corner), (10.0, 0.0)),
+        ((0.0, 10.0), (0.0, 0.0)),
+    ] {
+        path.add_edge(BoundaryEdge::Line(crate::entities::LineEdge {
+            start: Vector2::new(a.0, a.1),
+            end: Vector2::new(b.0, b.1),
+        }));
+    }
+    // Horizontal pattern lines, one every unit.
+    let mut pattern = crate::entities::HatchPattern::new("LINES");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: 0.0,
+        base_point: Vector2::new(0.0, 0.5),
+        offset: Vector2::new(0.0, 1.0),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.paths.push(path);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let drawn: f64 = scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| stroke.points.windows(2))
+        .map(|pair| (pair[1] - pair[0]).length())
+        .sum();
+    assert!((drawn - 100.0).abs() < 1e-6, "{drawn} drawn, ten lines of 10 are 100 (corner {corner})");
 }
 
 #[test]
@@ -1272,7 +1402,7 @@ fn shp_text_draws_the_letter_strokes() {
     doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
     let mut text = Text::with_value("A", Vector3::ZERO).with_height(6.0);
     text.style = "Standard".to_string();
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     let mut options = CompileOptions::default();
     options.font_dirs.push(dir);
     let scene = compile(&doc, &options);
@@ -1290,7 +1420,7 @@ fn shp_text_accepts_an_in_memory_font_file() {
     let mut doc = doc();
     doc.text_styles.get_mut("Standard").unwrap().font_file = "mini.shp".to_string();
     let text = Text::with_value("A", Vector3::ZERO).with_height(6.0);
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     let mut options = CompileOptions::default();
     options.font_files.push((
         "mini.shp".to_string(),
@@ -1334,13 +1464,13 @@ fn text_style_defaults_are_applied_to_strokes() {
 
     let mut narrow_text = Text::with_value("A", Vector3::ZERO).with_height(6.0);
     narrow_text.style = "Narrow".to_string();
-    let narrow_handle = doc.add_entity(EntityType::Text(narrow_text)).unwrap();
+    let narrow_handle = doc.add_entity(EntityType::Text(Box::new(narrow_text))).unwrap();
     let mut mirrored_text = Text::with_value("A", Vector3::new(20.0, 0.0, 0.0)).with_height(6.0);
     mirrored_text.style = "Mirrored".to_string();
-    let mirrored_handle = doc.add_entity(EntityType::Text(mirrored_text)).unwrap();
+    let mirrored_handle = doc.add_entity(EntityType::Text(Box::new(mirrored_text))).unwrap();
     let mut slanted_text = Text::with_value("A", Vector3::new(40.0, 0.0, 0.0)).with_height(6.0);
     slanted_text.style = "Slanted".to_string();
-    let slanted_handle = doc.add_entity(EntityType::Text(slanted_text)).unwrap();
+    let slanted_handle = doc.add_entity(EntityType::Text(Box::new(slanted_text))).unwrap();
 
     let mut options = CompileOptions::default();
     options.font_dirs.push(dir.clone());
@@ -1428,7 +1558,7 @@ fn standalone_attdef_draws_the_tag_instead_of_default_value() {
     let mut doc = doc();
     doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
     doc.add_entity(EntityType::AttributeDefinition(
-        AttributeDefinition::constant("TAG", "ATTDEF"),
+        Box::new(AttributeDefinition::constant("TAG", "ATTDEF")),
     ))
     .unwrap();
     let mut options = CompileOptions::default();
@@ -1444,7 +1574,7 @@ fn standalone_attdef_draws_the_tag_instead_of_default_value() {
 fn missing_text_font_uses_the_builtin_stroke_font() {
     let mut doc = doc();
     doc.add_entity(EntityType::Text(
-        Text::with_value("Se", Vector3::ZERO).with_height(72.0),
+        Box::new(Text::with_value("Se", Vector3::ZERO).with_height(72.0)),
     ))
     .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
@@ -1472,7 +1602,7 @@ fn missing_shape_file_is_reported_and_not_replaced() {
     let style = doc.text_styles.get_mut("Standard").unwrap();
     style.font_file = "ltypeshp.shx".to_string();
     style.is_shape_file = true;
-    doc.add_entity(EntityType::Text(Text::with_value("BOX", Vector3::ZERO)))
+    doc.add_entity(EntityType::Text(Box::new(Text::with_value("BOX", Vector3::ZERO))))
         .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.strokes.is_empty());
@@ -1500,7 +1630,7 @@ fn label_strokes(entity: EntityType) -> Vec<Vec<Vector3>> {
 
 fn text_strokes(value: &str) -> Vec<Vec<Vector3>> {
     label_strokes(EntityType::Text(
-        Text::with_value(value, Vector3::ZERO).with_height(CODE_TEXT_HEIGHT),
+        Box::new(Text::with_value(value, Vector3::ZERO).with_height(CODE_TEXT_HEIGHT)),
     ))
 }
 
@@ -1658,7 +1788,7 @@ fn attrib_strokes(value: &str) -> Vec<Vec<Vector3>> {
     attribute.height = CODE_TEXT_HEIGHT;
     let mut insert = Insert::new("TAGGED", Vector3::ZERO);
     insert.attributes.push(attribute);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     scene
         .strokes
@@ -1674,12 +1804,47 @@ fn attribute_value_decodes_percent_codes() {
     assert_same_strokes("%%c25", &attrib_strokes("%%c25"), &expected);
 }
 
+/// The scene of one insert on the green layer "Notes" (itself `color`) that holds `attribute`.
+fn attribute_on_green(attribute: crate::entities::AttributeEntity, color: Color) -> super::Scene {
+    let mut doc = doc();
+    add_layer(&mut doc, "Notes", Color::GREEN);
+    let mut record = BlockRecord::new("TAGGED");
+    record.set_handle(doc.allocate_handle());
+    doc.block_records.add(record).unwrap();
+    let mut insert = Insert::new("TAGGED", Vector3::ZERO);
+    insert.common.layer = "Notes".to_string();
+    insert.common.color = color;
+    insert.attributes.push(attribute);
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
+    compile(&doc, &CompileOptions::default())
+}
+
+#[test]
+fn a_byblock_or_layer_zero_attribute_takes_the_look_of_its_insert() {
+    // ByBlock takes the insert's colour; ByLayer on layer 0, the colour of the insert's layer.
+    for (color, insert, rgb) in [
+        (Color::ByBlock, Color::ByLayer, [0, 255, 0]),
+        (Color::ByBlock, Color::RED, [255, 0, 0]),
+        (Color::ByLayer, Color::RED, [0, 255, 0]),
+    ] {
+        let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), "AB".to_string());
+        attribute.height = CODE_TEXT_HEIGHT;
+        attribute.common.color = color;
+        let scene = attribute_on_green(attribute, insert);
+        assert!(!scene.strokes.is_empty(), "the attribute draws");
+        for stroke in &scene.strokes {
+            assert_eq!(stroke.style.rgb, rgb, "{color:?}, insert colour {insert:?}");
+            assert_eq!(stroke.style.layer, "Notes");
+        }
+    }
+}
+
 #[test]
 fn truetype_text_run_carries_the_decoded_string() {
     let mut doc = doc();
     let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
     doc.add_entity(EntityType::Text(
-        Text::with_value("%%c25", Vector3::ZERO).with_height(CODE_TEXT_HEIGHT),
+        Box::new(Text::with_value("%%c25", Vector3::ZERO).with_height(CODE_TEXT_HEIGHT)),
     ))
     .unwrap();
     let scene = compile(&doc, &options);
@@ -1687,6 +1852,7 @@ fn truetype_text_run_carries_the_decoded_string() {
     assert_eq!(scene.glyphs[0].text, "Ø25");
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn truetype_text_underline_is_a_stroke_under_the_span() {
     // The glyphs stay a TrueType run; the underline is a scene stroke beside
@@ -1696,7 +1862,7 @@ fn truetype_text_underline_is_a_stroke_under_the_span() {
     let mut doc = doc();
     let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
     doc.add_entity(EntityType::Text(
-        Text::with_value(value, Vector3::ZERO).with_height(CODE_TEXT_HEIGHT),
+        Box::new(Text::with_value(value, Vector3::ZERO).with_height(CODE_TEXT_HEIGHT)),
     ))
     .unwrap();
     let scene = compile(&doc, &options);
@@ -1972,7 +2138,7 @@ fn insert_clip_cuts_a_line_to_the_rectangle() {
 
     let mut insert = Insert::new("CLIPPED", Vector3::ZERO);
     insert.common.xdictionary_handle = Some(filters_handle);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(!scene.strokes.is_empty());
     let max_x = scene
@@ -2016,7 +2182,7 @@ fn clipped_insert(doc: &mut CadDocument, mut entity: EntityType, min: Vector2, m
 
     let mut insert = Insert::new("CLIPPED", Vector3::ZERO);
     insert.common.xdictionary_handle = Some(filters_handle);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
 }
 
 fn polyline(points: &[(f64, f64)]) -> EntityType {
@@ -2087,7 +2253,7 @@ fn ttf_style_becomes_a_glyph_run() {
     let mut doc = doc();
     doc.text_styles.get_mut("Standard").unwrap().font_file = file;
     doc.add_entity(EntityType::Text(
-        Text::with_value("A", Vector3::ZERO).with_height(10.0),
+        Box::new(Text::with_value("A", Vector3::ZERO).with_height(10.0)),
     ))
     .unwrap();
     let mut options = CompileOptions::default();
@@ -2112,7 +2278,7 @@ fn ttf_style_becomes_a_glyph_run() {
     };
     let ink = image
         .pixels
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .filter(|pixel| pixel[0] > 200)
         .count();
     assert!(
@@ -2551,7 +2717,7 @@ fn view_border_draws_its_rectangle() {
     let mut border = ViewBorder::new();
     border.min = [1.0, 2.0];
     border.max = [11.0, 8.0];
-    doc.add_entity(EntityType::ViewBorder(border)).unwrap();
+    doc.add_entity(EntityType::ViewBorder(Box::new(border))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(!super::FALLBACK_KINDS.contains(&"ViewBorder"));
@@ -2571,7 +2737,7 @@ fn section_symbol_draws_the_cut_line() {
     let mut symbol = SectionSymbol::new();
     symbol.end_a = [0.0, 0.0];
     symbol.end_b = [10.0, 0.0];
-    doc.add_entity(EntityType::SectionSymbol(symbol)).unwrap();
+    doc.add_entity(EntityType::SectionSymbol(Box::new(symbol))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(!super::FALLBACK_KINDS.contains(&"SectionSymbol"));
@@ -2616,7 +2782,7 @@ fn section_symbol_broken_style_draws_stubs_and_arrows() {
         arrow_end_handle: 0,
         arrow_is_default: true,
     });
-    doc.add_entity(EntityType::SectionSymbol(symbol)).unwrap();
+    doc.add_entity(EntityType::SectionSymbol(Box::new(symbol))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert_eq!(scene.fills.len(), 2);
@@ -2730,13 +2896,14 @@ fn solid_from(document: crate::entities::acis::SatDocument) -> crate::entities::
 #[test]
 fn shaded_box_has_outward_normals_and_shared_edges() {
     let mut doc = doc();
-    doc.add_entity(EntityType::Solid3D(solid_from(
+    doc.add_entity(EntityType::Solid3D(Box::new(solid_from(
         crate::entities::acis::primitives::build_box([0.0, 0.0, 0.0], 10.0, 10.0, 10.0),
-    )))
+    ))))
     .unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style =
-        VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.fallbacks.is_empty());
     assert!(!super::FALLBACK_KINDS.contains(&"Solid3D"));
@@ -2777,7 +2944,7 @@ fn cylinder_side_stays_on_the_surface_and_matches_the_cap() {
     );
     let mut cap_tops = Vec::new();
     let mut side_tops = Vec::new();
-    for corner in tess.triangles.chunks_exact(3) {
+    for corner in tess.triangles.as_chunks::<3>().0 {
         let on_top = corner
             .iter()
             .filter(|point| (point.z - 12.0).abs() < 1e-6)
@@ -2809,7 +2976,7 @@ fn cylinder_side_stays_on_the_surface_and_matches_the_cap() {
             "side vertex {side:?} is not on the cap"
         );
     }
-    for triangle in tess.triangles.chunks_exact(3).filter(|triangle| {
+    for triangle in tess.triangles.as_chunks::<3>().0.iter().filter(|triangle| {
         triangle.iter().any(|point| point.z.abs() < 1e-5)
             && triangle.iter().any(|point| (point.z - 12.0).abs() < 1e-5)
     }) {
@@ -3011,8 +3178,8 @@ fn sphere_mesh_area_and_centroid(
     let mut centroid = Vector3::ZERO;
     for (triangle, normals) in tess
         .triangles
-        .chunks_exact(3)
-        .zip(tess.normals.chunks_exact(3))
+        .as_chunks::<3>().0.iter()
+        .zip(tess.normals.as_chunks::<3>().0.iter())
     {
         let cross = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
         assert!(cross.dot(&(normals[0] + normals[1] + normals[2])) > 0.0);
@@ -3108,7 +3275,7 @@ fn trimmed_sphere_band_and_cap_hole_leave_the_removed_regions_empty() {
             (area - expected).abs() < expected * 0.025,
             "trim area {area}, expected {expected}"
         );
-        for triangle in tess.triangles.chunks_exact(3) {
+        for triangle in tess.triangles.as_chunks::<3>().0 {
             let p = ((triangle[0] + triangle[1] + triangle[2]) / 3.0).normalize() * 4.0;
             if band {
                 assert!(
@@ -3151,7 +3318,7 @@ fn trimmed_sphere_large_cap_with_an_off_axis_hole_selects_the_retained_region() 
             (area - expected).abs() < expected * 0.025,
             "large cap with hole area {area}, expected {expected}"
         );
-        for triangle in tess.triangles.chunks_exact(3) {
+        for triangle in tess.triangles.as_chunks::<3>().0 {
             let point = (triangle[0] + triangle[1] + triangle[2]).normalize() * 4.0;
             assert!(
                 point.z >= -2.4 - 0.02 && point.x <= 3.85 + 0.02,
@@ -3205,7 +3372,7 @@ fn trimmed_sphere_concave_patch_crosses_the_longitude_seam() {
         (area - expected).abs() < expected * 0.03,
         "concave patch area {area}, expected {expected}"
     );
-    for triangle in tess.triangles.chunks_exact(3) {
+    for triangle in tess.triangles.as_chunks::<3>().0 {
         let p = (triangle[0] + triangle[1] + triangle[2]).normalize();
         let u = p.y.atan2(p.x).rem_euclid(std::f64::consts::TAU);
         let v = p.z.asin();
@@ -3258,8 +3425,8 @@ fn full_and_trimmed_spheres_follow_affine_body_placement() {
             }
             for (triangle, normals) in tess
                 .triangles
-                .chunks_exact(3)
-                .zip(tess.normals.chunks_exact(3))
+                .as_chunks::<3>().0.iter()
+                .zip(tess.normals.as_chunks::<3>().0.iter())
             {
                 assert!(
                     (triangle[1] - triangle[0])
@@ -3292,17 +3459,19 @@ fn cone_reaches_its_apex_and_base() {
 fn closed_spheres_and_tori_get_a_gpu_analytic_surface() {
     let mut document = doc();
     document
-        .add_entity(EntityType::Solid3D(solid_from(
+        .add_entity(EntityType::Solid3D(Box::new(solid_from(
             crate::entities::acis::primitives::build_sphere([0.0; 3], 5.0),
-        )))
+        ))))
         .unwrap();
     document
-        .add_entity(EntityType::Solid3D(solid_from(
+        .add_entity(EntityType::Solid3D(Box::new(solid_from(
             crate::entities::acis::primitives::build_torus([0.0; 3], 6.0, 1.5),
-        )))
+        ))))
         .unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let scene = compile(&document, &options);
     assert_eq!(scene.fills.len(), 2);
     assert!(matches!(
@@ -3320,7 +3489,7 @@ fn closed_spheres_and_tori_get_a_gpu_analytic_surface() {
     let trimmed = trimmed_torus_face(false, crate::entities::acis::Sense::Forward);
     let mut trimmed_doc = doc();
     trimmed_doc
-        .add_entity(EntityType::Solid3D(solid_from(trimmed)))
+        .add_entity(EntityType::Solid3D(Box::new(solid_from(trimmed))))
         .unwrap();
     let trimmed_scene = compile(&trimmed_doc, &options);
     assert!(!trimmed_scene.fills.is_empty());
@@ -3334,12 +3503,14 @@ fn closed_spheres_and_tori_get_a_gpu_analytic_surface() {
 #[test]
 fn analytic_sphere_silhouette_stays_on_the_circle() {
     let mut doc = doc();
-    doc.add_entity(EntityType::Solid3D(solid_from(
+    doc.add_entity(EntityType::Solid3D(Box::new(solid_from(
         crate::entities::acis::primitives::build_sphere([0.0; 3], 5.0),
-    )))
+    ))))
     .unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Conceptual);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Conceptual),
+        ..CompileOptions::default()
+    };
     let width = 512u32;
     let height = 512u32;
     let view_height = 12.0;
@@ -3564,8 +3735,8 @@ fn assert_trimmed_torus_mesh(
     let mut area = 0.0;
     for (triangle, normals) in tess
         .triangles
-        .chunks_exact(3)
-        .zip(tess.normals.chunks_exact(3))
+        .as_chunks::<3>().0.iter()
+        .zip(tess.normals.as_chunks::<3>().0.iter())
     {
         let cross = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
         assert!(
@@ -3630,16 +3801,18 @@ fn trimmed_torus_fillet_has_shaded_faces_in_sat_and_sab_entities() {
             let entity = if body {
                 let mut entity = crate::entities::Body::new();
                 entity.acis_data = acis_data.clone();
-                EntityType::Body(entity)
+                EntityType::Body(Box::new(entity))
             } else {
                 let mut entity = crate::entities::Solid3D::new();
                 entity.acis_data = acis_data.clone();
-                EntityType::Solid3D(entity)
+                EntityType::Solid3D(Box::new(entity))
             };
             doc.add_entity(entity).unwrap();
-            let mut options = CompileOptions::default();
-            options.visual_style =
-                VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges);
+            let options = CompileOptions {
+                visual_style:
+                    VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges),
+                ..CompileOptions::default()
+            };
             let scene = compile(&doc, &options);
             assert!(scene.fallbacks.is_empty());
             assert_eq!(
@@ -3712,12 +3885,14 @@ fn bilinear_spline_patch_interpolates_its_corners() {
 #[test]
 fn wireframe_style_draws_isolines_instead_of_faces() {
     let mut doc = doc();
-    doc.add_entity(EntityType::Solid3D(solid_from(
+    doc.add_entity(EntityType::Solid3D(Box::new(solid_from(
         crate::entities::acis::primitives::build_sphere([0.0, 0.0, 0.0], 5.0),
-    )))
+    ))))
     .unwrap();
-    let mut options = CompileOptions::default();
-    options.solid_style = SolidStyle::Wireframe;
+    let options = CompileOptions {
+        solid_style: SolidStyle::Wireframe,
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.fills.is_empty());
     assert!(scene.strokes.len() > 6, "isolines {}", scene.strokes.len());
@@ -3735,7 +3910,7 @@ fn wireframe_styles_do_not_fill_mesh_faces() {
         Vector3::new(0.0, 2.0, 1.0),
     ];
     mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
-    doc.add_entity(EntityType::Mesh(mesh)).unwrap();
+    doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fills.is_empty(), "2D wireframe must not fill faces");
     assert!(!scene.strokes.is_empty(), "2D wireframe must draw edges");
@@ -3752,9 +3927,11 @@ fn shaded_style_draws_no_facet_edges() {
         Vector3::new(0.0, 2.0, 1.0),
     ];
     mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
-    doc.add_entity(EntityType::Mesh(mesh)).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded);
+    doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     assert!(scene.strokes.is_empty(), "plain shaded style has no edges");
@@ -3771,9 +3948,11 @@ fn hidden_style_uses_background_faces_as_occluders() {
         Vector3::new(0.0, 2.0, 1.0),
     ];
     mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
-    doc.add_entity(EntityType::Mesh(mesh)).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::Hidden);
+    doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::Hidden),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     assert!(
@@ -3796,14 +3975,15 @@ fn mesh_and_light_have_dedicated_pictures() {
         Vector3::new(0.0, 2.0, 1.0),
     ];
     mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
-    doc.add_entity(EntityType::Mesh(mesh)).unwrap();
+    doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
     let mut light = crate::entities::Light::new();
     light.position = Vector3::new(5.0, 5.0, 5.0);
     light.target = Vector3::new(0.0, 0.0, 0.0);
     doc.add_entity(EntityType::Light(Box::new(light))).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style =
-        VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges);
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShadedWithEdges),
+        ..CompileOptions::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.fallbacks.is_empty());
     assert!(!super::FALLBACK_KINDS
@@ -3839,10 +4019,12 @@ fn closer_face_wins_the_depth_test() {
         Vector3::new(-8.0, 8.0, 0.0),
     ];
     far.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
-    doc.add_entity(EntityType::Mesh(near)).unwrap();
-    doc.add_entity(EntityType::Mesh(far)).unwrap();
-    let mut options = CompileOptions::default();
-    options.visual_style = VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded);
+    doc.add_entity(EntityType::Mesh(Box::new(near))).unwrap();
+    doc.add_entity(EntityType::Mesh(Box::new(far))).unwrap();
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded),
+        ..CompileOptions::default()
+    };
     let image = match pollster::block_on(super::render_rgba(
         &doc,
         &View {
@@ -3881,6 +4063,7 @@ fn arc_text_characters_follow_the_circle() {
     assert!((anchors[1].position.y - anchors[0].position.x).abs() < 1e-5);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_bmp_image_keeps_its_pixel_and_its_frame() {
     let dir = std::env::temp_dir().join(format!("acadrust-image-{}", std::process::id()));
@@ -3908,7 +4091,7 @@ fn a_bmp_image_keeps_its_pixel_and_its_frame() {
         8.0,
         4.0,
     );
-    doc.add_entity(EntityType::RasterImage(image)).unwrap();
+    doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
     let mut options = CompileOptions::default();
     options.resource_dirs.push(dir.clone());
     let scene = compile(&doc, &options);
@@ -3918,7 +4101,7 @@ fn a_bmp_image_keeps_its_pixel_and_its_frame() {
     assert!((scene.pictures[0].triangles[1].x - 8.0).abs() < 1e-6);
     let absent = crate::entities::RasterImage::new("missing-photo.png", Vector3::ZERO, 4.0, 4.0);
     let mut bare = CadDocument::new();
-    bare.add_entity(EntityType::RasterImage(absent)).unwrap();
+    bare.add_entity(EntityType::RasterImage(Box::new(absent))).unwrap();
     let missing_scene = compile(&bare, &CompileOptions::default());
     assert!(missing_scene.pictures.is_empty());
     assert!(missing_scene
@@ -3961,7 +4144,7 @@ trailer << /Root 1 0 R >>\n",
     // 72 points of a page are one unit at scale 1.
     underlay.x_scale = 72.0;
     underlay.y_scale = 72.0;
-    doc.add_entity(EntityType::Underlay(underlay)).unwrap();
+    doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap();
     let mut options = CompileOptions::default();
     options.resource_dirs.push(dir.clone());
     let scene = compile(&doc, &options);
@@ -4024,7 +4207,7 @@ fn dwf_line_is_placed_at_the_underlay_insertion() {
     let mut underlay = crate::entities::Underlay::dwf();
     underlay.definition_handle = handle;
     underlay.insertion_point = Vector3::new(10.0, 20.0, 0.0);
-    doc.add_entity(EntityType::Underlay(underlay)).unwrap();
+    doc.add_entity(EntityType::Underlay(Box::new(underlay))).unwrap();
     let mut options = CompileOptions::default();
     options.resource_dirs.push(dir.clone());
     let scene = compile(&doc, &options);
@@ -4125,15 +4308,15 @@ fn coordination_model_draws_the_definition_box() {
 }
 
 #[test]
+#[cfg(feature = "arch")]
 fn arch_profile_and_proxy_polyline_are_dedicated() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
         ExtendedEntity {
             common: EntityCommon::default(),
-            data: ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
+            data: ExtendedEntityData::Arch(crate::classes::ToolsetEntity {
                 dxf_name: "AEC_WALL".to_string(),
                 cpp_class_name: String::new(),
-                kind: crate::classes::arch::ArchKind::Wall,
                 profiles: vec![vec![Vector3::ZERO, Vector3::new(4.0, 0.0, 0.0)]],
                 dwg_type_code: 0,
                 dwg_handle_bits: 0,
@@ -4159,7 +4342,7 @@ fn arch_profile_and_proxy_polyline_are_dedicated() {
     };
     let mut unknown = crate::entities::UnknownEntity::new("CUSTOM");
     unknown.common.graphic_data = graphics.encode();
-    doc.add_entity(EntityType::Unknown(unknown)).unwrap();
+    doc.add_entity(EntityType::Unknown(Box::new(unknown))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.iter().any(|stroke| {
@@ -4172,9 +4355,10 @@ fn arch_profile_and_proxy_polyline_are_dedicated() {
     }));
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn constructed_aec_door_draws_the_opening_and_leaf() {
-    let doc = crate::classes::arch::door(900.0, 2100.0, None).expect("door");
+    let doc = crate::classes::aec::arch::door(900.0, 2100.0, None).expect("door");
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.len() >= 9);
@@ -4183,9 +4367,10 @@ fn constructed_aec_door_draws_the_opening_and_leaf() {
     assert!(max.x - min.x >= 900.0);
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn constructed_aec_window_draws_the_frame_and_glazing() {
-    let doc = crate::classes::arch::window(1200.0, 1500.0, None).expect("window");
+    let doc = crate::classes::aec::arch::window(1200.0, 1500.0, None).expect("window");
     let scene = compile(&doc, &CompileOptions::default());
     assert!(scene.fallbacks.is_empty());
     assert!(scene.strokes.len() >= 8);
@@ -4289,11 +4474,11 @@ fn order_follows_entity_emission_across_primitive_kinds() {
         )))
         .unwrap();
     let mask = doc
-        .add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+        .add_entity(EntityType::Wipeout(Box::new(crate::entities::Wipeout::rectangular(
             Vector3::new(1.0, -1.0, 0.0),
             2.0,
             2.0,
-        )))
+        ))))
         .unwrap();
     let second = doc
         .add_entity(EntityType::Line(Line::from_coords(
@@ -4302,7 +4487,7 @@ fn order_follows_entity_emission_across_primitive_kinds() {
         .unwrap();
     let text = doc
         .add_entity(EntityType::Text(
-            Text::with_value("A", Vector3::ZERO).with_height(2.0),
+            Box::new(Text::with_value("A", Vector3::ZERO).with_height(2.0)),
         ))
         .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
@@ -4339,14 +4524,14 @@ fn every_primitive_of_a_mixed_drawing_has_a_rank() {
     let mut dashed = Circle::from_coords(0.0, 0.0, 0.0, 3.0);
     dashed.common.linetype = "DASHED".to_string();
     doc.add_entity(EntityType::Circle(dashed)).unwrap();
-    doc.add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+    doc.add_entity(EntityType::Wipeout(Box::new(crate::entities::Wipeout::rectangular(
         Vector3::ZERO,
         2.0,
         2.0,
-    )))
+    ))))
     .unwrap();
     doc.add_entity(EntityType::Text(
-        Text::with_value("A", Vector3::ZERO).with_height(2.0),
+        Box::new(Text::with_value("A", Vector3::ZERO).with_height(2.0)),
     ))
     .unwrap();
     let mut wide = LwPolyline::new();
@@ -4390,7 +4575,7 @@ fn insert_children_get_their_own_order() {
     let mut b = Line::from_coords(0.0, 1.0, 0.0, 1.0, 1.0, 0.0);
     b.common.owner_handle = block;
     let b = doc.add_entity(EntityType::Line(b)).unwrap();
-    doc.add_entity(EntityType::Insert(Insert::new("PAIR", Vector3::ZERO)))
+    doc.add_entity(EntityType::Insert(Box::new(Insert::new("PAIR", Vector3::ZERO))))
         .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     let rank = |handle: Handle| {
@@ -4750,7 +4935,7 @@ fn arc_and_spline() -> CadDocument {
     )))
     .unwrap();
     // The control points reach y = 4, the curve stays below.
-    doc.add_entity(EntityType::Spline(Spline::from_control_points(
+    doc.add_entity(EntityType::Spline(Box::new(Spline::from_control_points(
         3,
         vec![
             Vector3::new(0.0, 3.0, 0.0),
@@ -4758,7 +4943,7 @@ fn arc_and_spline() -> CadDocument {
             Vector3::new(2.0, 3.0, 0.0),
             Vector3::new(3.0, 4.0, 0.0),
         ],
-    )))
+    ))))
     .unwrap();
     doc
 }
@@ -5326,7 +5511,7 @@ fn viewport_clip_keeps_each_piece_phase() {
         ],
     );
     spline.common.linetype = "DASHED".to_string();
-    let spline = doc.add_entity(EntityType::Spline(spline)).unwrap();
+    let spline = doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
     doc.add_entity_to_layout(
         EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
         "Layout1",
@@ -5428,7 +5613,7 @@ fn curve_pattern_matches_cut() {
         ],
     );
     spline.common.linetype = "DASHDOT".to_string();
-    let spline = doc.add_entity(EntityType::Spline(spline)).unwrap();
+    let spline = doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
 
     let scene = compile(&doc, &pattern_mode());
     let cut = compile(&doc, &CompileOptions::default());
@@ -5631,7 +5816,7 @@ fn open_curves_fit_their_pattern_by_arc_length() {
         ],
     );
     spline.common.linetype = "DASHED".to_string();
-    let spline = doc.add_entity(EntityType::Spline(spline)).unwrap();
+    let spline = doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     // A point at an arc length is found by bisection, to 2^-25 of the curve.
@@ -5807,8 +5992,8 @@ fn polyline2d_follows_its_linetype_generation_flag() {
     restarted.common.linetype = "DASHED".to_string();
     let mut generated = restarted.clone();
     generated.flags = crate::entities::PolylineFlags::LINETYPE_CONTINUOUS;
-    let restarted = doc.add_entity(EntityType::Polyline2D(restarted)).unwrap();
-    let generated = doc.add_entity(EntityType::Polyline2D(generated)).unwrap();
+    let restarted = doc.add_entity(EntityType::Polyline2D(Box::new(restarted))).unwrap();
+    let generated = doc.add_entity(EntityType::Polyline2D(Box::new(generated))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     let along = three_segments();
@@ -5827,8 +6012,8 @@ fn polyline3d_follows_its_linetype_generation_flag() {
     restarted.common.linetype = "DASHED".to_string();
     let mut generated = restarted.clone();
     generated.flags.linetype_continuous = true;
-    let restarted = doc.add_entity(EntityType::Polyline3D(restarted)).unwrap();
-    let generated = doc.add_entity(EntityType::Polyline3D(generated)).unwrap();
+    let restarted = doc.add_entity(EntityType::Polyline3D(Box::new(restarted))).unwrap();
+    let generated = doc.add_entity(EntityType::Polyline3D(Box::new(generated))).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
     let along = three_segments();
@@ -6484,7 +6669,7 @@ fn insert_patterned_line(
     line.common.linetype = linetype.to_string();
     let (_, handle) = add_block_patterned_line(doc, name, line);
     doc.add_entity(EntityType::Insert(
-        Insert::new(name, Vector3::ZERO).with_uniform_scale(scale),
+        Box::new(Insert::new(name, Vector3::ZERO).with_uniform_scale(scale)),
     ))
     .unwrap();
     handle
@@ -6544,9 +6729,9 @@ fn dashes_in_nested_and_mirrored_inserts_scale_with_them() {
     doc.block_records.add(outer).unwrap();
     let mut nested = Insert::new("INNER", Vector3::ZERO).with_scale(-10.0, 10.0, 10.0);
     nested.common.owner_handle = outer_handle;
-    doc.add_entity(EntityType::Insert(nested)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(nested))).unwrap();
     doc.add_entity(EntityType::Insert(
-        Insert::new("OUTER", Vector3::ZERO).with_uniform_scale(100.0),
+        Box::new(Insert::new("OUTER", Vector3::ZERO).with_uniform_scale(100.0)),
     ))
     .unwrap();
 
@@ -6676,15 +6861,15 @@ fn insert_scale_does_not_leak_to_what_is_drawn_after_it() {
     line.common.linetype = "DASHED".to_string();
     let (_, inner) = add_block_patterned_line(&mut doc, "DASHES", line);
     doc.add_entity(EntityType::Insert(
-        Insert::new("DASHES", Vector3::ZERO).with_uniform_scale(1000.0),
+        Box::new(Insert::new("DASHES", Vector3::ZERO).with_uniform_scale(1000.0)),
     ))
     .unwrap();
     // Drawn after the big insert: a sibling insert at scale 1 and a model line.
     let sibling = doc
-        .add_entity(EntityType::Insert(Insert::new(
+        .add_entity(EntityType::Insert(Box::new(Insert::new(
             "DASHES",
             Vector3::new(0.0, -10.0, 0.0),
-        )))
+        ))))
         .unwrap();
     let mut after = Line::from_coords(0.0, -20.0, 0.0, 4.0, -20.0, 0.0);
     after.common.linetype = "DASHED".to_string();
@@ -6728,7 +6913,7 @@ fn attributes_of_a_scaled_insert_keep_their_own_size() {
     let tag = attribute.common.handle;
     let mut insert = Insert::new("TAGGED", Vector3::ZERO).with_uniform_scale(1000.0);
     insert.attributes.push(attribute);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let mut options = CompileOptions::default();
     options.font_dirs.push(dir);
     let scene = compile(&doc, &options);
@@ -6756,7 +6941,7 @@ fn every_minsert_cell_scales_its_dashes_once() {
     insert.row_count = 2;
     insert.column_spacing = 10_000.0;
     insert.row_spacing = 10_000.0;
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
     let dashes: Vec<f64> = scene
         .strokes
@@ -7127,7 +7312,7 @@ fn shape_mark_in_a_truetype_style_emits_no_empty_glyph_run() {
 fn formatted_mtext_wraps_at_its_width() {
     let mut doc = doc();
     let words = "word ".repeat(40);
-    let mut mtext = MText::with_value(&format!(r"{{\C8;{words}}}"), Vector3::ZERO).with_height(1.0);
+    let mut mtext = MText::with_value(format!(r"{{\C8;{words}}}"), Vector3::ZERO).with_height(1.0);
     mtext.rectangle_width = 20.0;
     doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
     let scene = compile(&doc, &CompileOptions::default());
@@ -7159,6 +7344,65 @@ fn mtext_background_mask_and_frame_are_drawn() {
     let framed = compile_with(19);
     assert_eq!(framed.fills.len(), 1);
     assert_eq!(framed.strokes.len(), plain.strokes.len() + 1);
+}
+
+/// The strokes of a paragraph are those of the level one carried to its plane, with its slanted run and its frame.
+#[test]
+fn an_mtext_is_drawn_in_the_plane_it_stands_in() {
+    let front = Vector3::new(0.0, -1.0, 0.0);
+    let paragraph = |at: Vector3, direction: Vector3, normal: Vector3| {
+        let mut text = MText::with_value("AB {\\Q15;C}\\PDE", at);
+        text.height = 2.0;
+        text.background_fill_flags = 16;
+        text.normal = normal;
+        text.dwg_x_direction = Some(direction);
+        text.rotation = if direction.z == 1.0 { 0.0 } else { direction.y.atan2(direction.x) };
+        text
+    };
+    let strokes = |text: MText| label_strokes(EntityType::MText(Box::new(text)));
+    let level = strokes(paragraph(Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Z));
+    let carried = |at: Vector3, direction: Vector3, normal: Vector3| -> Vec<Vec<Vector3>> {
+        let up = normal.cross(&direction);
+        let place = |p: &Vector3| at + direction * p.x + up * p.y;
+        level.iter().map(|stroke| stroke.iter().map(place).collect()).collect()
+    };
+    let at = Vector3::new(10.0, 20.0, 30.0);
+    for (name, direction, normal) in [
+        ("on a front wall", Vector3::UNIT_X, front),
+        ("up a front wall", Vector3::UNIT_Z, front),
+        ("climbing a front wall", Vector3::new(0.8, 0.0, 0.6), front),
+        ("on a side wall", Vector3::UNIT_Y, Vector3::UNIT_X),
+        ("seen from below", Vector3::UNIT_X, -Vector3::UNIT_Z),
+    ] {
+        assert_same_strokes(name, &strokes(paragraph(at, direction, normal)), &carried(at, direction, normal));
+    }
+    // An angle set after reading: the direction that came from the file no longer holds.
+    let mut turned = paragraph(at, Vector3::UNIT_X, Vector3::UNIT_Z);
+    turned.rotation = FRAC_PI_2;
+    assert_same_strokes("turned", &strokes(turned), &carried(at, Vector3::UNIT_Y, Vector3::UNIT_Z));
+}
+
+/// A leader whose content is a block draws the block, with the values it holds for it.
+#[test]
+fn a_leader_draws_the_block_it_shows() {
+    use crate::entities::{BlockAttribute, MultiLeader};
+    let mut doc = doc();
+    let block = add_block_line(&mut doc, "BALLOON", Line::from_coords(0.0, 0.0, 0.0, 6.0, 0.0, 0.0));
+    let mut number = AttributeDefinition::new("NUM".into(), String::new(), "7".into());
+    (number.height, number.common.owner_handle) = (2.0, block);
+    let number = doc.add_entity(EntityType::AttributeDefinition(Box::new(number))).unwrap();
+    let mut leader = MultiLeader::new();
+    let at = Vector3::new(30.0, 10.0, 0.0);
+    leader.set_block_content(block, at);
+    let mut value = BlockAttribute::new("12");
+    value.attribute_definition_handle = Some(number);
+    leader.block_attributes.push(value);
+    doc.add_entity(EntityType::MultiLeader(Box::new(leader))).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let drawn = |stroke: &[Vector3]| scene.strokes.iter().any(|other| same_stroke(&other.points, stroke));
+    assert!(drawn(&[at, at + Vector3::new(6.0, 0.0, 0.0)]), "the line of the block");
+    let text = label_strokes(EntityType::Text(Box::new(Text::with_value("12", at).with_height(2.0))));
+    assert!(!text.is_empty() && text.iter().all(|stroke| drawn(stroke)), "the number");
 }
 
 #[test]
@@ -7259,7 +7503,7 @@ fn over_dense_outer_hatch_fill_keeps_to_its_contours() {
     assert_eq!(scene.fallbacks.len(), 1);
     assert_eq!(scene.fills.len(), 1);
     let painted = |x: f64, y: f64| {
-        scene.fills[0].triangles.chunks_exact(3).any(|t| {
+        scene.fills[0].triangles.as_chunks::<3>().0.iter().any(|t| {
             let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
             let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
             !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
@@ -7325,7 +7569,7 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     let painted = |x: f64, y: f64| {
-        scene.fills[0].triangles.chunks_exact(3).any(|t| {
+        scene.fills[0].triangles.as_chunks::<3>().0.iter().any(|t| {
             let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
             let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
             !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
@@ -7337,11 +7581,8 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
     }
     let area: f64 = scene.fills[0]
         .triangles
-        .chunks_exact(3)
-        .map(|t| {
-            ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs()
-                / 2.0
-        })
+        .as_chunks::<3>().0.iter()
+        .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
         .sum();
     assert!(
         (area - 1200.0).abs() < 1e-6,
@@ -7408,9 +7649,8 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         assert_eq!(scene.fills.len(), 1);
         let triangles = &scene.fills[0].triangles;
         let painted = |x: f64, y: f64| {
-            triangles.chunks_exact(3).any(|t| {
-                let side =
-                    |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            triangles.as_chunks::<3>().0.iter().any(|t| {
+                let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
                 let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
                 !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
             })
@@ -7438,12 +7678,8 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
             "{style:?}: the box over the island is not painted"
         );
         let area: f64 = triangles
-            .chunks_exact(3)
-            .map(|t| {
-                ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y))
-                    .abs()
-                    / 2.0
-            })
+            .as_chunks::<3>().0.iter()
+            .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
             .sum();
         // The L (1200) less the island (96) and the kept box (64).
         assert!(
@@ -7716,6 +7952,7 @@ fn mtext_mask_fits_the_laid_out_text_for_any_attachment() {
 }
 
 /// The test TrueType font and the part of its em an `H` is high.
+#[cfg(feature = "render")]
 fn test_ttf() -> (fontdue::Font, f64) {
     let font = fontdue::Font::from_bytes(
         &include_bytes!("../../tests/data/acadrust-test.ttf")[..],
@@ -7727,6 +7964,7 @@ fn test_ttf() -> (fontdue::Font, f64) {
 }
 
 /// Width `text` is drawn at in the test TrueType font at `height`.
+#[cfg(feature = "render")]
 fn ttf_width(text: &str, height: f64) -> f64 {
     let (font, cap) = test_ttf();
     text.chars()
@@ -7737,6 +7975,7 @@ fn ttf_width(text: &str, height: f64) -> f64 {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn truetype_text_is_sized_by_its_capitals() {
     // The run keeps the text height, which is the height of an `H`: its em
     // is `height / cap_ratio`, and so are the advances of what follows it.
@@ -7759,6 +7998,7 @@ fn truetype_text_is_sized_by_its_capitals() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn truetype_mtext_wraps_by_cap_sized_advances() {
     let mut doc = doc();
     let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
@@ -7773,19 +8013,21 @@ fn truetype_mtext_wraps_by_cap_sized_advances() {
 }
 
 /// A TEXT of the test TrueType font between (0, 0) and (40, 0).
+#[cfg(feature = "render")]
 fn ttf_between(horizontal: crate::entities::TextHorizontalAlignment) -> super::GlyphRun {
     let mut doc = doc();
     let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
     let mut text = Text::with_value("HH", Vector3::ZERO).with_height(2.0);
     text.alignment_point = Some(Vector3::new(40.0, 0.0, 0.0));
     text.horizontal_alignment = horizontal;
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     let scene = compile(&doc, &options);
     assert_eq!(scene.glyphs.len(), 1);
     scene.glyphs[0].clone()
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn truetype_aligned_and_fit_text_starts_at_its_first_point() {
     use crate::entities::TextHorizontalAlignment as H;
     let natural = ttf_width("HH", 2.0);
@@ -7819,7 +8061,7 @@ fn stroke_aligned_and_fit_text_spans_its_two_points() {
         let mut text = Text::with_value("AA", Vector3::new(0.0, 5.0, 0.0)).with_height(6.0);
         text.alignment_point = Some(Vector3::new(40.0, 5.0, 0.0));
         text.horizontal_alignment = horizontal;
-        doc.add_entity(EntityType::Text(text)).unwrap();
+        doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
         compile(&doc, &options).bounds_min_max().unwrap()
     };
     let (min, max) = extent(H::Fit);
@@ -7845,7 +8087,7 @@ fn justified_g(
     text.alignment_point = Some(Vector3::ZERO);
     text.horizontal_alignment = horizontal;
     text.vertical_alignment = vertical;
-    let strokes = label_strokes(EntityType::Text(text));
+    let strokes = label_strokes(EntityType::Text(Box::new(text)));
     let ys = || strokes.iter().flatten().map(|point| point.y);
     (
         ys().fold(f64::INFINITY, f64::min),
@@ -7891,11 +8133,11 @@ fn text_points_are_in_the_plane_of_its_normal() {
     let (mut doc, options) = mini_text_doc("acadrust-render-text-ocs");
     let mut text = Text::with_value("A", Vector3::new(5.0, 2.0, 0.0)).with_height(6.0);
     text.normal = Vector3::new(0.0, 0.0, -1.0);
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     let mut attribute = AttributeDefinition::constant("A", "A").with_height(6.0);
     attribute.insertion_point = Vector3::new(5.0, 20.0, 0.0);
     attribute.normal = Vector3::new(0.0, 0.0, -1.0);
-    doc.add_entity(EntityType::AttributeDefinition(attribute))
+    doc.add_entity(EntityType::AttributeDefinition(Box::new(attribute)))
         .unwrap();
     let scene = compile(&doc, &options);
     assert_eq!(scene.strokes.len(), 2);
@@ -7922,13 +8164,13 @@ fn tagged_insert_scene(
     doc.block_records.add(record).unwrap();
     if let Some(mut definition) = definition {
         definition.common.owner_handle = block;
-        doc.add_entity(EntityType::AttributeDefinition(definition))
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(definition)))
             .unwrap();
     }
     let mut insert = Insert::new("TAGGED", Vector3::ZERO);
     insert.attributes = attributes;
     edit(&mut doc, &mut insert);
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     compile(&doc, &options)
 }
 
@@ -8034,7 +8276,7 @@ fn text_escapes_and_code_page_characters_draw_their_glyphs() {
         doc.header.code_page = page.to_string();
         doc.text_styles.get_mut("Standard").unwrap().font_file = "paged.shp".to_string();
         doc.add_entity(EntityType::Text(
-            Text::with_value("%%200", Vector3::ZERO).with_height(6.0),
+            Box::new(Text::with_value("%%200", Vector3::ZERO).with_height(6.0)),
         ))
         .unwrap();
         let mut options = CompileOptions::default();
@@ -8053,11 +8295,12 @@ fn text_escapes_and_code_page_characters_draw_their_glyphs() {
 }
 
 #[test]
+#[cfg(feature = "render")]
 fn glyph_run_bounds_follow_the_cap_sized_width() {
     let mut doc = doc();
     let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
     doc.add_entity(EntityType::Text(
-        Text::with_value("HHHHHHHHHH", Vector3::ZERO).with_height(10.0),
+        Box::new(Text::with_value("HHHHHHHHHH", Vector3::ZERO).with_height(10.0)),
     ))
     .unwrap();
     let scene = compile(&doc, &options);
@@ -8336,11 +8579,11 @@ mod gpu_draw {
     fn wipeout_hides_what_is_drawn_before_it_only() {
         let mut doc = doc();
         line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
-        doc.add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+        doc.add_entity(EntityType::Wipeout(Box::new(crate::entities::Wipeout::rectangular(
             Vector3::new(-2.0, -1.0, 0.0),
             4.0,
             3.0,
-        )))
+        ))))
         .unwrap();
         line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
         let Some(frame) = frame(&doc, &ten_by_ten(), SIZE) else {
@@ -8455,12 +8698,12 @@ mod gpu_draw {
         let mut doc = doc();
         doc.header.fill_mode = true;
         line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
-        doc.add_entity(EntityType::Solid(solid(
+        doc.add_entity(EntityType::Solid(Box::new(solid(
             (-2.0, -2.0),
             (2.0, 2.0),
             0.0,
             Color::BLUE,
-        )))
+        ))))
         .unwrap();
         line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
         let Some(frame) = frame(&doc, &ten_by_ten(), SIZE) else {
@@ -8517,11 +8760,11 @@ mod gpu_draw {
             text.common.color = Color::RED;
             let cover = solid((-4.0, -2.0), (4.0, 2.0), 0.0, Color::BLUE);
             if text_first {
-                doc.add_entity(EntityType::Text(text)).unwrap();
-                doc.add_entity(EntityType::Solid(cover)).unwrap();
+                doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
+                doc.add_entity(EntityType::Solid(Box::new(cover))).unwrap();
             } else {
-                doc.add_entity(EntityType::Solid(cover)).unwrap();
-                doc.add_entity(EntityType::Text(text)).unwrap();
+                doc.add_entity(EntityType::Solid(Box::new(cover))).unwrap();
+                doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
             }
             assert!(!compile(&doc, &options).glyphs.is_empty(), "a glyph run");
             let frame = frame_with(&doc, &ten_by_ten(), SIZE, &options, &crisp())?;
@@ -8543,19 +8786,19 @@ mod gpu_draw {
     fn later_fill_wins_whatever_its_elevation() {
         let mut doc = doc();
         doc.header.fill_mode = true;
-        doc.add_entity(EntityType::Solid(solid(
+        doc.add_entity(EntityType::Solid(Box::new(solid(
             (-3.0, -3.0),
             (1.0, 1.0),
             5.0,
             Color::RED,
-        )))
+        ))))
         .unwrap();
-        doc.add_entity(EntityType::Solid(solid(
+        doc.add_entity(EntityType::Solid(Box::new(solid(
             (-1.0, -1.0),
             (3.0, 3.0),
             0.0,
             Color::BLUE,
-        )))
+        ))))
         .unwrap();
         // A line below both, drawn last.
         let mut last = Line::from_coords(-4.0, 0.05, -5.0, 4.0, 0.05, -5.0);
@@ -8585,7 +8828,7 @@ mod gpu_draw {
         line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
         let mut glass = solid((-2.0, -2.0), (2.0, 2.0), 0.0, Color::BLUE);
         glass.common.transparency = Transparency::from_percent_points(50.0);
-        doc.add_entity(EntityType::Solid(glass)).unwrap();
+        doc.add_entity(EntityType::Solid(Box::new(glass))).unwrap();
         line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
         // A linear target blends the bytes themselves: half blue over red.
         let config = RendererConfig {
@@ -8653,7 +8896,7 @@ mod gpu_draw {
             4.0,
             4.0,
         );
-        doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
         line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
         let mut options = CompileOptions::default();
         options.resource_dirs.push(dir.clone());
@@ -8691,7 +8934,7 @@ mod gpu_draw {
                 Vector3::new(-3.0, 3.0, z),
             ];
             mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
-            doc.add_entity(EntityType::Mesh(mesh)).unwrap();
+            doc.add_entity(EntityType::Mesh(Box::new(mesh))).unwrap();
         };
         face(4.0, Color::RED);
         face(0.0, Color::BLUE);
@@ -8817,12 +9060,12 @@ mod gpu_draw {
         let mut arc = Arc::from_coords(FAR, FAR, 0.0, 0.04, 0.0, FRAC_PI_2);
         arc.common.color = Color::GREEN;
         doc.add_entity(EntityType::Arc(arc)).unwrap();
-        doc.add_entity(EntityType::Solid(solid(
+        doc.add_entity(EntityType::Solid(Box::new(solid(
             (FAR - 0.01, FAR - 0.01),
             (FAR + 0.01, FAR + 0.005),
             0.0,
             Color::BLUE,
-        )))
+        ))))
         .unwrap();
         let mut hatch = Hatch::solid();
         hatch.common.color = Color::Index(6);
@@ -8958,7 +9201,7 @@ mod gpu_draw {
             doc.add_entity(EntityType::Circle(circle)).unwrap();
             let mut glass = solid((x, -3.0), (x + 0.5, 3.0), 0.0, Color::Index(6));
             glass.common.transparency = Transparency::from_percent_points(60.0);
-            doc.add_entity(EntityType::Solid(glass)).unwrap();
+            doc.add_entity(EntityType::Solid(Box::new(glass))).unwrap();
             let mut faint = Line::from_coords(x, -4.0, 0.0, x + 0.6, 4.0, 0.0);
             faint.common.color = Color::Index(2);
             faint.common.transparency = Transparency::from_percent_points(30.0);
@@ -9015,19 +9258,19 @@ mod gpu_draw {
                 b: 128,
             },
         );
-        doc.add_entity(EntityType::Solid(solid(
+        doc.add_entity(EntityType::Solid(Box::new(solid(
             (-4.0, 1.0),
             (-2.0, 2.0),
             0.0,
             Color::Index(8),
-        )))
+        ))))
         .unwrap();
-        doc.add_entity(EntityType::Solid(solid(
+        doc.add_entity(EntityType::Solid(Box::new(solid(
             (-1.0, 1.0),
             (1.0, 2.0),
             0.0,
             Color::Rgb { r: 1, g: 2, b: 3 },
-        )))
+        ))))
         .unwrap();
         let mut circle = Circle::from_coords(0.0, -2.0, 0.0, 1.55);
         circle.common.color = Color::Rgb {
@@ -9044,13 +9287,13 @@ mod gpu_draw {
             2.0,
             1.0,
         );
-        doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        doc.add_entity(EntityType::RasterImage(Box::new(image))).unwrap();
         // A wipeout paints the background.
-        doc.add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+        doc.add_entity(EntityType::Wipeout(Box::new(crate::entities::Wipeout::rectangular(
             Vector3::new(-3.5, 1.2, 0.0),
             1.0,
             0.6,
-        )))
+        ))))
         .unwrap();
         let mut options = CompileOptions::default();
         options.resource_dirs.push(dir.to_path_buf());
@@ -9233,7 +9476,7 @@ mod gpu_draw {
         style.true_type_font = "Gothic UI".to_string();
         style.true_type_font_flags = 34;
         let text = Text::with_value("中A", Vector3::new(-4.0, -2.0, 0.0)).with_height(4.0);
-        doc.add_entity(EntityType::Text(text)).unwrap();
+        doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
         let options = CompileOptions {
             font_files: vec![("pack.ttc".to_string(), pack)],
             ..CompileOptions::default()
@@ -9281,7 +9524,7 @@ mod gpu_draw {
         let mut doc = doc();
         let options = ttf_standard(&mut doc, crate::render::LinetypeMode::Cut);
         let text = Text::with_value("A", Vector3::new(-2.0, -2.0, 0.0)).with_height(4.0);
-        doc.add_entity(EntityType::Text(text)).unwrap();
+        doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
         (doc, options)
     }
 
@@ -9343,7 +9586,7 @@ mod gpu_draw {
                 let at = Vector3::new(-4.43, -3.87 + 0.93 * f64::from(row), 0.0);
                 let text =
                     Text::with_value("A B A B A B", at).with_height(0.37 + 0.03 * f64::from(row));
-                doc.add_entity(EntityType::Text(text)).unwrap();
+                doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
             }
             (doc, options)
         };
@@ -9548,7 +9791,7 @@ mod gpu_draw {
         );
         spline.common.color = Color::RED;
         spline.common.linetype = "MARKS".to_string();
-        doc.add_entity(EntityType::Spline(spline)).unwrap();
+        doc.add_entity(EntityType::Spline(Box::new(spline))).unwrap();
         let Some((cut, patterned)) = cut_and_patterned(&doc, &ten_by_ten(), &DisplaySpace::Model)
         else {
             return;
@@ -9704,7 +9947,9 @@ mod annotation;
 // Fonts: how a style's font is found, what stands in for one that is not
 // there, the code pages of SHX fonts, and bytes shared with the scene.
 
-use super::fonts::tests::{collection, empty_dir, Made, FONT as TEST_FONT};
+#[cfg(feature = "render")]
+use super::fonts::tests::collection;
+use super::fonts::tests::{empty_dir, Made, FONT as TEST_FONT};
 
 /// A shape source font 6 high whose `A` is one stroke, up to 6 and back.
 const MINI_SHP: &str = "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n";
@@ -9715,11 +9960,12 @@ fn text_doc(font_file: &str, value: &str) -> CadDocument {
     let mut doc = doc();
     doc.text_styles.get_mut("Standard").unwrap().font_file = font_file.to_string();
     let text = Text::with_value(value, Vector3::ZERO).with_height(6.0);
-    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     doc
 }
 
 /// The same with a TrueType family and its flags beside the file name.
+#[cfg(feature = "render")]
 fn family_doc(font_file: &str, family: &str, flags: i32, value: &str) -> CadDocument {
     let mut doc = text_doc(font_file, value);
     let style = doc.text_styles.get_mut("Standard").unwrap();
@@ -9875,6 +10121,7 @@ fn a_shape_file_is_never_replaced() {
     assert!(!lifted, "a shape of another file was drawn");
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_truetype_style_is_found_by_its_family_and_its_bold_and_italic_bits() {
     const BOLD: i32 = 0x0200_0000;
@@ -9916,6 +10163,7 @@ fn a_truetype_style_is_found_by_its_family_and_its_bold_and_italic_bits() {
     assert!(scene.missing_fonts.is_empty());
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_face_of_a_collection_is_named_with_its_index() {
     let pack = collection(&[
@@ -9935,6 +10183,7 @@ fn a_face_of_a_collection_is_named_with_its_index() {
     assert_eq!(scene.font("pack.ttc#1"), None);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_missing_truetype_family_is_replaced_and_reported() {
     let serif = Made {
@@ -9991,6 +10240,7 @@ fn a_missing_truetype_family_is_replaced_and_reported() {
     assert_eq!(scene.font_substitutions, pair("script.ttf", "mini.shp"));
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn characters_a_truetype_face_lacks_are_drawn_from_a_face_that_has_them() {
     let han = Made {
@@ -10220,10 +10470,10 @@ fn a_string_is_drawn_with_one_pen() {
     let odd = programmed(0, &[(0x61, &[4, 2, 1, 0x10, 0]), (0x62, &[1, 0x10, 0])]);
     let options = with_fonts(&[("odd.shx", odd)]);
     let text = Text::with_value("ab", Vector3::ZERO).with_height(6.0);
-    let scene = compile(&styled_doc("odd.shx", "", EntityType::Text(text)), &options);
+    let scene = compile(&styled_doc("odd.shx", "", EntityType::Text(Box::new(text))), &options);
     assert!((reach(&scene) - 4.0).abs() < 1e-9, "{}", reach(&scene));
     let text = Text::with_value("b", Vector3::ZERO).with_height(6.0);
-    let scene = compile(&styled_doc("odd.shx", "", EntityType::Text(text)), &options);
+    let scene = compile(&styled_doc("odd.shx", "", EntityType::Text(Box::new(text))), &options);
     assert!((reach(&scene) - 1.0).abs() < 1e-9, "{}", reach(&scene));
     // An MTEXT measures its words the same way: the run after `ab` starts
     // where its pen ended.
@@ -10249,7 +10499,7 @@ fn two_bytes_pair_into_one_big_font_shape_across_a_string() {
         ("gbcbig.shx", chinese),
     ]);
     let text =
-        |value: &str| EntityType::Text(Text::with_value(value, Vector3::ZERO).with_height(6.0));
+        |value: &str| EntityType::Text(Box::new(Text::with_value(value, Vector3::ZERO).with_height(6.0)));
     let scene = compile(
         &styled_doc("txt.shx", "special.shx", text("A~A~")),
         &options,
@@ -10305,7 +10555,7 @@ fn bottom_text_stands_on_the_descent_its_font_declares() {
     let mut text = Text::with_value("A", Vector3::ZERO).with_height(6.0);
     text.alignment_point = Some(Vector3::ZERO);
     text.vertical_alignment = crate::entities::TextVerticalAlignment::Bottom;
-    let scene = compile(&styled_doc("txt.shx", "", EntityType::Text(text)), &options);
+    let scene = compile(&styled_doc("txt.shx", "", EntityType::Text(Box::new(text))), &options);
     assert_eq!(scene.strokes.len(), 1);
     assert!(scene.strokes[0]
         .points
@@ -10348,7 +10598,7 @@ fn text_of_a_vertical_style_runs_down_from_the_top_centre_of_its_first_character
         // AutoCAD gives vertical text a rotation of 270 degrees.
         text.rotation = 1.5 * std::f64::consts::PI;
         edit(&mut text);
-        let mut doc = styled_doc("dual.shx", "", EntityType::Text(text));
+        let mut doc = styled_doc("dual.shx", "", EntityType::Text(Box::new(text)));
         doc.text_styles.get_mut("Standard").unwrap().is_vertical = vertical;
         compile(&doc, &options)
     };
@@ -10392,7 +10642,7 @@ fn text_of_a_vertical_style_runs_down_from_the_top_centre_of_its_first_character
     let options = with_fonts(&[("dual.shx", bars(&[(0x41, 4)]))]);
     let mut text = Text::with_value("AA", Vector3::ZERO).with_height(6.0);
     text.rotation = 0.0;
-    let mut doc = styled_doc("dual.shx", "", EntityType::Text(text));
+    let mut doc = styled_doc("dual.shx", "", EntityType::Text(Box::new(text)));
     doc.text_styles.get_mut("Standard").unwrap().is_vertical = true;
     assert!((reach(&compile(&doc, &options)) - 8.0).abs() < 1e-9);
 }
@@ -10412,7 +10662,7 @@ fn an_attribute_of_a_vertical_style_runs_down() {
     doc.block_records.add(record).unwrap();
     let mut insert = Insert::new("TAGGED", Vector3::ZERO);
     insert.attributes = vec![attribute];
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     assert_eq!(
         bars_of(&compile(&doc, &options)),
         [[(8.0, 14.0), (12.0, 14.0)], [(8.0, 6.0), (12.0, 6.0)]]
@@ -10459,6 +10709,7 @@ fn mtext_running_down_stands_its_lines_in_columns_from_left_to_right() {
     }
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn an_mtext_run_names_its_family_its_bold_and_its_italic() {
     let options = with_fonts(&[
@@ -10580,12 +10831,13 @@ fn a_multiline_attribute_definition_is_laid_out_as_mtext() {
         r"A\PA".to_string(),
     ));
     definition.insertion_point = Vector3::new(50.0, 50.0, 0.0);
-    doc.add_entity(EntityType::AttributeDefinition(definition))
+    doc.add_entity(EntityType::AttributeDefinition(Box::new(definition)))
         .unwrap();
     let scene = compile(&doc, &options);
     assert_eq!(letter_starts(&scene), [(0.0, 0.0), (10.0, 0.0)]);
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn a_character_a_face_lacks_comes_from_the_nearest_face_that_has_it() {
     let han = |family: &'static str, serif_style: u8, bold: bool| Made {
@@ -10640,9 +10892,50 @@ fn hebrew_truetype_text_is_shown_in_visual_order() {
     {
         let text =
             Text::with_value(value, Vector3::new(0.0, at as f64 * 10.0, 0.0)).with_height(2.0);
-        doc.add_entity(EntityType::Text(text)).unwrap();
+        doc.add_entity(EntityType::Text(Box::new(text))).unwrap();
     }
     let scene = compile(&doc, &options);
     let shown: Vec<&str> = scene.glyphs.iter().map(|run| run.text.as_str()).collect();
     assert_eq!(shown, ["גבא", "דג 12.5 בא", "AB", "AB בא CD"]);
+}
+
+#[test]
+fn leader_hook_line_runs_one_arrow_toward_the_annotation() {
+    let mut doc = doc();
+    let style = doc.dim_styles.get_mut("Standard").unwrap();
+    style.dimasz = 2.0;
+    style.dimscale = 1.0;
+    let mut leader = crate::entities::Leader::new();
+    leader.add_vertex(Vector3::new(0.0, 0.0, 0.0));
+    leader.add_vertex(Vector3::new(10.0, 10.0, 0.0));
+    leader.hookline_enabled = true;
+    doc.add_entity(EntityType::Leader(Box::new(leader))).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let at = |p: Vector3, x: f64, y: f64| (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6;
+    // How far a point is from the nearest stroke.
+    let off = |x: f64, y: f64| {
+        let mut nearest = f64::MAX;
+        for pair in scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)) {
+            let (ax, ay, bx, by) = (pair[0].x, pair[0].y, pair[1].x, pair[1].y);
+            let (dx, dy) = (bx - ax, by - ay);
+            let length = dx * dx + dy * dy;
+            let t = if length > 0.0 {
+                (((x - ax) * dx + (y - ay) * dy) / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            nearest = nearest.min((ax + dx * t - x).hypot(ay + dy * t - y));
+        }
+        nearest
+    };
+    // The last vertex is where the hook ends: the leader's last segment
+    // runs to one arrow before it, and nothing is drawn past it.
+    let hook = scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)).any(|pair| {
+        (at(pair[0], 8.0, 10.0) && at(pair[1], 10.0, 10.0))
+            || (at(pair[0], 10.0, 10.0) && at(pair[1], 8.0, 10.0))
+    });
+    assert!(hook, "no hook from (8, 10) to (10, 10)");
+    assert!(off(4.0, 5.0) < 1e-6, "the last segment does not run to the start of the hook");
+    assert!(off(9.5, 9.5) > 0.3, "the last segment runs to the last vertex");
+    assert!(off(11.0, 10.0) > 0.9, "something is drawn past the last vertex");
 }

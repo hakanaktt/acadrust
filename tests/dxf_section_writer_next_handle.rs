@@ -12,7 +12,7 @@ fn polyline_drawing() -> CadDocument {
     }
     let mut document = CadDocument::new();
     document
-        .add_entity(EntityType::Polyline3D(polyline))
+        .add_entity(EntityType::Polyline3D(Box::new(polyline)))
         .unwrap();
     document
 }

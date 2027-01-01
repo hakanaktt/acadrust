@@ -139,26 +139,26 @@ fn ac1009_roundtrips_the_native_entity_set() {
         )))
         .unwrap();
     document
-        .add_entity(EntityType::Solid(Solid::new(
+        .add_entity(EntityType::Solid(Box::new(Solid::new(
             Vector3::new(0.0, 0.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0),
             Vector3::new(1.0, 1.0, 0.0),
             Vector3::new(0.0, 1.0, 0.0),
-        )))
+        ))))
         .unwrap();
     document
-        .add_entity(EntityType::Face3D(Face3D::new(
+        .add_entity(EntityType::Face3D(Box::new(Face3D::new(
             Vector3::new(0.0, 0.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0),
             Vector3::new(1.0, 1.0, 1.0),
             Vector3::new(0.0, 1.0, 1.0),
-        )))
+        ))))
         .unwrap();
     document
-        .add_entity(EntityType::Text(Text::with_value(
+        .add_entity(EntityType::Text(Box::new(Text::with_value(
             "R12",
             Vector3::new(0.0, 0.0, 0.0),
-        )))
+        ))))
         .unwrap();
     let bytes = DwgWriter::write_to_vec(&document).expect("write native R12 entities");
     let restored = DwgReader::from_stream(Cursor::new(bytes))
@@ -277,11 +277,11 @@ fn ac1009_downsaves_convertible_modern_entities() {
         ))))
         .unwrap();
     document
-        .add_entity(EntityType::Ellipse(Ellipse::from_center_axes(
+        .add_entity(EntityType::Ellipse(Box::new(Ellipse::from_center_axes(
             Vector3::ZERO,
             Vector3::new(5.0, 0.0, 0.0),
             0.5,
-        )))
+        ))))
         .unwrap();
 
     let bytes = DwgWriter::write_to_vec(&document).expect("down-save modern entities");

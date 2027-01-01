@@ -1,7 +1,7 @@
 //! PolygonMesh entity — 3D polygon mesh (DXF POLYLINE with flag bit 16)
 
-use super::{Entity, EntityCommon};
-use crate::types::{BoundingBox3D, Transform, Vector3};
+use super::{Entity, EntityCommon, SubentityData};
+use crate::types::{BoundingBox3D, Handle, Transform, Vector3};
 
 /// Smooth surface type for polygon meshes
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +58,8 @@ impl PolygonMeshVertex {
             common.color = parent.color;
             common.color_name = parent.color_name.clone();
             common.color_book_handle = parent.color_book_handle;
+            common.linetype = parent.linetype.clone();
+            common.linetype_handle = parent.linetype_handle;
         }
         common
     }
@@ -135,6 +137,11 @@ pub struct PolygonMesh {
     pub normal: Vector3,
     /// Mesh vertices (M × N grid)
     pub vertices: Vec<PolygonMeshVertex>,
+    /// Identity of the mesh's owned SEQEND, if assigned.
+    pub seqend_handle: Option<Handle>,
+    /// Extended data and references of the SEQEND record, if present.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub seqend_data: Option<Box<SubentityData>>,
 }
 
 impl PolygonMesh {
@@ -151,7 +158,17 @@ impl PolygonMesh {
             elevation: 0.0,
             normal: Vector3::UNIT_Z,
             vertices: Vec::new(),
+            seqend_handle: None,
+            seqend_data: None,
         }
+    }
+
+    pub(crate) fn child_handles(&self) -> impl Iterator<Item = Handle> + '_ {
+        self.vertices
+            .iter()
+            .map(|v| v.common.handle)
+            .chain(self.seqend_handle)
+            .filter(|h| !h.is_null())
     }
 
     /// Check if mesh is closed in M direction

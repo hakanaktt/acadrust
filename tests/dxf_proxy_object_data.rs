@@ -155,7 +155,7 @@ fn binary_proxy_objects_are_written_with_dwg_data_format() {
 fn decode_hex(value: &str) -> Vec<u8> {
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|pair| {
             let digit = |byte: u8| (byte as char).to_digit(16).expect("hex digit") as u8;
             (digit(pair[0]) << 4) | digit(pair[1])

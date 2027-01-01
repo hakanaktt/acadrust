@@ -1,7 +1,7 @@
 //! The corpus sweep of the alignment tangent and curve labels
 //! (`AECC_ALIGNMENT_TANGENT_LABEL`, `AECC_ALIGNMENT_CURVE_LABEL`): the
 //! two classes decode through the shared label-group grammar (see
-//! [`acadrust::classes::civil::LabelGroupRecord`]) once they are
+//! [`acadrust::classes::aec::civil::LabelGroupRecord`]) once they are
 //! registered (see `ENTITY_CLASSES`), every record re-encodes bit for
 //! bit, and each label names an element of its parent alignment of the
 //! right kind — a tangent label a line element, a curve label an arc
@@ -11,8 +11,9 @@
 //! `AECC_ALIGNMENT_TANGENT_LABEL` (71 records in 14 drawings) and
 //! `AECC_ALIGNMENT_CURVE_LABEL` (32 records in 8 drawings) record across
 //! its drawings. Runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::civil::{CivilKind, KeyValue, LabelGroupRecord};
+use acadrust::classes::aec::civil::{CivilKind, KeyValue, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
 
@@ -64,7 +65,7 @@ fn corpus_alignment_element_labels_decode() {
         let mut alignments = std::collections::BTreeMap::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name == "AECC_ALIGNMENT" {
                 alignments.insert(x.common.handle.value(), a.alignment_elements().unwrap_or_default());
             }
@@ -73,7 +74,7 @@ fn corpus_alignment_element_labels_decode() {
         let mut file_curve = 0usize;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let is_tangent = a.dxf_name == "AECC_ALIGNMENT_TANGENT_LABEL";
             let is_curve = a.dxf_name == "AECC_ALIGNMENT_CURVE_LABEL";
             if !is_tangent && !is_curve {
@@ -165,7 +166,7 @@ fn bit_exact(
     dxf: &str,
     handle: u64,
     record: &LabelGroupRecord,
-    a: &acadrust::classes::arch::ArchEntityData,
+    a: &acadrust::classes::ToolsetEntity,
     start: usize,
     end: usize,
 ) {
@@ -184,9 +185,9 @@ fn bit_exact(
 /// The elements of the alignment the record references (its typed
 /// handles naming one); `None` when none does.
 fn parent_elements(
-    alignments: &std::collections::BTreeMap<u64, Vec<acadrust::classes::civil::AlignmentElement>>,
-    a: &acadrust::classes::arch::ArchEntityData,
-) -> Option<Vec<acadrust::classes::civil::AlignmentElement>> {
+    alignments: &std::collections::BTreeMap<u64, Vec<acadrust::classes::aec::civil::AlignmentElement>>,
+    a: &acadrust::classes::ToolsetEntity,
+) -> Option<Vec<acadrust::classes::aec::civil::AlignmentElement>> {
     a.typed_handles()
         .iter()
         .find_map(|(h, _)| alignments.get(h).cloned())
@@ -194,6 +195,6 @@ fn parent_elements(
 
 /// Whether an element kind is one of the line kinds (everything else
 /// curves or spirals).
-fn element_is_line(kind: &acadrust::classes::civil::AlignmentElementKind) -> bool {
+fn element_is_line(kind: &acadrust::classes::aec::civil::AlignmentElementKind) -> bool {
     kind.is_line()
 }

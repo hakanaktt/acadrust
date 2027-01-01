@@ -316,7 +316,7 @@ fn ac1009_resolves_escaped_table_names_and_preserves_text_spaces() {
     text.common.layer = layer.name.clone();
     text.style = style.name.clone();
     document
-        .add_entity(acadrust::EntityType::Text(text))
+        .add_entity(acadrust::EntityType::Text(Box::new(text)))
         .unwrap();
 
     let restored = round_trip(&document);

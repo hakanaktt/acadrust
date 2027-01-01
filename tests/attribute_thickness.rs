@@ -15,7 +15,7 @@ fn records(bytes: &[u8]) -> Vec<Record> {
     let lines: Vec<_> = text.lines().collect();
     assert_eq!(lines.len() % 2, 0);
     let mut records: Vec<Record> = Vec::new();
-    for pair in lines.chunks_exact(2) {
+    for pair in lines.as_chunks::<2>().0 {
         let code = pair[0].trim().parse().unwrap();
         if code == 0 || records.is_empty() {
             records.push(Vec::new());
@@ -75,11 +75,11 @@ fn source(multiline: bool) -> Vec<u8> {
             value.embedded_mtext =
                 Some(Box::new(MText::with_value("Instance\\Ptwo", Vector3::ZERO)));
         }
-        doc.add_entity(EntityType::AttributeDefinition(definition))
+        doc.add_entity(EntityType::AttributeDefinition(Box::new(definition)))
             .unwrap();
         insert.attributes.push(value);
     }
-    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    doc.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     let mut output = String::new();
     for mut record in records(&DxfWriter::new(&doc).write_to_vec().unwrap()) {
         if let Some((kind, tag)) = attribute(&record) {
@@ -174,7 +174,7 @@ fn attributes_created_from_definitions_inherit_thickness() {
     let definitions: Vec<_> = doc
         .entities()
         .filter_map(|entity| match entity {
-            EntityType::AttributeDefinition(value) => Some(value.clone()),
+            EntityType::AttributeDefinition(value) => Some(value.as_ref().clone()),
             _ => None,
         })
         .collect();

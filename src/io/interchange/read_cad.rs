@@ -23,7 +23,7 @@ use super::{
 /// `$INSUNITS` code for a metres-per-unit value, if there is one.
 pub fn insunits_code(metres_per_unit: f64) -> Option<i16> {
     (1..=24).find(|&code| {
-        insunits_metres(code).map_or(false, |(m, _)| (m / metres_per_unit - 1.0).abs() < 1e-9)
+        insunits_metres(code).is_some_and(|(m, _)| (m / metres_per_unit - 1.0).abs() < 1e-9)
     })
 }
 

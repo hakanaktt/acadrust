@@ -94,9 +94,9 @@ fn a_3d_polyline_vertex_costs_the_dwg_read_peak_no_more_than_a_2d_one() {
         for point in points {
             polyline.add_vertex(Vertex2D::new(point));
         }
-        EntityType::Polyline2D(polyline)
+        EntityType::Polyline2D(Box::new(polyline))
     });
-    let peak_3d = read_peak(|points| EntityType::Polyline3D(Polyline3D::from_points(points)));
+    let peak_3d = read_peak(|points| EntityType::Polyline3D(Box::new(Polyline3D::from_points(points))));
     let extra_per_vertex = (peak_3d - peak_2d) / (POLYLINES * VERTICES) as isize;
     let entity_record = size_of::<EntityCommon>() as isize;
     assert!(

@@ -150,7 +150,7 @@ fn rename_layer_reaches_the_attributes_of_a_block_reference() {
     let mut attribute = acadrust::entities::AttributeEntity::default();
     attribute.common.layer = "A".into();
     insert.attributes.push(attribute);
-    let handle = document.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     document.rename_layer("A", "B").unwrap();
     let Some(EntityType::Insert(insert)) = document.get_entity(handle) else {
         panic!("insert")
@@ -168,7 +168,7 @@ fn rename_layer_reaches_the_extended_data_of_an_attribute() {
     record.add_value(XDataValue::LayerName("A".into()));
     attribute.common.extended_data.add_record(record);
     insert.attributes.push(attribute);
-    let handle = document.add_entity(EntityType::Insert(insert)).unwrap();
+    let handle = document.add_entity(EntityType::Insert(Box::new(insert))).unwrap();
     document.rename_layer("A", "B").unwrap();
     let Some(EntityType::Insert(insert)) = document.get_entity(handle) else {
         panic!("insert")

@@ -45,6 +45,10 @@ fn ints(values: impl Iterator<Item = i64>) -> String {
     out
 }
 
+/// A transform decomposed by [`decompose`]: translation, Euler XYZ degrees
+/// and scale.
+type Decomposed = ([f64; 3], [f64; 3], [f64; 3]);
+
 /// `(translation, Euler XYZ degrees, scale)` with `trs_euler_xyz` giving the
 /// matrix back, or `None` for shear and non-finite values.
 pub(super) fn decompose(m: &[f64; 16]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
@@ -88,7 +92,7 @@ pub(super) fn decompose(m: &[f64; 16]) -> Option<([f64; 3], [f64; 3], [f64; 3])>
 #[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
 pub(super) fn to_ascii_fbx(source: &Scene) -> String {
     let scene = source.converted(0.001, UpAxis::Z);
-    let decomposed: Vec<Option<([f64; 3], [f64; 3], [f64; 3])>> =
+    let decomposed: Vec<Option<Decomposed>> =
         scene.nodes.iter().map(|n| decompose(&n.local)).collect();
     let bake = decomposed.iter().any(Option::is_none);
 
@@ -96,12 +100,10 @@ pub(super) fn to_ascii_fbx(source: &Scene) -> String {
     let mut geometries: Vec<MeshData> = Vec::new();
     let mut model_geometry: Vec<Option<usize>> = vec![None; scene.nodes.len()];
     if bake {
-        let mut instance = 0;
         let baked = scene.baked();
-        for (node, _) in scene.instances() {
+        for (instance, (node, _)) in scene.instances().into_iter().enumerate() {
             model_geometry[node] = Some(geometries.len());
             geometries.push(baked[instance].1.clone());
-            instance += 1;
         }
     } else {
         let mut slot = vec![None; scene.meshes.len()];
@@ -222,7 +224,7 @@ pub(super) fn to_ascii_fbx(source: &Scene) -> String {
                 .material
                 .and_then(|m| used.iter().position(|&u| u == m))
                 .unwrap_or(0) as i64;
-            std::iter::repeat(local).take(grp.triangles.len())
+            std::iter::repeat_n(local, grp.triangles.len())
         });
         let _ = writeln!(
             out,
