@@ -5,7 +5,6 @@
 use std::io::Cursor;
 
 use acadrust::entities::{EntityType, MText};
-use acadrust::tables::AppId;
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
@@ -15,9 +14,7 @@ const APP: &str = "AcadAnnotative";
 /// One MTEXT with the marker `AnnotativeData { 1 <flag> }`.
 fn document(version: DxfVersion, flag: i16) -> CadDocument {
     let mut document = CadDocument::with_version(version);
-    let mut app = AppId::new(APP);
-    app.handle = document.allocate_handle();
-    document.app_ids.add(app).expect("add application");
+    assert!(document.app_ids.get(APP).is_some(), "the application");
     let mut text = MText::with_value("Note", Vector3::new(1.0, 2.0, 0.0));
     let mut marker = ExtendedDataRecord::new(APP);
     for value in [
