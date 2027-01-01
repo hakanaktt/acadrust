@@ -1792,6 +1792,44 @@ fn attribute_on_green(attribute: crate::entities::AttributeEntity, color: Color)
 }
 
 #[test]
+fn a_multiline_attribute_breaks_its_lines_as_its_mtext_does() {
+    let mut mtext = MText::with_value("AB\\PC", Vector3::new(3.0, 7.0, 0.0));
+    mtext.height = CODE_TEXT_HEIGHT;
+    mtext.rotation = 0.5;
+    let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), "AB\\PC".to_string());
+    attribute.height = CODE_TEXT_HEIGHT;
+    attribute.is_multiline = true;
+    attribute.embedded_mtext = Some(Box::new(mtext.clone()));
+    let drawn: Vec<Vec<Vector3>> = attribute_on_green(attribute, Color::ByLayer)
+        .strokes
+        .iter()
+        .map(|stroke| stroke.points.clone())
+        .collect();
+    let expected = label_strokes(EntityType::MText(Box::new(mtext)));
+    assert!(!expected.is_empty(), "the MTEXT draws");
+    assert_same_strokes("AB\\PC", &drawn, &expected);
+}
+
+#[test]
+fn a_multiline_attribute_takes_its_own_look_not_its_mtexts() {
+    let mut mtext = MText::with_value("AB\\PC", Vector3::ZERO);
+    mtext.height = CODE_TEXT_HEIGHT;
+    mtext.common.color = Color::BLUE;
+    let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), "AB\\PC".to_string());
+    attribute.height = CODE_TEXT_HEIGHT;
+    attribute.is_multiline = true;
+    attribute.common.handle = Handle::new(0xABC);
+    attribute.common.color = Color::RED;
+    attribute.embedded_mtext = Some(Box::new(mtext));
+    let scene = attribute_on_green(attribute, Color::ByLayer);
+    assert!(!scene.strokes.is_empty(), "the attribute draws");
+    for stroke in &scene.strokes {
+        assert_eq!(stroke.style.rgb, [255, 0, 0]);
+        assert_eq!(stroke.source.handle, Handle::new(0xABC));
+    }
+}
+
+#[test]
 fn a_byblock_or_layer_zero_attribute_takes_the_look_of_its_insert() {
     // ByBlock takes the insert's colour; ByLayer on layer 0, the colour of the insert's layer.
     for (color, insert, rgb) in [
