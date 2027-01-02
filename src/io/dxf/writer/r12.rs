@@ -1066,6 +1066,27 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                     self.write_entity(&part, paper, depth + 1)?;
                 }
             }
+            // the block of a table holds its picture, turned with it
+            EntityType::Table(t) => {
+                let name = t
+                    .block_record_handle
+                    .and_then(|h| self.doc.block_records.iter().find(|r| r.handle == h))
+                    .map_or(t.block_name.as_str(), |r| r.name.as_str());
+                let drawn = self
+                    .doc
+                    .block_records
+                    .get(name)
+                    .is_some_and(|r| !r.entity_handles.is_empty());
+                if drawn {
+                    let mut insert = Insert::new(name, t.insertion_point);
+                    insert.normal = t.normal;
+                    insert.common = t.common.clone();
+                    return self.write_insert(&insert, paper);
+                }
+                for part in e.explode() {
+                    self.write_entity(&part, paper, depth + 1)?;
+                }
+            }
             // structural records are produced by this writer itself
             EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => {}
             _ => return self.write_exploded(e, paper, depth),
