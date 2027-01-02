@@ -4233,7 +4233,7 @@ mod tests {
         let mut expected = doc.classes.clone();
         expected.retain_legacy_dwg_classes();
         assert_eq!(decoded.classes.len(), expected.len());
-        assert_eq!(decoded.objects.len(), 14); // includes AcDbVariableDictionary (#408)
+        assert_eq!(decoded.objects.len(), 18); // includes AcDbVariableDictionary (#408) and the styles of tables and multileaders
     }
 
     #[test]
