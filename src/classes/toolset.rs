@@ -124,7 +124,7 @@ fn by_cpp(cpp: &str) -> Option<Toolset> {
         Some(Toolset::Aec)
     } else if upper_after("AcPp") {
         Some(Toolset::Plant)
-    } else if upper_after("AcMap") || upper_after("CIrd") {
+    } else if upper_after("AcMap") || upper_after("CIrd") || upper_after("CAde") {
         Some(Toolset::Map)
     } else if upper_after("Acm")
         || upper_after("AcAm")
@@ -223,7 +223,7 @@ fn by_application(application: &str) -> Option<Toolset> {
         Some(Toolset::Arch)
     } else if lower.starts_with("aec") || lower.starts_with("lan_aec") {
         Some(Toolset::Aec)
-    } else if lower.starts_with("acmap") || lower == "ird" {
+    } else if lower.starts_with("acmap") || lower == "ird" || lower == "ade_arx" {
         Some(Toolset::Map)
     } else if lower.starts_with("acpp") {
         Some(Toolset::Plant)
@@ -501,7 +501,7 @@ pub(crate) fn open_entity(
 }
 
 /// [`open_entity`] with the encoding that texts before AC1021 are in.
-#[cfg(any(feature = "aec", feature = "raster"))]
+#[cfg(any(feature = "_records", feature = "raster"))]
 pub(crate) fn open_entity_encoded(
     data: &ToolsetEntity,
     encoding: crate::io::dxf::code_page::LegacyEncoding,
@@ -533,7 +533,7 @@ pub(crate) fn open_object(
 }
 
 /// [`open_object`] with the encoding that texts before AC1021 are in.
-#[cfg(any(feature = "aec", feature = "raster"))]
+#[cfg(any(feature = "_records", feature = "raster"))]
 pub(crate) fn open_object_encoded(
     object: &ToolsetObject,
     encoding: crate::io::dxf::code_page::LegacyEncoding,
@@ -580,6 +580,7 @@ mod tests {
             ("AECIDBEMBEDDEDRASTERIMAGE", "AeciDbEmbeddedRasterImage", "AECIIB", Some(Toolset::Raster)),
             ("ACPPPIPE", "AcPpDb3dPipe", "", Some(Toolset::Plant)),
             ("DMMAP", "AcMapDMMap", "AcMapDisplayManagement", Some(Toolset::Map)),
+            ("IDX_HDR_DXF_NAME", "CAdeIndexHeader", "ADE_ARX", Some(Toolset::Map)),
             ("ACMSTANDARDISO", "AcmStandardISO", "\"AcmSymBB", Some(Toolset::Mechanical)),
             ("AM_DRAWING_MGR", "AcDmDwgMgr", "AcMechDwgViewMgmt", Some(Toolset::Mechanical)),
             ("ADAPPL", "AcAdAppl", "DesignerServices", Some(Toolset::Mechanical)),

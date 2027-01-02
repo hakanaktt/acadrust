@@ -205,13 +205,24 @@ const ARCH_LAYERS: &[ArchLayer] = &[
 /// The layer `name`, added with its standard colour and weight when the
 /// drawing does not have it.
 pub(super) fn ensure_layer(document: &mut CadDocument, name: &str) -> Result<(String, Handle), DxfError> {
+    let known = ARCH_LAYERS.iter().find(|layer| layer.name == name);
+    ensure_layer_as(document, name, known.map(|known| (known.color, known.line_weight)))
+}
+
+/// The layer `name`, added with a colour and weight when the drawing does not
+/// have it.
+pub(in crate::classes) fn ensure_layer_as(
+    document: &mut CadDocument,
+    name: &str,
+    look: Option<(i16, i16)>,
+) -> Result<(String, Handle), DxfError> {
     if let Some(layer) = document.layers.get(name) {
         return Ok((layer.name.clone(), layer.handle));
     }
     let mut layer = Layer::new(name);
-    if let Some(known) = ARCH_LAYERS.iter().find(|layer| layer.name == name) {
-        layer.color = Color::from_index(known.color);
-        layer.line_weight = LineWeight::from_value(known.line_weight);
+    if let Some((color, line_weight)) = look {
+        layer.color = Color::from_index(color);
+        layer.line_weight = LineWeight::from_value(line_weight);
     }
     layer.set_handle(document.allocate_handle());
     let handle = layer.handle;

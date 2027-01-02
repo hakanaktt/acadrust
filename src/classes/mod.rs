@@ -2,9 +2,12 @@
 //!
 //! `aec` is the shared AEC platform model used by Architecture, MEP, and
 //! Civil (`aec::arch` holds Architecture entities and editors; `aec::civil`
-//! holds the Civil 3D catalog, decoders, and constructors).
-//! `map3d` names the map toolset display-management objects.
+//! holds the Civil 3D catalog, decoders, and constructors; `aec::mep` reads
+//! and moves MEP objects).
+//! `map3d` reads the objects of the map toolset.
+//! `mechanical` and `plant` read and move the objects of those toolsets.
 //! `raster` reads and writes embedded raster images.
+//! `record` reads and writes every field of a toolset record.
 //! [`toolset`] names the toolset of a registered class; each toolset module
 //! sits behind a cargo feature of the same name.
 
@@ -18,6 +21,14 @@
 pub mod aec;
 #[cfg(feature = "map")]
 pub mod map3d;
+#[cfg(feature = "mechanical")]
+pub mod mechanical;
+#[cfg(any(feature = "mechanical", feature = "mep", feature = "plant"))]
+mod motion;
+#[cfg(feature = "plant")]
+pub mod plant;
+#[cfg(feature = "_records")]
+pub mod record;
 pub mod toolset;
 #[cfg(feature = "raster")]
 pub mod raster;

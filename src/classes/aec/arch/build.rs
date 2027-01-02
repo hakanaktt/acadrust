@@ -12,7 +12,7 @@
 use super::create::ensure_layer;
 use crate::classes::aec::property_set::{ensure_named_dictionary, entry, list, named_dictionary};
 use crate::classes::aec::record::{
-    add_native_entities, add_native_objects, from_text, set_native_record, AecField, AecRecord, AecValue, NewObject,
+    add_native_entities, add_native_objects, from_text, quoted, set_native_record, AecField, AecRecord, AecValue, NewObject,
 };
 use crate::entities::{EntityCommon, EntityType};
 use crate::error::DxfError;
@@ -528,10 +528,6 @@ fn member_style(shape: Handle, material: Handle) -> String {
         r#"(AecsImpMemberStyle "" - 0 [(AecsMemberComponent (AecsMemberNodeComponent @{shape} 1 0 0,0 0 (AecsMemberNodeId 0 0))
         (AecsMemberNodeComponent @0 1 0 0,0 0 (AecsMemberNodeId 1 0)) 1 1 "Unnamed" 0 0 @{material})] 1) {BOUND}"#
     )
-}
-
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// The record of an entity as text.

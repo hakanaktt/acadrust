@@ -28,6 +28,8 @@ pub use build::{
 pub use continuous::{
     continuous_wall_outline, continuous_walls, set_continuous_wall, ContinuousWall,
 };
+#[cfg(any(feature = "mechanical", feature = "mep", feature = "plant"))]
+pub(in crate::classes) use create::ensure_layer_as;
 pub use create::{door, wall, window};
 pub use display::{
     curtain_wall_geometry, grid_geometry, member_geometry, opening_geometry, railing_geometry,

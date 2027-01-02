@@ -1,0 +1,52 @@
+AcDbTable = ?$dwg_version<1024{ ! } insertion:P scale:&AcDbTableScale rotation:D normal:P attribs:B ?attribs=1{ L } block:H C H L ?$dwg_version>=1027{ L }{ B } name:T description:T columns:L [columns column:&AcDbTableColumn ] rows:L [rows row:&AcDbTableRow ] fields:L [fields H ] &AcDbTableCellStyle merges:L [merges L L L L ] style:H S direction:P breaks:L ?breaks!=0{ L L D L L n:L [n P D L ] } ranges:L [ranges P L L ]
+AcDbTableCell = state:L tooltip:T L data:L [data name:T &AcDbTableValue ] linked:L ?linked&1=1{ H L L L } contents:L [contents content:&AcDbTableContent ] &AcDbTableCellStyle style:L geometry:L ?geometry!=0{ L width:D height:D H n:L [n P P D D D D L ] }
+AcDbTableCellStyle = L data:S ?data!=0{ L L background:K L &AcDbTableFormat margins:S ?margins!=0{ D D D D D D } borders:L [borders edge:L ?edge!=0{ L L K L H L D } ] }
+AcDbTableColumn = name:T L data:L [data T &AcDbTableValue ] &AcDbTableCellStyle style:L width:D
+AcDbTableContent = kind:L ?kind=1{ value:&AcDbTableValue } ?kind=2{ field:H } ?kind=4{ block:H } attributes:L [attributes H T L ] formatted:S ?formatted!=0{ &AcDbTableFormat }
+AcDbTableFactor = high:B low:B ?high=1,low=1{ [8 bytes:C ] } ?high=1,low=0{ [6 bytes:C ] } ?high=0,low=1{ [4 bytes:C ] }
+AcDbTableFormat = L L L L T rotation:D scale:D alignment:L colour:K text_style:H text_height:D
+AcDbTableRow = cells:L [cells cell:&AcDbTableCell ] L data:L [data T &AcDbTableValue ] &AcDbTableCellStyle style:L height:D
+AcDbTableScale = uniform:B unit_x:B ?unit_x=0{ [8 x_bytes:C ] } ?uniform=0{ y:&AcDbTableFactor z:&AcDbTableFactor }
+AcDbTableValue = flags:L type:L ?flags&1=0{ ?type=0|type=1{ L } ?type=2{ D } ?type=4|type=8|type=16|type=32|type=512{ size:L [size C ] } ?type=64{ H } } unit:L format:T ?unit!=12{ text:T }
+AcMapDMBaseElement < AcMapDMElement = L
+AcMapDMContainer < AcMapDMItem = version:L children:L name:T [children child:H ] scales:L [scales max_scale:D ] visible:B
+AcMapDMDefaultStyle = version:L L name:T L L
+AcMapDMElement < AcMapDMItem = version:L L name:T T T scales:L [scales max_scale:D ] B sets:L [sets visible:B styles:L [styles style_reference:H ] ]
+AcMapDMGisElement < AcMapDMElement = version:L resource:T B B B B B
+AcMapDMGisGridElement < AcMapDMGisElement = version:L unit:T B xmin:D ymin:D xmax:D ymax:D D D D D
+AcMapDMGisVectorElement < AcMapDMGisElement = version:L B D D B B B B
+AcMapDMGroup < AcMapDMContainer =
+AcMapDMItem = version:L L map:H
+AcMapDMLayerElement < AcMapDMElement = version:L layer:T
+AcMapDMLegend < AcDbTable = version:L
+AcMapDMMap < AcMapDMContainer = version:L legend_title:T T ?version>=6{ T } D D B B B B D scales:L [scales max_scale:D ] B linetype_scale:D B drawn:L [drawn element:H ] scale:D B B B B B B ?version>=6{ has_extents:B ?has_extents=1{ view_min_x:D view_min_y:D view_max_x:D view_max_y:D } } B sun_azimuth:D sun_altitude:D L styles:L [styles style:H ]
+AcMapDMMapManager = maps:L [maps name:T map:H ] L S current:H H
+AcMapDMResourceVersionObject = version:L resource:T major:L minor:L revision:L
+AcMapDMStyleCategory = version:L name:T L
+AcMapDMStyleLibrary = version:L categories:L [categories category:H ]
+AcMapDMStyleReference = version:L thematic:B style:H map:H
+AcMapDMStylizedEntitiesTable = version:L
+AcMapDMSurrogateStyleSets = version:L name:T scales:L [scales max_scale:D ] B sets:L [sets visible:B styles:L [styles style_reference:H ] ] L
+AcMapDMThematicStyle = version:L L name:T L expression:T T T method:T T palette:T T T L B L L L rows:L table:H
+AcMapDMThematicTable = version:L T columns:L rows:L [columns column:T L ] [columns [rows item:H ] ] L
+AcMapDMThematicTableItemColor = version:L colour:K
+AcMapDMThematicTableItemDataValue = version:L value:D text:T
+AcMapDMThematicTableItemLegendText = version:L text:T style:T layer:T height:D colour:K
+AcMapDmEeStylizedDataCache = version:L
+AcMapGisGridSurfaceImageDef = version:L size:Q file:T loaded:B resolution_unit:C pixel_size:Q
+AcMapLegendDbObject < AcMapPrintLayoutElementDbObject = version:L title:T table:H items:L [items item:H ]
+AcMapLegendItemDbObject = version:L text:T element:H shown:B order:L L
+AcMapMapViewportDbObject < AcMapPrintLayoutElementDbObject = version:L H H T [19 D ]
+AcMapMbMapBook = version:L L name:T sheet_set:T T tile_generator:H name_generator:H layout_settings:H model:H B L rows:L columns:L L L tiles:L [tiles tile:&AcMapMbTile ] [rows row_label:T ] [columns column_label:T ]
+AcMapMbTile = version:L id:L name:T guid:T H lower_left:P width:D height:D D D included:B sheets:L [sheets sheet:H ] neighbours:L [neighbours direction:L neighbour:L ]
+AcMapMbTileGeneratorSettingsGrid = version:L L L D D B B D L origin:Q rows:L columns:L layer:T H
+AcMapMbTileNameGeneratorSettingsGrid = version:L L B L L B B D L L D column_start:L column_step:L separator:T
+AcMapMetadataPersistObject = version:L L
+AcMapNorthArrowDbObject < AcMapPrintLayoutElementDbObject = version:L rotation:D insert:H
+AcMapPrintLayoutElementDbObject = version:L viewport:H
+AcMapPrintLayoutElementDbObjectContainer = version:L viewport:H map_viewport:H north_arrow:H legend:H H scale_bars:L [scale_bars scale_bar:H ]
+AcMapResource = id:T name:T kind:T content:T L L uses:L [uses used_kind:T used_id:T ] L
+AcMapResourceManager = version:L resources:L [resources resource:&AcMapResource ]
+AcMapScaleBarDbObject < AcMapPrintLayoutElementDbObject = version:L scale:D division:D unit:L paper_division:D paper_unit:L L unit_name:T insert:H
+AcMapVectorLegendEntity = version:L scale:D element:H B D min:P max:P
+CAdeIndexHeader = date:D L L name:T

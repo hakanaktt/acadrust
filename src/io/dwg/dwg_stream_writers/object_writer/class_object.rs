@@ -1035,7 +1035,25 @@ impl DwgObjectWriter<'_> {
                 self.writer.write_bit_short(value.class_version);
             }
             ClassObjectData::AcMeScope(value) => {
+                for number in value.release {
+                    self.writer.write_byte(number);
+                }
                 self.writer.write_bit_short(value.class_version);
+                self.writer.write_byte(value.kind);
+                for _ in 0..72 {
+                    self.writer.write_bit(false);
+                }
+                let count = value.objects.len() as i32;
+                for number in [count, value.capacity.max(count), 0] {
+                    self.writer.write_bit_long(number);
+                }
+                for object in &value.objects {
+                    self.writer.write_byte(0);
+                    self.writer.write_handle(DwgReferenceType::HardOwnership, object.value());
+                }
+                for at in 0..13 {
+                    self.writer.write_bit_long(if at == 6 { value.state } else { 0 });
+                }
             }
             ClassObjectData::AcMeStateManager(value) => {
                 self.writer.write_bit_short(value.class_version);
