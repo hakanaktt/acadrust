@@ -7,7 +7,7 @@
 //! references; anything else is an error and the record stays as stored.
 //!
 //! The layouts are in the `records.txt` of each toolset family (the AEC
-//! platform with Arch and MEP, Mechanical, Plant), one class level per line:
+//! platform with Arch, MEP, Mechanical, Plant), one class level per line:
 //! `Class ids < Base = fields`. A level starts with the fields of its base.
 //!
 //! | Notation | Meaning |
@@ -763,17 +763,24 @@ const TABLES: usize =
 /// The layouts of each toolset family. No class is in two of them.
 static LAYOUTS: [LazyLock<Layouts>; TABLES] = [
     #[cfg(feature = "aec")]
-    LazyLock::new(|| Layouts::parse(include_str!("aec/records.txt"))),
+    LazyLock::new(|| {
+        Layouts::parse(&[
+            include_str!("aec/records.txt"),
+            #[cfg(feature = "mep")]
+            include_str!("aec/mep/records.txt"),
+        ])
+    }),
     #[cfg(feature = "mechanical")]
-    LazyLock::new(|| Layouts::parse(include_str!("mechanical/records.txt"))),
+    LazyLock::new(|| Layouts::parse(&[include_str!("mechanical/records.txt")])),
     #[cfg(feature = "plant")]
-    LazyLock::new(|| Layouts::parse(include_str!("plant/records.txt"))),
+    LazyLock::new(|| Layouts::parse(&[include_str!("plant/records.txt")])),
 ];
 
 impl Layouts {
-    fn parse(text: &'static str) -> Layouts {
+    /// The table of one family, which may be in several texts.
+    fn parse(texts: &[&'static str]) -> Layouts {
         let mut layouts = Layouts { levels: BTreeMap::new(), numbers: HashMap::new() };
-        for line in text.lines() {
+        for line in texts.iter().flat_map(|text| text.lines()) {
             let Some((head, fields)) = line.split_once(" =") else { continue };
             let (names, base) = match head.split_once(" < ") {
                 Some((names, base)) => (names, Some(base)),

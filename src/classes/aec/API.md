@@ -15,7 +15,7 @@ same-version saves. The `toolsets` umbrella feature enables all of them.
 | `aec` | — | `classes::aec` | `Aec` | `Toolset::Aec` | Shared AEC platform (`AecBase*`, `AecSchedule*`, `AcAec*`): envelope decoding, field-level records, property sets, multi-view blocks, anchors |
 | `arch` | `aec` | `classes::aec::arch` | `Arch` | `Toolset::Arch` | Architecture & Structure (`AecArchBase*`, `AecStructureBase*`, `AecDACHDb*`, `AecsDb*`): walls, doors, windows, stairs, roofs, slabs, structural members |
 | `civil` | `aec` | `classes::aec::civil` | `Civil` | `Toolset::Civil` | Civil 3D (`AECC_*`, `Aecc*`, `AecCv*`): surfaces, alignments, profiles, corridors, networks, parcels, points, grading, stormwater, labels, styles, `.pkt`, part catalogs |
-| `mep` | `aec` | `classes::aec` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps |
+| `mep` | `aec` | `classes::aec::mep` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps |
 | `mechanical` | — | `classes::mechanical` | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`): field-level records, read views, moves |
 | `plant` | — | `classes::plant` | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`): field-level records, read views, moves |
 | `map` | — | `classes::map3d` | `Map` | `Toolset::Map` | Map 3D (`AcMap*`, `CIrd*`): display-management & feature-source class catalog |
@@ -361,8 +361,15 @@ stored as `ExtendedEntityData::Mep(ToolsetEntity)` /
 support:
 
 - Envelope decoding (`decode()`)
-- Field-level reading/writing via `classes::aec::record` for the MEP display
-  and properties classes listed in `records.txt`
+- Field-level reading/writing via `classes::record` for the classes listed in
+  `records.txt` and `mep/records.txt`: ducts, pipes, conduits, cable trays,
+  their fittings and flexible runs, wires, devices, panels, multi-view parts,
+  schematic pipes, labels, circuits, catalogue geometry, and the styles and
+  definitions behind them
+- Read views made from a record with `of` (`classes::aec::mep::Run`,
+  `FlexRun`, `Fitting`, `FittingShape`, `Wire`, `SchematicPipe`, `Part`,
+  `PartStyle`, `CurveLabel`), and `connectors` and `properties`
+- `classes::aec::mep::transform_record` to move and turn the record of an entity
 - Property sets (`classes::aec::property_set`) and their tags (`classes::aec::property_tag`)
 - Anchor lookup and erase cascade (`entities_anchored_to`)
 - Same-version DWG preservation and DXF proxy round-trip
