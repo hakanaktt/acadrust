@@ -17,7 +17,7 @@ same-version saves. The `toolsets` umbrella feature enables all of them.
 | `civil` | `aec` | `classes::aec::civil` | `Civil` | `Toolset::Civil` | Civil 3D (`AECC_*`, `Aecc*`, `AecCv*`): surfaces, alignments, profiles, corridors, networks, parcels, points, grading, stormwater, labels, styles, `.pkt`, part catalogs |
 | `mep` | `aec` | `classes::aec` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps |
 | `mechanical` | — | `classes::mechanical` | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`): field-level records, read views, moves |
-| `plant` | — | — | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`) — preserved as stored |
+| `plant` | — | `classes::plant` | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`): field-level records, read views, moves |
 | `map` | — | `classes::map3d` | `Map` | `Toolset::Map` | Map 3D (`AcMap*`, `CIrd*`): display-management & feature-source class catalog |
 | `raster` | — | `classes::raster` | `Raster` | `Toolset::Raster` | Raster (`AECIDB*`, `AeciDb*`): embedded raster image entities, definitions, and pixel objects |
 
@@ -377,7 +377,9 @@ These features do not depend on `aec`, but share the same `Toolset` /
   written by field through `classes::record`. `classes::mechanical` has read
   views, made from a record with `of`, and `transform_record`.
 - **`plant`** (`Toolset::Plant`): Plant 3D / piping records (`ACPP*`, `AcPp*`),
-  preserved as stored.
+  read and written by field through `classes::record`. `classes::plant` has
+  read views and `transform_record`. Compare its records with
+  `AecRecord::same_bits`: steel profiles store memory that was never set.
 - **`map`** (`Toolset::Map`, `classes::map3d`): Map 3D display-management and
   feature-source object class catalog (`OBJECT_CLASSES`, `cpp_class_name`).
 - **`raster`** (`Toolset::Raster`, `classes::raster`): Embedded raster image

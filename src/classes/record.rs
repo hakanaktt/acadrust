@@ -7,7 +7,7 @@
 //! references; anything else is an error and the record stays as stored.
 //!
 //! The layouts are in the `records.txt` of each toolset family (the AEC
-//! platform with Arch and MEP, Mechanical), one class level per line:
+//! platform with Arch and MEP, Mechanical, Plant), one class level per line:
 //! `Class ids < Base = fields`. A level starts with the fields of its base.
 //!
 //! | Notation | Meaning |
@@ -283,6 +283,27 @@ impl AecValue {
             AecValue::Optional(object) => object.as_deref(),
             _ => None,
         }
+    }
+}
+
+/// An origin with three axes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Frame {
+    pub origin: Vector3,
+    pub x_axis: Vector3,
+    pub y_axis: Vector3,
+    pub z_axis: Vector3,
+}
+
+impl Frame {
+    /// The frame in the fields of a record.
+    pub fn of(record: &AecRecord) -> Option<Self> {
+        Some(Self {
+            origin: record.point("origin")?,
+            x_axis: record.point("x_axis")?,
+            y_axis: record.point("y_axis")?,
+            z_axis: record.point("z_axis")?,
+        })
     }
 }
 
@@ -736,7 +757,8 @@ struct Layouts {
     numbers: HashMap<i16, &'static str>,
 }
 
-const TABLES: usize = cfg!(feature = "aec") as usize + cfg!(feature = "mechanical") as usize;
+const TABLES: usize =
+    cfg!(feature = "aec") as usize + cfg!(feature = "mechanical") as usize + cfg!(feature = "plant") as usize;
 
 /// The layouts of each toolset family. No class is in two of them.
 static LAYOUTS: [LazyLock<Layouts>; TABLES] = [
@@ -744,6 +766,8 @@ static LAYOUTS: [LazyLock<Layouts>; TABLES] = [
     LazyLock::new(|| Layouts::parse(include_str!("aec/records.txt"))),
     #[cfg(feature = "mechanical")]
     LazyLock::new(|| Layouts::parse(include_str!("mechanical/records.txt"))),
+    #[cfg(feature = "plant")]
+    LazyLock::new(|| Layouts::parse(include_str!("plant/records.txt"))),
 ];
 
 impl Layouts {

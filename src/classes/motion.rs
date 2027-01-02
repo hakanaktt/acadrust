@@ -1,5 +1,10 @@
 //! Moving, turning and uniformly scaling the named fields of a record.
 
+#![cfg_attr(
+    not(all(feature = "mechanical", feature = "plant")),
+    allow(dead_code, reason = "each toolset needs some of these")
+)]
+
 use super::record::{AecRecord, AecValue};
 use crate::types::{Transform, Vector3};
 
@@ -23,6 +28,11 @@ impl<'a> Motion<'a> {
 
     pub fn scales(&self) -> bool {
         self.scale != 1.0
+    }
+
+    /// Whether nothing turns or changes its size.
+    pub fn only_moves(&self) -> bool {
+        [Vector3::UNIT_X, Vector3::UNIT_Y].iter().all(|axis| self.transform.apply_rotation(*axis) == *axis)
     }
 
     pub fn points(&self, record: &mut AecRecord, names: &[&str]) {
