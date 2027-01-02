@@ -39,6 +39,11 @@
 //!   --report             print what was drawn and what was skipped
 //! ```
 //!
+//! The text of a PDF underlay is drawn when the example is built with the
+//! `pdf-underlay` feature as well (`--features gpu,pdf-underlay`): there is
+//! no option for it. Without the feature the paths and pictures of the page
+//! are drawn and `--report` lists the underlay as a fallback.
+//!
 //! Fonts are looked up in the drawing's folder and a `Fonts` folder beside the
 //! drawing (as an eTransmit package has one), then in the `--font-dir`
 //! folders, then in the machine's. A font mapping file (`*.fmp`) beside the

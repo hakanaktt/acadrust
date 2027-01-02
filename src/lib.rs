@@ -33,6 +33,7 @@
 //! | `render` | No | Adds TrueType fonts and image decoding to the display compiler, with no GPU dependency; implies `render-compile`. |
 //! | `gpu` | No | Adds the wgpu draw path (`Renderer`, `render_rgba`); implies `render`. |
 //! | `export` | No | Enables GLB export of 3D solids and meshes (`io::export`); implies `render-compile`. |
+//! | `pdf-underlay` | No | Draws the pages of PDF underlays, text included, through `hayro-interpret`; implies `render`. Needs Rust 1.92; inactive on `wasm32` and under `panic = "abort"`. |
 //! | `aec` | No | Shared AEC platform records, property sets, multi-view blocks, and native record edits (`classes::aec`). |
 //! | `arch` | No | Architecture records, constructors, and edits (`classes::aec::arch`); implies `aec`. |
 //! | `mep` | No | MEP (building systems) records; implies `aec`. |
