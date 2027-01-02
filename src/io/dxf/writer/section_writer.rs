@@ -2111,14 +2111,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(4, &dimstyle.dimapost)?;
         }
         if self.dxf_version <= DxfVersion::AC1014 {
-            if !dimstyle.dimblk_name.is_empty() {
-                self.writer.write_string(5, &dimstyle.dimblk_name)?;
-            }
-            if !dimstyle.dimblk1_name.is_empty() {
-                self.writer.write_string(6, &dimstyle.dimblk1_name)?;
-            }
-            if !dimstyle.dimblk2_name.is_empty() {
-                self.writer.write_string(7, &dimstyle.dimblk2_name)?;
+            for (slot, code) in (0..3).zip(5..) {
+                let name = document.dimension_style_arrow(dimstyle, slot);
+                if !name.is_empty() {
+                    self.writer.write_string(code, name)?;
+                }
             }
         }
 

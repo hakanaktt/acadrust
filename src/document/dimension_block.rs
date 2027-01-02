@@ -96,11 +96,12 @@ impl CadDocument {
         }
         let arrows = if style.dimsah {
             [
-                self.dimension_arrow(style.dimblk1, &style.dimblk1_name)?,
-                self.dimension_arrow(style.dimblk2, &style.dimblk2_name)?,
+                self.dimension_arrow(style.dimblk1, self.dimension_style_arrow(&style, 1))?,
+                self.dimension_arrow(style.dimblk2, self.dimension_style_arrow(&style, 2))?,
             ]
         } else {
-            let arrow = self.dimension_arrow(style.dimblk, &style.dimblk_name)?;
+            let arrow =
+                self.dimension_arrow(style.dimblk, self.dimension_style_arrow(&style, 0))?;
             [arrow.clone(), arrow]
         };
         let mut parts = dimension_block_entities(dim, &style, &arrows, measure)?;

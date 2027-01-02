@@ -32,9 +32,11 @@
 //! class is listed once records of it were read to their last bit.
 //!
 //! No record of these entities was at hand, so their layouts rest on the
-//! published description alone: curtain walls and their units, window
-//! assemblies, railings, roofs, slabs and roof slabs, spaces, zones, column
-//! and ceiling grids, structural members, and mass elements other than boxes.
+//! published description alone: curtain walls and their units, zones, and the
+//! mass elements other than boxes, pyramids, arches, cylinders, extrusions and
+//! revolutions. Bodies that are stored as modeler data (mass elements of free
+//! form, spaces drawn from a body) have no published description and stay as
+//! stored.
 //!
 //! A run of unnamed `B` at the end of a level is a part whose bits are the same
 //! in every record seen, so that its fields cannot be told apart. A record that
@@ -819,6 +821,7 @@ impl<'a> Scope<'a> {
             AecValue::Bit(value) => i32::from(*value),
             AecValue::Byte(value) => i32::from(*value),
             AecValue::Long(value) => *value,
+            AecValue::Reference(handle, _) => i32::from(!handle.is_null()),
             _ => return,
         };
         if !name.is_empty() {

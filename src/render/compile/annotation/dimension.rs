@@ -75,11 +75,11 @@ impl Compiler<'_> {
         };
         if style.dimsah {
             [
-                one(style.dimblk1, &style.dimblk1_name),
-                one(style.dimblk2, &style.dimblk2_name),
+                one(style.dimblk1, doc.dimension_style_arrow(style, 1)),
+                one(style.dimblk2, doc.dimension_style_arrow(style, 2)),
             ]
         } else {
-            let both = one(style.dimblk, &style.dimblk_name);
+            let both = one(style.dimblk, doc.dimension_style_arrow(style, 0));
             [both.clone(), both]
         }
     }

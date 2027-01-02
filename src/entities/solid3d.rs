@@ -464,16 +464,20 @@ impl AcisData {
     /// The data in the format of an older drawing version, see
     /// [`release`](crate::entities::acis::release). `None` when the version
     /// holds it as it is; an error when it holds only an older format that
-    /// this data cannot be converted to.
+    /// this data cannot be converted to. R14 and R2000 take text of release
+    /// 208 at the latest, so binary data is converted for them too.
     #[expect(clippy::result_unit_err, reason = "a dedicated error type would change the signature of this public method")]
     pub fn for_version(&self, version: crate::types::DxfVersion) -> Result<Option<Self>, ()> {
-        let Some(release) = crate::entities::acis::release::release_of(version) else {
+        use crate::types::DxfVersion as V;
+        let text_only = matches!(version, V::AC1012 | V::AC1014 | V::AC1015);
+        let release = crate::entities::acis::release::release_of(version);
+        let Some(release) = release.or(text_only.then_some(208)) else {
             return Ok(None);
         };
         let Some(doc) = self.parse() else {
             return Ok(None);
         };
-        if doc.header.version.major <= release {
+        if doc.header.version.major <= release && !(text_only && self.is_binary) {
             return Ok(None);
         }
         let made = doc.for_release(release).ok_or(())?;
@@ -483,11 +487,14 @@ impl AcisData {
             data.wireframe_isoline_present = false;
             data.acis_empty_bit = true;
         }
-        if self.is_binary {
+        if self.is_binary && !text_only {
             data.sab_data = crate::entities::acis::SabWriter::write(&made);
             data.sat_data.clear();
         } else {
             data.sat_data = made.to_sat_string();
+            data.sab_data.clear();
+            data.is_binary = false;
+            data.version = AcisVersion::Version1; // the ciphered text of a DXF
         }
         Ok(Some(data))
     }
