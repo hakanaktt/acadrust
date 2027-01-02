@@ -254,6 +254,10 @@
 //! R13 or later. Compatibility results describe tested fixtures and CAD-engine
 //! audits rather than a guarantee for every possible drawing.
 
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/hakanaktt/acadrust/main/assets/logo/icon.svg",
+    html_favicon_url = "https://raw.githubusercontent.com/hakanaktt/acadrust/main/assets/logo/favicon.svg"
+)]
 #![expect(missing_docs, reason = "many public items have no doc comment yet")]
 #![warn(rustdoc::missing_crate_level_docs)]
 #![cfg_attr(test, expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does"))]

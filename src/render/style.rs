@@ -60,6 +60,10 @@ pub(crate) struct Frame {
     /// insert resolves to. `None` outside an insert, and for an insert
     /// without a material of its own or of its layer.
     pub material: Option<Handle>,
+    /// The named plot style a nested entity with plot style ByBlock takes:
+    /// the one the insert resolves to. `None` outside an insert, and in a
+    /// compile that is not drawn through a named plot style table.
+    pub plot_style: Option<Arc<str>>,
     /// The rules of the compile, the same in every frame of it.
     pub rules: Arc<DisplayRules>,
 }
@@ -164,6 +168,7 @@ impl Frame {
             opacity: 1.0,
             locked_opacity: 1.0,
             material: None,
+            plot_style: None,
             rules: Arc::default(),
         }
     }
@@ -222,6 +227,12 @@ impl Frame {
             opacity: parent.opacity,
             locked_opacity: parent.locked_opacity,
             material: material_handle(doc, common, parent),
+            plot_style: parent
+                .rules
+                .plot_styles
+                .as_ref()
+                .is_some_and(|table| !table.color_dependent)
+                .then(|| Arc::from(plot_style_name(doc, common, parent))),
             rules: Arc::clone(&parent.rules),
         }
     }
@@ -313,6 +324,95 @@ pub(crate) fn material_paint(
     (rgb.is_some() || opacity < 1.0).then_some(MaterialPaint { rgb, opacity })
 }
 
+/// The entries of the drawing's plot style dictionary (`ACAD_PLOTSTYLENAME`:
+/// a name and the placeholder object that stands for it) and the handle of
+/// its default entry.
+fn plot_style_dictionary(doc: &CadDocument) -> Option<(&[(String, Handle)], Handle)> {
+    use crate::objects::ObjectType;
+    match doc.objects.get(&doc.header.acad_plotstylename_dict_handle)? {
+        ObjectType::DictionaryWithDefault(dictionary) => {
+            Some((&dictionary.entries, dictionary.default_handle))
+        }
+        ObjectType::Dictionary(dictionary) => Some((&dictionary.entries, Handle::NULL)),
+        _ => None,
+    }
+}
+
+/// The name `handle` has in the plot style dictionary of `doc`.
+fn plot_style_key(doc: &CadDocument, handle: Handle) -> Option<&str> {
+    let (entries, _) = plot_style_dictionary(doc)?;
+    entries
+        .iter()
+        .find(|(_, entry)| *entry == handle)
+        .map(|(name, _)| name.as_str())
+}
+
+/// The default entry of the plot style dictionary of `doc`: `Normal`, the
+/// style that changes nothing, in every drawing AutoCAD writes.
+fn default_plot_style(doc: &CadDocument) -> &str {
+    plot_style_dictionary(doc)
+        .and_then(|(_, default)| plot_style_key(doc, default))
+        .unwrap_or("Normal")
+}
+
+/// The name of the plot style of `layer`, a layer of `doc`: the key of its
+/// placeholder in the plot style dictionary, the name the row carries when
+/// it has no handle, else the default.
+pub(crate) fn layer_plot_style<'a>(doc: &'a CadDocument, layer: &'a crate::tables::Layer) -> &'a str {
+    match plot_style_key(doc, layer.plotstyle_handle) {
+        Some(name) => name,
+        None if layer.plotstyle_handle.is_null() && !layer.plot_style.trim().is_empty() => {
+            layer.plot_style.trim()
+        }
+        None => default_plot_style(doc),
+    }
+}
+
+/// `layer`, a row of `doc`, as it is copied into another drawing: with its
+/// plot style by name, since its handle means nothing there.
+pub(crate) fn with_plot_style_by_name(doc: &CadDocument, layer: &crate::tables::Layer) -> crate::tables::Layer {
+    let name = layer_plot_style(doc, layer).to_string();
+    let mut layer = layer.clone();
+    layer.plot_style = name;
+    layer.plotstyle_handle = Handle::NULL;
+    layer
+}
+
+/// The name of the plot style an entity is plotted with in a drawing that
+/// uses named plot styles (`PSTYLEMODE` 0).
+///
+/// An entity names its style by the handle of a placeholder object, whose
+/// key in the plot style dictionary is the name. ByLayer takes the style of
+/// the layer (the insert's layer for layer-0 content of a block), ByBlock
+/// the style the insert resolves to. What names no style, and ByBlock
+/// outside an insert, has the default entry of the dictionary, which is
+/// `Normal`: the style that changes nothing.
+pub(crate) fn plot_style_name<'a>(
+    doc: &'a CadDocument,
+    common: &'a EntityCommon,
+    frame: &'a Frame,
+) -> &'a str {
+    match (common.plotstyle_flags, common.plotstyle_handle) {
+        // ByLayer.
+        (0, _) => match doc.layers.get(effective_layer_ref(&common.layer, frame)) {
+            Some(layer) => layer_plot_style(doc, layer),
+            None => default_plot_style(doc),
+        },
+        // ByBlock: the style of the insert, which only a frame built from
+        // an insert holds.
+        (1, _) => frame
+            .plot_style
+            .as_deref()
+            .unwrap_or_else(|| default_plot_style(doc)),
+        // A style of its own.
+        (3, Some(handle)) => {
+            plot_style_key(doc, handle).unwrap_or_else(|| default_plot_style(doc))
+        }
+        // 2 is the default of the dictionary; so is a handle that is missing.
+        _ => default_plot_style(doc),
+    }
+}
+
 pub(crate) fn resolve_style(
     doc: &CadDocument,
     common: &EntityCommon,
@@ -334,14 +434,15 @@ pub(crate) fn resolve_style(
         color
     };
     // A colour-dependent plot style table gives each colour of the index its
-    // style; a true colour has none.
-    let plot_style = match color {
-        Color::Index(index) => frame
-            .rules
-            .plot_styles
-            .as_ref()
-            .and_then(|table| table.for_aci(index)),
-        _ => None,
+    // style; a true colour has none. A named table gives the object the
+    // style it names, whatever its colour.
+    let plot_style = match frame.rules.plot_styles.as_ref() {
+        Some(table) if table.color_dependent => match color {
+            Color::Index(index) => table.for_aci(index),
+            _ => None,
+        },
+        Some(table) => table.named(plot_style_name(doc, common, frame)),
+        None => None,
     };
     let (aci7, rgb) = match color {
         Color::Index(7) => (true, [255, 255, 255]),
@@ -570,10 +671,10 @@ pub(crate) fn pattern_elements(
         .collect()
 }
 
-/// What a mark calls its style. Shape-file styles have no name, so one is
-/// called by its handle instead.
+/// What a mark calls its style. Shape-file styles have no name, or in a
+/// drawing with xrefs all the same one, so one is called by its handle instead.
 fn style_key(style: &crate::tables::TextStyle) -> String {
-    if style.name.is_empty() {
+    if style.name.is_empty() || style.is_shape_file {
         format!("\u{0}{:X}", style.handle.value())
     } else {
         style.name.clone()

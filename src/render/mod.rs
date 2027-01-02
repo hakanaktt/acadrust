@@ -30,9 +30,11 @@
 //! original single-stroke font. [`Scene::font_substitutions`] says what
 //! stood in. A shape file is never replaced, since its numbers mean
 //! something else in another file. A character an SHX font has no shape for
-//! is drawn as the font's question mark, one a TrueType face lacks by
-//! another face that has it; [`Scene::fallbacks`] lists the text for which
-//! there was none.
+//! is drawn by the fallback font when that has it (as strokes from an SHX
+//! font; as a glyph run of its own from a TrueType face, which needs the
+//! `render` feature), else as the font's question mark; one a TrueType face
+//! lacks by another face that has it. [`Scene::fallbacks`] lists the text
+//! for which there was none.
 //!
 //! The [advance table](#stroke-font-advances) lists every glyph of the
 //! built-in font, the Unicode scalar the renderer uses to select it, and the
@@ -255,6 +257,20 @@ pub struct CompileOptions {
     /// settings of the machine, not of the drawing, so no drawing carries
     /// them. `None`, the default, and a fallback that is not found either,
     /// leave the built-in stroke font to stand in.
+    ///
+    /// It also draws single characters: one that no SHX font of a text
+    /// style has a shape for (nor its big font) is taken from this font
+    /// when it has the character, in its place in the string, instead of
+    /// the SHX font's question mark. From an SHX fallback font the
+    /// character is strokes, scaled to the style's capitals; from a
+    /// TrueType one it is a [`GlyphRun`] of its own among the strokes, at
+    /// the capitals' height, with the `render` feature only (without it a
+    /// glyph cannot be measured and the question mark stays). The text is
+    /// measured with what is drawn, and [`Scene::font_substitutions`] lists
+    /// this font under the name of the SHX font it drew characters of. A
+    /// character this font lacks as well keeps the question mark and its
+    /// text is listed in [`Scene::fallbacks`]; so does text that runs down
+    /// the page.
     pub fallback_font: Option<String>,
     /// Hatch patterns of pattern files ([`parse_hatch_patterns`]), for a
     /// HATCH stored with the name of its pattern and without its lines. A
@@ -497,9 +513,26 @@ pub struct CompileOptions {
     /// A colour-dependent table gives each of the 255 colours of the index a
     /// plot colour, a lineweight and a screening; an object with a true
     /// colour is not mapped, as in AutoCAD. Screening blends the colour
-    /// toward white. Styles of a named table (`.stb`) are read but not
-    /// applied: the compiler does not resolve the plot style names of
-    /// entities and layers.
+    /// toward white.
+    ///
+    /// A named table (`.stb`) is applied in a drawing with named plot
+    /// styles (`PSTYLEMODE` 0,
+    /// [`HeaderVariables::plotstyle_mode`](crate::document::HeaderVariables::plotstyle_mode)
+    /// `false`): each object takes the style it names, whatever its colour,
+    /// a true colour included. The name is the key the object's plot style
+    /// placeholder has in the drawing's `ACAD_PLOTSTYLENAME` dictionary;
+    /// ByLayer takes the style of the layer (the insert's layer for layer-0
+    /// content of a block), ByBlock the style its insert resolves to, and
+    /// what names no style has the dictionary's default, `Normal`, which
+    /// changes nothing. A name the table does not hold changes nothing
+    /// either. Inside an external reference the names come from the
+    /// referenced drawing's own dictionary, and the layers the host gives
+    /// it (the insert's layer, and the host's rows of xref layers under
+    /// `VISRETAIN`) keep the styles the host names. A viewport's plot style
+    /// override of a layer is not applied, and a style name outside ASCII
+    /// is not matched when the table was written in a local code page.
+    /// A named table on a layout of a drawing with colour-dependent plot
+    /// styles is not applied and is reported in [`Scene::skipped`].
     pub plot_style_tables: Vec<(String, std::sync::Arc<[u8]>)>,
     /// Compile a layout as it plots rather than as it is shown: the plot
     /// style table is applied when the page setup plots with plot styles

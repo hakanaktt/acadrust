@@ -1,4 +1,9 @@
-# acadrust
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/hakanaktt/acadrust/main/assets/logo/acadrust-dark.svg">
+    <img src="https://raw.githubusercontent.com/hakanaktt/acadrust/main/assets/logo/acadrust.svg" alt="acadrust" width="420">
+  </picture>
+</h1>
 
 [![CI](https://github.com/hakanaktt/acadrust/actions/workflows/ci.yml/badge.svg)](https://github.com/hakanaktt/acadrust/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/acadrust.svg)](https://crates.io/crates/acadrust)
@@ -379,7 +384,11 @@ files are never replaced. `Scene::fonts` holds the bytes of every TrueType
 face the glyph runs use, shared and not copied: the wgpu renderer parses
 them from there and opens no font file itself. A character a face lacks is
 drawn from the nearest face that has it: the same family, then one with the
-same advances, then one of the same kind.
+same advances, then one of the same kind. A character an SHX font lacks is
+drawn by the fallback font when that has it, in its place in the string: as
+strokes from an SHX font, as a glyph run of its own from a TrueType face
+(with the `render` feature); else it is the font's question mark and the
+text is listed in `Scene::fallbacks`.
 
 A scene is what AutoCAD shows, not only what the entities store: faces take
 the colour of their material in the visual styles that display materials
@@ -388,7 +397,8 @@ scale under `MSLTSCALE` and a layout's viewports under its own `PSLTSCALE`;
 the lineweight Default is `CompileOptions::default_lineweight_mm`
 (`LWDEFAULT`); a layout that was never opened gets AutoCAD's default sheet
 and viewport (`unopened_layout_sheet`, `unopened_layout_viewport`); a layout
-that displays plot styles is drawn through its `.ctb` table
+that displays plot styles is drawn through its `.ctb` table, or, in a
+drawing with named plot styles, through its `.stb` table
 (`plot_style_tables`, `render::parse_plot_style_table`; `plot_preview` shows
 a layout as it plots); and a drawing with a geographic location shows its
 marker (`geo_marker`).

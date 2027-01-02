@@ -60,7 +60,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         super::DisplaySpace::Layout(name) if sheet => super::paper::find_layout(doc, name),
         _ => None,
     };
-    let (rules, missing_table) = display_rules(options, sheet_layout);
+    let (rules, missing_table) = display_rules(doc, options, sheet_layout);
     let paper = sheet_layout
         .and_then(|layout| super::paper::sheet_of(doc, layout, options.unopened_layout_sheet));
     let default_viewport = options.unopened_layout_viewport
@@ -109,6 +109,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         fonts: HashMap::new(),
         #[cfg(feature = "render")]
         ttf_fonts: HashMap::new(),
+        shx_stand_in: None,
         gdt_font: None,
         sheet,
         viewports_first,
@@ -199,6 +200,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
 /// and lineweights. The second value names a plot style table that was asked
 /// for and could not be used.
 fn display_rules(
+    doc: &CadDocument,
     options: &CompileOptions,
     layout: Option<&crate::objects::Layout>,
 ) -> (super::style::DisplayRules, Option<String>) {
@@ -231,12 +233,17 @@ fn display_rules(
     );
     match super::plot_style::load(name, &options.plot_style_tables, &resources) {
         Ok(table) => {
-            // The styles of a named table are not found by colour.
-            let unused = (!table.color_dependent).then(|| {
-                format!("plot style table {name} is a named table, which is not applied")
-            });
-            rules.plot_styles = table.color_dependent.then_some(table);
-            (rules, unused)
+            // The styles of a named table are found by the names the
+            // entities and layers of a drawing with named plot styles
+            // (`PSTYLEMODE` 0) carry; a colour-dependent drawing names none.
+            if !table.color_dependent && doc.header.plotstyle_mode {
+                let unused = format!(
+                    "plot style table {name} is a named table, and the drawing uses colour-dependent plot styles"
+                );
+                return (rules, Some(unused));
+            }
+            rules.plot_styles = Some(table);
+            (rules, None)
         }
         Err(reason) => (rules, Some(format!("plot style table {name} {reason}"))),
     }
@@ -467,6 +474,12 @@ struct Compiler<'a> {
     /// it for every character.
     #[cfg(feature = "render")]
     ttf_fonts: HashMap<String, Option<std::sync::Arc<fontdue::Font>>>,
+    /// What draws the characters the SHX fonts of a style lack
+    /// ([`Self::shx_stand_in`]), looked for once a drawing, whose code page
+    /// an SHX fallback font is read in: `Some(None)` when there is no
+    /// fallback font. Kept with [`Self::fonts`] while another drawing is
+    /// walked ([`DocCaches`]).
+    shx_stand_in: Option<Option<std::sync::Arc<ShxStandIn>>>,
     /// `gdt.shx`, looked for among the caller's fonts when the first feature
     /// control frame is drawn: `Some(None)` when it is not there and the
     /// built-in symbols stand in.
@@ -958,6 +971,9 @@ struct DocCaches<'a> {
     sort_tables: Option<HashMap<Handle, &'a crate::objects::SortEntitiesTable>>,
     /// Keyed by text style name, which only means something in its drawing.
     fonts: HashMap<String, Option<FaceFont>>,
+    /// The fallback font as the stand-in of single characters, an SHX one
+    /// read in the code page of its drawing.
+    shx_stand_in: Option<Option<std::sync::Arc<ShxStandIn>>>,
     /// Block names, of this drawing, being drawn.
     stack: HashSet<String>,
 }
@@ -968,8 +984,86 @@ enum FaceFont {
 }
 
 enum PreparedLabel {
-    Strokes(Vec<Vec<Vector3>>),
+    /// SHX strokes, and the TrueType face the slots of its stand-ins are
+    /// drawn in.
+    Strokes(super::text_draw::Placed, Option<TtfRef>),
     TrueType(TtfRef),
+}
+
+/// What draws a character the SHX fonts of a style lack: the fallback font
+/// ([`CompileOptions::fallback_font`]). A TrueType face stands in only where
+/// its glyphs can be measured, with the `render` feature.
+enum ShxStandIn {
+    /// A TrueType face, with its capitals' share of the em.
+    #[cfg(feature = "render")]
+    TrueType {
+        face: TtfRef,
+        font: std::sync::Arc<fontdue::Font>,
+        cap_ratio: f64,
+    },
+    /// Another SHX font.
+    Shape(super::shx::ShapeFont),
+}
+
+impl ShxStandIn {
+    /// The stand-in for `ch` in a font whose capitals are `above` units
+    /// high, when the fallback font has the character. A TrueType glyph
+    /// takes the room its advance takes at the style's capital height.
+    fn of(&self, ch: char, above: f64) -> Option<super::shx::StandIn> {
+        match self {
+            #[cfg(feature = "render")]
+            ShxStandIn::TrueType {
+                font, cap_ratio, ..
+            } => (font.lookup_glyph_index(ch) != 0).then(|| {
+                let glyph = font.metrics(ch, 1000.0);
+                let unit = above / (1000.0 * cap_ratio);
+                let bounds = glyph.bounds;
+                super::shx::StandIn {
+                    chains: Vec::new(),
+                    ink: (bounds.width > 0.0 && bounds.height > 0.0).then(|| {
+                        [
+                            f64::from(bounds.xmin) * unit,
+                            f64::from(bounds.ymin) * unit,
+                            f64::from(bounds.xmin + bounds.width) * unit,
+                            f64::from(bounds.ymin + bounds.height) * unit,
+                        ]
+                    }),
+                    advance: f64::from(glyph.advance_width) * unit,
+                }
+            }),
+            ShxStandIn::Shape(other) => other.has_char(ch).then(|| {
+                let (chains, advance) = other.glyph_for_char(ch);
+                let scale = above / other.above();
+                super::shx::StandIn {
+                    chains: chains
+                        .into_iter()
+                        .map(|chain| chain.into_iter().map(|point| point * scale).collect())
+                        .collect(),
+                    ink: None,
+                    advance: advance * scale,
+                }
+            }),
+        }
+    }
+
+    /// The TrueType face that fills the slots of a placed label.
+    fn face(&self) -> Option<&TtfRef> {
+        match self {
+            #[cfg(feature = "render")]
+            ShxStandIn::TrueType { face, .. } => Some(face),
+            ShxStandIn::Shape(_) => None,
+        }
+    }
+
+    /// What [`Scene::font_substitutions`](super::Scene::font_substitutions)
+    /// calls the font: the name of a TrueType face, the file of an SHX font.
+    fn name(&self) -> &str {
+        match self {
+            #[cfg(feature = "render")]
+            ShxStandIn::TrueType { face, .. } => &face.name,
+            ShxStandIn::Shape(font) => font.file(),
+        }
+    }
 }
 
 /// The file name of a font as a style saved it, in lower case: `\` and `/`
@@ -1008,6 +1102,7 @@ impl<'a> Compiler<'a> {
         let saved = DocCaches {
             sort_tables: Some(std::mem::replace(&mut self.sort_tables, sort_tables)),
             fonts: std::mem::replace(&mut self.fonts, caches.fonts),
+            shx_stand_in: std::mem::replace(&mut self.shx_stand_in, caches.shx_stand_in),
             stack: std::mem::replace(&mut self.stack, caches.stack),
         };
         let previous = (std::mem::replace(&mut self.doc, doc), std::mem::replace(&mut self.doc_id, id));
@@ -1018,6 +1113,7 @@ impl<'a> Compiler<'a> {
         let caches = DocCaches {
             sort_tables: Some(std::mem::replace(&mut self.sort_tables, saved.sort_tables.unwrap_or_default())),
             fonts: std::mem::replace(&mut self.fonts, saved.fonts),
+            shx_stand_in: std::mem::replace(&mut self.shx_stand_in, saved.shx_stand_in),
             stack: std::mem::replace(&mut self.stack, saved.stack),
         };
         self.other_docs.insert(self.doc_id, caches);
@@ -3440,13 +3536,19 @@ impl Compiler<'_> {
         let mut extent = super::mtext_layout::Extent::default();
         let ttf = match self.font_for(key) {
             None => None,
-            Some(FaceFont::Shape(font)) => {
-                let above = font.above();
-                for glyph in font.run(text, false).glyphs {
+            Some(FaceFont::Shape(_)) => {
+                // Measured as it is drawn: a character the fonts lack takes
+                // its stand-in's room ([`Self::shx_run`]).
+                let Some((run, above)) = self.shx_run(key, text) else {
+                    return extent;
+                };
+                for glyph in run.glyphs {
                     extent.advances.push(glyph.advance.x / above);
-                    for point in glyph.chains.iter().flatten() {
-                        extent.top = extent.top.max(point.y / above);
-                        extent.bottom = extent.bottom.min(point.y / above);
+                    let stood = glyph.ink.map(|[_, bottom, _, top]| [bottom, top]);
+                    let ink = glyph.chains.iter().flatten().map(|point| point.y);
+                    for y in ink.chain(stood.into_iter().flatten()) {
+                        extent.top = extent.top.max(y / above);
+                        extent.bottom = extent.bottom.min(y / above);
                     }
                 }
                 return extent;
@@ -3563,15 +3665,17 @@ impl Compiler<'_> {
         let down = self.runs_down(style_name, entity);
         let produced = match self.font_for(style_name) {
             None => None,
-            Some(FaceFont::Shape(font)) => {
-                // A character no font of the style has a shape for draws the
-                // font's question mark, or nothing (CJK text under the
-                // stroke font that stands in for a missing SHX or big font):
-                // reported below so a viewer can tell.
-                lacks_glyphs = label.shape_number.is_none() && font.lacks_glyphs(label.text);
-                Some(PreparedLabel::Strokes(super::text_draw::place_label(
-                    font, label, down,
-                )))
+            Some(FaceFont::Shape(_)) => {
+                // A character no font of the style has a shape for draws
+                // from the fallback font, where it has one; else the font's
+                // question mark, or nothing (CJK text under the stroke font
+                // that stands in for a missing SHX or big font): reported
+                // below so a viewer can tell.
+                let placed = self.place_shx_label(style_name, label, down);
+                if let Some((placed, _)) = &placed {
+                    lacks_glyphs = label.shape_number.is_none() && placed.missing;
+                }
+                placed.map(|(placed, face)| PreparedLabel::Strokes(placed, face))
             }
             Some(FaceFont::TrueType(font)) => Some(PreparedLabel::TrueType(font.clone())),
         };
@@ -3599,14 +3703,65 @@ impl Compiler<'_> {
         apply_face_color(&mut style.rgb, self.visual.face_color);
         let style = self.styles.share(style);
         match produced {
-            PreparedLabel::Strokes(chains) => {
-                for chain in chains {
+            PreparedLabel::Strokes(placed, face) => {
+                for chain in placed.strokes {
                     self.emit_plain(
                         &world(anchor_transform, chain),
                         &[],
                         std::sync::Arc::clone(&style),
                         source.clone(),
                     );
+                }
+                // Each run of TrueType stand-ins is a glyph run of the
+                // fallback font, built as the run of a TrueType label is
+                // below: it starts where the placement put it, on the
+                // label's axes, and carries its slant and mirroring.
+                let Some(face) = face.filter(|_| !placed.slots.is_empty()) else {
+                    return;
+                };
+                self.note_memory_font(&face);
+                let (turn, stretch, grow) = placed.fit;
+                let width_factor = if label.width_factor == 0.0 {
+                    1.0
+                } else {
+                    label.width_factor
+                };
+                let basis = Matrix3::arbitrary_axis(label.normal);
+                let local_x = basis * (Matrix3::rotation_z(turn) * Vector3::UNIT_X);
+                let local_y = basis * (Matrix3::rotation_z(turn) * Vector3::UNIT_Y);
+                let axis_x = glyph_transform.apply_rotation(local_x);
+                let axis_y = glyph_transform.apply_rotation(local_y);
+                let scale_x = axis_x.length().max(1e-9);
+                let scale_y = axis_y.length().max(1e-9);
+                let normal = axis_x.cross(&axis_y);
+                for slot in placed.slots {
+                    let anchor = world(anchor_transform, vec![slot.start]);
+                    self.scene.glyphs.push(super::scene::GlyphRun {
+                        text: slot.text,
+                        anchor: anchor.first().copied().unwrap_or(slot.start),
+                        rotation: 0.0,
+                        height: label.height * grow * scale_y,
+                        width_factor: width_factor * stretch / grow * scale_x / scale_y,
+                        horizontal: 0,
+                        vertical: 0,
+                        normal: if normal.length_squared() > 1e-18 {
+                            normal * (1.0 / normal.length())
+                        } else {
+                            Vector3::UNIT_Z
+                        },
+                        axis_x: axis_x * (1.0 / scale_x),
+                        axis_y: axis_y * (1.0 / scale_y),
+                        oblique: label.oblique,
+                        backward: label.backward,
+                        upside_down: label.upside_down,
+                        font: face.name.clone(),
+                        font_path: face.path.clone(),
+                        rgb: style.rgb,
+                        aci7: style.aci7,
+                        opacity: style.opacity,
+                        source: source.clone(),
+                        order: 0,
+                    });
                 }
             }
             // A run without text shows nothing; a shape number has no
@@ -3998,6 +4153,131 @@ impl Compiler<'_> {
             )),
         };
         Some((found.name, font))
+    }
+
+    /// What draws the characters the SHX fonts of a style lack: the
+    /// fallback font, when it is there. A TrueType fallback font stands in
+    /// with the `render` feature only: without it no glyph can be measured.
+    fn shx_stand_in(&mut self) -> Option<std::sync::Arc<ShxStandIn>> {
+        if let Some(found) = &self.shx_stand_in {
+            return found.clone();
+        }
+        let fallback = self.fallback_font.and_then(|fallback| self.named_font(fallback));
+        let found = match fallback {
+            None => None,
+            Some((_, FaceFont::Shape(font))) => Some(ShxStandIn::Shape(font)),
+            #[cfg(feature = "render")]
+            Some((_, FaceFont::TrueType(face))) => self.truetype_stand_in(face),
+            #[cfg(not(feature = "render"))]
+            Some((_, FaceFont::TrueType(_))) => None,
+        }
+        .map(std::sync::Arc::new);
+        self.shx_stand_in = Some(found.clone());
+        found
+    }
+
+    #[cfg(feature = "render")]
+    fn truetype_stand_in(&mut self, face: TtfRef) -> Option<ShxStandIn> {
+        self.ttf_font(&face)?;
+        let font = self.ttf_fonts.get(&face.name)?.clone()?;
+        let cap_ratio = super::ttf_metrics::cap_ratio(&font);
+        Some(ShxStandIn::TrueType {
+            face,
+            font,
+            cap_ratio,
+        })
+    }
+
+    /// `text` drawn along the baseline with one pen in the SHX font cached
+    /// under `key`, and the height of that font's capitals; `None` when the
+    /// font is not an SHX font. A character the font lacks is what the
+    /// fallback font gives for it ([`Self::shx_stand_in`]), as in the label
+    /// that shows the text ([`Self::place_shx_label`]): whatever measures
+    /// SHX text measures this run.
+    fn shx_run(&mut self, key: &str, text: &str) -> Option<(super::shx::ShapeRun, f64)> {
+        let plain = self.fallback_font.is_none();
+        let Some(FaceFont::Shape(font)) = self.font_for(key) else {
+            return None;
+        };
+        // Without a fallback font nothing stands in: the string is not
+        // searched for what the font lacks.
+        if plain || !font.lacks_glyphs(text) {
+            return Some((font.run(text, false), font.above()));
+        }
+        let stand_in = self.shx_stand_in();
+        let Some(FaceFont::Shape(font)) = self.font_for(key) else {
+            return None;
+        };
+        let above = font.above();
+        let run = font.run_with(text, false, &mut |ch| stand_in.as_deref()?.of(ch, above));
+        Some((run, above))
+    }
+
+    /// `label` placed in the SHX font cached under `style_name`, a character
+    /// the font lacks drawn by the fallback font where it has one, and the
+    /// TrueType face that fills the slots of the placed label; `None` when
+    /// the font is not an SHX font.
+    ///
+    /// A glyph run is set from left to right, so a text in which a TrueType
+    /// stand-in draws a Hebrew letter is turned first, as the text of a
+    /// TrueType label is
+    /// ([`display_order`](super::text_draw::display_order)). The rule: the
+    /// text is turned whole or not at all. It is turned only when such a
+    /// letter is in fact drawn by the stand-in, not when the fallback font
+    /// lacks it too or is an SHX font; once it is, the letters the SHX font
+    /// draws itself are turned with it, since a line half in the order it
+    /// is read and half in the order it is shown would put neither where it
+    /// belongs. A text whose Hebrew the SHX fonts draw all of stays as it
+    /// is stored, as before.
+    ///
+    /// A font that drew characters of another is listed in
+    /// [`Scene::font_substitutions`](super::Scene::font_substitutions).
+    fn place_shx_label(
+        &mut self,
+        style_name: &str,
+        label: &super::text_draw::GlyphLabel<'_>,
+        down: bool,
+    ) -> Option<(super::text_draw::Placed, Option<TtfRef>)> {
+        use super::text_draw::{display_order, is_hebrew, place_label_with};
+        let plain = label.shape_number.is_some() || self.fallback_font.is_none();
+        let Some(FaceFont::Shape(font)) = self.font_for(style_name) else {
+            return None;
+        };
+        if plain || !font.lacks_glyphs(label.text) {
+            return Some((place_label_with(font, label, down, &mut |_| None), None));
+        }
+        let stand_in = self.shx_stand_in();
+        let face = stand_in.as_deref().and_then(ShxStandIn::face);
+        let Some(FaceFont::Shape(font)) = self.font_for(style_name) else {
+            return None;
+        };
+        let above = font.above();
+        let turned = face.is_some()
+            && !(down && font.has_vertical_forms())
+            && label.text.chars().any(|ch| {
+                is_hebrew(ch)
+                    && !font.has_char(ch)
+                    && stand_in.as_deref().is_some_and(|other| other.of(ch, above).is_some())
+            });
+        let shown = if turned {
+            display_order(label.text)
+        } else {
+            std::borrow::Cow::Borrowed(label.text)
+        };
+        let label = super::text_draw::GlyphLabel {
+            text: &shown,
+            ..*label
+        };
+        let placed = place_label_with(font, &label, down, &mut |ch| {
+            stand_in.as_deref()?.of(ch, above)
+        });
+        if let (true, Some(other)) = (placed.stood_in, stand_in.as_deref()) {
+            // Under the name of the font that lacked them, as the face that
+            // draws single characters of a TrueType run is listed.
+            let lacking = font.file().to_string();
+            self.note_substitution(&lacking, other.name());
+        }
+        Some((placed, face.cloned()))
     }
 
     /// `font` beside the big font the style names, when that file is there
@@ -4530,14 +4810,17 @@ impl Compiler<'_> {
             FaceFont::Shape(_) => None,
         };
         let Some(font) = ttf else {
-            let Some(FaceFont::Shape(font)) = self.font_for(&text.style) else {
-                return None;
-            };
-            let y = height / font.above();
+            // The ink of what is drawn: a stand-in's, not the question
+            // mark's, for a character the font lacks.
+            let (run, above) = self.shx_run(&text.style, &text.value)?;
+            let y = height / above;
             let x = y * width_factor;
-            for glyph in font.run(&text.value, false).glyphs {
+            for glyph in run.glyphs {
                 for p in glyph.chains.iter().flatten() {
                     add(p.x * x, p.y * y, p.x * x, p.y * y);
+                }
+                if let Some([left, bottom, right, top]) = glyph.ink {
+                    add(left * x, bottom * y, right * x, top * y);
                 }
             }
             return (ink[0] <= ink[2]).then_some(ink);
@@ -4716,9 +4999,12 @@ impl Compiler<'_> {
             return fallback;
         };
         match face {
-            FaceFont::Shape(font) => {
-                font.advance(&text.value) * height / font.above() * width_factor
-            }
+            // With the stand-ins of the characters the font lacks.
+            FaceFont::Shape(_) => self
+                .shx_run(&text.style, &text.value)
+                .map_or(fallback, |(run, above)| {
+                    run.end.x * height / above * width_factor
+                }),
             #[cfg(not(feature = "render"))]
             FaceFont::TrueType(_) => fallback,
             #[cfg(feature = "render")]
@@ -7063,14 +7349,18 @@ impl Compiler<'_> {
                 return;
             };
             match face {
-                FaceFont::Shape(font) => (
-                    font.run(&data.text, false)
-                        .glyphs
-                        .iter()
-                        .map(|glyph| glyph.advance.x)
-                        .collect::<Vec<_>>(),
-                    font.above(),
-                ),
+                // Spaced as each character is drawn: by its stand-in's
+                // advance where the font lacks it.
+                FaceFont::Shape(_) => match self.shx_run(style_name, &data.text) {
+                    Some((run, above)) => (
+                        run.glyphs
+                            .iter()
+                            .map(|glyph| glyph.advance.x)
+                            .collect::<Vec<_>>(),
+                        above,
+                    ),
+                    None => (Vec::new(), 1.0),
+                },
                 FaceFont::TrueType(font) => {
                     #[cfg(feature = "render")]
                     let advances = {
@@ -8260,6 +8550,15 @@ fn quad_triangles(
     (triangles, uvs.to_vec())
 }
 
+/// Where a point of an image's clip boundary lies. The boundary is in the
+/// image's pixels, counted from its top left with the first pixel's middle at
+/// 0: the whole image is -0.5 to size - 0.5.
+fn clip_point_place(image: &crate::entities::RasterImage, pixel: Vector2) -> Vector3 {
+    image.insertion_point
+        + image.u_vector * (pixel.x + 0.5)
+        + image.v_vector * (image.size.y - pixel.y - 0.5)
+}
+
 #[cfg(feature = "render")]
 fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f32; 2]>) {
     let boundary = &image.clip_boundary;
@@ -8277,20 +8576,21 @@ fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f
     };
     let map = |point: Vector2| {
         (
-            image.insertion_point + image.u_vector * point.x + image.v_vector * point.y,
+            clip_point_place(image, point),
             [
-                (point.x / image.size.x.max(1.0)) as f32,
-                1.0 - (point.y / image.size.y.max(1.0)) as f32,
+                ((point.x + 0.5) / image.size.x.max(1.0)) as f32,
+                ((point.y + 0.5) / image.size.y.max(1.0)) as f32,
             ],
         )
     };
     let inverted = boundary.clip_mode == crate::entities::ClipMode::Inside;
     let outer = if inverted {
+        let (right, bottom) = (image.size.x - 0.5, image.size.y - 0.5);
         vec![
-            Vector2::new(0.0, 0.0),
-            Vector2::new(image.size.x, 0.0),
-            Vector2::new(image.size.x, image.size.y),
-            Vector2::new(0.0, image.size.y),
+            Vector2::new(-0.5, -0.5),
+            Vector2::new(right, -0.5),
+            Vector2::new(right, bottom),
+            Vector2::new(-0.5, bottom),
         ]
     } else {
         Vec::new()
@@ -8943,7 +9243,7 @@ fn image_outlines(image: &crate::entities::RasterImage) -> Vec<Vec<Vector3>> {
     if !clipped {
         return vec![image.corners().to_vec()];
     }
-    let place = |x: f64, y: f64| image.insertion_point + image.u_vector * x + image.v_vector * y;
+    let place = |x: f64, y: f64| clip_point_place(image, Vector2::new(x, y));
     let ring: Vec<Vector3> = if boundary.vertices.len() == 2 {
         let (a, b) = (boundary.vertices[0], boundary.vertices[1]);
         vec![place(a.x, a.y), place(b.x, a.y), place(b.x, b.y), place(a.x, b.y)]

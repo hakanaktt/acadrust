@@ -7,30 +7,51 @@ AbsToolsDbDispRepFabrication < AecDbDispRep = v
 AbsToolsDbDispRepHangerModel < AecDbDispRep = v v
 AbsToolsDbDispRepHangerPlan < AecDbDispRep = v v
 AcAecBinRecord = L a:L S [a b:C ]
+Aec2dSectionHatchRegion 148 < AecImpObj = v L L boundary:*AecGeProfile a:L [a H ]
+Aec2dSectionSegmentGroup 149 < AecImpObj = v material:H segments:&AecImpArray &AecImpArray &AecImpArray
 AecAbstractTreeNodeSpace < AecImpObj = v &AecImpArray
 AecAnchorToCurveX 0 < AecImpObj = v offset:D curve_point:S object_point:S
 AecAnchorToCurveY 1 < AecImpObj = v offset:D curve_point:S object_point:S
 AecAnchorToCurveZ 2 < AecImpObj = v offset:D curve_point:S object_point:S
+AecAttribute < AecImpObj = v
+AecAttributeUnknown1 197 < AecAttribute = v L
 AecBaluster 585 < AecRailingVerticalComponent = v
 AecClassificationArray < AecImpObj = v a:L [a b:H ] c:L [c d:H ]
 AecClassificationTree 187 < AecImpTree = v H C
+AecCustomGridNode 7 < AecLayoutNode = v type:S ?type=2{ a:S [a L ] b:L [b D ] }{ L }
 AecCvViewSection < AecDbDispRep = v
+AecDb2dSection < AecDbGeo = v
 AecDb2dSectionStyle < AecDbDictRecord = v
 AecDbAnchor < AecDbObject = v
+AecDbAnchorBubToColumnGrid < AecDbAnchorLeadEntToNode = v
 AecDbAnchorEntToCurve < AecDbAnchorToRef = v
+AecDbAnchorEntToGridAssembly < AecDbAnchorToRef = v
+AecDbAnchorEntToLayoutNode < AecDbAnchorToRef = v
 AecDbAnchorEntToWall < AecDbAnchorEntToCurve = v
 AecDbAnchorExtendedTagToEnt < AecDbAnchorTagToEnt = v
+AecDbAnchorLeadEntToNode < AecDbAnchorEntToLayoutNode = v
 AecDbAnchorOpeningBaseToWall < AecDbAnchorEntToWall = v
+AecDbAnchorRailing < AecDbAnchorToRef = v
+AecDbAnchorRailingToStair < AecDbAnchorRailing = v
 AecDbAnchorTagToEnt < AecDbAnchorToRef = v
 AecDbAnchorToRef < AecDbAnchor = v
+AecDbAnchorWinAssemblyToWall < AecDbAnchorOpeningBaseToWall = v
 AecDbAssocAnchorActionBody = L
+AecDbBdgElevLine < AecDbClipVol = v
+AecDbBdgSectionLine < AecDbClipVol = v
 AecDbBlockRef < AecDbGeo = v
+AecDbBlockRefPath < AecDbObject = v a:L [a b:C ?b=0{ H } ?b=1{ H T } ?b=2{ H H } ?b=3{ H C T H } ]
 AecDbBlockRefPathDictRec < AecDbDictRecord = v
+AecDbCeilingGrid < AecDbLayoutGrid2d = v
 AecDbCellLayoutTool < AecDbLayoutTool = v
 AecDbClassificationDef < AecDbDictRecord = v
 AecDbClassificationSystemDef < AecDbDictRecord = v
 AecDbCleanupGroupDef < AecDbDictRecord = v
+AecDbClipVol < AecDbLayoutTool = v
+AecDbColumnGrid < AecDbLayoutGrid2d = v ?v>60{ B S B B B B B B D D D T B T S S T T T B }
+AecDbCurtainWallLayout < AecDbGridAssembly = v
 AecDbCurtainWallLayoutStyle < AecDbGridAssemblyStyle = v
+AecDbCurtainWallUnit < AecDbGridAssembly = v
 AecDbCurtainWallUnitStyle < AecDbGridAssemblyStyle = v
 AecDbDictRecord < AecDbObject = v
 AecDbDimensionStyle < AecDbDictRecord = v
@@ -314,19 +335,23 @@ AecDbDoorStyle < AecDbDictRecord = v
 AecDbEndcapStyle < AecDbDictRecord = v
 AecDbEntity = v * *
 AecDbGeo < AecDbEntity = v
+AecDbGridAssembly < AecDbCellLayoutTool = v
 AecDbGridAssemblyStyle < AecDbDictRecord = v
 AecDbLayerKeyStyle < AecDbDictRecord = v
+AecDbLayoutGrid2d < AecDbCellLayoutTool = v
 AecDbLayoutTool < AecDbGeo = v
 AecDbListDefinition < AecDbClassificationSystemDef = v
 AecDbListItem < AecDbDictRecord = v
 AecDbMaskBlockDef < AecDbDictRecord = v
 AecDbMaskBlockRef < AecDbBlockRef = v
+AecDbMassElem < AecDbGeo = v
 AecDbMassElemStyle < AecDbDictRecord = v
 AecDbMaterialDef < AecDbDictRecord = v
 AecDbMvBlockDef < AecDbDictRecord = v
 AecDbMvBlockRef < AecDbBlockRef = v
 AecDbMvBlockRefAnnoScaleContextData = S B B scale:H B B B B B B B B B B B B B B B
 AecDbObject = v * *
+AecDbObjectIdNotificationData < AecImpObj = v a:C ?a=0{ target:H } ?a=1{ H T } ?a=2{ H H } ?a=3{ H C T H } b:C ?v>=60,b&4!=0{ T }
 AecDbOpenFiller < AecDbOpeningBase = v
 AecDbOpening < AecDbOpeningBase = v
 AecDbOpeningBase < AecDbGeo = v
@@ -336,13 +361,19 @@ AecDbPolygonStyle < AecDbDictRecord = v
 AecDbProfileDef < AecDbDictRecord = v
 AecDbPropertySet < AecDbDictRecord = v
 AecDbPropertySetDef < AecDbDictRecord = v
+AecDbRailing < AecDbGeo = v
 AecDbRailingStyle < AecDbDictRecord = v
+AecDbRoof < AecDbGeo = v
+AecDbRoofSlab < AecDbSlabBase = v
 AecDbRoofSlabEdgeStyle < AecDbSlabEdgeStyle = v
 AecDbRoofSlabStyle < AecDbSlabStyle = v
 AecDbScheduleDataFormat < AecDbDictRecord = v
 AecDbScheduleTableStyle < AecDbDictRecord = v
+AecDbSlab < AecDbSlabBase = v
+AecDbSlabBase < AecDbGeo = v
 AecDbSlabEdgeStyle < AecDbDictRecord = v
 AecDbSlabStyle < AecDbDictRecord = v
+AecDbSpace < AecDbCellLayoutTool = v
 AecDbSpaceStyle < AecDbDictRecord = v
 AecDbStair < AecDbGeo = v
 AecDbStairStyle < AecDbDictRecord = v
@@ -352,6 +383,7 @@ AecDbStairWinderTypeBalanced < AecDbStairWinderType = v
 AecDbStairWinderTypeManual < AecDbStairWinderType = v
 AecDbStairWinderTypeSinglePoint < AecDbStairWinderType = v
 AecDbStdSizeOpeningList < AecDbDictRecord = v
+AecDbTextNote < AecDbObject = v T
 AecDbVars < AecDbDictRecord = v
 AecDbVarsArchBase < AecDbVars = v S B B B B B B B B D D D D D D D D D D D D D D B S S S D S D S D D D D D B D B B B ?v>=40{ S S D B ?v>40{ C ?v>=50{ B B D T T ?v>=60{ D } } } }
 AecDbVarsDwgSetup < AecDbVars = v B S ?v<40{ S S S S S }{ S } S S P P D D D D S S T S S T L L L S T T T D D D T T H D T ?v>=30{ B B B B S } ?v>=40{ B B S B L L } ?v>40{ ?v<70{ C }{ L } } ?v>=60{ a:S S S S ?a>=7{ T } } ?v>=70{ B }
@@ -360,8 +392,10 @@ AecDbWall < AecDbGeo = v
 AecDbWallModStyle < AecDbDictRecord = v
 AecDbWallStyle < AecDbDictRecord = v
 AecDbWindow < AecDbOpenFiller = v
+AecDbWindowAssembly < AecDbGridAssembly = v
 AecDbWindowAssemblyStyle < AecDbGridAssemblyStyle = v
 AecDbWindowStyle < AecDbDictRecord = v
+AecDbZone < AecDbGeo = v
 AecDbZoneDef < AecDbDictRecord = v
 AecDbZoneStyle < AecDbDictRecord = v
 AecDispComp < AecImpObj = v B B
@@ -370,16 +404,28 @@ AecDispCompHatch 10 < AecDispCompEnt = v S T D D B D B ?v>=40{ D D ?v>=70{ B D D
 AecDisplayThemeCellFormat 190 < AecImpObj = v H D D S S C T
 AecFormulaData < AecImpObj = v
 AecFormulaDataProp 1015 < AecFormulaData = v H H L B
+AecGaCleanup < AecImpObj = v
+AecGaCleanupButt 127 < AecGaCleanup = v D
+AecGaCleanupMitreDouble 128 < AecGaCleanup = v D D Q
+AecGaCleanupMitreSingle 129 < AecGaCleanup = v D D
 AecGaComponentSet 130 < AecImpObj = v S &AecImpArray &AecImpArray &AecImpArray &AecImpArray
 AecGeCompCurve2d 11 < AecImpObj = v S T S a:L [a segment:* ] S closed:B [a straight:B vertex_x:D vertex_y:D ?straight=0{ bulge:D } ] ?closed=0{ end_x:D end_y:D } ?v>=50{ * }
 AecGeCompSegment 522 < AecGeSegment2d = v S
+AecGeCustomGrid 12 < AecGeGridAssemblyDef = v L L L L &AecImpArray &AecImpArray &AecImpArray
+AecGeCustomGridSegment 13 < AecImpObj = v curve:&Aec_OdGeCurve2d S C * v id:L
 AecGeGridAssemblyDef < AecImpObj = v &AecImpArray &AecImpArray &AecImpArray * * * T
+AecGeGridUV < AecImpObj = v x_size:D y_size:D x_bay:D y_bay:D x_start:D x_end:D y_start:D y_end:D x_spacing:S y_spacing:S L &AecImpArray &AecImpArray
+AecGeGridUVRadial 16 < AecGeGridUV = v
+AecGeGridUVRect 17 < AecGeGridUV = v
 AecGeNestedGridDef 21 < AecGeGridAssemblyDef = v S
-AecGeNestedGridDivision < AecImpObj = v S S D D T
+AecGeNestedGridDivision < AecImpObj = v orientation:S S start_offset:D end_offset:D T
+AecGeNestedGridDivisionByBaseHeights 516 < AecGeNestedGridDivision = v D D C
+AecGeNestedGridDivisionByRise 515 < AecGeNestedGridDivision = v D
+AecGeNestedGridDivisionDivideBy 23 < AecGeNestedGridDivision = v cells:S
 AecGeNestedGridDivisionManual 24 < AecGeNestedGridDivision = v &AecImpArray
-AecGeNestedGridDivisionManualEdgeDef 25 < AecImpObj = v S D
-AecGeNestedGridDivisionRepeat 26 < AecGeNestedGridDivision = v D S
-AecGeNestedGridEdgeDef 27 < AecImpObj = v T S S D D D D D D H D H
+AecGeNestedGridDivisionManualEdgeDef 25 < AecImpObj = v from:S offset:D
+AecGeNestedGridDivisionRepeat 26 < AecGeNestedGridDivision = v cell:D S
+AecGeNestedGridEdgeDef 27 < AecImpObj = v T S S width:D depth:D D D D D H D H
 AecGeNestedGridInfillArch 514 < AecGeNestedGridInfillDef = v H D S
 AecGeNestedGridInfillDef < AecImpObj = v T S D S H
 AecGeNgCellAssignment 20 < AecImpObj = v * * S S T
@@ -387,15 +433,34 @@ AecGeNgEdgeAssignment 135 < AecImpObj = v * S S S T
 AecGePolyline2d 30 < AecGeCompCurve2d = v
 AecGeProfile 31 < AecImpObj = v rings:&AecImpArray S ?v>=50{ * }
 AecGeRing 32 < AecGeCompCurve2d = v
+AecGeRoofBody 518 < AecImpObj = v thickness:D normal_to:S profile:* *
+AecGeRoofFace 519 < AecImpObj = v a:L [a P ] S B b:L [b L ] S L
+AecGeRoofLine 520 < AecImpObj = v P P S
+AecGeRoofProfile 517 < AecGeProfile = v
+AecGeRoofSegment 523 < AecGeSegment2d = v L overhang:D a:L L L [a face_height:D ] b:L L L [b face_slope:D ] base_height:D
+AecGeRoofSolution < AecImpObj = v S a:L [a depth:D ]
 AecGeSegment2d 33 < AecImpObj = v S ?v>=40{ C } ?v>=50{ * }
+AecGeSlabEdge 524 < AecGeSegment2d = v index:S edge_style:H angle:D overhang:D orientation:C
+AecGeSlabFace 525 < AecImpObj = v profile:* S S C
+AecGeSlabLoop 513 < AecGeRing = v S S
+AecGridAssemblyCell 35 < AecLayoutCell = v a:S S infill_style:H ?a&2=0{ D D D D }{ * } D D D D ?a&8!=0{ S } b:L [b S ]
+AecGridAssemblyEdge 36 < AecImpObj = v a:S S L &Aec_OdGeCurve2d b:L [b S ] * * ?a&128!=0{ S } ?a&4096!=0{ H }
+AecImp2dSection 138 < AecImpGeo = v style:H section_line:H S ?v>=40{ groups:&AecImpArray *AecGeProfile *Aec2dSectionSegmentGroup &AecImpArray ?v>=60{ T } ?v>=50{ * } }{ &AecImpArray &AecImpArray }
 AecImp2dSectionStyle 139 < AecImpDictRecord = v &AecImpArray &AecImpArray ?v>=50{ C }
 AecImpAnchor 37 < AecImpObj = v
+AecImpAnchorBubToColumnGrid 530 < AecImpAnchorLeadEntToNode = v
 AecImpAnchorEntToCurve 38 < AecImpAnchorToRef = v along:&AecAnchorToCurveX across:&AecAnchorToCurveY above:&AecAnchorToCurveZ opposite:S D D
+AecImpAnchorEntToGridAssembly 39 < AecImpAnchorToRef = v L a:S ?a&64!=0{ D } ?a&32!=0{ D D D D }
+AecImpAnchorEntToLayoutNode < AecImpAnchorToRef = v node:L x_rotation:D y_rotation:D z_rotation:D P P S
 AecImpAnchorEntToWall 527 < AecImpAnchorEntToCurve = v
 AecImpAnchorExtendedTagToEnt 1019 < AecImpAnchorTagToEnt = v P P P P C
+AecImpAnchorLeadEntToNode 43 < AecImpAnchorEntToLayoutNode = v D D D a:L [a Q ]
 AecImpAnchorOpeningBaseToWall 528 < AecImpAnchorEntToWall = v ?v<40{ H H }
+AecImpAnchorRailing < AecImpAnchorToRef = v S
+AecImpAnchorRailingToStair 533 < AecImpAnchorRailing = v S side_offset:D start_offset:D end_offset:D S C
 AecImpAnchorTagToEnt 1000 < AecImpAnchorToRef = v
 AecImpAnchorToRef 44 < AecImpAnchor = v a:L ?a=0{ ?V>=80{ H } } [a ?v>=40{ b:C } ?v<40,L=5004|v>=40,(L=528|L=529|b=0|b=2){ target:H } ?v<40,L!=5004|v>=40,L!=528,L!=529,(b=1|b=3){ target:H } ?v>=40,L!=528,L!=529,b=3{ C } ?v>=40,L!=528,L!=529,(b=1|b=3){ T } ?v>=40,(L=528|L=529|b=2|b=3){ H } S ]
+AecImpAnchorWinAssemblyToWall 529 < AecImpAnchorOpeningBaseToWall = v
 AecImpArray 45 < AecImpObj = v a:L [a item:* ]
 AecImpBlockRef < AecImpGeo = v definition:H x_scale:D y_scale:D z_scale:D
 AecImpBlockRefPathDictRec 147 < AecImpDictRecord = v a:L [a b:H ]
@@ -404,7 +469,10 @@ AecImpCellLayoutTool < AecImpLayoutTool = v
 AecImpClassificationDef 155 < AecImpDictRecord = v
 AecImpClassificationSystemDef 156 < AecImpDictRecord = v ?v>=50{ &AecClassificationTree }{ a:L [a b:H ] } c:S [c T ] C ?v>=50{ S }
 AecImpCleanupGroupDef 536 < AecImpDictRecord = v S
+AecImpClipVol 50 < AecImpLayoutTool = v a:L [a vertices:Q ] b:L [b sectioned:H ] c:L [c subdivisions:D ] start_angle:D end_angle:D start_depth:D end_depth:D height:D lower_extension:D model_extents:S display_set:H ?v>=50{ name:T }
+AecImpCurtainWallLayout 552 < AecImpGridAssembly = v height:D S curve:H a:B ?a=1{ base_line:&Aec_OdGeCurve2d } * *
 AecImpCurtainWallLayoutStyle 539 < AecImpGridAssemblyStyle = v D D D S
+AecImpCurtainWallUnit 553 < AecImpGridAssembly = v width:D height:D
 AecImpCurtainWallUnitStyle 540 < AecImpGridAssemblyStyle = v
 AecImpDictRecord 52 < AecImpObj = v ?v>=2{ description:T } ?v>=50{ *AecClassificationArray C }{ ?v>=40{ a:L [a b:H ] c:L [c d:H ] } }
 AecImpDimensionStyle 5002 < AecImpDictRecord = v L
@@ -416,14 +484,30 @@ AecImpDoorStyle 537 < AecImpDictRecord = v follows_wall:B frame_width:D frame_de
 AecImpEndcapStyle 538 < AecImpDictRecord = v D &AecImpArray a:L L L [a L ]
 AecImpEnt < AecImpObj = v S ?v>=40{ a:C ?a&1=0{ B P P P P } ?v>=50{ *AecClassificationArray } ?a&2!=0{ ! } }
 AecImpGeo < AecImpEnt = v origin:P x_axis:P y_axis:P z_axis:P ?v>=60{ identifier:T } anchor:H
+AecImpGridAssembly < AecImpCellLayoutTool = v a:S style:H L L S &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray ?a&8!=0{ S S * * } ?a&16!=0{ D } ?a&32!=0{ D } ?a&4!=0{ D D D D } * ?a&2!=0{ * } ?v>=40{ &AecImpArray }
 AecImpGridAssemblyStyle 60 < AecImpDictRecord = v * * S S &AecImpArray &AecImpArray &AecImpArray &AecImpArray &AecImpArray
 AecImpLayerKeyStyle 61 < AecImpDictRecord = v T B &AecImpArray a:L [a T T ]
+AecImpLayoutGrid2d 63 < AecImpCellLayoutTool = v grid:* clip:H a:L [a H ]
 AecImpLayoutTool < AecImpGeo = v
 AecImpListDefinition 188 < AecImpClassificationSystemDef = v C
 AecImpMaskBlockDef 66 < AecImpDictRecord = v * H
 AecImpMaskBlockRef 67 < AecImpBlockRef = v
 AecImpMassElem < AecImpBody = v H
-AecImpMassElemBox 72 < AecImpMassElem = v D D D
+AecImpMassElemArch 70 < AecImpMassElem = v width:D depth:D radius:D height:D
+AecImpMassElemBRep 73 < AecImpMassElem = v ?v>=60{ C B } ?v>=40{ ! }{ * }
+AecImpMassElemBarrelVault 71 < AecImpMassElem = v radius:D width:D
+AecImpMassElemBox 72 < AecImpMassElem = v width:D depth:D height:D
+AecImpMassElemCone 74 < AecImpMassElem = v radius:D D height:D
+AecImpMassElemCylinder 75 < AecImpMassElem = v radius:D height:D
+AecImpMassElemDome 76 < AecImpMassElem = v radius:D
+AecImpMassElemDoric 77 < AecImpMassElem = v radius:D height:D
+AecImpMassElemExtrusion 78 < AecImpMassElem = v profile:H width:D depth:D height:D ?v>=40,profile=0{ outline:* }
+AecImpMassElemGable 79 < AecImpMassElem = v width:D depth:D height:D rise:D
+AecImpMassElemIsoc 80 < AecImpMassElem = v width:D depth:D height:D
+AecImpMassElemPyramid 81 < AecImpMassElem = v width:D depth:D height:D
+AecImpMassElemRevolution 82 < AecImpMassElem = v profile:H radius:D height:D ?profile=0{ outline:* }
+AecImpMassElemRightTriangle 83 < AecImpMassElem = v width:D depth:D height:D
+AecImpMassElemSphere 84 < AecImpMassElem = v radius:D
 AecImpMassElemStyle 163 < AecImpDictRecord = v H
 AecImpMaterialDef 164 < AecImpDictRecord = v L
 AecImpMvBlockDef 86 < AecImpDictRecord = v representations:&AecImpArray B H
@@ -439,13 +523,21 @@ AecImpProfileDef 91 < AecImpDictRecord = v profile:* Q C
 AecImpPropertySet 1001 < AecImpDictRecord = v object:H definition:H properties:&AecImpArray
 AecImpPropertySetDef 1002 < AecImpDictRecord = v last_index:L properties:&AecImpArray a:S [a applies_to:T ] S to_styles:B ?v>=50{ *AecClassificationArray C }{ ?v>=40{ b:L [b c:H ] d:L [d e:H ] } }
 AecImpRail 570 < AecImpObj = v H L S D D S S H
+AecImpRailing 561 < AecImpGeo = v handrail_height:D guardrail_height:D bottom_rail_height:D D D path:* handrail:* guardrail:* bottom_rail:* baluster_spacing:D baluster:* D post_spacing:D fixed_post:* dynamic_post:* S shown:L &AecImpArray style:H D D D D bottom_rails:S S D S * D D D D D D D D B B B B B B B B B B ?v>=40{ D S ?v>=50{ * * } }
+AecImpRailingPostDef 587 < AecImpObj = v D S S
 AecImpRailingStyle 544 < AecImpDictRecord = v S D D D S D D D S D D D S D D S * * * * * * D D D D D D D D B B B B B B B B B B ?v>=40{ D S ?v>=50{ * * } }
 AecImpRailingVerticalCompMassing 572 < AecImpRailingVerticalComponent = v *
 AecImpRailingVerticalComponent < AecImpObj = v D D S S D H
+AecImpRoof 562 < AecImpGeo = v solid:* material:H
 AecImpScheduleDataFormat 1003 < AecImpDictRecord = v T T S S S S S B B B B D S T T T ?v>=40{ S S D T } ?v>=50{ &AecUnitType T L }
 AecImpScheduleTableStyle 1501 < AecImpDictRecord = v T B T H ?v<50{ B T H H L } * * * * * * * &AecImpArray a:S [a T ] B ?v>=50{ *AecClassificationArray }{ ?v>=40{ b:L [b c:H ] d:L [d e:H ] } } ?v>=40{ C } ?v>=50{ B }
+AecImpSlab 563 < AecImpGeo = v face:* style:H horizontal_offset:D vertical_offset:D thickness:D pivot:P C &AecImpArray ?v>=50{ &AecImpArray }
 AecImpSlabEdgeStyle 551 < AecImpDictRecord = v H H C D D D D D D H H
 AecImpSlabStyle 550 < AecImpDictRecord = v &AecImpArray ?v>=40,v<50{ H } H H D D D D C ?v>=50{ H }
+AecImpSpace 555 < AecImpCellLayoutTool = v ?v<50{ H } style:H profile:*AecGeProfile height:D ceiling_thickness:D floor_thickness:D height_above_ceiling:D ?v<50{ a:L [a H ] }{ C *AecGeProfile *AecGeProfile *AecGeProfile ?v<60{ b:S } D D D S C S space_name:T H ?v<60,b=2{ e:B ?e=1{ ! } L L f:B ?f=1{ ! } g:B ?g=1{ ! } h:B ?h=1{ ! } } &AecImpArray ?v>=60{ c:L ?c=1{ S } ?c=2{ L L } }{ *AecSpaceSurface *AecSpaceSurface } }
+AecImpSpace2d 723 < AecImpSpaceProfileBased = v
+AecImpSpaceExtrusion 722 < AecImpSpaceProfileBased = v *AecSpaceSurface *AecSpaceSurface
+AecImpSpaceProfileBased < AecImpSpace = v
 AecImpSpaceStyle 542 < AecImpDictRecord = v T L L D D D D D D D D D D D ?v>=40{ H H ?v>=50{ D H D } }
 AecImpStair 566 < AecImpGeo = v calculator:* * style:H D D B B S L components:&AecImpArray ends_on_tread:S S S D S D D D ?v>=40{ H a:L [a turn:D ] S S D &AecImpArray D ?v>=50{ &AecImpArray &AecImpArray * * * } }
 AecImpStairCalculatorData 576 < AecImpObj = v height:D D run:D riser:D tread:D D tread_thickness:D D D D D D D D D nosing:D riser_thickness:D D D L L * has_risers:B has_treads:B D D D ?v>=50{ D }
@@ -463,15 +555,23 @@ AecImpWallLinear 569 < AecImpWall = v length:D
 AecImpWallModStyle 546 < AecImpDictRecord = v *
 AecImpWallStyle 547 < AecImpDictRecord = v H ?v>=40{ H H } H ?v>=40{ H H } components:&AecImpArray S D D D D D B H C ?v>=50{ B B }
 AecImpWindow 559 < AecImpOpenFiller = v style:H ?v>=70{ B S D D D B }
+AecImpWindowAssembly 554 < AecImpGridAssembly = v width:D height:D rise:D
 AecImpWindowAssemblyStyle 541 < AecImpGridAssemblyStyle = v D D D S S H
 AecImpWindowStyle 548 < AecImpDictRecord = v follows_wall:B frame_width:D frame_depth:D sash_width:D sash_depth:D glass_thickness:D window_type:S window_shape:S profile:H ?v>=40{ frame_material:H sash_material:H glass_material:H muntin_material:H ?v>=70{ B B D } }
+AecImpZone 708 < AecImpGeo = v style:H zone_name:T H boundary_offset:D C spaces:&AecImpArray zones:&AecImpArray B B a:L [a T ] ?v>=60{ b:B ?b=1{ outline:&AecGeProfile } }
 AecImpZoneDef 709 < AecImpDictRecord = v &AecZoneDefNode
 AecImpZoneDefNode < AecImpObj = v T T S H a:L [a b:T ] c:L [c d:H ]
 AecImpZoneStyle 711 < AecImpDictRecord = v B B H
 AecIndexSpecifier < AecImpObj = v
 AecIndexSpecifierBoundaryEdge 96 < AecIndexSpecifier = v S
 AecInstanceBasedValue < AecImpObj = v base:D operand:D operator:S of_wall_width:B
+AecInterferenceEntityProfileData < AecDbObjectIdNotificationData = v C &AecGeProfile
 AecLayerKeyDefinition 99 < AecImpObj = v T T T T T ?v>=40{ K }{ S } L B a:L [a T ] ?V>=70{ L }
+AecLayoutCell < AecImpObj = v L
+AecLayoutCurveNode 101 < AecLayoutNode = v at:D
+AecLayoutGrid2dCell 102 < AecLayoutCell = v column:L row:L
+AecLayoutGrid2dNode 103 < AecLayoutCurveNode = v at_y:D
+AecLayoutNode < AecImpObj = v L
 AecMvBlockAttribute 109 < AecImpObj = v prompt:T layer:H ?v>=40{ color:K }{ color:S } linetype:H horizontal:C vertical:C insertion:P alignment:P normal:P D D D height:D width_factor:D text:T style:H B B tag:T B S S D S H
 AecMvBlockDispRepDef 110 < AecImpObj = v representation:H views:&AecImpArray
 AecMvBlockViewDefinition 111 < AecImpObj = v block:H directions:S
@@ -480,6 +580,7 @@ AecOverride < AecImpObj = v
 AecOverrideCanBoundSpaces 196 < AecOverride = v S
 AecOverrideDispProps 114 < AecOverride = v representation:H properties:H
 AecOverrideMask 115 < AecOverride = v H H
+AecOverrideMaterialAssignment 172 < AecOverride = v material:H S L
 AecOverrideScheduleDataLocation 1009 < AecOverride = v P
 AecProperty 1006 < AecImpObj = v index:L kind:S type:S ?type=3|type=19{ value:L } ?type=5{ value:D } ?type=8{ value:T } ?type=11{ value:B } ?type=8204{ c:L [c d:S ?d=3|d=19{ L } ?d=5{ D } ?d=8{ T } ?d=11{ B } ?d=8204{ ! } ] } B ?v>=50{ ?kind=6{ H } &AecUnitType }
 AecPropertyDef 1007 < AecImpObj = v index:L property:T kind:S automatic:B ?automatic!=0{ c:L [c T T L T ] } format:H type:S ?type=3|type=19{ value:L } ?type=5{ value:D } ?type=8{ value:T } ?type=11{ value:B } ?type=8204{ f:L [f g:S ?g=3|g=19{ L } ?g=5{ D } ?g=8{ T } ?g=11{ B } ?g=8204{ ! } ] } B ?v>=50{ &AecUnitType ?kind=6{ H H } T C order:L }
@@ -488,8 +589,11 @@ AecPropertyDefFormula 1011 < AecPropertyDef = v T C a:L [a L ?v>=50{ * }{ H L B 
 AecPropertyDefLocation 1012 < AecPropertyDef = v T H L C
 AecPropertyDefProject 1014 < AecPropertyDef = v L T T C
 AecRailing 582 < AecImpObj = v *
+AecRailingHeightInfo < AecImpObj = v a:L [a D ] b:L [b D ] c:L [c D ] S *
+AecRailingLowerProfile 583 < AecImpObj = v line:* a:L [a D ] b:L [b D ] D base:D c:L [c S ] ?v>=40{ &AecRailingHeightInfo }
 AecRailingPost 586 < AecRailingVerticalComponent = v
 AecRailingVerticalComponent < AecImpObj = v *
+AecRoofComp 588 < AecImpObj = v profile:* solution:&AecGeRoofSolution
 AecScheduleTableCellFormat 1502 < AecImpObj = v H H S D D D S S B ?V>=70{ B }
 AecScheduleTableCellFormatOverride 1503 < AecScheduleTableCellFormat = v S
 AecScheduleTableSorting 1504 < AecImpObj = v H L a:B ?a!=0{ T } b:B ?b!=0{ T } S ?v>=40{ C } ?V>=70{ B B S B D S * B }
@@ -497,9 +601,12 @@ AecScheduleTableStyleColumn 1505 < AecScheduleTableStyleHeaderNode = v H H L T B
 AecScheduleTableStyleHeaderNode < AecImpObj = v ?v>=50{ * }
 AecScheduleTableStyleHeaderTree 1507 < AecImpObj = v &AecScheduleTableStyleHeaderTreeNode
 AecScheduleTableStyleHeaderTreeNode 1508 < AecScheduleTableStyleHeaderNode = v T &AecImpArray
+AecSectionSegment 122 < AecImpObj = v component:S ?v>=40{ from:Q to:Q }{ L L } linework:S ?v>=50{ L }
 AecSlabStyleComp 658 < AecImpObj = v T ?v>=50{ * S H }{ S D D }
 AecSlabStyleCompInstanceBasedValue < AecInstanceBasedValue = v
 AecSlabStyleCompPos 699 < AecImpObj = v &AecSlabStyleCompInstanceBasedValue &AecSlabStyleCompInstanceBasedValue
+AecSpaceSurface 703 < AecGeSegment2d = v D ?v>=60{ &AecSpaceSurfaceData C }{ &AecImpArray T L H D D C H }
+AecSpaceSurfaceData < AecImpObj = v T L H H D &AecImpArray
 AecStairCalculatorData 593 < AecImpObj = v *
 AecStairCalculatorLimits 594 < AecImpObj = v *
 AecStairCompDef < AecImpObj = v S
@@ -512,13 +619,18 @@ AecStairStringerCompDef 596 < AecStairCompDef = v component:T alignment:L offset
 AecStairTurn 636 < AecStairComponent = v
 AecStdSizeOpening 642 < AecImpObj = v D D D D
 AecUnitType < AecImpObj = v a:L [a L L ] S
+AecWallCleanupRadiusOverride 657 < AecWallStyleOverride = v S radius:D
+AecWallCutLine 646 < AecImpObj = v S &AecImpArray
+AecWallCutLineAnchor 647 < AecImpObj = v offset:D vertical_offset:D S S
 AecWallElev 648 < AecImpObj = v D S
 AecWallMergeInfo 649 < AecImpObj = v H
 AecWallModifier 651 < AecImpObj = v S H D D S S * * *
 AecWallStyleComp 652 < AecImpObj = v component:T priority:S position:* ?v>=40{ component_id:S material:H } ?v>=50{ S C }
 AecWallStyleCompPos 653 < AecImpObj = v &AecWallElev &AecWallElev width:&AecInstanceBasedValue offset:&AecInstanceBasedValue
+AecWallStyleOverride < AecImpObj = v
 AecZoneDefNode 713 < AecAbstractTreeNodeSpace = v &AecImpZoneDefNode
-Aec_OdGeCurve2d = a:C ?a=0|a=1{ Q Q } ?a=1{ D D D B ?V>=70{ D } }
+AecZoneInterferenceData < AecInterferenceEntityProfileData = v S
+Aec_OdGeCurve2d = a:C ?a=0|a=1{ start:Q along:Q } ?a=1{ D D D B ?V>=70{ D } }
 AecbDbDispPropsCableTray < AecDbDispProps = v &AecImpArray &AecImpArray &AecImpArray
 AecbDbDispPropsCableTrayHaloedLine < AecDbDispProps = v &AecImpArray &AecImpArray &AecImpArray B B B B B B B B B
 AecbDbDispPropsConduit < AecDbDispProps = v &AecImpArray &AecImpArray &AecImpArray
@@ -654,12 +766,15 @@ AecsDbDispRepMemberPlanDesign < AecsDbDispRepMemberPlan = v
 AecsDbDispRepMemberPlanDetail < AecsDbDispRepMemberPlan = v
 AecsDbDispRepMemberPlanSketch < AecsDbDispRepMemberPlan = v
 AecsDbDispRepMemberProjected < AecsDbDispRepMember = v
+AecsDbMember < AecDbLayoutTool = v
 AecsDbMemberNodeShape < AecDbDictRecord = v
 AecsDbMemberStyle < AecDbDictRecord = v
 AecsDbVarsStructureBase < AecDbVars = v D
+AecsImpMember 20015 < AecImpLayoutTool = v style:H path:&AecGePolyline2d justification:S member_type:S D D D D &AecImpArray C ?v>=50{ &AecImpArray &AecImpArray } ?v>=60{ L }
 AecsImpMemberNodeShape 20016 < AecImpDictRecord = v &AecImpArray
 AecsImpMemberStyle 20017 < AecImpDictRecord = v &AecImpArray L
 AecsMemberComponent 20022 < AecImpObj = v * * L S T D D H
-AecsMemberNodeComponent 20023 < AecImpObj = v H D D Q B *
+AecsMemberNodeComponent 20023 < AecImpObj = v shape:H D D Q B *
 AecsMemberNodeId 20024 < AecImpObj = v S S
 AecsMemberNodeShapeDef 20025 < AecImpObj = v * a:L [a &Aec_OdGeCurve2d ]
+AecsTrimPlane 20026 < AecImpObj = v B P P P S
