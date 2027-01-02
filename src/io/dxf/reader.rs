@@ -185,6 +185,8 @@ impl DxfReader {
 
         // Create document with pre-allocated entity storage
         let mut document = CadDocument::new();
+        // Stays empty unless the header gives `$CANNOSCALE`.
+        document.header.current_annotation_scale.clear();
         document.entities.reserve(self.estimated_entities);
         document.entity_index.reserve(self.estimated_entities);
 
@@ -473,6 +475,12 @@ impl DxfReader {
             diagnostics,
         );
         crate::document::sync_dimension_arrow_header(&mut document);
+        if document.header.current_annotation_scale.is_empty() {
+            document.header.current_annotation_scale = "1:1".to_string();
+            crate::io::dwg::dwg_document_builder::DwgDocumentBuilder::reflect_annotation_scale(
+                &mut document,
+            );
+        }
         document.source_path = self.source_path.take();
         crate::objects::restore_visual_style_roundtrip(&mut document);
         crate::objects::restore_table_style_roundtrip(&mut document);
