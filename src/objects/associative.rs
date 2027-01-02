@@ -703,15 +703,20 @@ impl AssocPersistentSubentId {
     /// version, count, ids) from then on. An id of several faces has not been
     /// seen in an older file and stays as it is.
     pub(crate) fn for_version(&self, r2013_plus: bool) -> std::borrow::Cow<'_, Self> {
-        let (class_name, middle) = match (self.resolved_class_name(), &self.values[..]) {
-            (SIMPLE_SUBENT, [_, FACE_SUBENT, _]) if r2013_plus => (ASM_BASED_SUBENT, 1),
-            (ASM_BASED_SUBENT, [_, 1, _]) if !r2013_plus => (SIMPLE_SUBENT, FACE_SUBENT),
+        // the class of the axis has version 1 from R2013 on, 0 before
+        let axis_version = i32::from(r2013_plus);
+        let (class_name, version, middle) = match (self.resolved_class_name(), &self.values[..]) {
+            (SIMPLE_SUBENT, [version, FACE_SUBENT, _]) if r2013_plus => (ASM_BASED_SUBENT, *version, 1),
+            (ASM_BASED_SUBENT, [version, 1, _]) if !r2013_plus => (SIMPLE_SUBENT, *version, FACE_SUBENT),
+            (SIMPLE_SUBENT, [version, kind, _]) if *kind != FACE_SUBENT && *version != axis_version => {
+                (SIMPLE_SUBENT, axis_version, *kind)
+            }
             _ => return std::borrow::Cow::Borrowed(self),
         };
         std::borrow::Cow::Owned(Self {
             class_name: class_name.to_string(),
             class_code: Self::code_for_class_name(class_name).unwrap_or_default(),
-            values: vec![self.values[0], middle, self.values[2]],
+            values: vec![version, middle, self.values[2]],
             ..self.clone()
         })
     }
