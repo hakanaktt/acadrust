@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **A layer's plot style in a viewport** - `KnownXRecordKind::LayerViewportPlotStyleOverride` (`ADSK_XREC_LAYER_PLOTSTYLE_OVR`, the style as a handle under code 344) is set and read with `set_layer_viewport_override` and `layer_viewport_overrides`, beside colour, linetype, lineweight and transparency. The enum gains a variant, so an exhaustive `match` on it needs an arm. The renderer does not apply it.
 - **Wipeout frames follow the drawing variable** - a drawing can hold `WIPEOUTFRAME` twice, as a drawing variable and as the older wipeout variables object, and only the object was read. The variable now comes first, and the object counts where there is none; `set_wipeout_frame` changes the variable too where the drawing has it. The frame of an inverted wipeout is drawn round both of its outlines.
 - **An annotative MTEXT is read as `is_annotative` from a DXF and a DWG before R2018** - these say it in the `AcadAnnotative` data alone, which was kept while `is_annotative` stayed false. A DWG R2018 written from such a drawing said both, and ACAD did not show the text. A text with columns and no annotation context stays as it was, so that R2018 keeps its columns.
 - **DWG R2018: an annotative MTEXT is read with its columns** - such a file keeps them in the annotation contexts alone, and `column_data` was empty: the text was drawn as one column, and a save to R2013 or older wrote none. They are taken from the default context.
