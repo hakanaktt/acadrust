@@ -2044,6 +2044,9 @@ impl<R: Read + Seek> DwgReader<R> {
         // one copy per scale; rebuild it as AutoCAD does on open.
         let copy_layers = self.shard.as_ref().map_or(&[][..], |s| s.copy_layers.as_slice());
         crate::io::recompose_annotative_objects(&mut document, copy_layers);
+        if document.version < crate::types::DxfVersion::AC1032 {
+            crate::io::mark_annotative_mtexts(&mut document);
+        }
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
