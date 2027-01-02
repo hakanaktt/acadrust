@@ -124,7 +124,7 @@ AcmFCFStdGB < AcmFCFStdISO =
 AcmFCFStdGB2008 < AcmFCFStdISO2004 =
 AcmFCFStdISO < AcmFCFStd =
 AcmFCFStdISO2004 < AcmFCFStdISO =
-AcmFCFText = position:P ?$symbol_version<=212{ all_around:B } S S [10 T ] S [4 T ] [4 T ] ?$symbol_version>204{ n:L [n line_start:P line_end:P ] } ?$symbol_version>212{ L B S [8 S ] B [6 S ] [10 T ] }
+AcmFCFText = position:P ?$symbol_version<=212{ all_around:B } [2 symbol:S ] [10 datum:T ] S [4 T ] [4 tolerance:T ] ?$symbol_version>204{ n:L [n line_start:P line_end:P ] } ?$symbol_version>212{ L B S [8 S ] B [6 S ] [10 T ] }
 AcmId < AcmSymbol = id:&AcmIdText extension_lines:&AcmExtensionLines B a:B ?a=1{ second_leader:&AcmLeader }
 AcmIdStd < AcmSymbolStd = S B D B H
 AcmIdStdANSI < AcmIdStd =
@@ -166,8 +166,8 @@ AcmTaperStdANSI < AcmTaperStd =
 AcmTaperStdDIN < AcmTaperStd =
 AcmTaperStdGB < AcmTaperStdISO =
 AcmTaperStdISO < AcmTaperStd =
-AcmWeldSide = S S B [12 T ] B S S B [5 T ] ?$symbol_version>=208{ S B [8 T ] } ?$symbol_version>208{ T T }
-AcmWeldText = B position:P S B S S B [4 a:B ?a=1{ &AcmWeldSide } ] T T T T ?$symbol_version>212{ S }
+AcmWeldSide = kind:S S B [12 text:T ] B S S B [5 T ] ?$symbol_version>=208{ S B [8 T ] } ?$symbol_version>208{ T T }
+AcmWeldText = B position:P S B S S B [4 drawn:B ?drawn=1{ side:&AcmWeldSide } ] T T T T ?$symbol_version>212{ S }
 AcmWelding < AcmSymbol = C C n:C [n text:&AcmWeldText ]
 AcmWeldingStd < AcmSymbolStd = B D H D D B n:L [n L ] B ?version>=205{ D D } ?version>=208{ gdt_text_style:H } ?version>=209{ T T }
 AcmWeldingStdANSI < AcmWeldingStd =

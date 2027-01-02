@@ -273,6 +273,82 @@ impl Datum {
     }
 }
 
+/// A feature control frame (`AcmFCF`): up to two rows that share their left end.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToleranceFrame {
+    /// The middle of the left end of the first row.
+    pub position: Vector3,
+    pub scale: f64,
+    pub rows: Vec<ToleranceRow>,
+    pub leaders: Vec<Leader>,
+    pub standard: Option<Handle>,
+}
+
+/// A row of a [`ToleranceFrame`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToleranceRow {
+    /// The number of its characteristic, as in [`ToleranceSymbol`].
+    pub symbol: i32,
+    pub tolerance: String,
+    pub datums: Vec<String>,
+}
+
+impl ToleranceFrame {
+    pub fn of(record: &AecRecord) -> Option<Self> {
+        (record.class_name == "AcmFCF").then_some(())?;
+        let text = record.object("text")?;
+        let texts = |name| -> Vec<&str> {
+            text.all(name).filter_map(|value| if let AecValue::Text(text) = value { Some(text.as_str()) } else { None }).collect()
+        };
+        let symbols = text.all("symbol").filter_map(|value| if let AecValue::Short(symbol) = value { Some(i32::from(*symbol)) } else { None });
+        let (datums, tolerances) = (texts("datum"), texts("tolerance"));
+        let rows = symbols.enumerate().filter(|(_, symbol)| *symbol != 0).map(|(row, symbol)| ToleranceRow {
+            symbol,
+            tolerance: tolerances.get(row).copied().unwrap_or_default().to_string(),
+            // The rows take turns, after a pair of other texts.
+            datums: (1..4).filter_map(|k| datums.get(2 * k + row)).filter(|datum| !datum.is_empty()).map(|d| d.to_string()).collect(),
+        });
+        Some(Self {
+            position: text.point("position")?,
+            scale: record.real("scale")?,
+            rows: rows.collect(),
+            leaders: Leader::all(record)?,
+            standard: record.reference("symbol_standard"),
+        })
+    }
+}
+
+/// A welding symbol (`AcmWelding`) with one weld, on the arrow side.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeldSymbol {
+    /// Where the leader meets the reference line.
+    pub position: Vector3,
+    pub scale: f64,
+    /// The number of its kind: 6 is a fillet weld.
+    pub kind: i32,
+    pub size: String,
+    pub leaders: Vec<Leader>,
+    pub standard: Option<Handle>,
+}
+
+impl WeldSymbol {
+    pub fn of(record: &AecRecord) -> Option<Self> {
+        (record.class_name == "AcmWelding").then_some(())?;
+        let text = record.object("text")?;
+        let mut sides = text.objects("side");
+        let side = sides.next().filter(|_| sides.next().is_none())?;
+        let size = side.all("text").nth(1).and_then(|value| if let AecValue::Text(text) = value { Some(text.clone()) } else { None });
+        Some(Self {
+            position: text.point("position")?,
+            scale: record.real("scale")?,
+            kind: side.integer("kind")?,
+            size: size.unwrap_or_default(),
+            leaders: Leader::all(record)?,
+            standard: record.reference("symbol_standard"),
+        })
+    }
+}
+
 /// A note with leaders (`AmdtNote`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {

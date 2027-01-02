@@ -746,7 +746,7 @@ impl<'a> Build<'a> {
                 let head = self.head(new, arrow, WELD, &leader_text(leader, 31, Vector3::ZERO, 0.0, true, ""))?;
                 let blank = " \"\"".repeat(10);
                 let side = format!("(6 0 0 \"\" {}{blank} 0 0 0 1)", quoted(text));
-                let text = format!("{head} 0 2 1 (1 {} 0 0 0 0 0 1 {side} 0 0 0)", at(stand));
+                let text = format!("{head} 0 2 1 (1 {} 45 0 0 0 0 0 0 1 {side} 0)", at(stand));
                 self.entity(handle, ("ACMWELDSYM", "AcmWelding"), SYMBOLS, None, &text)
             }
             MechanicalObject::SectionLine { path, letter } => {
