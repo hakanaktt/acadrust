@@ -330,6 +330,29 @@ fn a_corridor_is_built_and_built_again() {
 
 /// A changed definition gives the record a new corridor of it has, but for
 /// what the corridor had already.
+/// The closing run counts the baselines, each with a BL 0 and the pair of
+/// references to its alignment (#2031).
+#[test]
+fn a_corridor_of_two_baselines_closes_with_both_alignments() {
+    let (mut doc, h) = road(DxfVersion::AC1032, false, &[("RG1", 0.0, 40.0)]);
+    let v = |x, y| Vector2::new(x, y);
+    let al = add_alignment(&mut doc, "AL2", &[v(0.0, 50.0), v(100.0, 50.0)], None).unwrap();
+    let p = add_profile(&mut doc, al, "P2", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+    let mut def = definition(&doc, h);
+    let mut line = def.baselines[0].clone();
+    (line.name, line.alignment, line.profile) = ("BL2".into(), al.value(), p.value());
+    def.baselines.push(line);
+    // Built, and built again from its own record.
+    for _ in 0..2 {
+        holds(&mut doc, h, &def);
+        let v = read(arch(&doc, h).unwrap()).unwrap();
+        let along = [def.baselines[0].alignment, al.value()];
+        assert_eq!(v.tail_refs, along.map(|a| [Reference(a, HARD), Reference(a, SOFT)]).concat());
+        let tail: String = v.tail.iter().map(|b| if *b { '1' } else { '0' }).collect();
+        assert!(tail.starts_with("10010000001010101"), "BL 0, BL 2, two BL 0: {tail}");
+    }
+}
+
 #[test]
 fn an_unbuilt_corridor_takes_a_definition() {
     for locked in [false, true] {
