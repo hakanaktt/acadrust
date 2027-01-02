@@ -10355,6 +10355,567 @@ fn characters_a_truetype_face_lacks_are_drawn_from_a_face_that_has_them() {
     assert_eq!(scene.fallbacks[0].kind, "Text");
 }
 
+/// The strokes a scene drew, each by its first and last x.
+fn spans(scene: &super::Scene) -> Vec<(f64, f64)> {
+    scene
+        .strokes
+        .iter()
+        .filter_map(|stroke| Some((stroke.points.first()?.x, stroke.points.last()?.x)))
+        .collect()
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn a_character_the_shx_fonts_lack_is_drawn_by_a_truetype_fallback_font() {
+    // The SHX font has `A` (a bar 4 units long) and its question mark (2);
+    // a western drawing has no `č` in it.
+    let shx = bars(&[(0x3F, 2), (0x41, 4)]);
+    let sans = Made {
+        only: Some('č'),
+        ..Made::family("Sans")
+    };
+    let mut options = with_fonts(&[("bars.shx", shx), ("sans.ttf", sans.file())]);
+    let doc = text_doc("bars.shx", "AčA");
+    // Without a fallback font the question mark stands in, reported.
+    let scene = compile(&doc, &options);
+    assert!(scene.glyphs.is_empty());
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!((reach(&scene) - 10.0).abs() < 1e-9, "{}", reach(&scene));
+    // With one, its glyph takes the room it needs between the bars.
+    options.fallback_font = Some("sans.ttf".to_string());
+    let scene = compile(&doc, &options);
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    let runs: Vec<(&str, &str)> = scene
+        .glyphs
+        .iter()
+        .map(|run| (run.text.as_str(), run.font.as_str()))
+        .collect();
+    assert_eq!(runs, [("č", "sans.ttf")]);
+    let run = &scene.glyphs[0];
+    // At the SHX capitals' height, on the baseline after the first bar.
+    assert!((run.height - 6.0).abs() < 1e-9, "{}", run.height);
+    assert!((run.anchor.x - 4.0).abs() < 1e-9 && run.anchor.y.abs() < 1e-9);
+    assert_eq!((run.horizontal, run.vertical), (0, 0));
+    let spans = spans(&scene);
+    assert_eq!(spans.len(), 2, "{spans:?}");
+    assert!((spans[0].0 - 0.0).abs() < 1e-9 && (spans[0].1 - 4.0).abs() < 1e-9);
+    // The second bar starts where the stand-in's room ends.
+    let room = spans[1].0 - 4.0;
+    assert!(room > 0.0, "{spans:?}");
+    assert!((spans[1].1 - spans[1].0 - 4.0).abs() < 1e-9);
+    assert!(
+        (run.width_factor - 1.0).abs() < 1e-6,
+        "{}",
+        run.width_factor
+    );
+    let listed: Vec<&str> = scene.fonts.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(listed, ["sans.ttf"]);
+    // The scene says which font drew characters of which.
+    assert_eq!(
+        scene.font_substitutions,
+        [("bars.shx".to_string(), "sans.ttf".to_string())]
+    );
+    // Centred text is centred on its point with the stand-in's room.
+    let mut doc = text_doc("bars.shx", "AčA");
+    for entity in doc.entities_mut() {
+        if let EntityType::Text(text) = entity {
+            text.horizontal_alignment = crate::entities::TextHorizontalAlignment::Center;
+            text.alignment_point = Some(Vector3::ZERO);
+        }
+    }
+    let scene = compile(&doc, &options);
+    let spans = super_spans(&scene);
+    let half = (8.0 + room) / 2.0;
+    assert!(
+        (spans.0 + half).abs() < 1e-9 && (spans.1 - half).abs() < 1e-9,
+        "{spans:?}"
+    );
+    assert!((scene.glyphs[0].anchor.x - (4.0 - half)).abs() < 1e-9);
+    // A character the fallback font lacks too keeps the question mark.
+    let scene = compile(&text_doc("bars.shx", "AžA"), &options);
+    assert!(scene.glyphs.is_empty());
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!(scene.font_substitutions.is_empty());
+}
+
+/// Without the `render` feature a glyph cannot be measured: a TrueType
+/// fallback font stands in for no character of an SHX style.
+#[cfg(not(feature = "render"))]
+#[test]
+fn without_glyph_metrics_a_truetype_fallback_font_leaves_the_question_mark() {
+    let sans = Made {
+        only: Some('č'),
+        ..Made::family("Sans")
+    };
+    let options = CompileOptions {
+        fallback_font: Some("sans.ttf".to_string()),
+        ..with_fonts(&[
+            ("bars.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+            ("sans.ttf", sans.file()),
+        ])
+    };
+    let scene = compile(&text_doc("bars.shx", "AčA"), &options);
+    assert!(scene.glyphs.is_empty(), "{:?}", scene.glyphs);
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!(scene.font_substitutions.is_empty());
+    let lengths: Vec<f64> = spans(&scene)
+        .iter()
+        .map(|(start, end)| end - start)
+        .collect();
+    assert_eq!(lengths, [4.0, 2.0, 4.0]);
+    assert!((reach(&scene) - 10.0).abs() < 1e-9, "{}", reach(&scene));
+}
+
+/// The leftmost and rightmost x of what a scene stroked.
+fn super_spans(scene: &super::Scene) -> (f64, f64) {
+    scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| &stroke.points)
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
+            (low.min(point.x), high.max(point.x))
+        })
+}
+
+#[test]
+fn a_character_the_shx_fonts_lack_is_drawn_by_an_shx_fallback_font() {
+    // `é` is 0xE9 in a western drawing: the fallback font has it (5 units
+    // long), the style's font does not.
+    let options = CompileOptions {
+        fallback_font: Some("more.shx".to_string()),
+        ..with_fonts(&[
+            ("bars.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+            ("more.shx", bars(&[(0xE9, 5)])),
+        ])
+    };
+    let scene = compile(&text_doc("bars.shx", "AéA"), &options);
+    assert!(scene.fallbacks.is_empty() && scene.glyphs.is_empty());
+    let spans = spans(&scene);
+    let lengths: Vec<f64> = spans.iter().map(|(start, end)| end - start).collect();
+    assert_eq!(lengths, [4.0, 5.0, 4.0], "{spans:?}");
+    assert!((reach(&scene) - 13.0).abs() < 1e-9, "{}", reach(&scene));
+    // The scene says which font drew characters of which.
+    assert_eq!(
+        scene.font_substitutions,
+        [("bars.shx".to_string(), "more.shx".to_string())]
+    );
+    // Nothing is listed for a text the font draws all of.
+    let scene = compile(&text_doc("bars.shx", "AA"), &options);
+    assert!(scene.font_substitutions.is_empty());
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn an_mtext_measures_the_room_of_an_shx_stand_in() {
+    // The words wrap where the stand-in's width puts them: the room of `č`
+    // in the fallback face counts, not the question mark's 2 units.
+    let shx = bars(&[(0x3F, 2), (0x41, 4), (0x20, 1)]);
+    let sans = Made {
+        only: Some('č'),
+        ..Made::family("Sans")
+    };
+    let options = CompileOptions {
+        fallback_font: Some("sans.ttf".to_string()),
+        ..with_fonts(&[("bars.shx", shx), ("sans.ttf", sans.file())])
+    };
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "bars.shx".to_string();
+    let mut mtext = MText::with_value("AčA", Vector3::ZERO).with_height(6.0);
+    mtext.rectangle_width = 0.0;
+    doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+    let scene = compile(&doc, &options);
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    assert_eq!(scene.glyphs.len(), 1);
+    let drawn = spans(&scene);
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+    // The bars stand as far apart as in a TEXT: the stand-in's room.
+    let text = spans(&compile(&text_doc("bars.shx", "AčA"), &options));
+    let gap = |spans: &[(f64, f64)]| spans[1].0 - spans[0].0;
+    assert!(
+        (gap(&drawn) - gap(&text)).abs() < 1e-9,
+        "{drawn:?} {text:?}"
+    );
+}
+
+/// `text_doc`, its TEXT changed by `change`.
+#[cfg(feature = "render")]
+fn changed_text_doc(font_file: &str, value: &str, change: impl Fn(&mut Text)) -> CadDocument {
+    let mut doc = text_doc(font_file, value);
+    for entity in doc.entities_mut() {
+        if let EntityType::Text(text) = entity {
+            change(text);
+        }
+    }
+    doc
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn a_truetype_stand_in_is_a_glyph_run_with_the_labels_slant_mirroring_and_width() {
+    let shx = bars(&[(0x3F, 2), (0x41, 4)]);
+    let sans = Made {
+        only: Some('č'),
+        ..Made::family("Sans")
+    };
+    let options = CompileOptions {
+        fallback_font: Some("sans.ttf".to_string()),
+        ..with_fonts(&[("bars.shx", shx), ("sans.ttf", sans.file())])
+    };
+    let near = |a: Vector3, b: Vector3| (a - b).length() < 1e-9;
+    // The one glyph run of a scene, which has unit axes whatever the label.
+    let only_run = |doc: &CadDocument| {
+        let scene = compile(doc, &options);
+        assert_eq!(scene.glyphs.len(), 1, "{:?}", scene.fallbacks);
+        let run = scene.glyphs[0].clone();
+        assert!(
+            (run.axis_x.length() - 1.0).abs() < 1e-12,
+            "{:?}",
+            run.axis_x
+        );
+        assert!(
+            (run.axis_y.length() - 1.0).abs() < 1e-12,
+            "{:?}",
+            run.axis_y
+        );
+        assert!(run.axis_x.dot(&run.axis_y).abs() < 1e-12);
+        assert_eq!((run.horizontal, run.vertical, run.rotation), (0, 0, 0.0));
+        (run, spans(&scene))
+    };
+    // The room the stand-in takes in the plain text.
+    let (plain, bars_drawn) = only_run(&text_doc("bars.shx", "AčA"));
+    assert_eq!(bars_drawn.len(), 2, "{bars_drawn:?}");
+    let room = bars_drawn[1].0 - 4.0;
+    assert!(room > 0.0, "{bars_drawn:?}");
+    assert!(near(plain.axis_x, Vector3::UNIT_X) && near(plain.axis_y, Vector3::UNIT_Y));
+    assert!(plain.oblique == 0.0 && !plain.backward && !plain.upside_down);
+    // Slanted text: the run carries the angle, its axes stay square.
+    let (run, _) = only_run(&changed_text_doc("bars.shx", "AčA", |text| {
+        text.oblique_angle = 0.3;
+    }));
+    assert!((run.oblique - 0.3).abs() < 1e-12, "{}", run.oblique);
+    assert!(near(run.axis_x, Vector3::UNIT_X) && near(run.axis_y, Vector3::UNIT_Y));
+    assert!(
+        near(run.anchor, Vector3::new(4.0, 0.0, 0.0)),
+        "{:?}",
+        run.anchor
+    );
+    assert!((run.height - 6.0).abs() < 1e-9 && (run.width_factor - 1.0).abs() < 1e-9);
+    // Backwards text: the flag, not a mirrored axis; the run starts where
+    // the first bar ends, left of the insertion point, and the second bar
+    // begins where the mirrored room ends.
+    let (run, drawn) = only_run(&changed_text_doc("bars.shx", "AčA", |text| {
+        text.generation_flags = 2;
+    }));
+    assert!(run.backward && !run.upside_down);
+    assert!(near(run.axis_x, Vector3::UNIT_X) && near(run.axis_y, Vector3::UNIT_Y));
+    assert!(
+        near(run.anchor, Vector3::new(-4.0, 0.0, 0.0)),
+        "{:?}",
+        run.anchor
+    );
+    assert!((drawn[1].0 + 4.0 + room).abs() < 1e-9, "{drawn:?}");
+    // Upside-down text.
+    let (run, _) = only_run(&changed_text_doc("bars.shx", "AčA", |text| {
+        text.generation_flags = 4;
+    }));
+    assert!(run.upside_down && !run.backward);
+    assert!(near(run.axis_x, Vector3::UNIT_X) && near(run.axis_y, Vector3::UNIT_Y));
+    assert!(
+        near(run.anchor, Vector3::new(4.0, 0.0, 0.0)),
+        "{:?}",
+        run.anchor
+    );
+    // A width factor widens the run as it widens the bars and the room.
+    let (run, drawn) = only_run(&changed_text_doc("bars.shx", "AčA", |text| {
+        text.width_factor = 2.0;
+    }));
+    assert!(
+        (run.width_factor - 2.0).abs() < 1e-9,
+        "{}",
+        run.width_factor
+    );
+    assert!((run.height - 6.0).abs() < 1e-9, "{}", run.height);
+    assert!(
+        near(run.anchor, Vector3::new(8.0, 0.0, 0.0)),
+        "{:?}",
+        run.anchor
+    );
+    assert!((drawn[1].0 - 8.0 - 2.0 * room).abs() < 1e-9, "{drawn:?}");
+    // Turned text: the axes turn, and stay unit vectors.
+    let (run, _) = only_run(&changed_text_doc("bars.shx", "AčA", |text| {
+        text.rotation = FRAC_PI_2;
+    }));
+    assert!(near(run.axis_x, Vector3::UNIT_Y), "{:?}", run.axis_x);
+    assert!(
+        near(run.anchor, Vector3::new(0.0, 4.0, 0.0)),
+        "{:?}",
+        run.anchor
+    );
+    // Middle text is centred on the ink of the stand-in, as the same glyph
+    // is when the face draws the whole text.
+    let middle = |text: &mut Text| {
+        text.horizontal_alignment = crate::entities::TextHorizontalAlignment::Middle;
+        text.alignment_point = Some(Vector3::ZERO);
+    };
+    let (run, _) = only_run(&changed_text_doc("bars.shx", "č", middle));
+    let whole = compile(&changed_text_doc("sans.ttf", "č", middle), &options);
+    assert_eq!(whole.glyphs.len(), 1);
+    let rise = whole.glyphs[0].anchor.y;
+    assert!(
+        (run.anchor.y - rise).abs() < 1e-9,
+        "{} {rise}",
+        run.anchor.y
+    );
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn hebrew_a_truetype_stand_in_draws_is_set_in_the_order_it_is_shown() {
+    // A text that begins with a Hebrew letter runs from right to left: the
+    // letter, stored first, stands right of the Latin word, as it does when
+    // a TrueType face draws the whole text.
+    let sans = Made {
+        only: Some('א'),
+        ..Made::family("Sans")
+    };
+    let options = CompileOptions {
+        fallback_font: Some("sans.ttf".to_string()),
+        ..with_fonts(&[
+            ("bars.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+            ("sans.ttf", sans.file()),
+        ])
+    };
+    let scene = compile(&text_doc("bars.shx", "אA"), &options);
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    assert_eq!(scene.glyphs.len(), 1);
+    assert_eq!(scene.glyphs[0].text, "א");
+    let drawn = spans(&scene);
+    assert_eq!(drawn, [(0.0, 4.0)]);
+    assert!((scene.glyphs[0].anchor.x - 4.0).abs() < 1e-9);
+    // A fallback font that lacks the letter too draws nothing, so nothing
+    // is turned: the strokes are those drawn without a fallback font, the
+    // question mark first.
+    let other = Made {
+        only: Some('č'),
+        ..Made::family("Sans")
+    };
+    let fonts = [
+        ("bars.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+        ("sans.ttf", other.file()),
+    ];
+    let without = compile(&text_doc("bars.shx", "אA"), &with_fonts(&fonts));
+    assert_eq!(spans(&without), [(0.0, 2.0), (2.0, 6.0)]);
+    let lacking = CompileOptions {
+        fallback_font: Some("sans.ttf".to_string()),
+        ..with_fonts(&fonts)
+    };
+    let scene = compile(&text_doc("bars.shx", "אA"), &lacking);
+    assert_eq!(spans(&scene), spans(&without));
+    assert!(scene.glyphs.is_empty(), "{:?}", scene.glyphs);
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!(scene.font_substitutions.is_empty());
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn a_truetype_stand_in_is_stretched_with_aligned_and_fit_text() {
+    use crate::entities::TextHorizontalAlignment as Justify;
+    let sans = Made {
+        only: Some('č'),
+        ..Made::family("Sans")
+    };
+    let options = CompileOptions {
+        fallback_font: Some("sans.ttf".to_string()),
+        ..with_fonts(&[
+            ("bars.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+            ("sans.ttf", sans.file()),
+        ])
+    };
+    // The room the stand-in takes in plain text 6 high: the text is
+    // 8 + room long.
+    let plain = compile(&text_doc("bars.shx", "AčA"), &options);
+    assert_eq!(plain.glyphs.len(), 1, "{:?}", plain.fallbacks);
+    let room = spans(&plain)[1].0 - 4.0;
+    assert!(room > 0.0);
+    // Between two points twice as far apart.
+    let far = 2.0 * (8.0 + room);
+    let between = |justify: Justify, to: Vector3| {
+        let doc = changed_text_doc("bars.shx", "AčA", |text| {
+            text.horizontal_alignment = justify;
+            text.alignment_point = Some(to);
+        });
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.glyphs.len(), 1, "{:?}", scene.fallbacks);
+        scene
+    };
+    // Fit text keeps its height and is twice as wide: so is the run, which
+    // starts where the first bar ends; the second bar ends at the point.
+    let scene = between(Justify::Fit, Vector3::new(far, 0.0, 0.0));
+    let run = &scene.glyphs[0];
+    assert!((run.height - 6.0).abs() < 1e-9, "{}", run.height);
+    assert!((run.width_factor - 2.0).abs() < 1e-9, "{}", run.width_factor);
+    assert!((run.anchor - Vector3::new(8.0, 0.0, 0.0)).length() < 1e-9);
+    let drawn = spans(&scene);
+    assert!((drawn[1].0 - (8.0 + 2.0 * room)).abs() < 1e-9, "{drawn:?}");
+    assert!((drawn[1].1 - far).abs() < 1e-9, "{drawn:?}");
+    // Aligned text grows with its width: the run is twice as high at its
+    // own proportions, in the same room.
+    let scene = between(Justify::Aligned, Vector3::new(far, 0.0, 0.0));
+    let run = &scene.glyphs[0];
+    assert!((run.height - 12.0).abs() < 1e-9, "{}", run.height);
+    assert!((run.width_factor - 1.0).abs() < 1e-9, "{}", run.width_factor);
+    assert!((run.anchor - Vector3::new(8.0, 0.0, 0.0)).length() < 1e-9);
+    let drawn = spans(&scene);
+    assert!((drawn[1].0 - (8.0 + 2.0 * room)).abs() < 1e-9, "{drawn:?}");
+    // The baseline runs to the second point wherever it is.
+    let scene = between(Justify::Fit, Vector3::new(0.0, far, 0.0));
+    let run = &scene.glyphs[0];
+    assert!((run.axis_x - Vector3::UNIT_Y).length() < 1e-9, "{:?}", run.axis_x);
+    assert!((run.axis_x.length() - 1.0).abs() < 1e-12);
+    assert!((run.anchor - Vector3::new(0.0, 8.0, 0.0)).length() < 1e-9);
+    assert!((run.width_factor - 2.0).abs() < 1e-9, "{}", run.width_factor);
+}
+
+/// Fonts whose `é` the style's font lacks and the fallback font draws 5
+/// units long; `A` is 4 long and the question mark 2, all 6 high.
+fn bars_with_a_fallback() -> CompileOptions {
+    CompileOptions {
+        fallback_font: Some("more.shx".to_string()),
+        ..with_fonts(&[
+            ("bars.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+            ("more.shx", bars(&[(0xE9, 5)])),
+        ])
+    }
+}
+
+#[test]
+fn arc_aligned_text_is_spaced_by_the_stand_ins_it_draws() {
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "bars.shx".to_string();
+    doc.add_entity(EntityType::Extended(Box::new(ExtendedEntity {
+        common: EntityCommon::default(),
+        data: ExtendedEntityData::ArcAlignedText(crate::entities::ArcAlignedTextData {
+            text: "AéA".to_string(),
+            font_name: String::new(),
+            big_font_name: String::new(),
+            style_name: "Standard".to_string(),
+            center: Vector3::ZERO,
+            radius: 100.0,
+            x_scale: 1.0,
+            text_size: 6.0,
+            character_spacing: 0.0,
+            offset_from_arc: 0.0,
+            right_offset: 0.0,
+            left_offset: 0.0,
+            start_angle: 0.0,
+            end_angle: 1.0,
+            reverse: false,
+            text_direction: 0,
+            alignment: 0,
+            text_position: 0,
+            bold: false,
+            italic: false,
+            underlined: false,
+            character_set: 0,
+            pitch_and_family: 0,
+            is_shx: true,
+            text_color: 0,
+            normal: Vector3::UNIT_Z,
+            wizard_flag: false,
+            arc_handle: Handle::NULL,
+        }),
+    })))
+    .unwrap();
+    let scene = compile(&doc, &bars_with_a_fallback());
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    // Each character is a bar, as long as its own font draws it.
+    let lengths: Vec<f64> = scene
+        .strokes
+        .iter()
+        .map(|stroke| {
+            let (first, last) = (stroke.points[0], stroke.points[stroke.points.len() - 1]);
+            ((last - first).length() * 1e6).round() / 1e6
+        })
+        .collect();
+    assert_eq!(lengths, [4.0, 5.0, 4.0]);
+    // A character stands at the middle of its share of the arc: the shares
+    // are the advances of what is drawn, 4, 5 and 4 along a radius of 100.
+    let along: Vec<f64> = scene
+        .strokes
+        .iter()
+        .map(|stroke| stroke.points[0].y.atan2(stroke.points[0].x) * 100.0)
+        .collect();
+    for (got, want) in along.iter().zip([2.0, 6.5, 11.0]) {
+        assert!((got - want).abs() < 1e-6, "{along:?}");
+    }
+}
+
+#[test]
+fn a_tolerance_box_is_as_wide_as_the_stand_ins_of_its_text() {
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "bars.shx".to_string();
+    let style = doc.dim_styles.get_mut("Standard").unwrap();
+    style.dimtxt = 2.0;
+    style.dimgap = 0.5;
+    style.dimscale = 1.0;
+    doc.add_entity(EntityType::Tolerance(Box::new(
+        crate::entities::Tolerance::with_text(Vector3::new(10.0, 20.0, 0.0), "AéA"),
+    )))
+    .unwrap();
+    let scene = compile(&doc, &bars_with_a_fallback());
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    // Text 2 high in a font 6 high: 4 + 5 + 4 units are 13 / 3 wide, with
+    // a gap of 0.5 either side, from the insertion point.
+    let right = super_spans(&scene).1;
+    assert!((right - (10.0 + 13.0 / 3.0 + 1.0)).abs() < 1e-9, "{right}");
+    // The bars end a gap before the frame does.
+    let ink = scene
+        .strokes
+        .iter()
+        .filter(|stroke| {
+            stroke
+                .points
+                .iter()
+                .all(|point| (point.y - 20.0).abs() < 1.4)
+        })
+        .flat_map(|stroke| &stroke.points)
+        .fold(f64::NEG_INFINITY, |reach, point| reach.max(point.x));
+    assert!((ink - (right - 0.5)).abs() < 1e-9, "{ink} {right}");
+}
+
+#[test]
+fn an_mtext_frame_goes_round_the_ink_of_a_stand_in() {
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "bars.shx".to_string();
+    let mut mtext = MText::with_value("Aé", Vector3::ZERO).with_height(6.0);
+    mtext.rectangle_width = 0.0;
+    mtext.background_fill_flags = 16;
+    mtext.background_scale = 1.0;
+    doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+    let scene = compile(&doc, &bars_with_a_fallback());
+    assert!(scene.fallbacks.is_empty(), "{:?}", scene.fallbacks);
+    // Without a defined width the frame goes round the ink sideways: the
+    // 4 units of `A` and the 5 of the stand-in, not the question mark's 2.
+    let frames: Vec<(f64, f64)> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.points.len() == 5)
+        .map(|stroke| {
+            stroke
+                .points
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
+                    (low.min(point.x), high.max(point.x))
+                })
+        })
+        .collect();
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert!(
+        frames[0].0.abs() < 1e-9 && (frames[0].1 - 9.0).abs() < 1e-9,
+        "{frames:?}"
+    );
+}
+
 #[test]
 fn a_shapes_font_is_read_in_the_drawings_code_page() {
     // Windows-1250 has č at 0xE8: the font draws 5 units there, 2 for `?`.

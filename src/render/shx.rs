@@ -24,7 +24,8 @@
 //! has. A character goes to the big font when a known page makes it such a
 //! pair, to the main font otherwise, and to a big font of a guessed page
 //! only when the main font lacks it. What no font has is the question mark
-//! of the font, as in AutoCAD ([`crate::shx::ShxFace::missing`]).
+//! of the font, as in AutoCAD ([`crate::shx::ShxFace::missing`]), unless the
+//! caller gives a stand-in for it ([`ShapeFont::run_with`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -107,6 +108,8 @@ pub(crate) struct ShapeFont {
     below: f64,
     names: Arc<HashMap<String, u16>>,
     codes: Codes,
+    /// [`Self::file`].
+    file: String,
 }
 
 /// One character of a [`ShapeRun`].
@@ -121,6 +124,31 @@ pub(crate) struct ShapeGlyph {
     /// No font of the style has the character: the question mark stands in,
     /// or nothing when the fonts have none.
     pub missing: bool,
+    /// No font of the style has the character and a [`StandIn`] took its
+    /// place: its strokes, or for a TrueType stand-in none and the room it
+    /// takes.
+    pub stood_in: bool,
+    /// Where the ink of a stand-in without strokes lies ([`StandIn::ink`]),
+    /// from the start of the string.
+    pub ink: Option<[f64; 4]>,
+}
+
+/// What draws a character no SHX font of a style has, in its place in the
+/// string ([`ShapeFont::run_with`]): the fallback font's glyph.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct StandIn {
+    /// Its strokes in the style's font units, from where the character
+    /// begins; none for a TrueType glyph, which the compiler draws as a
+    /// glyph run in the room [`Self::advance`] leaves.
+    pub chains: Vec<Vec<Vector2>>,
+    /// Where the ink of a glyph without strokes lies, in the style's font
+    /// units from where the character begins on the baseline: left, bottom,
+    /// right and top. `None` for strokes, which are their own ink, and for
+    /// a glyph without ink.
+    pub ink: Option<[f64; 4]>,
+    /// How far it moves the rest of the string along the baseline, in the
+    /// style's font units.
+    pub advance: f64,
 }
 
 /// A string drawn with one pen, as AutoCAD draws it.
@@ -172,14 +200,27 @@ impl ShapeFont {
                 page: by_bytes.then(drawn_in).flatten(),
                 big: BigPage::Guessed,
             };
-            return Self::new(main, None, codes);
+            return ShapeFont {
+                file: file.to_string(),
+                ..Self::new(main, None, codes)
+            };
         }
         let big = BigPage::of(file, drawing);
         let page = match big {
             BigPage::Known(page) => Some(page),
             BigPage::Guessed => drawn_in(),
         };
-        Self::new(main.clone(), Some(main), Codes::Text { page, big })
+        ShapeFont {
+            file: file.to_string(),
+            ..Self::new(main.clone(), Some(main), Codes::Text { page, big })
+        }
+    }
+
+    /// The name the font of a text style was found under ([`Self::text`]);
+    /// empty for a shape file, a font read by number and the built-in
+    /// stroke font.
+    pub(crate) fn file(&self) -> &str {
+        &self.file
     }
 
     /// The same font beside the big font `big` of its style, found under the
@@ -217,6 +258,7 @@ impl ShapeFont {
             below,
             names: Arc::new(names),
             codes,
+            file: String::new(),
         }
     }
 
@@ -383,6 +425,21 @@ impl ShapeFont {
     /// the string by six tenths of a capital's height along the baseline, or
     /// by a capital's height down the page.
     pub(crate) fn run(&self, text: &str, vertical: bool) -> ShapeRun {
+        self.run_with(text, vertical, &mut |_| None)
+    }
+
+    /// [`Self::run`], a character no font of the style has drawn by what
+    /// `stand_in` gives for it instead of the question mark: the pen is not
+    /// moved for it, the rest of the string is moved by the stand-in's
+    /// advance, as a blank without a shape moves it. A character `stand_in`
+    /// gives nothing for is the question mark, and so is every one of text
+    /// that runs down the page.
+    pub(crate) fn run_with(
+        &self,
+        text: &str,
+        vertical: bool,
+        stand_in: &mut dyn FnMut(char) -> Option<StandIn>,
+    ) -> ShapeRun {
         let vertical = vertical && self.has_vertical_forms();
         let mut pen = self.face.pen(vertical);
         let blank = if vertical {
@@ -400,6 +457,29 @@ impl ShapeFont {
                 Some(pair) => (Some(pair), true),
                 None => self.pick(ch),
             };
+            let lacking = !found && !ch.is_whitespace() && !ch.is_control();
+            if let Some(stood) = (lacking && !vertical).then(|| stand_in(ch)).flatten() {
+                let at = pen.position();
+                let origin = Vector2::new(at[0], at[1]) + moved;
+                let chains = stood
+                    .chains
+                    .into_iter()
+                    .map(|chain| chain.into_iter().map(|point| point + origin).collect())
+                    .collect();
+                let advance = Vector2::new(stood.advance, 0.0);
+                moved = moved + advance;
+                glyphs.push(ShapeGlyph {
+                    chains,
+                    origin,
+                    advance,
+                    missing: false,
+                    stood_in: true,
+                    ink: stood.ink.map(|[left, bottom, right, top]| {
+                        [left + origin.x, bottom + origin.y, right + origin.x, top + origin.y]
+                    }),
+                });
+                continue;
+            }
             let shapeless = glyph.is_none() && ch.is_whitespace();
             let drawn = pen.draw(glyph);
             let origin = Vector2::new(drawn.start[0], drawn.start[1]) + moved;
@@ -417,7 +497,9 @@ impl ShapeFont {
                 chains,
                 origin,
                 advance: end - origin,
-                missing: !found && !ch.is_whitespace() && !ch.is_control(),
+                missing: lacking,
+                stood_in: false,
+                ink: None,
             });
             if escaped.is_some() {
                 chars.next();
@@ -426,6 +508,8 @@ impl ShapeFont {
                     origin: end,
                     advance: Vector2::new(0.0, 0.0),
                     missing: false,
+                    stood_in: false,
+                    ink: None,
                 });
             }
         }
@@ -434,11 +518,6 @@ impl ShapeFont {
             glyphs,
             end: Vector2::new(end[0], end[1]) + moved,
         }
-    }
-
-    /// How far `text` moves the pen along the baseline, in font units.
-    pub(crate) fn advance(&self, text: &str) -> f64 {
-        self.run(text, false).end.x
     }
 
     /// The big font glyph two characters of one byte each make, when the
