@@ -1070,7 +1070,7 @@ fn read_element(bits: &mut Bits<'_>, member: Option<usize>, after_type: Option<u
         // A spiral-curve-spiral with a spiral on one side only: the same
         // record without the zero length, the constraint of the floating
         // spiral-curve (2) or curve-spiral (6) with flags 0xA0000 (Civil 3D
-        // 2027's `AddFreeSCS` with a zero length, acadrust#R1).
+        // 2027's `AddFreeSCS` with a zero length).
         (260, Some(2)) if flags == ONE_SIDED => {
             let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralCurveSpiral {

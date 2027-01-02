@@ -4,7 +4,7 @@
 //! `AddFreeSCS` between two fixed lines (made-up alignments near E 500000,
 //! N 6900000: lines of 300 turning 0.5 rad, radius 300), each shape with
 //! spirals of 60 and 40, and clothoid and Bloss curves with a zero length
-//! on one side (R1-18 to R1-21) — this decodes the one-sided records:
+//! on one side (the alignments named R1-18 to R1-21 in that drawing) — this decodes the one-sided records:
 //! constraint 0xA0002 with the spiral in's length and the radius, 0xA0006
 //! with the radius and the spiral out's length.
 #![cfg(feature = "civil")]

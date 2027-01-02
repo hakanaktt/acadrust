@@ -35,8 +35,8 @@ fn along(shape: SpiralShape) -> f64 {
 }
 
 /// Where a spiral of `length` ending at `radius` ends, started at the
-/// origin along +x and turning left, and its heading there: marched in a
-/// million steps from the shape's definition.
+/// origin along +x and turning left, and its heading there: marched in
+/// 200,000 steps from the shape's definition.
 fn law_end(shape: SpiralShape, length: f64, radius: f64) -> (f64, f64, f64) {
     if length == 0.0 {
         return (0.0, 0.0, 0.0);
