@@ -1105,6 +1105,18 @@ mod tests {
     }
 
     #[test]
+    fn test_property_list_length_overflow() {
+        // 64-bit node header: end offset, property count, property list length, name length.
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u64.to_le_bytes());
+        data.extend_from_slice(&1u64.to_le_bytes());
+        data.extend_from_slice(&u64::MAX.to_le_bytes());
+        data.push(0);
+        let mut cursor = Cursor::new(data.as_slice());
+        read_fbx_node(&data, &mut cursor, true).unwrap_err();
+    }
+
+    #[test]
     fn test_is_binary_fbx() {
         assert!(!is_binary_fbx(b"not fbx"));
         let mut magic = FBX_MAGIC.to_vec();

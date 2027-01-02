@@ -966,6 +966,56 @@ mod tests {
   </library_visual_scenes>
 </COLLADA>"##;
 
+    /// `SAMPLE_DAE` with its `<triangles>` element replaced by `primitives`.
+    fn sample_with(primitives: &str) -> String {
+        let start = SAMPLE_DAE.find("<triangles").unwrap();
+        let end = SAMPLE_DAE.find("</triangles>").unwrap() + "</triangles>".len();
+        format!("{}{}{}", &SAMPLE_DAE[..start], primitives, &SAMPLE_DAE[end..])
+    }
+
+    /// A quad with two inputs per vertex, followed by a face of `count` vertices
+    /// for which the index list holds only three.
+    fn polylist_with_oversized_face(count: usize) -> Vec<usize> {
+        let dae = sample_with(&format!(
+            r##"<polylist count="2" material="mat_sym">
+          <input semantic="VERTEX" source="#verts" offset="0"/>
+          <input semantic="NORMAL" source="#norms" offset="1"/>
+          <vcount>4 {count}</vcount>
+          <p>0 9 1 9 2 9 1 9  0 9 1 9 2 9</p>
+        </polylist>"##
+        ));
+        let scene = parse_collada(BufReader::new(dae.as_bytes())).unwrap();
+        scene.geometries[0].triangles[0].indices.clone()
+    }
+
+    #[test]
+    fn test_polylist_face_longer_than_index_list() {
+        assert_eq!(polylist_with_oversized_face(10), vec![0, 1, 2, 0, 2, 1]);
+    }
+
+    #[test]
+    fn test_polylist_vertex_count_near_usize_max() {
+        assert_eq!(
+            polylist_with_oversized_face(usize::MAX),
+            vec![0, 1, 2, 0, 2, 1]
+        );
+    }
+
+    #[test]
+    fn test_input_offset_usize_max() {
+        let dae = sample_with(&format!(
+            r##"<triangles count="1" material="mat_sym">
+          <input semantic="VERTEX" source="#verts" offset="0"/>
+          <input semantic="NORMAL" source="#norms" offset="{}"/>
+          <p>0 1 2</p>
+        </triangles>"##,
+            usize::MAX
+        ));
+        let scene = parse_collada(BufReader::new(dae.as_bytes())).unwrap();
+        // One vertex, as the whole list is shorter than one set of inputs.
+        assert_eq!(scene.geometries[0].triangles[0].indices, vec![0]);
+    }
+
     #[test]
     fn test_parse_sample_dae() {
         let reader = BufReader::new(SAMPLE_DAE.as_bytes());
