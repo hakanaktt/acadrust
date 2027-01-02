@@ -4,7 +4,7 @@
 //! Civil (`aec::arch` holds Architecture entities and editors; `aec::civil`
 //! holds the Civil 3D catalog, decoders, and constructors; `aec::mep` reads
 //! and moves MEP objects).
-//! `map3d` names the map toolset display-management objects.
+//! `map3d` reads the objects of the map toolset.
 //! `mechanical` and `plant` read and move the objects of those toolsets.
 //! `raster` reads and writes embedded raster images.
 //! `record` reads and writes every field of a toolset record.

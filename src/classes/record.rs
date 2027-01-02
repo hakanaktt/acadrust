@@ -7,7 +7,7 @@
 //! references; anything else is an error and the record stays as stored.
 //!
 //! The layouts are in the `records.txt` of each toolset family (the AEC
-//! platform with Arch, MEP, Mechanical, Plant), one class level per line:
+//! platform with Arch, MEP, Mechanical, Plant, Map), one class level per line:
 //! `Class ids < Base = fields`. A level starts with the fields of its base.
 //!
 //! | Notation | Meaning |
@@ -757,8 +757,10 @@ struct Layouts {
     numbers: HashMap<i16, &'static str>,
 }
 
-const TABLES: usize =
-    cfg!(feature = "aec") as usize + cfg!(feature = "mechanical") as usize + cfg!(feature = "plant") as usize;
+const TABLES: usize = cfg!(feature = "aec") as usize
+    + cfg!(feature = "mechanical") as usize
+    + cfg!(feature = "plant") as usize
+    + cfg!(feature = "map") as usize;
 
 /// The layouts of each toolset family. No class is in two of them.
 static LAYOUTS: [LazyLock<Layouts>; TABLES] = [
@@ -774,6 +776,8 @@ static LAYOUTS: [LazyLock<Layouts>; TABLES] = [
     LazyLock::new(|| Layouts::parse(&[include_str!("mechanical/records.txt")])),
     #[cfg(feature = "plant")]
     LazyLock::new(|| Layouts::parse(&[include_str!("plant/records.txt")])),
+    #[cfg(feature = "map")]
+    LazyLock::new(|| Layouts::parse(&[include_str!("map3d/records.txt")])),
 ];
 
 impl Layouts {

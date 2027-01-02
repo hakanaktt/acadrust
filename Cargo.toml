@@ -34,7 +34,7 @@ mep = ["aec"]
 civil = ["aec"]
 mechanical = ["_records"]
 plant = ["_records"]
-map = []
+map = ["_records"]
 raster = []
 # The reader and writer of whole toolset records; the features above turn it on.
 _records = []

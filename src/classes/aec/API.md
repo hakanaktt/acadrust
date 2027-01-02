@@ -18,7 +18,7 @@ same-version saves. The `toolsets` umbrella feature enables all of them.
 | `mep` | `aec` | `classes::aec::mep` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps |
 | `mechanical` | — | `classes::mechanical` | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`): field-level records, read views, moves |
 | `plant` | — | `classes::plant` | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`): field-level records, read views, moves |
-| `map` | — | `classes::map3d` | `Map` | `Toolset::Map` | Map 3D (`AcMap*`, `CIrd*`): display-management & feature-source class catalog |
+| `map` | — | `classes::map3d` | `Map` | `Toolset::Map` | Map (`AcMap*`, `CIrd*`, `CAde*`): field-level records, read views, class catalog |
 | `raster` | — | `classes::raster` | `Raster` | `Toolset::Raster` | Raster (`AECIDB*`, `AeciDb*`): embedded raster image entities, definitions, and pixel objects |
 
 Use `classes::toolset_of(dxf_name, cpp_class_name, application_name)` to classify
@@ -387,8 +387,12 @@ These features do not depend on `aec`, but share the same `Toolset` /
   read and written by field through `classes::record`. `classes::plant` has
   read views and `transform_record`. Compare its records with
   `AecRecord::same_bits`: steel profiles store memory that was never set.
-- **`map`** (`Toolset::Map`, `classes::map3d`): Map 3D display-management and
-  feature-source object class catalog (`OBJECT_CLASSES`, `cpp_class_name`).
+- **`map`** (`Toolset::Map`, `classes::map3d`): Map records, read and written
+  by field through `classes::record`. `classes::map3d` has `display_maps`, the
+  layers and groups of a drawing with source, visibility, colours and themes;
+  read views made from a record with `of`; and the class catalog
+  (`OBJECT_CLASSES`, `cpp_class_name`). The sheet layout settings of a map
+  book (`AcMapMbMapSheetLayoutSettings`) stay as stored.
 - **`raster`** (`Toolset::Raster`, `classes::raster`): Embedded raster image
   entities (`EMBEDDED_IMAGE`), definitions (`EMBEDDED_IMAGE_DEFINITION`), and
   CCITT Group 4 pixel data objects (`EMBEDDED_IMAGE_DATA`).
