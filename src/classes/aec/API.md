@@ -15,9 +15,9 @@ same-version saves. The `toolsets` umbrella feature enables all of them.
 | `aec` | — | `classes::aec` | `Aec` | `Toolset::Aec` | Shared AEC platform (`AecBase*`, `AecSchedule*`, `AcAec*`): envelope decoding, field-level records, property sets, multi-view blocks, anchors |
 | `arch` | `aec` | `classes::aec::arch` | `Arch` | `Toolset::Arch` | Architecture & Structure (`AecArchBase*`, `AecStructureBase*`, `AecDACHDb*`, `AecsDb*`): walls, doors, windows, stairs, roofs, slabs, structural members |
 | `civil` | `aec` | `classes::aec::civil` | `Civil` | `Toolset::Civil` | Civil 3D (`AECC_*`, `Aecc*`, `AecCv*`): surfaces, alignments, profiles, corridors, networks, parcels, points, grading, stormwater, labels, styles, `.pkt`, part catalogs |
-| `mep` | `aec` | `classes::aec::mep` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps |
-| `mechanical` | — | `classes::mechanical` | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`): field-level records, read views, moves |
-| `plant` | — | `classes::plant` | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`): field-level records, read views, moves |
+| `mep` | `aec` | `classes::aec::mep` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps; field-level records, read views, moves, new objects (with `arch`) |
+| `mechanical` | — | `classes::mechanical` | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`): field-level records, read views, moves, new objects (with `arch`) |
+| `plant` | — | `classes::plant` | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`): field-level records, read views, moves, new objects (with `arch`) |
 | `map` | — | `classes::map3d` | `Map` | `Toolset::Map` | Map (`AcMap*`, `CIrd*`, `CAde*`): field-level records, read views, class catalog |
 | `raster` | — | `classes::raster` | `Raster` | `Toolset::Raster` | Raster (`AECIDB*`, `AeciDb*`): embedded raster image entities, definitions, and pixel objects |
 
@@ -370,6 +370,11 @@ support:
   `FlexRun`, `Fitting`, `FittingShape`, `Wire`, `SchematicPipe`, `Part`,
   `PartStyle`, `CurveLabel`), and `connectors` and `properties`
 - `classes::aec::mep::transform_record` to move and turn the record of an entity
+- With `arch` enabled too, `add_mep_objects(document, metre, owner, new)` adds
+  complete new ones (`MepObject`): runs of duct, pipe, conduit and cable tray
+  that join each other, flexible runs, plumbing lines, wires, devices, panels
+  and equipment that show a block, and labels. Their styles, systems and layers
+  are used when the drawing has them and added when not
 - Property sets (`classes::aec::property_set`) and their tags (`classes::aec::property_tag`)
 - Anchor lookup and erase cascade (`entities_anchored_to`)
 - Same-version DWG preservation and DXF proxy round-trip
@@ -383,10 +388,22 @@ These features do not depend on `aec`, but share the same `Toolset` /
   Mechanical records (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`), read and
   written by field through `classes::record`. `classes::mechanical` has read
   views, made from a record with `of`, and `transform_record`.
+  With `arch` enabled too, `add_mechanical_objects(document, metre, owner,
+  new)` adds complete new ones: part references, balloons, a parts list,
+  datums, notes, tolerance frames, fillet welds, section lines and details
+  (`MechanicalObject`), each with an `ArchPlace` and a drawing scale. The
+  project, the `ISO` standards, the bill of materials, its rows and the data
+  of the parts are used when the drawing has them and added when not. An
+  error leaves the drawing as it was.
 - **`plant`** (`Toolset::Plant`): Plant 3D / piping records (`ACPP*`, `AcPp*`),
   read and written by field through `classes::record`. `classes::plant` has
   read views and `transform_record`. Compare its records with
   `AecRecord::same_bits`: steel profiles store memory that was never set.
+  With `arch` enabled too, `add_plant_objects(document, metre, owner, new)`
+  adds complete new ones (`PlantObject`): pipes, parts, supports and equipment
+  that show a block, steel members, plates, gratings, railings, footings, and
+  the lines and symbols of a P&ID with their styles. They are joined to
+  nothing and belong to no project database.
 - **`map`** (`Toolset::Map`, `classes::map3d`): Map records, read and written
   by field through `classes::record`. `classes::map3d` has `display_maps`, the
   layers and groups of a drawing with source, visibility, colours and themes;

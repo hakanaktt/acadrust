@@ -13,12 +13,16 @@
 //! [`CadDocument::native_record`]: crate::CadDocument::native_record
 //! [`set_native_record`]: super::set_native_record
 
+#[cfg(feature = "arch")]
+mod build;
 mod transform;
 
 use super::record::{AecRecord, AecValue};
 use crate::types::{Handle, Vector2, Vector3};
 
 pub use crate::classes::record::Frame;
+#[cfg(feature = "arch")]
+pub use build::{add_mep_objects, MepObject, NewMepObject, RunKind, RunSection};
 pub use transform::transform_record;
 
 fn body<'a>(record: &'a AecRecord, classes: &[&str]) -> Option<&'a AecRecord> {

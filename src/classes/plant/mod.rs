@@ -15,12 +15,18 @@
 //! [`CadDocument::native_record`]: crate::CadDocument::native_record
 //! [`set_native_record`]: super::record::set_native_record
 
+#[cfg(feature = "arch")]
+mod build;
 mod transform;
 
 use super::record::AecRecord;
 use crate::types::{Handle, Vector2, Vector3};
 
 pub use super::record::Frame;
+#[cfg(feature = "arch")]
+pub(in crate::classes) use build::application;
+#[cfg(feature = "arch")]
+pub use build::{add_plant_objects, NewPlantObject, PlantBlock, PlantObject, SteelProfile};
 pub use transform::transform_record;
 
 /// A connection point of a part. In the record of the part it is in the axes

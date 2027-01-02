@@ -6,7 +6,8 @@
 //! [`PartReference`], [`Datum`], [`Note`], [`SectionSymbol`], [`DetailSymbol`],
 //! [`ViewLabel`], [`HolePoint`], [`HoleTable`] and [`StandardPart`]. A view is
 //! a copy for reading; to change a record, set its fields and write it back
-//! with [`set_native_record`]. [`transform_record`] moves one.
+//! with [`set_native_record`]. [`transform_record`] moves one. With the feature
+//! `arch`, `add_mechanical_objects` adds new ones.
 //!
 //! Annotations keep an `insertion` that is not where they are drawn: a
 //! balloon, datum, weld symbol or note is at its `position`. The item number
@@ -17,11 +18,17 @@
 //! [`CadDocument::native_record`]: crate::CadDocument::native_record
 //! [`set_native_record`]: super::record::set_native_record
 
+#[cfg(feature = "arch")]
+mod build;
 mod transform;
 
 use super::record::{AecRecord, AecValue};
 use crate::types::{Handle, Vector3};
 
+#[cfg(feature = "arch")]
+pub(in crate::classes) use build::application;
+#[cfg(feature = "arch")]
+pub use build::{add_mechanical_objects, MechanicalObject, NewMechanicalObject, ToleranceSymbol};
 pub use transform::transform_record;
 
 /// The text of an owned text object, as in `name`, `caption` and `title`.

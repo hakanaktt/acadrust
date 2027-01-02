@@ -3,7 +3,7 @@ AcAmBasicView < AcAm2dStructureNode = [16 matrix:D ] &Ref &IdMapping &RefArray &
 AcAmBasicViewDef < AcAm2dStructureNode = ?$project_build>53{ H }{ n:L [n &GeomMapper ] } H H L L &IdMapping &RefArray ?$project_build>49{ view_type:L }{ B } a:B ?a=1{ [16 C ] } ?$project_build>47{ &Ref &Ref } ?$project_build>55{ [16 C ] } ?$project_build=53|$project_build=54|$project_build=55{ L } ?$project_build>58{ &RefArray } ?$project_build>73,view_type=12{ H }
 AcAmComp < AcMeObject = name:&OptText L B B parent_definition:&Ref definition:&Ref &Ref &Ref &Ref &Ref views:&RefSet
 AcAmCompDef < AcMeObject = name:&OptText L B graphic:&Ref children:&RefSet instances:&RefList context:&Ref ?$project_build>41{ view_definitions:&RefSet &RefList a:B ?a=1{ [16 C ] } } ?$project_build>52{ C }
-AcAmCompDefMgr < AcMeObject = &Ref &RefSet &RefSet ?$project_build>41{ &RefSet } ?$project_build>43{ L } ?$project_build>51{ [16 C ] }
+AcAmCompDefMgr < AcMeObject = main:&Ref &RefSet &RefSet ?$project_build>41{ &RefSet } ?$project_build>43{ L } ?$project_build>51{ [16 C ] }
 AcAmCompView < AcAmBasicView = component:&Ref
 AcAmCompViewDef < AcAmBasicViewDef = definition:&Ref
 AcAmComplexHideSituation < AcMeObject = view_definition:&RefShort name:&OptText &OptText &HideRules L n:L L L [n situation:&RefShort ] L
@@ -40,7 +40,7 @@ AcAmgLayStd < AcmSymbolStd = a:S H ?a>1{ &AmLayerTable &AmDetailTable n:S [n S L
 AcAmgTitleStd < AcmSymbolStd = S T T T T &TextMap &TextMap &TextMap ?version>=160{ n:S [n name:T &TextMap ] } ?version>=184{ B D D D }
 AcCmContext < AcMeObject = &RefList
 AcDbCircArcRes < AcDbGeomRes =
-AcDbDict = n:L S C [n name:T item:H ]
+AcDbDict = entries:L S C [entries name:T item:H ]
 AcDbGeomRes < AcMeObject = state:@ &Ref object:&Ref
 AcDbLineRes < AcDbGeomRes =
 AcDbOpPolylineRes < AcDbGeomRes =
@@ -98,14 +98,14 @@ AcmBalloonBlock = name:&FlagText C D D
 AcmBalloonStd = S type:S text_height:D K C ?type=2|(type>=4,type<=7){ &AcmBalloonText } ?type=3{ &AcmBalloonTwoTexts } ?type=1000{ &AcmBalloonBlock } circular:&AcmBalloonText &AcmBalloonText &AcmBalloonText two_texts:&AcmBalloonTwoTexts &AcmBalloonText &AcmBalloonText block:&AcmBalloonBlock a:B ?a=1{ S } size_factor:D K D B B B B H S
 AcmBalloonText = n:L [n L ] D D pattern:&FlagText
 AcmBalloonTwoTexts < AcmBalloonText = pattern_2:&FlagText
-AcmBom < AcDbDict = version:L name:&FlagText B n:S [n part_list:H ] data_entry:H H n:S [n H ] B separator:&FlagText B B first_item:&FlagText item_step:S ?version>140{ B B }
+AcmBom < AcDbDict = version:L name:&FlagText B part_lists:S [part_lists part_list:H ] data_entry:H H n:S [n H ] B separator:&FlagText B B first_item:&FlagText item_step:S ?version>140{ B B }
 AcmBomBalloon = &Ref n:L [n balloon:H ]
-AcmBomPart = B path:&RefArray n:L [n balloon:H ] n:L [n &AcmBomBalloon ]
-AcmBomRow = version:L order:L item:&FlagText L data_entry:H B expanded:B n:L [n part:&AcmBomPart ] n:S [n balloon:H ] n:S [n balloon_2:H ] n:S [n child_row:H ] B B n:S [n H ] &Ref n:S [n H ] H
+AcmBomPart = B path:&RefArray balloons:L [balloons balloon:H ] n:L [n &AcmBomBalloon ]
+AcmBomRow = version:L order:L item:&FlagText L data_entry:H B expanded:B n:L [n part:&AcmBomPart ] n:S [n balloon:H ] balloons_2:S [balloons_2 balloon_2:H ] n:S [n child_row:H ] B B n:S [n H ] &Ref n:S [n H ] H
 AcmBomRowStruct < AcmBomRow = parent_row:&Ref n:S [n H ]
 AcmColumnDef = name:&FlagText caption:&FlagText S S S S S index:S S S width:D caption_translation:&FlagText B B value:&FlagText B S &FlagText
-AcmDataDictionary < AcDbDict = a:L ?a=123456789{ version:L L ?version>37{ ?version<140{ n:L [n H ] }{ &RefSet } } ?version>126{ ?version<140{ n:L [n m:L [m H ] ] }{ n:L [n &RefArray ] } } }
-AcmDataEntry = L version:L number:L n:L [n attribute:&AcmAttribute ] n:L [n P reference:H ] n:L [n row:H ] n:L [n H ] n:L [n L ] L B dependent:B main_entry:H B B n:L [n standard_part:&AcmAttribute ]
+AcmDataDictionary < AcDbDict = a:L ?a=123456789{ version:L next_number:L ?version>37{ ?version<140{ n:L [n H ] }{ &RefSet } } ?version>126{ ?version<140{ n:L [n m:L [m H ] ] }{ n:L [n &RefArray ] } } }
+AcmDataEntry = L version:L number:L n:L [n attribute:&AcmAttribute ] n:L [n P reference:H ] rows:L [rows row:H ] n:L [n H ] n:L [n L ] L B dependent:B main_entry:H B B n:L [n standard_part:&AcmAttribute ]
 AcmDataEntryBlock < AcmDataEntry = S L definition:&Ref name:&FlagText B
 AcmDataEntryPart < AcmDataEntry = S &Ref
 AcmDatumId < AcmId =
@@ -141,9 +141,9 @@ AcmLeaderNode = point:P n:L a:S L ?a!=0{ attached:&AttachData } [n node:&AcmLead
 AcmPartList < AcmSymbol = list:&AcmPartListData
 AcmPartListData = B P attach_point:S heading:B width:D height:D L title:&FlagText L L L bom:H a:T S ?a!={ B n:L [n H ] } &FlagText n:L [n filter:H ] L n:L [n row:H ] B n:L [n column:S column_width:D ] B H B B B n:L [n &FlagText &FlagText &FlagText ] B &AcmPartListGroups view:&Ref split:B L L split_rows:L split_sections:L L B H D
 AcmPartListGroups = a:B ?a=1{ B n:L [n L ] n:L [n H ] n:L [n H ] }
-AcmPartListStd = attach_point:S heading:B D D S K K heading_gap:D row_gap:D [4 D ] [4 D ] heading_text_height:D B &FlagText L L n:L [n L ] a:T S B B ?a!={ n:L [n H ] } H B text_height:D text_style:H heading_text_style:H K K K B B L L L L B B B B B B B H S H S H S B
+AcmPartListStd = attach_point:S heading:B D D S K K heading_gap:D row_gap:D [4 row_margin:D ] [4 D ] heading_text_height:D B &FlagText L L columns:L [columns column:L ] a:T S B B ?a!={ n:L [n H ] } H B text_height:D text_style:H heading_text_style:H K K K B B L L L L B B B B B B B H S H S H S B
 AcmPartRef < AcmSymbol = data_entry:H B H
-AcmStandard = S arrow_scale:D leader_color:K name:&FlagText scale:D separator:&FlagText symbol_color:K text_color:K text_height:D text_style:H metric:B L arrow_type:L n:S [n element:&AcmStandardElement ] L L dim_style:H L arrow_block:H symbol_linetype:H symbol_lineweight:S leader_linetype:H leader_lineweight:S
+AcmStandard = S arrow_scale:D leader_color:K name:&FlagText scale:D separator:&FlagText symbol_color:K text_color:K text_height:D text_style:H metric:B L arrow_type:L elements:S [elements element:&AcmStandardElement ] L L dim_style:H L arrow_block:H symbol_linetype:H symbol_lineweight:S leader_linetype:H leader_lineweight:S
 AcmStandardANSI < AcmStandard =
 AcmStandardDIN < AcmStandard =
 AcmStandardElement = name:&FlagText n:S [n object:H ]

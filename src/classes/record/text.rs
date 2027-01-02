@@ -9,11 +9,12 @@
 //! | `1`, `0.05`, `0.05m` | a number; `m` says it is in metres |
 //! | `1,2` `1,2,3` | a pair, a point |
 //! | `"text"` | a text |
+//! | `#C3000002` | a colour by its stored number; left out, it is by layer |
 //! | `@31`, `@31/4` | a reference to handle 31 (decimal), of kind 4 rather than 5 |
 //! | `-` | an optional object that is not there |
 //! | `(Class ...)` | an optional object |
 //! | `(...)` | an object whose layout names its class |
-//! | `[(Class ...) ...]` | an array of objects |
+//! | `[(Class ...) ...]` | an array of objects, or of more such arrays |
 //!
 //! Values left out at the end of an object are zero, empty or absent.
 
@@ -29,7 +30,23 @@ const ARRAY: &str = "AecImpArray";
 /// The record of `class_name` that `text` describes, with `metre` drawing
 /// units to the metre.
 pub(in crate::classes) fn from_text(class_name: &str, text: &str, metre: f64) -> Result<AecRecord, DxfError> {
-    let whole = Whole { class_name: class_name.to_string(), last_version: VERSION, values: HashMap::new() };
+    from_text_with(class_name, text, metre, HashMap::new())
+}
+
+/// `text` as [`from_text`] takes it.
+pub(in crate::classes) fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// [`from_text`] for a layout that depends on numbers of the drawing, given
+/// by their names with `$`.
+pub(in crate::classes) fn from_text_with(
+    class_name: &str,
+    text: &str,
+    metre: f64,
+    values: HashMap<&'static str, i32>,
+) -> Result<AecRecord, DxfError> {
+    let whole = Whole { class_name: class_name.to_string(), last_version: VERSION, values };
     let layouts = Layouts::of(class_name)?;
     let mut writing = Writing { rest: text, metre, blank: false, layouts, whole };
     let record = writing.object(class_name, AecClassTag::Implied)?;
@@ -152,7 +169,12 @@ impl<'a> Writing<'a> {
         self.close('[')?;
         let mut items = Vec::new();
         while self.peek().is_some() {
-            items.push(self.any()?);
+            items.push(if self.peek() == Some('[') {
+                let class_tag = self.numbered(ARRAY);
+                AecRecord { class_tag, ..self.array()? }
+            } else {
+                self.any()?
+            });
         }
         self.close(']')?;
         let field = |value| AecField { name: String::new(), value };
@@ -227,6 +249,12 @@ impl Walk for Writing<'_> {
                     return Err(invalid(format!("{word} is not a reference")));
                 };
                 AecValue::Reference(Handle::new(handle), kind)
+            }
+            Kind::Color if self.peek() == Some('#') => {
+                let word = self.word();
+                let number = word.get(1..).and_then(|number| u32::from_str_radix(number, 16).ok());
+                let number = number.ok_or_else(|| invalid(format!("{word} is not a colour")))?;
+                AecValue::Color(0, number as i32, 0, Vec::new())
             }
             Kind::Color => AecValue::Color(256, 0, 0, Vec::new()),
             Kind::Named => {

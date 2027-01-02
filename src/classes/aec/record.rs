@@ -12,7 +12,7 @@ use crate::types::{DxfVersion, Handle};
 use crate::CadDocument;
 
 #[cfg(feature = "arch")]
-pub(super) use crate::classes::record::from_text;
+pub(in crate::classes) use crate::classes::record::{from_text, quoted};
 pub use crate::classes::record::{
     convert_native_records, set_native_record, set_native_records, AecClassTag, AecField, AecRecord, AecValue,
     SchemaNumbers,
@@ -29,11 +29,25 @@ pub struct NewObject {
 
 const BASE_APPLICATION: &str = "AecBase80|Product Desc: Autodesk Architectural Desktop 2007 |Company: Autodesk,Inc. |WEB Address: www.autodesk.com";
 
+const MEP_APPLICATION: &str =
+    "Aecb{}80|Product Desc: AutoCAD® MEP 2008 |Company: Autodesk,Inc. |WEB Address: www.autodesk.com";
+
 /// The name that a class of `toolset` gives for its application.
 fn application(toolset: Option<Toolset>, cpp: &str) -> String {
     let name = match toolset {
         _ if cpp.starts_with("AecDbMass") => "AecBaseEx80",
         Some(Toolset::Arch) => "AecArchBase80",
+        Some(Toolset::Mep) => {
+            let has = |words: &[&str]| words.iter().any(|word| cpp.contains(word));
+            let part = match () {
+                _ if has(&["Schematic", "Plumbing"]) => "Plumbing",
+                _ if has(&["Duct"]) => "Hvac",
+                _ if has(&["Pipe"]) => "Pipe",
+                _ if has(&["Conduit", "CableTray", "Elec", "Wire", "Device", "Panel"]) => "Elec",
+                _ => return MEP_APPLICATION.replacen("{}", "BldSrv", 1),
+            };
+            return MEP_APPLICATION.replacen("{}", &format!("{part}Base"), 1);
+        }
         _ => "AecBase80",
     };
     BASE_APPLICATION.replacen("AecBase80", name, 1)
@@ -44,10 +58,25 @@ fn application(toolset: Option<Toolset>, cpp: &str) -> String {
 fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str, entity: bool) -> Result<i16, DxfError> {
     if !document.classes.contains(name) {
         let mut class = if entity { DxfClass::new_entity(name, cpp) } else { DxfClass::new(name, cpp) };
-        class.application_name = application(crate::classes::toolset_of(name, cpp, ""), cpp);
+        let toolset = crate::classes::toolset_of(name, cpp, "");
+        class.application_name = application(toolset, cpp);
         class.proxy_flags = ProxyFlags(if entity { 893 } else { 129 });
         class.dwg_version = 23;
         class.maintenance_version = 3;
+        #[cfg(all(feature = "arch", feature = "mechanical"))]
+        if toolset == Some(Toolset::Mechanical) {
+            class.application_name = crate::classes::mechanical::application(cpp);
+            class.proxy_flags = ProxyFlags(1024);
+            class.dwg_version = 33;
+            class.maintenance_version = 152;
+        }
+        #[cfg(all(feature = "arch", feature = "plant"))]
+        if toolset == Some(Toolset::Plant) {
+            let schematic = !cpp.starts_with("AcPpDb3d");
+            class.application_name = crate::classes::plant::application(cpp).into();
+            class.proxy_flags = ProxyFlags::NONE;
+            (class.dwg_version, class.maintenance_version) = if schematic { (27, 2) } else { (29, 6) };
+        }
         document.classes.add_or_update(class);
     }
     document
@@ -62,14 +91,25 @@ fn register_base_class(document: &mut CadDocument, name: &str, cpp: &str, entity
 ///
 /// For drawings from AC1024 on.
 pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Result<Vec<Handle>, DxfError> {
+    let handles: Vec<_> = new.iter().map(|_| document.allocate_handle()).collect();
+    add_native_objects_as(document, &handles, new)?;
+    Ok(handles)
+}
+
+/// [`add_native_objects`] with handles allocated before, for objects that
+/// refer to each other.
+pub(in crate::classes) fn add_native_objects_as(
+    document: &mut CadDocument,
+    handles: &[Handle],
+    new: &[NewObject],
+) -> Result<(), DxfError> {
     let version = document.version;
     if version < DxfVersion::AC1024 {
         return Err(invalid("an object of this class needs a drawing of version AC1024 or later"));
     }
     let mut places = Vec::with_capacity(new.len());
-    for object in new {
-        let type_code = register_base_class(document, object.dxf_name, &object.record.class_name, false)?;
-        places.push((type_code, document.allocate_handle()));
+    for (object, handle) in new.iter().zip(handles) {
+        places.push((register_base_class(document, object.dxf_name, &object.record.class_name, false)?, *handle));
     }
     let text = encoding(&document.header.code_page);
     // The writer indexes the whole drawing, so all objects share one.
@@ -78,7 +118,13 @@ pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Resu
     for (NewObject { dxf_name, owner, record }, (type_code, handle)) in new.iter().zip(places) {
         let mut object = ToolsetObject::new(*dxf_name, handle, *owner);
         object.cpp_class_name = record.class_name.clone();
-        if matches!(document.objects.get(owner), Some(ObjectType::Dictionary(_))) {
+        let listed = |object: &NewObject, handle: &Handle| handle == owner && lists(&object.record.class_name);
+        let lists_it = match document.objects.get(owner) {
+            Some(ObjectType::Dictionary(_)) => true,
+            Some(owner) => owner.toolset_record().is_some_and(|(_, owner)| lists(&owner.cpp_class_name)),
+            None => new.iter().zip(handles).any(|(object, handle)| listed(object, handle)),
+        };
+        if lists_it {
             object.reactors.push(*owner);
         }
         let body = encode(record, version, text)?;
@@ -92,7 +138,6 @@ pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Resu
         added.push(object);
     }
     drop(writer);
-    let handles = added.iter().map(|object| object.handle).collect();
     let wrapped = added.into_iter().map(|object| {
         let handle = object.handle;
         let app = document
@@ -106,7 +151,12 @@ pub fn add_native_objects(document: &mut CadDocument, new: &[NewObject]) -> Resu
         (handle, wrapped)
     });
     document.objects.extend(wrapped);
-    Ok(handles)
+    Ok(())
+}
+
+/// Whether objects of the class are dictionaries with more data.
+fn lists(cpp: &str) -> bool {
+    matches!(cpp, "AcmBom" | "AcmDataDictionary")
 }
 
 /// Adds entities of AEC classes, each with its DXF name and class body, and

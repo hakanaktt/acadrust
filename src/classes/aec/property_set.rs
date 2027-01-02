@@ -617,18 +617,18 @@ fn standard_format(document: &mut CadDocument) -> Result<Handle, DxfError> {
 // Dictionaries
 // ---------------------------------------------------------------------------
 
-pub(super) fn dictionary(document: &CadDocument, handle: Handle) -> Option<&Dictionary> {
+pub(in crate::classes) fn dictionary(document: &CadDocument, handle: Handle) -> Option<&Dictionary> {
     match document.objects.get(&handle)? {
         ObjectType::Dictionary(dictionary) => Some(dictionary),
         _ => None,
     }
 }
 
-pub(super) fn entry(dictionary: &Dictionary, name: &str) -> Option<Handle> {
+pub(in crate::classes) fn entry(dictionary: &Dictionary, name: &str) -> Option<Handle> {
     dictionary.entries.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, handle)| *handle)
 }
 
-pub(super) fn named_dictionary<'a>(document: &'a CadDocument, name: &str) -> Option<&'a Dictionary> {
+pub(in crate::classes) fn named_dictionary<'a>(document: &'a CadDocument, name: &str) -> Option<&'a Dictionary> {
     dictionary(document, entry(dictionary(document, document.header.named_objects_dict_handle)?, name)?)
 }
 
@@ -640,7 +640,7 @@ fn sets_dictionary(document: &CadDocument, object: Handle) -> Option<Handle> {
     entry(dictionary(document, extension?)?, SETS).filter(|handle| dictionary(document, *handle).is_some())
 }
 
-fn add_dictionary(document: &mut CadDocument, owner: Handle, hard_owner: bool) -> Handle {
+pub(in crate::classes) fn add_dictionary(document: &mut CadDocument, owner: Handle, hard_owner: bool) -> Handle {
     let mut new = Dictionary::new();
     new.handle = document.allocate_handle();
     new.owner = owner;
@@ -650,7 +650,7 @@ fn add_dictionary(document: &mut CadDocument, owner: Handle, hard_owner: bool) -
     handle
 }
 
-pub(super) fn ensure_named_dictionary(document: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
+pub(in crate::classes) fn ensure_named_dictionary(document: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
     let root = document.header.named_objects_dict_handle;
     let known = dictionary(document, root).ok_or_else(|| invalid("the drawing has no named objects dictionary"))?;
     if let Some(handle) = entry(known, name) {
@@ -661,7 +661,7 @@ pub(super) fn ensure_named_dictionary(document: &mut CadDocument, name: &str) ->
     Ok(handle)
 }
 
-pub(super) fn list(document: &mut CadDocument, owner: Handle, name: &str, handle: Handle) {
+pub(in crate::classes) fn list(document: &mut CadDocument, owner: Handle, name: &str, handle: Handle) {
     if let Some(ObjectType::Dictionary(owner)) = document.objects.get_mut(&owner) {
         owner.add_entry(name, handle);
     }

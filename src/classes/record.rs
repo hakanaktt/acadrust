@@ -74,7 +74,9 @@ use crate::types::{Color, DxfVersion, Handle, Vector2, Vector3};
 use crate::CadDocument;
 
 #[cfg(feature = "arch")]
-pub(super) use text::from_text;
+pub(super) use text::{from_text, quoted};
+#[cfg(all(feature = "arch", feature = "mechanical"))]
+pub(super) use text::from_text_with;
 
 /// A stored object: its class and its values in stored order.
 #[derive(Debug, Clone, PartialEq)]
