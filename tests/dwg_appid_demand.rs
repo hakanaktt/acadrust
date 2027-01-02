@@ -29,12 +29,15 @@ fn unrelated_line_keeps_only_source_registrations() {
             .map(|a| (a.name.clone(), a.handle))
             .collect::<Vec<_>>()
     };
+    // the multileader style of an older version registers its own application
     let mut read = cycle(&d);
+    let source = names(&read);
+    assert!(!source.iter().any(|(name, _)| OPTIONAL[1..].contains(&name.as_str())));
     read.add_entity(EntityType::Line(Line::from_coords(
         0., 0., 0., 100., 0., 0.,
     )))
     .unwrap();
-    assert_eq!(names(&cycle(&read)), names(&d));
+    assert_eq!(names(&cycle(&read)), source);
 }
 
 #[test]
