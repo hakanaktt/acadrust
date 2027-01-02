@@ -2047,6 +2047,7 @@ impl<R: Read + Seek> DwgReader<R> {
         if document.version < crate::types::DxfVersion::AC1032 {
             crate::io::mark_annotative_mtexts(&mut document);
         }
+        crate::io::read_annotative_mtext_columns(&mut document);
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
