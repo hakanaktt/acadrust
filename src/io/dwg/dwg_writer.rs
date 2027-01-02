@@ -1740,8 +1740,8 @@ mod solid_history;
 
 /// Bring a document into shape for a version older than the one it came from.
 ///
-/// R14 and older expect a VxTable record per viewport. Style dictionaries are
-/// removed on down-conversion before the version that introduced their objects.
+/// R14 and older expect a VxTable record per viewport. The styles of tables and
+/// multileaders stay in every version, as ACAD keeps them.
 fn prepare_legacy_document(document: &mut CadDocument) {
     if document.version <= DxfVersion::AC1014 {
         let missing: Vec<_> = document
@@ -1778,46 +1778,8 @@ fn prepare_legacy_document(document: &mut CadDocument) {
         }
     }
 
-    // TABLESTYLE is an R2004 object. MLEADERSTYLE is an R2007 object.
-    // R2004 saves keep ACAD_MLEADERSTYLE when that class is already declared,
-    // in the pre-R2010 record layout. Older saves drop the dictionary and the
-    // style object it holds. A same-version DWG can already contain
-    // these dictionaries. Removing them would orphan the style handles
-    // stored by its entities, including MULTILEADER in R2000 files.
-    let same_version = document.dwg_source_version == Some(document.version);
-    use crate::objects::ObjectType;
-    let keep_mleader_style = document.version >= DxfVersion::AC1018
-        && document.classes.get_by_name("MLEADERSTYLE").is_some();
-    let root_handle = document.header.named_objects_dict_handle;
-    let mut obsolete = Vec::new();
-    if let Some(ObjectType::Dictionary(root)) = document.objects.get_mut(&root_handle) {
-        root.entries.retain(|(name, handle)| {
-            if same_version {
-                return true;
-            }
-            let remove = (name == "ACAD_MLEADERSTYLE"
-                && document.version < DxfVersion::AC1021
-                && !keep_mleader_style)
-                || (name == "ACAD_TABLESTYLE" && document.version < DxfVersion::AC1018);
-            if remove {
-                obsolete.push(*handle);
-            }
-            !remove
-        });
-    }
-
-    let mut removed = Vec::new();
-    for handle in obsolete {
-        if let Some(ObjectType::Dictionary(dictionary)) = document.objects.remove(&handle) {
-            removed.push(handle);
-            for (_, child) in dictionary.entries {
-                document.objects.remove(&child);
-                removed.push(child);
-            }
-        }
-    }
-    removed.extend(down_level::drop_suns(document));
-    down_level::drop_owned(document, removed);
+    let suns = down_level::drop_suns(document);
+    down_level::drop_owned(document, suns);
 
     // A pre-R2010 MLEADERSTYLE names its record version in ACAD_MLEADERVER
     // xdata (1070 = 2), as AutoCAD and ZWCAD write it. ZWCAD 2025 drops an
