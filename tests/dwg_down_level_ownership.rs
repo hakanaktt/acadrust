@@ -1,9 +1,8 @@
 //! A DWG written for an older version than the records a document holds
 //! must still name every record it writes from that record's owner.
 //!
-//! - An R2000 write drops `ACAD_TABLESTYLE` and its table styles. What a
-//!   dropped style owns (its extension dictionary and the records in it)
-//!   must go with it, not be written naming an owner the file lacks.
+//! - A table style is kept in every version, with what it owns (its
+//!   extension dictionary and the records in it).
 //! - A `SUN` belongs to a viewport only from R2007; before that no viewport
 //!   names it, so it is left out.
 
@@ -72,34 +71,16 @@ fn is_sun(object: &ObjectType) -> bool {
 }
 
 #[test]
-fn an_r2000_write_leaves_out_what_a_dropped_table_style_owns() {
-    let mut doc = CadDocument::with_version(DxfVersion::AC1015);
-    let (dictionary, record) = add_table_style_xdictionary(&mut doc);
-    let read = dwg_roundtrip(&doc);
-    assert!(
-        !read
-            .objects
-            .values()
-            .any(|object| matches!(object, ObjectType::TableStyle(_))),
-        "an R2000 file has no table styles"
-    );
-    assert!(
-        !read.objects.contains_key(&dictionary),
-        "the dropped style's extension dictionary is still written"
-    );
-    assert!(
-        !read.objects.contains_key(&record),
-        "the record in the dropped style's extension dictionary is still written"
-    );
-}
-
-#[test]
-fn an_r2004_write_keeps_the_table_style_and_what_it_owns() {
-    let mut doc = CadDocument::with_version(DxfVersion::AC1018);
-    let (dictionary, record) = add_table_style_xdictionary(&mut doc);
-    let read = dwg_roundtrip(&doc);
-    assert!(read.objects.contains_key(&dictionary));
-    assert!(read.objects.contains_key(&record));
+fn an_older_write_keeps_the_table_style_and_what_it_owns() {
+    for version in OLDER {
+        let mut doc = CadDocument::with_version(version);
+        let style = table_style(&doc);
+        let (dictionary, record) = add_table_style_xdictionary(&mut doc);
+        let read = dwg_roundtrip(&doc);
+        for handle in [style, dictionary, record] {
+            assert!(read.objects.contains_key(&handle), "{version:?}: {handle:?}");
+        }
+    }
 }
 
 #[test]
