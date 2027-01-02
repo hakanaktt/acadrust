@@ -97,3 +97,28 @@ fn a_dwg_record_of_code_2_is_named_in_a_dxf() {
         assert_axis(&through_dxf(&through_dwg(&doc)), handle, &format!("{version:?}"));
     }
 }
+
+/// The class version in front of the axis's id is 1 from R2013 on and 0
+/// before, as AutoCAD 2025 saves it. It does not open an older DWG with 1.
+#[test]
+fn the_class_version_follows_the_version_of_the_file() {
+    let (old, new) = (DxfVersion::AC1024, DxfVersion::AC1032);
+    for (from, to, given, wanted) in [
+        (new, old, [1, 6, -90], [0, 6, -90]),
+        (new, DxfVersion::AC1015, [1, 6, -90], [0, 6, -90]),
+        (old, old, [0, 6, -90], [0, 6, -90]),
+        (old, new, [0, 6, -90], [1, 6, -90]),
+    ] {
+        let (mut doc, handle) = document(from, SIMPLE, 2);
+        if let Some(ObjectType::Associative(object)) = doc.objects.get_mut(&handle) {
+            if let AssociativeData::GeomDependency(value) = &mut object.data {
+                value.persistent_subent.values = given.to_vec();
+            }
+        }
+        doc.version = to;
+        for (kind, back) in [("DWG", through_dwg(&doc)), ("DXF", through_dxf(&doc))] {
+            let id = subent(&back, handle);
+            assert_eq!(id.values, wanted, "{kind} {from:?} to {to:?}: {id:?}");
+        }
+    }
+}
