@@ -6172,10 +6172,15 @@ impl CadDocument {
             crate::objects::KnownXRecordKind::LayerViewportLineweightOverride => {
                 ("ADSK_XREC_LAYER_LINEWT_OVR", "ADSK_LYR_LINEWT_OVERRIDE", 91)
             }
+            crate::objects::KnownXRecordKind::LayerViewportPlotStyleOverride => (
+                "ADSK_XREC_LAYER_PLOTSTYLE_OVR",
+                "ADSK_LYR_PLOTSTYLE_OVERRIDE",
+                344,
+            ),
             _ => return false,
         };
         let valid_value = match value_code {
-            343 => matches!(value, crate::objects::XRecordValue::Handle(_)),
+            343 | 344 => matches!(value, crate::objects::XRecordValue::Handle(_)),
             91 | 420 | 440 => {
                 matches!(value, crate::objects::XRecordValue::Int32(_))
             }
@@ -6211,6 +6216,9 @@ impl CadDocument {
             }
             crate::objects::KnownXRecordKind::LayerViewportLineweightOverride => {
                 ("ADSK_XREC_LAYER_LINEWT_OVR", 91)
+            }
+            crate::objects::KnownXRecordKind::LayerViewportPlotStyleOverride => {
+                ("ADSK_XREC_LAYER_PLOTSTYLE_OVR", 344)
             }
             _ => return Vec::new(),
         };

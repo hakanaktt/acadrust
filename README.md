@@ -52,11 +52,11 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render-compile` |
 | `aec` | No | Shared AEC platform records, property sets, and multi-view blocks (`classes::aec`) |
 | `arch` | No | Architecture records, constructors, and edits (`classes::aec::arch`); enables `aec` |
-| `mep` | No | MEP (building systems) records; enables `aec` |
+| `mep` | No | MEP (building systems) records, every field readable and writable, with views and moves (`classes::aec::mep`); enables `aec` |
 | `civil` | No | Civil records, their readers and writers (`classes::aec::civil`); enables `aec` |
-| `mechanical` | No | Mechanical records |
-| `plant` | No | Plant (piping) records |
-| `map` | No | Map records (`classes::map3d`) |
+| `mechanical` | No | Mechanical records, every field readable and writable, with views and moves (`classes::mechanical`) |
+| `plant` | No | Plant (piping) records, every field readable and writable, with views and moves (`classes::plant`) |
+| `map` | No | Map records, every field readable and writable, with views (`classes::map3d`) |
 | `raster` | No | Raster image records (`classes::raster`) |
 | `toolsets` | No | Every toolset feature above, from `aec` to `raster` |
 
@@ -388,7 +388,10 @@ same advances, then one of the same kind. A character an SHX font lacks is
 drawn by the fallback font when that has it, in its place in the string: as
 strokes from an SHX font, as a glyph run of its own from a TrueType face
 (with the `render` feature); else it is the font's question mark and the
-text is listed in `Scene::fallbacks`.
+text is listed in `Scene::fallbacks`. `FontLibrary::add_fallback_file` adds a
+font that is reached only as the fallback font: no style finds it by its file
+name, its family or as a look-alike, so a bundled font that covers a script
+never stands in ahead of the fonts a user supplied.
 
 A scene is what AutoCAD shows, not only what the entities store: faces take
 the colour of their material in the visual styles that display materials
@@ -419,7 +422,6 @@ cargo run --release --features gpu --example dwg2png -- drawing.dwg sheet.png --
 - [Raster images](docs/raster-images.md)
 - [Underlays](docs/underlays.md)
 - [Read statistics and failsafe diagnostics](docs/reading-diagnostics.md)
-- [Paper-space viewport example](examples/viewport_layouts.rs)
 
 ## Development
 

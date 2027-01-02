@@ -683,3 +683,95 @@ fn a_cmap_that_lists_billions_of_code_points_is_read_up_to_the_budget() {
     let (ranges, visits) = cmap_coverage(&cmap).unwrap();
     assert!(visits < 0x1_0000 && !ranges.is_empty(), "{visits} {ranges:?}");
 }
+
+#[test]
+fn a_fallback_only_file_is_found_only_as_the_fallback_and_hides_no_other() {
+    let only: Arc<[u8]> = Arc::from(&b"only"[..]);
+    let plain: Arc<[u8]> = Arc::from(&b"plain"[..]);
+    // On its own: not by its name, only by the lookup of the fallback font.
+    let library = FontLibrary::new().add_fallback_file("Fonts/X.ttf", Arc::clone(&only));
+    assert_eq!(library.locate("x.ttf"), None);
+    assert_eq!(library.locate("x"), None);
+    let found = library.locate_with("x.ttf", true).unwrap();
+    assert_eq!((found.name.as_str(), found.path), ("x.ttf", PathBuf::new()));
+    assert_eq!(library.bytes("x.ttf").as_deref(), Some(&b"only"[..]));
+    // A folder that holds the name is not hidden, whichever came first: the
+    // file on disk is what the name means, as the fallback font too.
+    let dir = empty_dir("acadrust-fonts-fallback-only");
+    std::fs::write(dir.join("X.ttf"), b"disk").unwrap();
+    for library in [
+        FontLibrary::new()
+            .add_dir(&dir)
+            .add_fallback_file("x.ttf", Arc::clone(&only)),
+        FontLibrary::new()
+            .add_fallback_file("x.ttf", Arc::clone(&only))
+            .add_dir(&dir),
+    ] {
+        assert_eq!(library.locate("x.ttf").unwrap().path, dir.join("X.ttf"));
+        assert_eq!(library.locate("x").unwrap().path, dir.join("X.ttf"));
+        let fallback = library.locate_with("x.ttf", true).unwrap();
+        assert_eq!(fallback.path, dir.join("X.ttf"));
+        assert_eq!(library.bytes("x.ttf").as_deref(), Some(&b"disk"[..]));
+    }
+    // Nor is a font in memory of the same name, added before or after.
+    for library in [
+        FontLibrary::new()
+            .add_file("x.ttf", Arc::clone(&plain))
+            .add_fallback_file("x.ttf", Arc::clone(&only)),
+        FontLibrary::new()
+            .add_fallback_file("x.ttf", Arc::clone(&only))
+            .add_file("x.ttf", Arc::clone(&plain)),
+    ] {
+        assert!(library.locate("x.ttf").is_some());
+        assert_eq!(library.bytes("x.ttf").as_deref(), Some(&b"plain"[..]));
+    }
+    // Nor the file of a library under the one that holds it, nor one of
+    // the compile's own files over it.
+    let parent = FontLibrary::new().add_file("x.ttf", Arc::clone(&plain));
+    let child = FontLibrary::layered(Some(&parent), &[], &[], false)
+        .add_fallback_file("x.ttf", Arc::clone(&only));
+    assert!(child.locate("x.ttf").is_some());
+    assert_eq!(child.bytes("x.ttf").as_deref(), Some(&b"plain"[..]));
+    let parent = FontLibrary::new().add_fallback_file("x.ttf", Arc::clone(&only));
+    let files = [("x.ttf".to_string(), Arc::clone(&plain))];
+    let child = FontLibrary::layered(Some(&parent), &files, &[], false);
+    assert!(child.locate("x.ttf").is_some());
+    assert_eq!(child.bytes("x.ttf").as_deref(), Some(&b"plain"[..]));
+    let child = FontLibrary::layered(Some(&parent), &[], &[], false);
+    assert_eq!(child.locate("x.ttf"), None);
+    assert_eq!(child.locate_with("x.ttf", true).unwrap().name, "x.ttf");
+    assert_eq!(child.bytes("x.ttf").as_deref(), Some(&b"only"[..]));
+    // A font like any other added after the fallback-only file was read
+    // and parsed takes its place with its own parse, in memory or in a
+    // folder: what was kept under the name is dropped.
+    let shapes = |above: u8| -> Arc<[u8]> {
+        let records = [
+            (0, "TEST".to_string(), vec![above, 2, 0, 0]),
+            (65, String::new(), vec![1, 0x40, 0]),
+        ];
+        crate::render::shx::write_shapes10(&records).into()
+    };
+    let above = |library: &FontLibrary| library.shx("more.shx").unwrap().above();
+    let library = FontLibrary::new().add_fallback_file("more.shx", shapes(6));
+    assert_eq!(above(&library), 6.0);
+    let library = library.add_file("more.shx", shapes(9));
+    assert_eq!(above(&library), 9.0);
+    assert_eq!(library.bytes("more.shx"), Some(shapes(9)));
+    let dir = empty_dir("acadrust-fonts-fallback-only-later");
+    std::fs::write(dir.join("more.shx"), shapes(9)).unwrap();
+    let library = FontLibrary::new().add_fallback_file("more.shx", shapes(6));
+    assert_eq!(above(&library), 6.0);
+    let library = library.add_dir(&dir);
+    assert_eq!(above(&library), 9.0);
+    assert_eq!(library.locate("more.shx").unwrap().path, dir.join("more.shx"));
+    // The faces of a TrueType file are read again as well; their family
+    // names are read with the `render` feature only.
+    #[cfg(feature = "render")]
+    {
+        let library =
+            FontLibrary::new().add_fallback_file("x.ttf", Made::family("One").file());
+        assert_eq!(library.faces_of("x.ttf")[0].families, ["one"]);
+        let library = library.add_file("x.ttf", Made::family("Two").file());
+        assert_eq!(library.faces_of("x.ttf")[0].families, ["two"]);
+    }
+}

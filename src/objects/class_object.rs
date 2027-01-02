@@ -173,6 +173,7 @@ impl ClassObjectData {
                 }
             }
             Self::ObjectDataRecord(value) => visit(&mut value.table),
+            Self::AcMeScope(value) => value.objects.iter_mut().for_each(visit),
             Self::VisualLispData(value) => {
                 for value in &mut value.values {
                     if let VisualLispValue::Object(handle) = value {
@@ -206,7 +207,6 @@ impl ClassObjectData {
             | Self::PersistentSubentityManager(_)
             | Self::GeoMapImage(_)
             | Self::AcMeCommandHistory(_)
-            | Self::AcMeScope(_)
             | Self::AcMeStateManager(_)
             | Self::CsacDocumentOptions(_)
             | Self::ViewRepStandard(_)
@@ -664,7 +664,17 @@ pub struct AcMeCommandHistory {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AcMeScope {
+    /// The release that wrote it: three version numbers and a build.
+    pub release: [u8; 3],
     pub class_version: i16,
+    pub kind: u8,
+    /// The objects of the Mechanical project it owns. They have no owner of
+    /// their own and refer to the scope instead.
+    pub objects: Vec<Handle>,
+    /// Places kept for objects, at least as many as there are.
+    pub capacity: i32,
+    /// A number near the end, 0 or 1.
+    pub state: i32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

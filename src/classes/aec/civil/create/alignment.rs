@@ -6,7 +6,7 @@ use super::tree::{ensure_alignment_tree, KEY_ALIGNMENT_STYLES, KEY_DEFAULT_FEATU
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
-use crate::classes::aec::civil::alignment::{CriticalStationData, SuperelevationCurveData, MANUAL_SETTINGS, MANUAL_STATION, SUPERELEVATION_SEGMENTS, pieces_with_curvature, AlignmentAnchor, AlignmentElement, AlignmentElementKind, AlignmentPiece};
+use crate::classes::aec::civil::alignment::{scs_pieces, transition_fault, ONE_SIDED, SOLVED, CriticalStationData, SuperelevationCurveData, MANUAL_SETTINGS, MANUAL_STATION, SUPERELEVATION_SEGMENTS, pieces_with_curvature, AlignmentAnchor, AlignmentElement, AlignmentElementKind, AlignmentPiece};
 use crate::types::{Handle, Vector2};
 use crate::CadDocument;
 
@@ -29,6 +29,10 @@ const POINT_SETS: i32 = 3;
 /// lines.
 const SPIRAL_CURVE_SPIRAL: i32 = 260;
 const SCS_BETWEEN_LINES: i32 = 0;
+/// The constraints of a spiral-curve-spiral between lines with a spiral
+/// on one side only (with [`ONE_SIDED`]): the spiral in's, the spiral out's.
+const SCS_SPIRAL_IN_ONLY: i32 = 2;
+const SCS_SPIRAL_OUT_ONLY: i32 = 6;
 /// Element kind of a spiral.
 const SPIRAL: i32 = 259;
 /// Element kind of a floating spiral-spiral-curve leaving the curve
@@ -58,6 +62,11 @@ pub enum VertexCurve {
     /// A free spiral-curve-spiral between the lines: spirals of these
     /// lengths and an arc of this radius.
     SpiralCurveSpiral { spiral_in: f64, radius: f64, spiral_out: f64 },
+    /// A free spiral-curve-spiral between the lines with spirals of
+    /// `shape`: each spiral its own length, one of them 0 for a spiral on
+    /// that side only (Civil 3D then writes the record without the zero
+    /// length). `SpiralCurveSpiral` is this with clothoids on both sides.
+    Transitions { spiral_in: f64, radius: f64, spiral_out: f64, shape: crate::classes::aec::civil::SpiralShape },
     /// A fixed arc from this vertex through `mid` to the next vertex: it
     /// replaces the segment between them (no line is written there), the
     /// lines before and after keep those vertices as their ends, and the
@@ -104,6 +113,7 @@ impl VertexCurve {
             VertexCurve::None => true,
             VertexCurve::Arc(r) | VertexCurve::FreeArc(r) => positive(r),
             VertexCurve::SpiralCurveSpiral { spiral_in, radius, spiral_out } => positive(spiral_in) && positive(radius) && positive(spiral_out),
+            VertexCurve::Transitions { spiral_in, radius, spiral_out, shape } => transition_fault(spiral_in, radius, spiral_out, shape).is_none(),
             VertexCurve::FixedArc { mid } => mid.x.is_finite() && mid.y.is_finite(),
             VertexCurve::BestFitArcTo { start, mid, end, spiral_out, spiral_in, curve_radius } => {
                 [start, mid, end].iter().all(|p| p.x.is_finite() && p.y.is_finite())
@@ -113,6 +123,65 @@ impl VertexCurve {
             }
         }
     }
+}
+
+/// Why the curves fitted at the vertices cannot be built, or `None` when
+/// this finds no reason (the solve still decides): a spiral-curve-spiral
+/// whose spirals cannot be drawn (see [`transition_fault`]), spirals that
+/// turn more than the lines do, or curves that need more of a line than
+/// it has. Vertices are counted from 1; only curves fitted at a vertex
+/// are looked at.
+fn curve_fault(vertices: &[Vector2], curves: &[VertexCurve]) -> Option<String> {
+    if curves.iter().any(|c| c.spans()) {
+        return None;
+    }
+    for (j, c) in curves.iter().enumerate() {
+        if let VertexCurve::Transitions { spiral_in, radius, spiral_out, shape } = *c {
+            if let Some(fault) = transition_fault(spiral_in, radius, spiral_out, shape) {
+                return Some(format!("the curve at vertex {}: {fault}", j + 2));
+            }
+        }
+    }
+    // How much of the line before and after its vertex each curve takes.
+    let mut taken = Vec::with_capacity(curves.len());
+    for (j, c) in curves.iter().enumerate() {
+        if !matches!(c, VertexCurve::Arc(_) | VertexCurve::SpiralCurveSpiral { .. } | VertexCurve::Transitions { .. }) {
+            taken.push((0.0, 0.0));
+            continue;
+        }
+        let (a, pi, b) = (vertices[j], vertices[j + 1], vertices[j + 2]);
+        let (u, v) = (pi - a, b - pi);
+        let (u, v) = (u * (1.0 / u.length()), v * (1.0 / v.length()));
+        // The same curve between lines long enough for any curve.
+        let far = 1e5 + (a.distance(&pi) + pi.distance(&b)) * 10.0;
+        let alone = [pi - u * far, pi, pi + v * far];
+        let pieces = pieces_with_curvature(&elements(&alone, std::slice::from_ref(c)));
+        let expected = match c {
+            VertexCurve::Arc(_) => 1,
+            VertexCurve::Transitions { spiral_in, spiral_out, .. } => scs_pieces(*spiral_in, *spiral_out),
+            _ => 3,
+        };
+        let turn = u.cross(&v).atan2(u.dot(&v));
+        if turn.abs() <= 1e-9 || turn.abs() >= std::f64::consts::PI - 1e-9 {
+            return Some(format!("the lines do not turn at vertex {}, or turn back on themselves", j + 2));
+        }
+        if pieces.len() != expected + 2 {
+            return Some(format!("the curve at vertex {}: its spirals turn more than the lines do there", j + 2));
+        }
+        let before = pieces[0].2.last()?.distance(&pi);
+        let after = pieces[pieces.len() - 1].2.first()?.distance(&pi);
+        taken.push((before, after));
+    }
+    // The solve's own allowance for rounding (see `solve`).
+    let scale = vertices.iter().map(|p| p.x.abs().max(p.y.abs())).fold(1.0, f64::max);
+    for i in 0..vertices.len() - 1 {
+        let need = if i > 0 { taken[i - 1].1 } else { 0.0 } + taken.get(i).map(|t| t.0).unwrap_or(0.0);
+        let length = vertices[i].distance(&vertices[i + 1]);
+        if need > length + 1e-9 * scale {
+            return Some(format!("the curves need {need:.4} of the {length:.4} long line from vertex {} to vertex {}", i + 1, i + 2));
+        }
+    }
+    None
 }
 
 /// The design elements of an alignment through `vertices`: the lines (ids
@@ -158,6 +227,7 @@ pub(super) fn elements(vertices: &[Vector2], curves: &[VertexCurve]) -> Vec<Alig
                 match curves[*j] {
                     VertexCurve::Arc(radius) | VertexCurve::FreeArc(radius) => vec![AlignmentElementKind::FreeArc { radius }],
                     VertexCurve::SpiralCurveSpiral { spiral_in, radius, spiral_out } => vec![AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape: crate::classes::aec::civil::SpiralShape::Clothoid }],
+                    VertexCurve::Transitions { spiral_in, radius, spiral_out, shape } => vec![AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape }],
                     VertexCurve::FixedArc { mid } => vec![AlignmentElementKind::FixedArc { start: vertices[*j + 1], mid, end: vertices[*j + 2] }],
                     // The fit's stored three points; where the tail leaves
                     // the fit solves from the last vertex (the recorded
@@ -305,7 +375,7 @@ pub(super) fn solve(vertices: &[Vector2], curves: &[VertexCurve], elements: &[Al
             VertexCurve::None => {}
             // A curve fitted at the vertex needs the written lines before
             // and after it, and the lines have to turn.
-            VertexCurve::Arc(_) | VertexCurve::SpiralCurveSpiral { .. } => {
+            VertexCurve::Arc(_) | VertexCurve::SpiralCurveSpiral { .. } | VertexCurve::Transitions { .. } => {
                 (c.valid() && !at(j) && !at(j + 1) && j + 2 < vertices.len()).then_some(())?;
                 let (u, v) = (vertices[j + 1] - vertices[j], vertices[j + 2] - vertices[j + 1]);
                 let turn = u.cross(&v).atan2(u.dot(&v));
@@ -355,6 +425,7 @@ pub(super) fn solve(vertices: &[Vector2], curves: &[VertexCurve], elements: &[Al
             VertexCurve::None => 0,
             VertexCurve::Arc(_) | VertexCurve::FreeArc(_) | VertexCurve::FixedArc { .. } => 1,
             VertexCurve::SpiralCurveSpiral { .. } => 3,
+            VertexCurve::Transitions { spiral_in, spiral_out, .. } => scs_pieces(*spiral_in, *spiral_out),
             // The fit's arc, its two spirals and the tail's arc.
             VertexCurve::BestFitArcTo { .. } => 4,
         })
@@ -844,7 +915,9 @@ fn solve_curb_return(doc: &CadDocument, name: &str, incoming: Handle, offset_in:
     let curve_ok = match curve {
         CurbReturnCurve::Arc(r) => positive(r),
         CurbReturnCurve::ThreeCentered { first, middle, last } => [first.0, first.1, middle, last.0, last.1].into_iter().all(positive),
-        CurbReturnCurve::SpiralCurveSpiral { spiral_in, radius, spiral_out, shape } => [spiral_in, radius, spiral_out].into_iter().all(positive) && shape.length_ok(spiral_in, radius) && shape.length_ok(spiral_out, radius),
+        // A curb return keeps a spiral on each side (its record has no
+        // one-sided form).
+        CurbReturnCurve::SpiralCurveSpiral { spiral_in, radius, spiral_out, shape } => positive(spiral_in) && positive(spiral_out) && transition_fault(spiral_in, radius, spiral_out, shape).is_none(),
     };
     if name.is_empty() || !curve_ok || !positive(overlaps.0) || !positive(overlaps.1) || !offset_in.is_finite() || !offset_out.is_finite() || incoming == outgoing {
         return Err(invalid("a curb return needs a name, two roads, finite offsets, a positive curve whose spirals have their shape's geometry and positive overlaps"));
@@ -1878,11 +1951,20 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
                             point(w, *p);
                         }
                     }
+                    // With a spiral on one side only, Civil 3D 2027 writes the
+                    // record without the zero length, under the floating
+                    // spiral-curve's or curve-spiral's constraint with the
+                    // one-sided flags (its `AddFreeSCS` with a zero length).
                     AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape } => {
-                        curve(w, SPIRAL_CURVE_SPIRAL, 2, SCS_BETWEEN_LINES);
+                        let (constraint, values) = match (spiral_in > SOLVED, spiral_out > SOLVED) {
+                            (true, false) => (ONE_SIDED | SCS_SPIRAL_IN_ONLY, vec![spiral_in, radius]),
+                            (false, true) => (ONE_SIDED | SCS_SPIRAL_OUT_ONLY, vec![radius, spiral_out]),
+                            _ => (SCS_BETWEEN_LINES, vec![spiral_in, radius, spiral_out]),
+                        };
+                        curve(w, SPIRAL_CURVE_SPIRAL, 2, constraint);
                         ids(w);
                         w.write_bit_long(shape.code());
-                        for v in [spiral_in, radius, spiral_out] {
+                        for v in values {
                             w.write_bit_double(v);
                         }
                     }
@@ -2149,6 +2231,15 @@ pub(super) fn element_pieces(elements: &[AlignmentElement]) -> Option<Vec<(bool,
                 let r = radius(c);
                 (true, vec![(2, *spiral_in, r), (1, arc(c), r), (2, *spiral_out, r)])
             }
+            // A spiral on one side only.
+            (AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, .. }, [s, c]) if s.0 == AlignmentPiece::Spiral && c.0 == AlignmentPiece::Curve && c.1 != 0.0 => {
+                let r = radius(c);
+                (true, vec![(2, *spiral_in, r), (1, arc(c), r)])
+            }
+            (AlignmentElementKind::FreeSpiralCurveSpiral { spiral_out, .. }, [c, s]) if s.0 == AlignmentPiece::Spiral && c.0 == AlignmentPiece::Curve && c.1 != 0.0 => {
+                let r = radius(c);
+                (true, vec![(1, arc(c), r), (2, *spiral_out, r)])
+            }
             _ => return None,
         };
         out.push((curve, parts, ends));
@@ -2190,8 +2281,13 @@ fn piece_point((kind, k, points): &Piece, s: f64) -> (Vector2, Vector2) {
 /// others [`piece_length`].
 fn piece_lengths(e: &AlignmentElement, pieces: &[Piece]) -> Vec<f64> {
     let mut out: Vec<f64> = pieces.iter().map(piece_length).collect();
-    if let (AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, spiral_out, .. }, [a, _, b]) = (&e.kind, out.as_mut_slice()) {
-        (*a, *b) = (*spiral_in, *spiral_out);
+    if let AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, spiral_out, .. } = e.kind {
+        match (out.as_mut_slice(), spiral_in > SOLVED, spiral_out > SOLVED) {
+            ([a, _, b], true, true) => (*a, *b) = (spiral_in, spiral_out),
+            ([a, _], true, false) => *a = spiral_in,
+            ([_, b], false, true) => *b = spiral_out,
+            _ => {}
+        }
     }
     out
 }
@@ -2206,7 +2302,7 @@ fn spans(elements: &[AlignmentElement]) -> Option<Vec<(&AlignmentElement, f64, V
     let (mut used, mut from) = (0, 0.0);
     while let Some(e) = at {
         let n = match e.kind {
-            AlignmentElementKind::FreeSpiralCurveSpiral { .. } => 3,
+            AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, spiral_out, .. } => scs_pieces(spiral_in, spiral_out),
             _ => 1,
         };
         let own = pieces.get(used..used + n)?.to_vec();
@@ -2360,6 +2456,9 @@ pub fn set_alignment_elements(doc: &mut CadDocument, alignment: Handle, vertices
     }
     if curves.iter().any(|c| matches!(c, VertexCurve::BestFitArcTo { .. })) {
         return Err(invalid("a best-fit arc needs its regression record, which a rewrite cannot rebuild"));
+    }
+    if let Some(fault) = curve_fault(vertices, curves) {
+        return Err(invalid(&fault));
     }
     let elements = elements(vertices, curves);
     if elements.iter().any(|e| e.id < 1) {
@@ -2690,6 +2789,9 @@ fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], cur
     }
     if curves.len() + 2 != vertices.len() {
         return Err(invalid("an alignment needs one curve per inner vertex"));
+    }
+    if let Some(fault) = curve_fault(vertices, curves) {
+        return Err(invalid(&fault));
     }
     let (elements, path) = match first {
         VertexCurve::None => {
@@ -4743,3 +4845,7 @@ mod subrow_update {
         assert_eq!(before, record_bits(&doc, al).unwrap(), "the zero-item update changed the record");
     }
 }
+
+#[cfg(test)]
+#[path = "alignment_transitions_tests.rs"]
+mod transitions_tests;

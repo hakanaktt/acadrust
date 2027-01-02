@@ -1,0 +1,304 @@
+AcAm2dStructureNode < AcMeDGrNode = a:C ?a!=0{ node_name:T }
+AcAmBasicView < AcAm2dStructureNode = [16 matrix:D ] &Ref &IdMapping &RefArray &RefList &Ref a:B ?a=1{ [16 C ] } P ?$project_build>55{ [16 C ] } ?$project_build=53|$project_build=54|$project_build=55{ L } ?$project_build>65{ view_type:L } ?$project_build>66{ H } ?$project_build>68,view_type=3{ &Ref B P P ?$project_build<70|$project_build>72{ L } } ?$project_build>76{ &OptText }
+AcAmBasicViewDef < AcAm2dStructureNode = ?$project_build>53{ H }{ n:L [n &GeomMapper ] } H H L L &IdMapping &RefArray ?$project_build>49{ view_type:L }{ B } a:B ?a=1{ [16 C ] } ?$project_build>47{ &Ref &Ref } ?$project_build>55{ [16 C ] } ?$project_build=53|$project_build=54|$project_build=55{ L } ?$project_build>58{ &RefArray } ?$project_build>73,view_type=12{ H }
+AcAmComp < AcMeObject = name:&OptText L B B parent_definition:&Ref definition:&Ref &Ref &Ref &Ref &Ref views:&RefSet
+AcAmCompDef < AcMeObject = name:&OptText L B graphic:&Ref children:&RefSet instances:&RefList context:&Ref ?$project_build>41{ view_definitions:&RefSet &RefList a:B ?a=1{ [16 C ] } } ?$project_build>52{ C }
+AcAmCompDefMgr < AcMeObject = main:&Ref &RefSet &RefSet ?$project_build>41{ &RefSet } ?$project_build>43{ L } ?$project_build>51{ [16 C ] }
+AcAmCompView < AcAmBasicView = component:&Ref
+AcAmCompViewDef < AcAmBasicViewDef = definition:&Ref
+AcAmComplexHideSituation < AcMeObject = view_definition:&RefShort name:&OptText &OptText &HideRules L n:L L L [n situation:&RefShort ] L
+AcAmContext < AcMeObject = &Ref &Ref a:L ?a=1{ [7 P ] D D D D D S P P P a:C ?a=1{ T } }
+AcAmContextMgr < AcMeObject = &RefSet &Ref &Ref &Ref &Ref &Ref &RefSet &RefArray &RefArray
+AcAmContextModeler < AcAmContext = &RefSet &RefSet B
+AcAmGrCompDef < AcMeObject = H definition:&Ref &Ref
+AcAmHideSituation < AcMeObject = [4 n:L [n &GeomPath ] ] view_definition:&Ref name:&OptText name_2:&OptText a:S ?a<2{ &ResBufChain L &OptText &OptText } L &RefArray &Ref L n:L [n &GeomPath ] n:L [n L m:L [m &GeomPath ] ] group:&Ref &OptText &OptText [3 n:L [n &GeomPath ] ]
+AcAmMVDdepMgr < AcMeDGraph =
+AcAmMapperCache < AcMeObject = ?$project_build>54{ view_definition:&Ref } n:L [n &GeomMapper ] ?$project_build>65{ L }
+AcAmMasterViewDef < AcAmBasicViewDef = &RefSet &Ref n:L [n &RefList &Ref &Ref ] ?$project_build>66{ n:L [n H H H &IdMapping ] }
+AcAmOverrideFilter < AcMeObject = name:&OptText &OptText &OverrideProps &OverrideProps owner:&Ref B
+AcAmProject = C C C build:S definitions:&Ref &Ref contexts:&Ref main_view:&Ref ?build>50{ &Ref xrefs:&Ref } ?build>13{ &Ref &Ref } ?build>=21,build<=27{ L }
+AcAmPropertiesOverride < AcMeObject = C L n:L L L [n filter:&RefShort ] L n:L L L [n view:&RefShort ]
+AcAmShaftCompDef < AcAmCompDef =
+AcAmShaftHideSituation < AcAmHideSituation = m:L [m L &HideRules ] n:L [n S &GeomPath ]
+AcAmStdpCompDef < AcAmCompDef = L S C S T n:L [n &StdpValue ] description:&OptText
+AcAmStdpViewDef < AcAmCompViewDef = a:C ?a!=0{ T } B L
+AcAmXrefMgr2d < AcMeObject = n:L [n &Ref &Ref &RefArray &RefArray [16 C ] ] H
+AcAmgDimStd < AcmSymbolStd = a:S D D T T T S S [9 dim_style:H ] ?a>1{ H } ?a>2{ H H } B
+AcAmgFilterDat = S T T T T T B
+AcAmgFilteredHoleChart = $chart_version:S a:S &RefSet points:&RefSet complete_table:&Ref overview_table:&Ref n:L [n &HoleColumn ] ?a=0{ n:L [n &HoleQueryItem ] n:L [n &HoleQueryItem ] L L L n:L [n &HoleSortOrder ] L n:L [n &HoleSortOrder ] &OptText n:L [n &HoleFilter ] }
+AcAmgHoleChartCompleteTable < AcAmgHoleChartTable =
+AcAmgHoleChartOrigin < AcAmgHoleChartPoint = D C &AcMgHCLayoutOrigin &AcMgHCLayoutOrigin &OptText &OptText n:S [n &HoleExtra ] &OptText &OptText &OptText n:S [n &HoleExtra ] &OptText n:L L L [n+1 C H ]
+AcAmgHoleChartOverviewTable < AcAmgHoleChartTable =
+AcAmgHoleChartPoint < AcmSymbol = $chart_version:S origin:&Ref a:B ?a=1{ geometry:@ } &Ref B label_offset:Q L L n:L [n datum:&HoleDatum ] B chart:&Ref
+AcAmgHoleChartStd < AcmSymbolStd = $chart_version:S C n:L [n &OptText ] &AcMgHCLayoutStandard &AcMgHCLayoutStandard &HoleTableOptions &HoleTableOptions n:L [n L ] n:L [n L ] n:L [n &HoleColumn ] n:L [n &HoleColumnLayout ] n:L [n &HoleColumnLayout ] n:L [n &HoleQueryItem ] n:L [n &HoleQueryItem ] ?$chart_version>=30{ L n:L [n &HoleSortOrder ] L n:L [n &HoleSortOrder ] }
+AcAmgHoleChartStdANSI < AcAmgHoleChartStd =
+AcAmgHoleChartStdDIN < AcAmgHoleChartStd =
+AcAmgHoleChartStdGB < AcAmgHoleChartStd =
+AcAmgHoleChartStdISO < AcAmgHoleChartStd =
+AcAmgHoleChartTable < AcmSymbol = $chart_version:S origin:&Ref B B B C C B size:Q D heading_text_height:D K D row_text_height:D K text_style:H title:&OptText title_translation:&OptText &OptText n:L [n column:&HoleColumnLayout ] chart:&Ref
+AcAmgLayStd < AcmSymbolStd = a:S H ?a>1{ &AmLayerTable &AmDetailTable n:S [n S L ] }
+AcAmgTitleStd < AcmSymbolStd = S T T T T &TextMap &TextMap &TextMap ?version>=160{ n:S [n name:T &TextMap ] } ?version>=184{ B D D D }
+AcCmContext < AcMeObject = &RefList
+AcDbCircArcRes < AcDbGeomRes =
+AcDbDict = entries:L S C [entries name:T item:H ]
+AcDbGeomRes < AcMeObject = state:@ &Ref object:&Ref
+AcDbLineRes < AcDbGeomRes =
+AcDbOpPolylineRes < AcDbGeomRes =
+AcDbStdPartRes_Arc < AcDbGeomRes = S
+AcDbStdPartRes_Line < AcDbGeomRes = S
+AcDmDwgDocument < AcMeObject = sheets:&RefSet
+AcDmDwgMgr < AcMeObject = &OptText &OptText &OptText &OptText L L document:&Ref &Ref T D D D L
+AcDmDwgMgrName = manager:&Ref C C C build:S
+AcDmSheet < AcMeObject = &RefSet &Ref dimension_map:&Ref &Ref
+AcDmViewDimParMap < AcMeObject = &RefArray &RefArray
+AcGrefMaster = &AcMeVersion
+AcGrefacadMaster = &AcMeVersion a:C ?a>2{ ! } [9 C ]
+AcMeDGrNode < AcMeObject = &RefArray &RefArray S S L
+AcMeDGraph < AcMeObject = &RefSet
+AcMeObject = &Ref C
+AcMeVersion = C C C build:S
+AcMgHCLayoutOrigin < AcMgHoleChartLayout = Q Q
+AcMgHCLayoutStandard < AcMgHoleChartLayout = ?$chart_version>33{ B B }
+AcMgHoleChartLayout = S C C H C H text_height:D ?$chart_version<28{ C }{ K }
+AcRfAttGeneralMgr < AcMeObject = &RefSet &RefSet
+AcRfAttGrpManager < AcMeObject = n:L L L [n attribute:&Ref C C C C ]
+AcRfCircArc < AcRfGeom =
+AcRfCircArcState < AcRfStateObj = center:P normal:P reference:P radius:D start_angle:D end_angle:D
+AcRfCompositeCurveState < AcRfStateObj = n:L [n type:L ?type=11{ center:P normal:P reference:P radius:D start_angle:D end_angle:D } ?type=23{ start:P P } ]
+AcRfCurve < AcRfGeom =
+AcRfEllipse < AcRfGeom =
+AcRfEllipseState < AcRfStateObj = center:P major_axis:P minor_axis:P major_radius:D minor_radius:D start_angle:D end_angle:D
+AcRfGeom = rf_version:S &Ref S S
+AcRfInfPoint < AcRfGeom = point:P
+AcRfLine < AcRfGeom =
+AcRfLineState < AcRfStateObj = start:P end:P
+AcRfMCADAPIAttHolder < AcMeObject = n:L [n C H ]
+AcRfNurbCurveState < AcRfStateObj = B B degree:L D n:L L L [n knot:D ] n:L L L [n weight:D ] n:L L L [n control_point:P ]
+AcRfObjAttGroupMgr < AcRfAttGrpManager = object:&Ref &RefSet
+AcRfPlaneState < AcRfStateObj =
+AcRfPointArc < AcRfInfPoint = ?rf_version>6{ a:B ?a=1{ @ } L }
+AcRfPointEllipse < AcRfInfPoint = ?rf_version>6{ a:B ?a=1{ @ } L }
+AcRfPointLine < AcRfInfPoint = ?rf_version>6{ a:B ?a=1{ @ } L }
+AcRfPointLnLn < AcRfInfPoint = a:B ?a=1{ @ @ }
+AcRfPointPolyline < AcRfInfPoint = &AcRfGeom L
+AcRfPointState < AcRfStateObj =
+AcRfPolyline < AcRfGeom =
+AcRfPolylineState < AcRfStateObj = n:L L L [n point:P ]
+AcRfSplineCrv < AcRfGeom =
+AcRfStateObj = B
+AcRfSurfState < AcRfStateObj = B L
+AcmAttribute = name:&FlagText value:&FlagText translation:&FlagText
+AcmBOMStd < AcmSymbolStd = n:L [n column:&AcmColumnDef ] S balloon:&AcmBalloonStd [5 L ] S S T S S S [3 T S S S ] S S S S S part_list:&AcmPartListStd first_item:&FlagText item_step:S &FlagText n:L [n &FlagText ] S &FlagText B n:L [n L ]
+AcmBOMStdANSI < AcmBOMStd =
+AcmBOMStdDIN < AcmBOMStd =
+AcmBOMStdGB < AcmBOMStdISO =
+AcmBOMStdISO < AcmBOMStd =
+AcmBalloon < AcmSymbol = position:P L L n:S [n row:H ] H C B D P B view:&Ref
+AcmBalloonBlock = name:&FlagText C D D
+AcmBalloonStd = S type:S text_height:D K C ?type=2|(type>=4,type<=7){ &AcmBalloonText } ?type=3{ &AcmBalloonTwoTexts } ?type=1000{ &AcmBalloonBlock } circular:&AcmBalloonText &AcmBalloonText &AcmBalloonText two_texts:&AcmBalloonTwoTexts &AcmBalloonText &AcmBalloonText block:&AcmBalloonBlock a:B ?a=1{ S } size_factor:D K D B B B B H S
+AcmBalloonText = n:L [n L ] D D pattern:&FlagText
+AcmBalloonTwoTexts < AcmBalloonText = pattern_2:&FlagText
+AcmBom < AcDbDict = version:L name:&FlagText B part_lists:S [part_lists part_list:H ] data_entry:H H n:S [n H ] B separator:&FlagText B B first_item:&FlagText item_step:S ?version>140{ B B }
+AcmBomBalloon = &Ref n:L [n balloon:H ]
+AcmBomPart = B path:&RefArray balloons:L [balloons balloon:H ] n:L [n &AcmBomBalloon ]
+AcmBomRow = version:L order:L item:&FlagText L data_entry:H B expanded:B n:L [n part:&AcmBomPart ] n:S [n balloon:H ] balloons_2:S [balloons_2 balloon_2:H ] n:S [n child_row:H ] B B n:S [n H ] &Ref n:S [n H ] H
+AcmBomRowStruct < AcmBomRow = parent_row:&Ref n:S [n H ]
+AcmColumnDef = name:&FlagText caption:&FlagText S S S S S index:S S S width:D caption_translation:&FlagText B B value:&FlagText B S &FlagText
+AcmDataDictionary < AcDbDict = a:L ?a=123456789{ version:L next_number:L ?version>37{ ?version<140{ n:L [n H ] }{ &RefSet } } ?version>126{ ?version<140{ n:L [n m:L [m H ] ] }{ n:L [n &RefArray ] } } }
+AcmDataEntry = L version:L number:L n:L [n attribute:&AcmAttribute ] n:L [n P reference:H ] rows:L [rows row:H ] n:L [n H ] n:L [n L ] L B dependent:B main_entry:H B B n:L [n standard_part:&AcmAttribute ]
+AcmDataEntryBlock < AcmDataEntry = S L definition:&Ref name:&FlagText B
+AcmDataEntryPart < AcmDataEntry = S &Ref
+AcmDatumId < AcmId =
+AcmDatumStd < AcmSymbolStd = B D D D D D K H H ?version>=205{ B }
+AcmDatumStdANSI < AcmDatumStd =
+AcmDatumStdDIN < AcmDatumStdISO =
+AcmDatumStdGB < AcmDatumStdISO =
+AcmDatumStdISO < AcmDatumStd =
+AcmExtensionLine = n:S D D [n point:P ]
+AcmExtensionLines = n:S [n line:&AcmExtensionLine ]
+AcmFCF < AcmSymbol = a:C ?a!=0{ text:&AcmFCFText } extension_lines:&AcmExtensionLines a:B ?a=1{ second_leader:&AcmLeader }
+AcmFCFStd < AcmSymbolStd = gdt_text_style:H n:L [n L ] n:L [n L ] B B B B B B D ?version>=192{ D B L B } ?version>=206{ B } ?version>212{ B B B B }
+AcmFCFStdANSI < AcmFCFStd =
+AcmFCFStdDIN < AcmFCFStd =
+AcmFCFStdGB < AcmFCFStdISO =
+AcmFCFStdGB2008 < AcmFCFStdISO2004 =
+AcmFCFStdISO < AcmFCFStd =
+AcmFCFStdISO2004 < AcmFCFStdISO =
+AcmFCFText = position:P ?$symbol_version<=212{ all_around:B } [2 symbol:S ] [10 datum:T ] S [4 T ] [4 tolerance:T ] ?$symbol_version>204{ n:L [n line_start:P line_end:P ] } ?$symbol_version>212{ L B S [8 S ] B [6 S ] [10 T ] }
+AcmId < AcmSymbol = id:&AcmIdText extension_lines:&AcmExtensionLines B a:B ?a=1{ second_leader:&AcmLeader }
+AcmIdStd < AcmSymbolStd = S B D B H
+AcmIdStdANSI < AcmIdStd =
+AcmIdStdDIN < AcmIdStdISO =
+AcmIdStdGB < AcmIdStdISO =
+AcmIdStdGB2008 < AcmIdStdISO2004 =
+AcmIdStdISO < AcmIdStd =
+AcmIdStdISO2004 < AcmIdStdISO =
+AcmIdText = position:P S text:T T T
+AcmLeader = arrow_type:L linetype:H color:K landing:P start_gap:D root:&AcmLeaderNode B arrow_scale:D
+AcmLeaderDatumId < AcmLeader = direction:P direction_2:P
+AcmLeaderFCF < AcmLeader = L
+AcmLeaderNode = point:P n:L a:S L ?a!=0{ attached:&AttachData } [n node:&AcmLeaderNode ]
+AcmPartList < AcmSymbol = list:&AcmPartListData
+AcmPartListData = B P attach_point:S heading:B width:D height:D L title:&FlagText L L L bom:H a:T S ?a!={ B n:L [n H ] } &FlagText n:L [n filter:H ] L n:L [n row:H ] B n:L [n column:S column_width:D ] B H B B B n:L [n &FlagText &FlagText &FlagText ] B &AcmPartListGroups view:&Ref split:B L L split_rows:L split_sections:L L B H D
+AcmPartListGroups = a:B ?a=1{ B n:L [n L ] n:L [n H ] n:L [n H ] }
+AcmPartListStd = attach_point:S heading:B D D S K K heading_gap:D row_gap:D [4 row_margin:D ] [4 D ] heading_text_height:D B &FlagText L L columns:L [columns column:L ] a:T S B B ?a!={ n:L [n H ] } H B text_height:D text_style:H heading_text_style:H K K K B B L L L L B B B B B B B H S H S H S B
+AcmPartRef < AcmSymbol = data_entry:H B H
+AcmStandard = S arrow_scale:D leader_color:K name:&FlagText scale:D separator:&FlagText symbol_color:K text_color:K text_height:D text_style:H metric:B L arrow_type:L elements:S [elements element:&AcmStandardElement ] L L dim_style:H L arrow_block:H symbol_linetype:H symbol_lineweight:S leader_linetype:H leader_lineweight:S
+AcmStandardANSI < AcmStandard =
+AcmStandardDIN < AcmStandard =
+AcmStandardElement = name:&FlagText n:S [n object:H ]
+AcmStandardGB < AcmStandardISO =
+AcmStandardISO < AcmStandard =
+AcmSurfTextStd < AcmSymbolStd = B B B n:L [n L ] B B B n:L [n L ] [10 n:L [n T ] ] ?version>=194{ D B L B } ?version>212{ B B B B B }
+AcmSurfTextStdANSI < AcmSurfTextStd =
+AcmSurfTextStdDIN < AcmSurfTextStdISO =
+AcmSurfTextStdGB < AcmSurfTextStdISO =
+AcmSurfTextStdGB2006 < AcmSurfTextStdISO2002 =
+AcmSurfTextStdISO < AcmSurfTextStd =
+AcmSurfTextStdISO2002 < AcmSurfTextStdISO =
+AcmSurfaceText = ?$symbol_version>212{ ! } P C B B B [14 T ] S S C n:S [n H ] n:S [n H ] ?$symbol_version>=142{ T T T } ?$symbol_version>=169{ T }
+AcmSurfaceTexture < AcmSymbol = surface:&AcmSurfaceText extension_lines:&AcmExtensionLines
+AcmSymbol = $symbol_version:S insertion:P x_axis:P y_axis:P normal:P scale:D standard:H symbol_standard:H ?$symbol_version>193{ B } n:S ?$class=AcmFCF{ [n leader:&AcmLeaderFCF ] }{ ?$class=AcmDatumId{ [n leader:&AcmLeaderDatumId ] }{ [n leader:&AcmLeader ] } } L a:S ?a!=0{ attached:&AttachData } S
+AcmSymbolStd = version:S text_height:D arrow_scale:D text_color:K leader_color:K arrow_type:L B B B B B ?version>209{ ?$class=AcmWeldingStdANSI2012{ D B arrow_type_2:L B }{ [6 B ] } } ?version>212{ standard_class:T }
+AcmSymbolStdAgent = S class:T n:S [n T ] object:H
+AcmTaperStd < AcmSymbolStd = n:L [n L ] S S T
+AcmTaperStdANSI < AcmTaperStd =
+AcmTaperStdDIN < AcmTaperStd =
+AcmTaperStdGB < AcmTaperStdISO =
+AcmTaperStdISO < AcmTaperStd =
+AcmWeldSide = kind:S S B [12 text:T ] B S S B [5 T ] ?$symbol_version>=208{ S B [8 T ] } ?$symbol_version>208{ T T }
+AcmWeldText = B position:P S B S S B [4 drawn:B ?drawn=1{ side:&AcmWeldSide } ] T T T T ?$symbol_version>212{ S }
+AcmWelding < AcmSymbol = C C n:C [n text:&AcmWeldText ]
+AcmWeldingStd < AcmSymbolStd = B D H D D B n:L [n L ] B ?version>=205{ D D } ?version>=208{ gdt_text_style:H } ?version>=209{ T T }
+AcmWeldingStdANSI < AcmWeldingStd =
+AcmWeldingStdANSI2012 < AcmWeldingStdANSI =
+AcmWeldingStdDIN < AcmWeldingStdISO =
+AcmWeldingStdGB < AcmWeldingStdISO =
+AcmWeldingStdISO < AcmWeldingStd =
+AmDetailTable = n:S [n key:T layer_key:T color:K linetype:H lineweight:L S ]
+AmLayerTable = n:S [n key:T layer:T color:K linetype:H lineweight:L L description:T ]
+AmdtAnViewStd < AcmSymbolStd = label_pattern:&FlagText S text_style:H D B
+AmdtAnViewStdANSI < AmdtAnViewStd =
+AmdtAnViewStdDIN < AmdtAnViewStd =
+AmdtAnViewStdGB < AmdtAnViewStd =
+AmdtAnViewStdISO < AmdtAnViewStd =
+AmdtCenterLineStd < AcmSymbolStd = D D D S B D B B B ?version>=184{ B }
+AmdtCenterLineStdANSI < AmdtCenterLineStd =
+AmdtCenterLineStdDIN < AmdtCenterLineStd =
+AmdtCenterLineStdGB < AmdtCenterLineStd =
+AmdtCenterLineStdISO < AmdtCenterLineStd =
+AmdtDetailSym < AcmSymbol = center:P radius:D offset:P D D D label:T name:T B B B label_entity:H H H n:S [n P ] a:T ?a!={ source:&EmbeddedEntity ?a=AcDbCircle{ center:P radius_2:D b:B ?b=0{ D } b:B ?b=0{ P } }{ ! } } label_entity_2:H B S B B ?$symbol_version>199{ view_style:H }
+AmdtDetailSymLabel < AcmSymbol = S offset:P position:P symbol:H L
+AmdtDetailSymStd < AcmSymbolStd = ?version<200{ B B B B H H T n:S [n D ] B }{ view_style:H L }
+AmdtDetailSymStdANSI < AmdtDetailSymStd =
+AmdtDetailSymStdCustom < AmdtDetailSymStd =
+AmdtDetailSymStdDIN < AmdtDetailSymStd =
+AmdtDetailSymStdGB < AmdtDetailSymStd =
+AmdtDetailSymStdISO < AmdtDetailSymStd =
+AmdtEdgeLibObject < AmdtSymbolLibObject = P T T T ?$symbol_version<=212{ B } n:S [n H ] n:S [n H ] B B B ?$symbol_version>172{ B B T } ?$symbol_version>212{ [7 T ] B B } B
+AmdtEdgeLibrary < AmdtSymbolLibrary =
+AmdtEdgeStd < AcmSymbolStd = B B B B ?version>212{ gdt_text_style:H }
+AmdtEdgeStdDIN < AmdtEdgeStd =
+AmdtEdgeStdGB < AmdtEdgeStdISO13715 =
+AmdtEdgeStdISO < AmdtEdgeStd =
+AmdtEdgeStdISO13715 < AmdtEdgeStdISO =
+AmdtFCFLibObject < AmdtSymbolLibObject = &AcmFCFText B
+AmdtFCFLibrary < AmdtSymbolLibrary =
+AmdtFormulaUpdateDispatcher < AcMeObject = S n:L [n H m:L [m H ] ]
+AmdtItemFilterStdParts = S B L L property:&FlagText &FlagText
+AmdtNote < AcmSymbol = n:S [n text:&AmdtNoteText ] B
+AmdtNoteCategory = n:L [n L ] m:L [m &AmdtNoteGroup ] n:L [n template:H ]
+AmdtNoteGroup = name:&FlagText text:&FlagText B n:L [n H ] n:L [n note:H ] template:H
+AmdtNoteStd < AcmSymbolStd = n:L [n &AmdtNoteCategory ] B S S B S
+AmdtNoteStdANSI < AmdtNoteStd =
+AmdtNoteStdDIN < AmdtNoteStd =
+AmdtNoteStdGB < AmdtNoteStd =
+AmdtNoteStdISO < AmdtNoteStd =
+AmdtNoteTemplateDB = S n:L [n note:H ] name:&OptText text:&OptText B
+AmdtNoteText = position:P text:&EmbeddedMText attach_point:L n:L [n L ] L B B template:H definition:&Ref L D &Ref
+AmdtRfGeomPart < AcRfGeom = S &RefArray
+AmdtSectionSym < AcmSymbol = C position:P offset:P label:T label_entity:&Ref H H B B B n:S [n point:P ] S [n B ] S [n name:T ] S [n name_offset:P ] S [n P ] S [n C ] D D B S [n B ] ?$symbol_version>199{ view_style:H B }
+AmdtSectionSymLabel < AcmSymbol = S offset:P position:P symbol:&Ref
+AmdtSectionSymStd < AcmSymbolStd = ?version<200{ C B B B H H T D B S K B D D B S }{ view_style:H L }
+AmdtSectionSymStdANSI < AmdtSectionSymStd =
+AmdtSectionSymStdCustom < AmdtSectionSymStd =
+AmdtSectionSymStdDIN < AmdtSectionSymStd =
+AmdtSectionSymStdGB < AmdtSectionSymStd =
+AmdtSectionSymStdGB1998 < AmdtSectionSymStdGB =
+AmdtSectionSymStdISO < AmdtSectionSymStd =
+AmdtSectionSymStdISO2001 < AmdtSectionSymStdISO =
+AmdtSurfTextLibObject < AmdtSymbolLibObject = &AcmSurfaceText B
+AmdtSurfTextLibrary < AmdtSymbolLibrary =
+AmdtSymbolLibObject = $symbol_version:S standard:&FlagText standard_class:&FlagText name:&FlagText
+AmdtSymbolLibrary < AcDbDict = S
+AmdtSystemAttribute = name:&OptText n:S m:C [m C C ] [n value:C value:C ]
+AmdtThreadLineStd < AcmSymbolStd = D B B linetype:H
+AmdtThreadLineStdANSI < AmdtThreadLineStd =
+AmdtThreadLineStdDIN < AmdtThreadLineStd =
+AmdtThreadLineStdGB < AmdtThreadLineStd =
+AmdtThreadLineStdISO < AmdtThreadLineStd =
+AmdtWeldingLibObject < AmdtSymbolLibObject = &AcmWeldText B
+AmdtWeldingLibrary < AmdtSymbolLibrary =
+AmgBhBgEntity = L L n:S [n C ] n:L [n sub_entity:&AmgSubEntity ]
+AmgBhHardware < AmgBhBgEntity = L L n:S [n C ] L L
+AmgFixedSupp2d < AcmSymbol = !
+AmgForce2d < AcmSymbol = !
+AmgMoveSupp2d < AcmSymbol = !
+AmgNewParListFiler = L &GeVariant
+AmgObjPropCfg = a:S standard:S &AmLayerTable &AmDetailTable S S S S ?a>2{ S } ?a<5{ S }{ K } T T n:S [n S L ] ?a>7{ L &OptText L &OptText }
+AmgSettingsObj = S name:T B [~ key:T ^key={DWGSETTINGSEND} type:L ?type=5{ T } ?type=40{ D } ?type=63{ S } ?type=280{ B } ?type=340{ H } ]
+AmgStdPart < AmgBhHardware = version:L n:L [n $fields=576 curve:&GeAny ] ?version>=700{ n:L [n L ] } n:L [n placement:P ] a:B ?a=1{ $fields=65535 outline:&GeDbRegion ?version>=700{ n:L [n b:B ?b=0{ $fields=65535 &GeDbRegion } ] } } ?version>=700{ part_scale:D } system:&GeCoSystem T L L D D L parameters:&GeVariant placement_2:P n:L [n part_reference:H ] ?version>700{ color:K } ?version>=800{ n:L [n L ] } ?version>=1000{ L } ?version>=1500{ n:L [n $fields=3 &GeAny ] }
+AmgSubEntity = number:L n:L [n end_parameter:D layer_key:T L ]
+AmiMaster = &AcMeVersion
+AttachData = type:L B geometry:@ ?type=4{ H P } ?type=2|type=5{ C viewport:H normal:P direction:P point:P D B B B D D ?$symbol_version>193{ &AttachExtension } } ?type=5{ B ?$symbol_version<194{ &AttachExtension } } ?type!=2,type!=4,type!=5{ ! }
+AttachExtension = L P D L D
+EmbeddedEntity = a:B b:B ?a=0,b=0{ owner:H } n:L [n reactor:H ] a:B ?a=0{ extension_dictionary:H } B color:S ?color&32768!=0{ ?color&16384!=0{ H }{ L } } ?color&8192!=0{ transparency:L } linetype_scale:D layer:H a:B b:B ?a=1,b=1{ linetype:H } a:B b:B ?a=1,b=1{ material:H } C a:B b:B ?a=1,b=1{ plot_style:H } a:B ?a=1{ H } a:B ?a=1{ H } a:B ?a=1{ H } invisible:S lineweight:C
+EmbeddedMText = &EmbeddedEntity insertion:P normal:P x_axis:P width:D height:D text_height:D attachment:S direction:S extents_height:D extents_width:D text:T text_style:H line_spacing_style:S line_spacing:D B fill:L ?fill&1=1|($dwg_version>=1032,fill&16!=0){ fill_scale:D fill_color:K fill_transparency:L } ?$dwg_version>=1032{ a:B ?a=1{ S B H L P P D D D D c:S ?c!=0{ n:L D D a:B B ?a=0,c=2{ [n D ] } } } }
+FlagText = text:T S
+GeAny = type:S ?type=257{ &GeDbPoint } ?type=513{ &GeDbLine } ?type=515{ &GeDbXLine } ?type=516{ &GeDbCircle } ?type=517{ &GeDbArc } ?type=518{ &GeDbEllipse } ?type=519{ &GeDbEllArc } ?type=520{ &GeDbPolyline } ?type=521{ &GeDbLoop } ?type=522{ &GeDbRegion } ?type=524{ &GeDbCenterline } ?type=769{ &GeDbRotatedDim } ?type=770{ &GeDbAlignedDim } ?type<257|type=514|type=523|type>770|(type>257,type<513)|(type>524,type<769){ ! }
+GeCoSystem = origin:P x_axis:P y_axis:P
+GeDbAlignedDim < GeDbDimension = P P P D
+GeDbArc < GeDbCurve = normal:P start_vector:P end_vector:P center:P radius:D
+GeDbCenterline < GeDbLine = overshoot:D
+GeDbCircle < GeDbCurve = normal:P reference:P center:P radius:D
+GeDbCurve < GeDbEntity = ?$fields&256!=0{ C }
+GeDbDimension < GeDbEntity = text:T style:T text_position:P normal:P text_rotation:D D
+GeDbEllArc < GeDbEllipse = start_vector:P end_vector:P
+GeDbEllipse < GeDbCurve = normal:P major_axis:P center:P major_radius:D minor_radius:D
+GeDbEntity = L ?$fields&2!=0{ t:L ?t&2!=0{ L } ?t&1!=0{ handle:T } } ?$fields&128!=0{ color:L } ?$fields&64!=0{ layer_key:T } ?$fields&512!=0{ L } ?$fields&4!=0{ layer:T } ?$fields&8!=0{ linetype:T } ?$fields&16!=0{ linetype_scale:D } ?$fields&32!=0{ lineweight:S } ?$fields&1!=0{ n:L [n key:T &GeVariant ] }
+GeDbLine < GeDbCurve = start:P end:P
+GeDbLoop < GeDbCurve = &GePlane n:L [n $fields=256 curve:&GeAny ]
+GeDbPoint < GeDbEntity = point:P
+GeDbPolyline < GeDbCurve = normal:P ?$fields&32!=0{ D } n:L [n point:P bulge:D S ]
+GeDbRegion < GeDbEntity = &GePlane L n:L [n &GeRegionLoop ]
+GeDbRotatedDim < GeDbDimension = P P P P D
+GeDbXLine < GeDbCurve = point:P direction:P
+GePlane = a:C ?a=0{ Q Q }
+GeRegionLoop = L $fields=0 loop:&GeDbLoop n:L [n &GeRegionLoop ]
+GeVariant = L type:L ?type&31=1{ L } ?type&31=2{ [8 C ] } ?type&31=3{ D } ?type&31=4{ T } ?type&31=5{ L } ?type&31=6{ P } ?type&31=7{ P } ?type&31=8{ n:L [n key:T &GeVariant ] } ?type&31=9{ n:L [n &GeVariant ] } ?type&31=10{ [16 C ] }
+GeomMapper = &GeomPath &RefArray &RefArray L L &RefArray
+GeomPath = &RefList &Ref
+HideRules = S &ResBufChain L C C
+HoleColumn = C caption:&OptText caption_translation:&OptText value:&OptText C C C C B L &ResBufs &ResBufs
+HoleColumnLayout = C width:D B ?$chart_version>=31{ L }
+HoleDatum = C value:D &OptText &OptText text:&OptText &ResBufs &ResBufs
+HoleExtra = code:S ?code=1040{ D } ?code>=1000,code<=1002{ T } ?code=1070{ S }
+HoleFilter = type:L S ?type=1{ b:L L L ?b!=1{ &OptText } } ?type=2{ &RefSet }
+HoleQueryItem = L C C C
+HoleSortOrder = L &OptText &OptText n:L [n &HoleQueryItem ]
+HoleTableOptions = title:&OptText title_translation:&OptText B B B C C B Q D D ?$chart_version<28{ S D D S &ResBufs ?$chart_version>25{ H } }{ K D D K &ResBufs H ?$chart_version!=28{ &OptText } ?$chart_version>=34{ B B B B B B } }
+IdMapping = ?$project_build>50{ a:B } n:L ?a=1{ [n &Ref &Ref ] }{ [n H H ] }
+MApiAmModule = C
+OptText = a:C ?a!=0{ text:T }
+OverrideProps = L color:K S H H class:&OptText layer_key:&OptText filter:&Ref &OptText ?$project_build>=47{ n:S [n L L ] S }
+Ref = kind:C ?kind=0{ id:H } ?kind=1{ xref_block:H handle:T } ?kind=2{ T } ?kind=3{ T T }
+RefArray = n:L L L [n &Ref ]
+RefList = n:L [n &Ref ]
+RefSet = L &RefArray
+RefShort = a:C ?a=0{ H }{ H T }
+ResBuf = code:S ?code>=290,code<=299{ B } ?code>=280,code<=289{ C } ?(code>=60,code<=79)|(code>=170,code<=179)|(code>=270,code<=279)|(code>=370,code<=389)|(code>=400,code<=409)|code=1070|code=5003{ S } ?(code>=90,code<=99)|(code>=420,code<=429)|(code>=440,code<=459)|code=1071|code=5010{ L } ?(code>=20,code<=59)|(code>=120,code<=149)|code=220|code=230|(code>=460,code<=469)|(code>=1040,code<=1042)|code=5001|code=5004|code=5008{ D } ?(code>=10,code<=19)|(code>=110,code<=119)|(code>=210,code<=219)|(code>=1010,code<=1013)|code=5002|code=5009{ P } ?(code>=1,code<=4)|(code>=6,code<=9)|(code>=300,code<=309)|(code>=1000,code<=1003)|code=5005{ T } ?code=5|code=105|code=1005|(code>=310,code<=369)|(code>=160,code<=169){ ! }
+ResBufChain = [~ code:S ^code=5000 ?code=5005{ T } ?code!=5005,code!=5016,code!=5017{ ! } ]
+ResBufs = n:S [n &ResBuf ]
+StdpValue = name:T L type:L ?type&15=1|type=5{ L } ?type&15=3{ D } ?type&15=4{ T } ?type=6|type=7{ P } ?type&15=8{ n:L [n &StdpValue ] } ?type=10{ [16 C ] }
+StructBtnState = state:B
+TextMap = n:S [n T T ]

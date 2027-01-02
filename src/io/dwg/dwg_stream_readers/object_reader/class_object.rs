@@ -77,6 +77,24 @@ fn read_point_cloud_definition(reader: &mut DwgMergedReader) -> PointCloudDefini
     }
 }
 
+/// `None` when the record holds more than what is known of it, so that it is
+/// kept as stored.
+fn read_ac_me_scope(reader: &mut DwgMergedReader) -> Option<AcMeScope> {
+    let release = [reader.read_byte(), reader.read_byte(), reader.read_byte()];
+    let class_version = reader.read_bit_short();
+    let kind = reader.read_byte();
+    let empty = (0..72).all(|_| !reader.read_bit());
+    let (objects, capacity, unused) = (reader.read_bit_long(), reader.read_bit_long(), reader.read_bit_long());
+    let objects = (0..count(objects, reader))
+        .map(|_| (reader.read_byte() == 0).then(|| Handle::from(reader.read_handle())))
+        .collect::<Option<Vec<_>>>()?;
+    let numbers: [i32; 13] = std::array::from_fn(|_| reader.read_bit_long());
+    let state = numbers[6];
+    let known = empty && unused == 0 && numbers.iter().enumerate().all(|(at, number)| at == 6 || *number == 0);
+    let whole = reader.check_error().is_ok() && reader.main_remaining_bits() == 0;
+    (known && whole).then_some(AcMeScope { release, class_version, kind, objects, capacity, state })
+}
+
 fn read_view_rep_handle(reader: &mut DwgMergedReader) -> Handle {
     Handle::from(reader.read_handle())
 }
@@ -1220,9 +1238,7 @@ pub fn read_class_object_data(
         "ACMECOMMANDHISTORY" => ClassObjectData::AcMeCommandHistory(AcMeCommandHistory {
             class_version: reader.read_bit_short(),
         }),
-        "ACMESCOPE" => ClassObjectData::AcMeScope(AcMeScope {
-            class_version: reader.read_bit_short(),
-        }),
+        "ACMESCOPE" => ClassObjectData::AcMeScope(read_ac_me_scope(&mut reader.clone())?),
         "ACMESTATEMGR" => ClassObjectData::AcMeStateManager(AcMeStateManager {
             class_version: reader.read_bit_short(),
         }),
