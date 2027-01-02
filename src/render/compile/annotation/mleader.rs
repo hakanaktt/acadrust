@@ -298,10 +298,10 @@ impl Compiler<'_> {
     fn mleader_block(&self, leader: &MultiLeader) -> Option<EntityType> {
         let doc = self.doc;
         let context = &leader.context;
-        let handle = context
-            .block_content_handle
-            .or(leader.block_content_handle)
-            .filter(|handle| !handle.is_null())?;
+        // A DXF gives a handle that names nothing as 0.
+        let named = |handle: Option<Handle>| handle.filter(|handle| !handle.is_null());
+        let handle =
+            named(context.block_content_handle).or_else(|| named(leader.block_content_handle))?;
         let record = doc
             .block_records
             .iter()

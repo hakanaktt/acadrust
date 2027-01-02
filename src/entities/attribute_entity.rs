@@ -139,6 +139,9 @@ impl AttributeEntity {
         let mut common = EntityCommon {
             layer: attdef.common.layer.clone(),
             color: attdef.common.color,
+            line_weight: attdef.common.line_weight,
+            linetype: attdef.common.linetype.clone(),
+            linetype_scale: attdef.common.linetype_scale,
             ..Default::default()
         };
         if attdef.common.has_extras() {
