@@ -1,6 +1,9 @@
 //! The rotation of an annotative block or text representation is in radians in
 //! memory, like `Insert::rotation` and what DWG stores, and in degrees in DXF
 //! group 50.
+//!
+//! The scale factors of a block representation (groups 41, 42, 43) default to
+//! 1 when a group is left out, like an INSERT's.
 
 use std::io::Cursor;
 
@@ -59,18 +62,18 @@ fn dxf_with(kind: ObjectContextKind) -> Vec<u8> {
     DxfWriter::new(&doc).write_to_vec().expect("DXF write")
 }
 
-/// The value line of group 50 in the object of `class`, which is the one
+/// The value line of group `code` in the object of `class`, which is the one
 /// record of that name with group 0: the CLASSES section names it in group 1.
-fn group_50_line(lines: &[String], class: &str) -> usize {
+fn group_line(lines: &[String], class: &str, code: &str) -> usize {
     let start = (1..lines.len())
         .find(|&at| lines[at].trim() == class && lines[at - 1].trim() == "0")
         .unwrap_or_else(|| panic!("no {class} object in the DXF"));
     (start + 1..lines.len() - 1)
         .step_by(2)
         .take_while(|&code| lines[code].trim() != "0")
-        .find(|&code| lines[code].trim() == "50")
-        .map(|code| code + 1)
-        .unwrap_or_else(|| panic!("no group 50 in {class}"))
+        .find(|&at| lines[at].trim() == code)
+        .map(|at| at + 1)
+        .unwrap_or_else(|| panic!("no group {code} in {class}"))
 }
 
 fn dxf_lines(bytes: &[u8]) -> Vec<String> {
@@ -82,24 +85,52 @@ fn dxf_lines(bytes: &[u8]) -> Vec<String> {
 
 fn written_degrees(kind: ObjectContextKind, class: &str) -> f64 {
     let lines = dxf_lines(&dxf_with(kind));
-    lines[group_50_line(&lines, class)].trim().parse().unwrap()
+    lines[group_line(&lines, class, "50")]
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 /// What a DXF holding `degrees` in group 50 reads back as.
 fn rotation_read(kind: ObjectContextKind, class: &str, degrees: f64) -> f64 {
     let mut lines = dxf_lines(&dxf_with(kind));
-    let line = group_50_line(&lines, class);
+    let line = group_line(&lines, class, "50");
     lines[line] = degrees.to_string();
-    let doc = DxfReader::from_reader(Cursor::new(lines.join("\n").into_bytes()))
-        .expect("DXF reader init")
-        .read()
-        .expect("DXF read");
-    doc.objects
+    read_back(&lines)
+        .objects
         .values()
         .find_map(|object| match object {
             ObjectType::ObjectContextData(context) => match context.kind {
                 ObjectContextKind::BlkRef { rotation, .. }
                 | ObjectContextKind::Text { rotation, .. } => Some(rotation),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the context reads back")
+}
+
+fn read_back(lines: &[String]) -> CadDocument {
+    DxfReader::from_reader(Cursor::new(lines.join("\n").into_bytes()))
+        .expect("DXF reader init")
+        .read()
+        .expect("DXF read")
+}
+
+/// The scale factors a block representation written with (50, 50, 50) reads
+/// back as once the groups in `dropped` are taken out of its record.
+fn scale_read_without(dropped: &[&str]) -> Vector3 {
+    let mut lines = dxf_lines(&dxf_with(blkref()));
+    for code in dropped {
+        let value = group_line(&lines, BLKREF, code);
+        lines.drain(value - 1..=value);
+    }
+    read_back(&lines)
+        .objects
+        .values()
+        .find_map(|object| match object {
+            ObjectType::ObjectContextData(context) => match context.kind {
+                ObjectContextKind::BlkRef { scale_factor, .. } => Some(scale_factor),
                 _ => None,
             },
             _ => None,
@@ -129,4 +160,24 @@ fn a_block_representation_reads_its_rotation_from_degrees() {
 #[test]
 fn a_text_representation_reads_its_rotation_from_degrees() {
     assert_near(rotation_read(text(), TEXT, 90.0), 90f64.to_radians());
+}
+
+#[test]
+fn a_block_representation_reads_the_scale_factors_it_holds() {
+    assert_eq!(scale_read_without(&[]), Vector3::new(50.0, 50.0, 50.0));
+}
+
+#[test]
+fn a_block_representation_without_scale_factors_reads_a_scale_of_one() {
+    assert_eq!(
+        scale_read_without(&["41", "42", "43"]),
+        Vector3::new(1.0, 1.0, 1.0)
+    );
+}
+
+#[test]
+fn a_block_representation_defaults_each_missing_scale_factor_to_one() {
+    assert_eq!(scale_read_without(&["41"]), Vector3::new(1.0, 50.0, 50.0));
+    assert_eq!(scale_read_without(&["42"]), Vector3::new(50.0, 1.0, 50.0));
+    assert_eq!(scale_read_without(&["43"]), Vector3::new(50.0, 50.0, 1.0));
 }
