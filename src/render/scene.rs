@@ -230,7 +230,10 @@ pub struct StrokePattern {
 
 /// A graphical entity that does not yet have its dedicated arm, or text with
 /// characters no font had a shape for: an SHX font draws its question mark
-/// for them, a TrueType face its missing-glyph box.
+/// for them, a TrueType face its missing-glyph box. A character an SHX font
+/// lacks and the fallback font
+/// ([`CompileOptions::fallback_font`](super::CompileOptions::fallback_font))
+/// draws in its place is not listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FallbackEntry {
     pub kind: String,
@@ -375,7 +378,10 @@ pub struct Scene {
     /// family with the same advances or of the same kind, and
     /// [`CompileOptions::fallback_font`](super::CompileOptions::fallback_font);
     /// and, under the name of the face that lacked them, each face that drew
-    /// single characters of its runs. The built-in stroke font is not listed.
+    /// single characters of its runs, as well as the fallback font under the
+    /// name of each SHX font it drew single characters of. The built-in
+    /// stroke font is not listed, neither as what stood in nor as the font
+    /// that lacked a character.
     pub font_substitutions: Vec<(String, String)>,
     pub visual_style: ResolvedVisualStyle,
     /// Provisional model-space pixels per millimetre of lineweight.

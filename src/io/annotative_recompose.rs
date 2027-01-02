@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use super::mtext_pieces::{self, Pieces};
 use crate::document::CadDocument;
-use crate::entities::{Dimension, EntityType};
+use crate::entities::{Dimension, EntityType, MText, MTextColumnData};
 use crate::objects::{
     DimContext, DimSubtype, Dictionary, HatchLoopContext, HatchScaleContext, LeaderContext,
     MTextColumns, MTextContext, ObjectContextData, ObjectContextKind, ObjectType, XRecordValue,
@@ -67,6 +67,121 @@ struct Copy {
     layer: Handle,
     view: i32,
     pieces: Pieces,
+}
+
+/// A DXF, and a DWG before R2018, say in the `AcadAnnotative` data alone that
+/// an MTEXT is annotative; R2018 says it in the entity too. A text that has
+/// columns and no annotation context is left as it is: R2018 would keep its
+/// columns in the context.
+pub(crate) fn mark_annotative_mtexts(document: &mut CadDocument) {
+    let has_context = |mtext: &MText| {
+        mtext
+            .common
+            .xdictionary_handle
+            .and_then(|handle| match document.objects.get(&handle) {
+                Some(ObjectType::Dictionary(extension)) => {
+                    extension.get("AcDbContextDataManager")
+                }
+                _ => None,
+            })
+            .is_some()
+    };
+    let says_annotative = |mtext: &MText| {
+        mtext.common.extended_data.records().iter().any(|record| {
+            record.application_name.eq_ignore_ascii_case(ANNOTATIVE_APP)
+                && matches!(
+                    record
+                        .values
+                        .iter()
+                        .rev()
+                        .find(|value| matches!(value, XDataValue::Integer16(_))),
+                    Some(XDataValue::Integer16(1))
+                )
+        })
+    };
+    let marked: HashSet<Handle> = document
+        .entities()
+        .filter_map(|entity| match entity {
+            EntityType::MText(mtext)
+                if says_annotative(mtext)
+                    && (mtext.column_data.column_type == 0 || has_context(mtext)) =>
+            {
+                Some(mtext.common.handle)
+            }
+            _ => None,
+        })
+        .collect();
+    for entity in document.entities_mut_keep_raw() {
+        if let EntityType::MText(mtext) = entity {
+            if marked.contains(&mtext.common.handle) {
+                mtext.is_annotative = true;
+            }
+        }
+    }
+}
+
+/// A DWG from R2018 on keeps the columns of an annotative MTEXT in its
+/// annotation contexts alone: give the text those of its default context.
+pub(crate) fn read_annotative_mtext_columns(document: &mut CadDocument) {
+    let dictionary = |handle: Handle| match document.objects.get(&handle) {
+        Some(ObjectType::Dictionary(dictionary)) => Some(dictionary),
+        _ => None,
+    };
+    let columns_of = |mtext: &MText| {
+        let scales = mtext
+            .common
+            .xdictionary_handle
+            .and_then(dictionary)
+            .and_then(|extension| extension.get("AcDbContextDataManager"))
+            .and_then(dictionary)
+            .and_then(|manager| manager.get("ACDB_ANNOTATIONSCALES"))
+            .and_then(dictionary)?;
+        let (column_type, columns) =
+            scales
+                .entries
+                .iter()
+                .find_map(|(_, leaf)| match document.objects.get(leaf) {
+                    Some(ObjectType::ObjectContextData(data)) if data.is_default => {
+                        match &data.kind {
+                            ObjectContextKind::MText(context) => {
+                                Some((context.column_type, context.columns.as_ref()?))
+                            }
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })?;
+        Some(MTextColumnData {
+            column_type: column_type as i16,
+            column_count: columns.num_heights,
+            flow_reversed: columns.flow_reversed,
+            auto_height: columns.auto_height,
+            width: columns.width,
+            gutter: columns.gutter,
+            heights: columns.heights.clone(),
+        })
+    };
+    let found: HashMap<Handle, MTextColumnData> = document
+        .entities()
+        .filter_map(|entity| match entity {
+            EntityType::MText(mtext)
+                if mtext.is_annotative && mtext.column_data.column_type == 0 =>
+            {
+                Some((mtext.common.handle, columns_of(mtext)?))
+            }
+            _ => None,
+        })
+        .collect();
+    if found.is_empty() {
+        return;
+    }
+    for entity in document.entities_mut_keep_raw() {
+        if let EntityType::MText(mtext) = entity {
+            if let Some(columns) = found.get(&mtext.common.handle) {
+                mtext.column_data = columns.clone();
+            }
+        }
+    }
 }
 
 /// Rebuild every annotative object the drawing lists in
