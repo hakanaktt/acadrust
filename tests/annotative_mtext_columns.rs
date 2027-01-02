@@ -459,3 +459,29 @@ fn a_sharded_read_keeps_what_is_no_column() {
         .unwrap();
     assert_eq!((shards, attributes), (3, vec!["JD".to_owned()]));
 }
+
+/// A 2018 save keeps the columns of an annotative MTEXT in its annotation
+/// contexts alone. The text read from it has them.
+#[test]
+fn a_2018_save_gives_the_text_its_columns() {
+    let doc = fixture(NATIVE);
+    for (layer, _) in TEXTS {
+        let text = mtext(&doc, layer);
+        let columns = &text.column_data;
+        assert_ne!(columns.column_type, 0, "{layer}");
+        let of_a_scale = contexts(&doc, text).into_iter().any(|(_, _, placement)| {
+            let Some(theirs) = &placement.columns else {
+                return false;
+            };
+            placement.column_type == i32::from(columns.column_type)
+                && theirs.num_heights == columns.column_count
+                && close(theirs.width, columns.width)
+                && close(theirs.gutter, columns.gutter)
+                && theirs.auto_height == columns.auto_height
+                && theirs.flow_reversed == columns.flow_reversed
+                && theirs.heights == columns.heights
+                && close(placement.rect_width, text.rectangle_width)
+        });
+        assert!(of_a_scale, "{layer}: {columns:?}");
+    }
+}
