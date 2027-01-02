@@ -419,7 +419,6 @@ cargo run --release --features gpu --example dwg2png -- drawing.dwg sheet.png --
 - [Raster images](docs/raster-images.md)
 - [Underlays](docs/underlays.md)
 - [Read statistics and failsafe diagnostics](docs/reading-diagnostics.md)
-- [Paper-space viewport example](examples/viewport_layouts.rs)
 
 ## Development
 
