@@ -261,6 +261,52 @@ fn body_placement(doc: &acis::SatDocument) -> Option<Transform> {
     Some(Transform::from_matrix(matrix))
 }
 
+/// The circle or arc a wire of three points stands for; `None` for a wire of
+/// joined points, and for points on one line.
+fn wire_curve(wire: &Wire, common: &EntityCommon) -> Option<EntityType> {
+    let whole = match wire.wire_type {
+        WireType::Circle => true,
+        WireType::Arc => false,
+        _ => return None,
+    };
+    let &[first, middle, last] = &wire.points[..] else {
+        return None;
+    };
+    let (a, b) = (middle - first, last - first);
+    let across = a.cross(&b);
+    let area = across.length_squared();
+    if !(area.is_finite() && area > 1e-24) {
+        return None;
+    }
+    let center = first
+        + (b * a.length_squared() - a * b.length_squared()).cross(&across) / (2.0 * area);
+    let radius = (first - center).length();
+    // Counterclockwise about `across` the arc runs from the first point to the
+    // last, about the opposite normal from the last to the first: the one that
+    // looks up is taken.
+    let (normal, start, end) = if across.z < 0.0 {
+        (-across.normalize(), last, first)
+    } else {
+        (across.normalize(), first, last)
+    };
+    let to_plane = Matrix3::arbitrary_axis(normal).transpose();
+    let local_center = to_plane * center;
+    if whole {
+        let mut circle = Circle::from_center_radius(local_center, radius);
+        circle.common = inherit_common(common);
+        circle.normal = normal;
+        return Some(EntityType::Circle(circle));
+    }
+    let angle = |point: Vector3| {
+        let way = to_plane * (point - center);
+        way.y.atan2(way.x).rem_euclid(std::f64::consts::TAU)
+    };
+    let mut arc = Arc::from_center_radius_angles(local_center, radius, angle(start), angle(end));
+    arc.common = inherit_common(common);
+    arc.normal = normal;
+    Some(EntityType::Arc(arc))
+}
+
 pub(super) fn explode_region(region: &Region) -> Vec<EntityType> {
     if region.wires.is_empty() {
         // SAT text or binary SAB: a DWG 2013+ stores every body as SAB.
@@ -281,6 +327,10 @@ pub(super) fn explode_region(region: &Region) -> Vec<EntityType> {
     }
     let mut result = Vec::new();
     for wire in &region.wires {
+        if let Some(curve) = wire_curve(wire, &region.common) {
+            result.push(curve);
+            continue;
+        }
         for pair in wire.points.windows(2) {
             result.push(line_entity(
                 pair[0],
