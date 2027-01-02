@@ -2120,7 +2120,7 @@ impl Compiler<'_> {
                 // WIPEOUTFRAME: 0 hidden, 1 shown and plotted, 2 shown on
                 // screen only. The frame runs along the mask's own outline.
                 if self.frame_mode_shows(self.unified_frame().unwrap_or(self.doc.wipeout_frame())) {
-                    self.draw_outlines(&[wipeout_outline(wipeout)], entity, frame, transform, &source);
+                    self.draw_outlines(&wipeout_outlines(wipeout), entity, frame, transform, &source);
                 }
             }
             EntityType::Hatch(hatch) if hatch.is_mpolygon => {
@@ -9257,22 +9257,28 @@ fn image_outlines(image: &crate::entities::RasterImage) -> Vec<Vec<Vector3>> {
     }
 }
 
-/// The outline of a wipeout: its polygon, or its rectangle.
-fn wipeout_outline(wipeout: &crate::entities::Wipeout) -> Vec<Vector3> {
+/// The outlines a wipeout's frame runs along: its polygon or its rectangle,
+/// and its own border too when the clip is inverted.
+fn wipeout_outlines(wipeout: &crate::entities::Wipeout) -> Vec<Vec<Vector3>> {
     let vertices = &wipeout.clip_boundary_vertices;
     if !wipeout.clipping_enabled || vertices.len() < 2 {
-        return wipeout.corners().to_vec();
+        return vec![wipeout.corners().to_vec()];
     }
     let place = |x: f64, y: f64| {
         wipeout.insertion_point
             + wipeout.u_vector * (x + wipeout.size.x * 0.5)
             + wipeout.v_vector * (wipeout.size.y * 0.5 - y)
     };
-    if wipeout.clip_type == crate::entities::WipeoutClipType::Rectangular || vertices.len() == 2 {
+    let ring = if wipeout.clip_type == crate::entities::WipeoutClipType::Rectangular || vertices.len() == 2 {
         let (a, b) = (vertices[0], vertices[1]);
         vec![place(a.x, a.y), place(b.x, a.y), place(b.x, b.y), place(a.x, b.y)]
     } else {
         vertices.iter().map(|point| place(point.x, point.y)).collect()
+    };
+    if wipeout.clip_mode == crate::entities::WipeoutClipMode::Inside {
+        vec![wipeout.corners().to_vec(), ring]
+    } else {
+        vec![ring]
     }
 }
 
