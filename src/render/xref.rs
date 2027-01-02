@@ -156,7 +156,13 @@ pub(crate) fn load(
             (Vec::new(), Vec::new())
         } else {
             (
-                parent.layers.iter().cloned().collect(),
+                // A row of the parent names its plot style by a handle of
+                // the parent: it goes into the xref by name.
+                parent
+                    .layers
+                    .iter()
+                    .map(|layer| super::style::with_plot_style_by_name(parent, layer))
+                    .collect(),
                 parent.line_types.iter().cloned().collect(),
             )
         };
@@ -352,6 +358,10 @@ fn prepare(
         layer.line_weight = row.line_weight;
         layer.transparency = row.transparency;
         layer.is_plottable = row.is_plottable;
+        // The style the host gives the row, by name: its handle is the
+        // host's.
+        layer.plot_style = super::style::layer_plot_style(host, row).to_string();
+        layer.plotstyle_handle = Handle::NULL;
     }
 
     // Layer-0 content takes the insert's layer, which is a row of the parent,

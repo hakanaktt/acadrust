@@ -30,8 +30,8 @@
 //!                        custom one) for hatches stored without their
 //!                        lines; may repeat; `*.pat` files beside the
 //!                        drawing are read too
-//!   --plot-style <file>  plot style table (`.ctb`) for a layout that names
-//!                        it; may repeat; a table beside the drawing or in
+//!   --plot-style <file>  plot style table (`.ctb`, `.stb`) for a layout that
+//!                        names it; may repeat; a table beside the drawing or in
 //!                        an `--xref-dir` folder is found without it
 //!   --plot-preview       draw a layout as it plots: through its plot style
 //!                        table and with the lineweights it plots, whatever
