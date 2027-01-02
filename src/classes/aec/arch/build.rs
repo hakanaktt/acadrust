@@ -11,8 +11,10 @@
 
 use super::create::ensure_layer;
 use crate::classes::aec::property_set::{ensure_named_dictionary, entry, list, named_dictionary};
-use crate::classes::aec::record::{add_native_entities, add_native_objects, from_text, NewObject};
-use crate::entities::EntityCommon;
+use crate::classes::aec::record::{
+    add_native_entities, add_native_objects, from_text, set_native_record, AecField, AecRecord, AecValue, NewObject,
+};
+use crate::entities::{EntityCommon, EntityType};
 use crate::error::DxfError;
 use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
@@ -76,6 +78,16 @@ pub enum MassForm {
     Sphere { radius: f64 },
 }
 
+/// A line of a section picture, in the XY plane of the picture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SectionSegment {
+    pub from: Vector2,
+    pub to: Vector2,
+    /// Whether it bounds what the section line cuts; otherwise it is an edge
+    /// seen behind it.
+    pub cut: bool,
+}
+
 /// A new object. Lengths are in drawing units, outlines lie in the XY plane
 /// of its [`ArchPlace`].
 #[derive(Debug, Clone, PartialEq)]
@@ -99,6 +111,20 @@ pub enum ArchObject {
     CeilingGrid { x: Vec<f64>, y: Vec<f64> },
     Member { length: f64, role: MemberUse },
     Mass(MassForm),
+    /// What a section or elevation shows is seen from `path`, whose first and
+    /// last point are its ends, towards the Y axis and up to `depth` from it.
+    /// It reaches `height` up the Z axis and `lower_extension` down, or as far
+    /// as the model with `model_extents`.
+    SectionLine {
+        path: Vec<Vector2>,
+        elevation: bool,
+        depth: f64,
+        height: f64,
+        lower_extension: f64,
+        model_extents: bool,
+    },
+    /// The picture of what `line`, a [`Self::SectionLine`], shows.
+    Section { line: Handle, elevation: bool, segments: Vec<SectionSegment> },
 }
 
 impl ArchObject {
@@ -126,6 +152,10 @@ impl ArchObject {
             Self::Member { role: MemberUse::Column, .. } => ("AECS_MEMBER", "S-Cols", Some("AEC_STRUCTURALMEMBER_STYLES")),
             Self::Member { .. } => ("AECS_MEMBER", "S-Beam", Some("AEC_STRUCTURALMEMBER_STYLES")),
             Self::Mass(_) => ("AEC_MASS_ELEM", "A-Mass", Some("AEC_MASS_ELEM_STYLES")),
+            Self::SectionLine { elevation: false, .. } => ("AEC_BDG_SECTIONLINE", "A-Sect-Iden", None),
+            Self::SectionLine { .. } => ("AEC_BDG_ELEVLINE", "A-Elev-Iden", None),
+            Self::Section { elevation: false, .. } => ("AEC_2D_SECTION", "A-Sect", Some(SECTION_STYLES)),
+            Self::Section { .. } => ("AEC_2D_SECTION", "A-Elev", Some(SECTION_STYLES)),
         }
     }
 
@@ -256,6 +286,7 @@ pub fn add_member_style(
 }
 
 const MATERIALS: &str = "AEC_MATERIAL_DEFS";
+const SECTION_STYLES: &str = "AEC_2D_SECTION_STYLES";
 const NODE_SHAPES: &str = "AECS_MEMBER_NODE_SHAPE";
 /// Objects of a style do not bound spaces, or do.
 const NO_BOUND: &str = "[(AecOverrideCanBoundSpaces 0)]";
@@ -280,6 +311,7 @@ fn standard(document: &mut CadDocument, metre: f64, dictionary: &str) -> Result<
             let cap = other("AEC_ENDCAP_STYLES")?;
             format!(r#"(AecImpOpeningEndcapStyle "" - 0 {cap} {cap} {cap} {cap}) -"#)
         }
+        SECTION_STYLES => r#"(AecImp2dSectionStyle "" - 0 [] [] 0) -"#.to_string(),
         "AEC_CLEANUP_GROUP_DEFS" => r#"(AecImpCleanupGroupDef "" - 0 2) -"#.to_string(),
         "AEC_WALL_STYLES" => {
             let (cap, frame) = (other("AEC_ENDCAP_STYLES")?, other("AEC_OPENING_ENDCAP_STYLES")?);
@@ -413,6 +445,7 @@ const STYLE_CLASSES: &[(&str, &str, &str)] = &[
     ("AEC_SPACE_STYLES", "AEC_SPACE_STYLES", "AecDbSpaceStyle"),
     ("AEC_ZONE_STYLES", "AEC_AECDBZONESTYLE", "AecDbZoneStyle"),
     ("AEC_MASS_ELEM_STYLES", "AEC_MASS_ELEM_STYLE", "AecDbMassElemStyle"),
+    (SECTION_STYLES, "AEC_2DSECTION_STYLE", "AecDb2dSectionStyle"),
     (NODE_SHAPES, "AECS_MEMBER_NODE_SHAPE", "AecsDbMemberNodeShape"),
     ("AEC_STRUCTURALMEMBER_STYLES", "AECS_MEMBER_STYLE", "AecsDbMemberStyle"),
 ];
@@ -577,20 +610,20 @@ fn entity_text(new: &NewArchObject, style: Handle, anchor: Handle, others: &Othe
             if outline.len() < 3 {
                 return Err(invalid("a slab needs three corners"));
             }
-            let right_angle = std::f64::consts::FRAC_PI_2;
-            let ring = curve(outline, true, |index| format!("(AecGeSlabEdge 8 0 - {index} @0 {right_angle} 0 0)"));
+            // The edges have numbers of their own, and stand square to the face.
+            let ring = curve(outline, true, |index| format!("(AecGeSlabEdge 8 0 - {} @0 0 0 12)", 1026 + index));
             format!(
-                "(AecImpSlab {placed} (AecGeSlabFace (AecGeProfile [(AecGeSlabLoop {ring} 0 0)] 1 -) 0 0 0)
-                {style} 0 0 {thickness} 0,0,0 0 [] []) -"
+                "(AecImpSlab {placed} (AecGeSlabFace (AecGeProfile [(AecGeSlabLoop {ring} 1 6)] 1 -) 0 2 0)
+                {style} 0 0 {thickness} 0,0,0 2 [] []) -"
             )
         }
         ArchObject::Roof { outline, thickness, slope, plate, overhang } => {
             if outline.len() < 3 {
                 return Err(invalid("a roof needs three corners"));
             }
-            let segment = format!("(AecGeRoofSegment 8 0 - 1 {overhang} 1 1 1 {plate} 1 1 1 {slope} 0)");
+            let segment = format!("(AecGeRoofSegment 8 0 - 1 {overhang} 1 8 8 {plate} 1 8 8 {slope} 0)");
             let ring = curve(outline, true, |_| segment.clone());
-            format!("(AecImpRoof {placed} (AecGeRoofBody {thickness} 0 (AecGeRoofProfile [(AecGeRing {ring})] 1 -) -) {material}) -")
+            format!("(AecImpRoof {placed} (AecRoofComp (AecGeRoofProfile [(AecGeRing {ring})] 1 -) (1 2 0 {thickness})) {material}) -")
         }
         ArchObject::Space { outline, height, name } => {
             if outline.len() < 3 {
@@ -606,17 +639,22 @@ fn entity_text(new: &NewArchObject, style: Handle, anchor: Handle, others: &Othe
             }
             format!("(AecImpZone {placed} {style} {} @0 0 0 [{members}] [] 1 1 0 0) -", quoted(name))
         }
-        ArchObject::ColumnGrid { x, y } | ArchObject::CeilingGrid { x, y } => {
-            format!("(AecImpLayoutGrid2d {placed} (AecGeGridUVRect {}) @0/4 0) -", grid(x, y)?)
+        ArchObject::CeilingGrid { x, y } => format!("(AecImpLayoutGrid2d {placed} (AecGeGridUVRect {}) @0/4 0) -", grid(x, y)?),
+        ArchObject::ColumnGrid { x, y } => {
+            // How it labels its lines, as a grid nobody has labelled has it.
+            const LABELS: &str = r#"0 0 1 1 1 1 1 1 0 0 0 "" 1 "" 0 0 "" "" "" 1"#;
+            format!("(AecImpLayoutGrid2d {placed} (AecGeGridUVRect {}) @0/4 0) - {LABELS}", grid(x, y)?)
         }
         ArchObject::Member { length, role } => {
-            let role = match role {
-                MemberUse::Beam => 1,
-                MemberUse::Brace => 2,
-                MemberUse::Column => 3,
+            // The path runs along the middle of the top of a beam, and
+            // through the middle of the others.
+            let (justification, role) = match role {
+                MemberUse::Beam => (2, 0),
+                MemberUse::Column => (5, 1),
+                MemberUse::Brace => (5, 2),
             };
             let path = curve(&[Vector2::new(0.0, 0.0), Vector2::new(*length, 0.0)], false, |_| SEGMENT.into());
-            format!("(AecsImpMember {placed} {style} ({path}) 0 {role} 0 0 0 0 [] 0 [] [] 0) -")
+            format!("(AecsImpMember {placed} {style} ({path}) {justification} {role} 0 0 0 0 [] 0 [] [] 0) -")
         }
         ArchObject::Mass(form) => {
             let (class, sizes) = match *form {
@@ -634,7 +672,96 @@ fn entity_text(new: &NewArchObject, style: Handle, anchor: Handle, others: &Othe
             };
             format!("(AecImpMassElem{class} {placed} \"\" 0 {style} {sizes}) -")
         }
+        ArchObject::SectionLine { path, depth, height, lower_extension, model_extents, .. } => {
+            if path.len() < 2 {
+                return Err(invalid("a section line needs two points"));
+            }
+            let mut points = String::new();
+            for point in path {
+                write!(points, " {},{}", point.x, point.y).unwrap();
+            }
+            let (count, extents) = (path.len(), i32::from(*model_extents));
+            // It reaches as far at its end as at its start, jogs or not.
+            let jog = path.last().zip(path.first()).map_or(0.0, |(last, first)| last.y - first.y);
+            let end_depth = if depth - jog > 0.0 { depth - jog } else { *depth };
+            format!(
+                "(AecImpClipVol {placed} {count}{points} 0 0 0 0 {depth} {end_depth} {height} {lower_extension} \
+                 {extents} @0 \"\") -"
+            )
+        }
+        ArchObject::Section { line, segments, .. } => {
+            format!("(AecImp2dSection {placed} {style} @{}/4 0 {} - - [] \"\" -) -", line.value(), section_groups(segments))
+        }
     })
+}
+
+/// The lines of a section picture as its groups of segments.
+///
+/// The number of a segment names its display component: in stored sections, 1
+/// bounds what is cut and 4 is what stands behind, in the first subdivision.
+fn section_groups(segments: &[SectionSegment]) -> String {
+    const DEFINING_LINE: i32 = 1;
+    const FIRST_SUBDIVISION: i32 = 4;
+    let mut text = String::from("[(Aec2dSectionSegmentGroup @0 [");
+    for SectionSegment { from, to, cut } in segments {
+        let component = if *cut { DEFINING_LINE } else { FIRST_SUBDIVISION };
+        write!(text, "(AecSectionSegment {component} {},{} {},{} 0 0)", from.x, from.y, to.x, to.y).unwrap();
+    }
+    text.push_str("] [] [])]");
+    text
+}
+
+/// Whether the display component `component` of a segment of a section
+/// picture is the line that bounds what is cut.
+pub fn is_cut_component(component: i32) -> bool {
+    component == 1
+}
+
+/// The record of the entity `handle`.
+fn entity_record(document: &CadDocument, handle: Handle) -> Result<AecRecord, DxfError> {
+    match document.get_entity(handle) {
+        Some(EntityType::Extended(entity)) => entity.data.toolset_record().map(|(_, data)| data.native_record()),
+        _ => None,
+    }
+    .ok_or_else(|| invalid("no such object"))?
+}
+
+/// Gives the picture `section` other lines.
+pub fn set_section_segments(
+    document: &mut CadDocument,
+    section: Handle,
+    segments: &[SectionSegment],
+) -> Result<(), DxfError> {
+    let mut record = entity_record(document, section)?;
+    let text = format!(
+        "(AecImp2dSection 0 1 - 0,0,0 1,0,0 0,1,0 0,0,1 \"\" @0 @0 @0/4 0 {} - - [] \"\" -) -",
+        section_groups(segments)
+    );
+    let new = from_text("AecDb2dSection", &text, 1.0)?;
+    let groups = new.body().and_then(|body| body.get("groups")).ok_or_else(|| invalid("the lines were not written"))?;
+    if !record.body_mut().is_some_and(|body| body.set("groups", groups.clone())) {
+        return Err(invalid("the object is no section"));
+    }
+    set_native_record(document, section, &record)
+}
+
+/// Names the objects the section or elevation line `line` shows.
+pub fn set_sectioned_objects(document: &mut CadDocument, line: Handle, objects: &[Handle]) -> Result<(), DxfError> {
+    let mut record = entity_record(document, line)?;
+    let wrong = || invalid("the object is no section line");
+    let fields = &mut record.body_mut().ok_or_else(wrong)?.fields;
+    // The number of objects follows the vertices, then the objects.
+    let count = fields.iter().rposition(|field| field.name == "vertices").ok_or_else(wrong)? + 1;
+    let known = fields.iter().filter(|field| field.name == "sectioned").count();
+    let number = i32::try_from(objects.len()).map_err(|_too_many| wrong())?;
+    let named = objects.iter().map(|object| AecField {
+        name: "sectioned".into(),
+        value: AecValue::Reference(*object, 4),
+    });
+    let count_field = fields.get(count).map(|field| field.name.clone()).ok_or_else(wrong)?;
+    let new = std::iter::once(AecField { name: count_field, value: AecValue::Long(number) }).chain(named);
+    fields.splice(count..=count + known, new);
+    set_native_record(document, line, &record)
 }
 
 /// The values of a framed grid whose cells all follow its style.
@@ -642,9 +769,12 @@ fn grid_assembly(style: &str) -> String {
     format!("0 {style} 0 0 0 [] [] [] [] [] [] [] - []")
 }
 
-/// The values of a rectangular grid with lines at `x` and `y`: one distance
-/// for even bays, the lines themselves otherwise.
+/// The values of a rectangular grid with lines at `x` and `y`: its bays, the
+/// points where the lines meet, and the cells between them.
 fn grid(x: &[f64], y: &[f64]) -> Result<String, DxfError> {
+    /// The spacing of even bays, and of lines at distances of their own.
+    const REPEAT: i32 = 1;
+    const MANUAL: i32 = 0;
     let axis = |lines: &[f64]| {
         let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
             return Err(invalid("a grid needs lines both ways"));
@@ -655,21 +785,20 @@ fn grid(x: &[f64], y: &[f64]) -> Result<String, DxfError> {
         }
         let bay = size / (lines.len() - 1) as f64;
         let even = lines.windows(2).all(|pair| (pair[1] - pair[0] - bay).abs() <= 1e-9 * size);
-        Ok((size, bay, even))
+        Ok((size, bay, if even { REPEAT } else { MANUAL }))
     };
-    let ((x_size, x_bay, x_even), (y_size, y_bay, y_even)) = (axis(x)?, axis(y)?);
-    let mut next = 0;
-    let mut nodes = |lines: &[f64], even: bool| {
-        let mut text = String::new();
-        for line in lines.iter().filter(|_| !even) {
-            next += 1;
-            write!(text, "(AecLayoutCurveNode {next} {line})").unwrap();
-        }
-        text
-    };
-    let (x_nodes, y_nodes) = (nodes(x, x_even), nodes(y, y_even));
-    let (x_kind, y_kind) = (i32::from(!x_even), i32::from(!y_even));
-    Ok(format!("{x_size} {y_size} {x_bay} {y_bay} 0 0 0 0 {x_kind} {y_kind} {next} [{x_nodes}] [{y_nodes}]"))
+    let ((x_size, x_bay, x_kind), (y_size, y_bay, y_kind)) = (axis(x)?, axis(y)?);
+    let (mut next, mut nodes, mut cells) = (0, String::new(), String::new());
+    for (x, y) in y.iter().flat_map(|y| x.iter().map(move |x| (x, y))) {
+        next += 1;
+        write!(nodes, "(AecLayoutGrid2dNode {next} {x} {y})").unwrap();
+    }
+    for (column, row) in (1..y.len()).flat_map(|row| (1..x.len()).map(move |column| (column - 1, row - 1))) {
+        next += 1;
+        write!(cells, "(AecLayoutGrid2dCell {next} {column} {row})").unwrap();
+    }
+    next += 1;
+    Ok(format!("{x_size} {y_size} {x_bay} {y_bay} 0 0 0 0 {x_kind} {y_kind} {next} [{nodes}] [{cells}]"))
 }
 
 fn invalid(message: &str) -> DxfError {
@@ -679,7 +808,7 @@ fn invalid(message: &str) -> DxfError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DwgReader, DwgWriter, EntityType};
+    use crate::{DwgReader, DwgWriter};
 
     #[test]
     fn every_kind_reads_back_as_written() {
@@ -715,15 +844,34 @@ mod tests {
             ArchObject::Mass(MassForm::BarrelVault { radius: 1.0, width: 1.0 }),
             ArchObject::Mass(MassForm::Cone { radius: 1.0, height: 1.0 }),
             ArchObject::Mass(MassForm::Sphere { radius: 1.0 }),
+            ArchObject::SectionLine {
+                path: vec![Vector2::new(0.0, 0.0), Vector2::new(2.0, 0.0), Vector2::new(2.0, 1.0), Vector2::new(6.0, 1.0)],
+                elevation: false,
+                depth: 5.0,
+                height: 3.0,
+                lower_extension: 0.5,
+                model_extents: true,
+            },
+            ArchObject::Section { line: wall, elevation: false, segments: Vec::new() },
         ]);
         let new: Vec<_> = objects.into_iter().map(new).collect();
         let handles = add_arch_objects(&mut document, 1.0, None, &new).unwrap();
+        let [.., line, section] = handles[..] else { panic!("too few objects") };
+        set_sectioned_objects(&mut document, line, &[wall, section]).unwrap();
+        set_sectioned_objects(&mut document, line, &[wall]).unwrap();
+        let drawn = SectionSegment { from: Vector2::ZERO, to: Vector2::new(1.0, 2.0), cut: true };
+        set_section_segments(&mut document, section, &[drawn; 2]).unwrap();
         let bytes = DwgWriter::write_to_vec(&document).unwrap();
         let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
         let record = |document: &CadDocument, handle| {
             let Some(EntityType::Extended(entity)) = document.get_entity(handle) else { panic!("{handle:?} is gone") };
             entity.data.toolset_record().unwrap().1.native_record().unwrap()
         };
+        // What a program draws of a box is read by name.
+        let boxed = handles.iter().map(|handle| record(&back, *handle)).find(|r| {
+            r.body().is_some_and(|body| body.class_name == "AecImpMassElemBox")
+        });
+        assert_eq!(boxed.unwrap().body().unwrap().real("depth"), Some(1.0));
         for handle in handles {
             assert_eq!(record(&back, handle), record(&document, handle));
         }
