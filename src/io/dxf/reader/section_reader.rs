@@ -736,6 +736,15 @@ impl ClassDxfFields {
         self.string(section, code).trim().parse().unwrap_or(0.0)
     }
 
+    /// The value of `code`, or `default` when the record leaves the group out.
+    fn f64_or(&mut self, section: &str, code: i32, default: f64) -> f64 {
+        if self.has(section, code) {
+            self.f64(section, code)
+        } else {
+            default
+        }
+    }
+
     fn bool(&mut self, section: &str, code: i32) -> bool {
         self.i32(section, code) != 0
     }
@@ -5619,10 +5628,11 @@ impl<'a> SectionReader<'a> {
                 ObjectContextKind::BlkRef {
                     rotation: fields.f64(section, 50).to_radians(),
                     insertion: fields.point3(section, 10),
+                    // Optional, 1 when left out, as for an INSERT.
                     scale_factor: Vector3::new(
-                        fields.f64(section, 41),
-                        fields.f64(section, 42),
-                        fields.f64(section, 43),
+                        fields.f64_or(section, 41, 1.0),
+                        fields.f64_or(section, 42, 1.0),
+                        fields.f64_or(section, 43, 1.0),
                     ),
                 }
             }
