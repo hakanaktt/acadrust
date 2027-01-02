@@ -232,7 +232,7 @@ fn store_breaks(document: &mut CadDocument, table: &Table) {
 }
 
 /// The table content object a table's roundtrip record points to.
-fn roundtrip_content(document: &CadDocument, table: Handle) -> Option<Handle> {
+pub(crate) fn roundtrip_content(document: &CadDocument, table: Handle) -> Option<Handle> {
     let content = roundtrip_entry(document, table, 360)?;
     matches!(
         document.objects.get(&content),

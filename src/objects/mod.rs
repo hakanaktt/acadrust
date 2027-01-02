@@ -26,6 +26,7 @@ mod table_style;
 mod table_entity_roundtrip;
 pub(crate) use table_entity_roundtrip::{
     prepare_table_entity_roundtrip, prepare_table_recompose_data, restore_table_entity_roundtrip,
+    roundtrip_content,
 };
 mod xrecord;
 
