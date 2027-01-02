@@ -46,7 +46,9 @@ impl CadDocument {
             return None;
         }
         let context = &leader.context;
-        let handle = leader.block_content_handle.or(context.block_content_handle)?;
+        let named = |handle: Option<Handle>| handle.filter(|handle| !handle.is_null());
+        let handle =
+            named(leader.block_content_handle).or_else(|| named(context.block_content_handle))?;
         let record = self.block_records.iter().find(|record| record.handle == handle)?;
         let normal = ex::plane_normal(leader);
         let at = Matrix3::arbitrary_axis(normal).transpose() * context.block_content_location;
