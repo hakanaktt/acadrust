@@ -990,6 +990,10 @@ enum PreparedLabel {
     TrueType(TtfRef),
 }
 
+/// The code point ranges a TrueType face has glyphs for, sorted.
+#[cfg(feature = "render")]
+type Coverage = std::sync::Arc<[(u32, u32)]>;
+
 /// What draws a character the SHX fonts of a style lack: the fallback font
 /// ([`CompileOptions::fallback_font`]). A TrueType face stands in only where
 /// its glyphs can be measured, with the `render` feature.
@@ -4096,8 +4100,11 @@ impl Compiler<'_> {
                     .map(truetype);
             }
             if found.is_none() {
-                found = self.fallback_font.and_then(|fallback| self.named_font(fallback));
-                if let Some((used, _)) = &found {
+                found = self.fallback_face();
+                // A style that names a fallback-only file does not find it
+                // and is drawn by it as the fallback font: not listed as
+                // replaced by itself.
+                if let Some((used, _)) = found.as_ref().filter(|(used, _)| *used != lower) {
                     self.note_substitution(asked, used);
                 }
             }
@@ -4143,7 +4150,32 @@ impl Compiler<'_> {
     /// font in it: the first face of a TrueType, OpenType or collection file,
     /// or an SHX or SHP text font.
     fn named_font(&mut self, file: &str) -> Option<(String, FaceFont)> {
-        let found = self.library.locate(file)?;
+        self.named_font_with(file, false)
+    }
+
+    /// The fallback font ([`CompileOptions::fallback_font`]) and its file
+    /// name, a fallback-only file of the library included
+    /// ([`FontLibrary::add_fallback_file`](super::FontLibrary::add_fallback_file)).
+    fn fallback_face(&mut self) -> Option<(String, FaceFont)> {
+        let fallback = self.fallback_font?;
+        self.named_font_with(fallback, true)
+    }
+
+    /// The fallback font when it is a TrueType face, with the characters it
+    /// has: what draws a character no face of the library has. An SHX
+    /// fallback font is not read for it.
+    #[cfg(feature = "render")]
+    fn fallback_truetype(&self) -> Option<(TtfRef, Coverage)> {
+        let found = self.library.locate_with(self.fallback_font?, true)?;
+        let face = TtfRef::of(self.library.faces_of(&found.name).first()?);
+        let coverage = self.library.coverage(&face.file, face.index);
+        Some((face, coverage))
+    }
+
+    /// [`Self::named_font`], finding fallback-only files when
+    /// `fallback_only` is set.
+    fn named_font_with(&mut self, file: &str, fallback_only: bool) -> Option<(String, FaceFont)> {
+        let found = self.library.locate_with(file, fallback_only)?;
         let font = match self.library.faces_of(&found.name).first() {
             Some(face) => FaceFont::TrueType(TtfRef::of(face)),
             None => FaceFont::Shape(super::shx::ShapeFont::text(
@@ -4162,8 +4194,7 @@ impl Compiler<'_> {
         if let Some(found) = &self.shx_stand_in {
             return found.clone();
         }
-        let fallback = self.fallback_font.and_then(|fallback| self.named_font(fallback));
-        let found = match fallback {
+        let found = match self.fallback_face() {
             None => None,
             Some((_, FaceFont::Shape(font))) => Some(ShxStandIn::Shape(font)),
             #[cfg(feature = "render")]
@@ -4325,6 +4356,10 @@ impl Compiler<'_> {
         let runs = std::mem::take(&mut self.scene.glyphs);
         let mut out = Vec::with_capacity(runs.len());
         let mut coverage: HashMap<String, std::sync::Arc<[(u32, u32)]>> = HashMap::new();
+        // The last resort for a character no face of the library has: the
+        // fallback font, a fallback-only one included. Looked for when the
+        // first such character turns up.
+        let mut fallback: Option<Option<(TtfRef, Coverage)>> = None;
         for run in runs {
             let (file, index) = split_face_key(&run.font);
             let own = std::sync::Arc::clone(
@@ -4352,9 +4387,21 @@ impl Compiler<'_> {
             let mut uncovered = false;
             for ch in run.text.chars() {
                 let face = if lacking(ch) {
-                    let other = self.library.face_with_char(ch, own_entry);
+                    let other = self
+                        .library
+                        .face_with_char(ch, own_entry)
+                        .map(|face| TtfRef::of(&face))
+                        .or_else(|| {
+                            fallback
+                                .get_or_insert_with(|| self.fallback_truetype())
+                                .as_ref()
+                                .filter(|(face, has)| {
+                                    face.name != run.font && super::fonts::covers(has, ch)
+                                })
+                                .map(|(face, _)| face.clone())
+                        });
                     uncovered |= other.is_none();
-                    other.map_or_else(|| own_face.clone(), |face| TtfRef::of(&face))
+                    other.unwrap_or_else(|| own_face.clone())
                 } else {
                     // White space stays with what is before it.
                     match pieces.last() {

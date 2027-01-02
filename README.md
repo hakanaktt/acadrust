@@ -388,7 +388,10 @@ same advances, then one of the same kind. A character an SHX font lacks is
 drawn by the fallback font when that has it, in its place in the string: as
 strokes from an SHX font, as a glyph run of its own from a TrueType face
 (with the `render` feature); else it is the font's question mark and the
-text is listed in `Scene::fallbacks`.
+text is listed in `Scene::fallbacks`. `FontLibrary::add_fallback_file` adds a
+font that is reached only as the fallback font: no style finds it by its file
+name, its family or as a look-alike, so a bundled font that covers a script
+never stands in ahead of the fonts a user supplied.
 
 A scene is what AutoCAD shows, not only what the entities store: faces take
 the colour of their material in the visual styles that display materials

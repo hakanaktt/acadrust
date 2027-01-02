@@ -33,8 +33,10 @@
 //! is drawn by the fallback font when that has it (as strokes from an SHX
 //! font; as a glyph run of its own from a TrueType face, which needs the
 //! `render` feature), else as the font's question mark; one a TrueType face
-//! lacks by another face that has it. [`Scene::fallbacks`] lists the text
-//! for which there was none.
+//! lacks by another face that has it, else by the fallback font when it is
+//! a TrueType face. [`Scene::fallbacks`] lists the text for which there was
+//! none. A font added with [`FontLibrary::add_fallback_file`] is reached
+//! only as the fallback font.
 //!
 //! The [advance table](#stroke-font-advances) lists every glyph of the
 //! built-in font, the Unicode scalar the renderer uses to select it, and the
@@ -252,7 +254,9 @@ pub struct CompileOptions {
     /// [`Scene::font_substitutions`].
     pub font_map: Vec<(String, String)>,
     /// The font that stands in for a text font that was not found, as
-    /// AutoCAD's `FONTALT` does: a file name looked up like any other.
+    /// AutoCAD's `FONTALT` does: a file name looked up like any other, which
+    /// may also name a font added with [`FontLibrary::add_fallback_file`],
+    /// one that is used as the fallback font and nowhere else.
     /// AutoCAD's own default is `simplex.shx`. `FONTALT` and `FONTMAP` are
     /// settings of the machine, not of the drawing, so no drawing carries
     /// them. `None`, the default, and a fallback that is not found either,
@@ -270,7 +274,8 @@ pub struct CompileOptions {
     /// this font under the name of the SHX font it drew characters of. A
     /// character this font lacks as well keeps the question mark and its
     /// text is listed in [`Scene::fallbacks`]; so does text that runs down
-    /// the page.
+    /// the page. A character no TrueType face of the fonts has is taken from
+    /// this font as well, when it is a TrueType face that has it.
     pub fallback_font: Option<String>,
     /// Hatch patterns of pattern files ([`parse_hatch_patterns`]), for a
     /// HATCH stored with the name of its pattern and without its lines. A
