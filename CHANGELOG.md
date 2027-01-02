@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Render: TrueType text is sized by the top of the `A`** - it was sized by the `H`, which is as high in most fonts but 0.978 of the `A` in Times New Roman, where text came out 2.3 % too large. TrueView and BricsCAD print ten `H` of Times New Roman at height 10 equally wide, each `H` 9.78 high. A font without an `A` goes by its `H`.
 - **Wipeout frames follow the drawing variable** - a drawing can hold `WIPEOUTFRAME` twice, as a drawing variable and as the older wipeout variables object, and only the object was read. The variable now comes first, and the object counts where there is none; `set_wipeout_frame` changes the variable too where the drawing has it. The frame of an inverted wipeout is drawn round both of its outlines.
 - **An annotative MTEXT is read as `is_annotative` from a DXF and a DWG before R2018** - these say it in the `AcadAnnotative` data alone, which was kept while `is_annotative` stayed false. A DWG R2018 written from such a drawing said both, and ACAD did not show the text. A text with columns and no annotation context stays as it was, so that R2018 keeps its columns.
 - **DWG R2018: an annotative MTEXT is read with its columns** - such a file keeps them in the annotation contexts alone, and `column_data` was empty: the text was drawn as one column, and a save to R2013 or older wrote none. They are taken from the default context.

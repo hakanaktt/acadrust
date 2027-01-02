@@ -577,11 +577,10 @@ mod tests {
 
     #[test]
     fn a_run_is_sized_by_its_capitals() {
-        // The test font has no `H`: its capitals, 0.7 em tall, are what the
-        // fallback ratio takes them for, and a run 10 high draws them 10 high.
+        // The capitals of the test font are 0.7 em tall, and a run 10 high
+        // draws them 10 high.
         let font = test_font();
-        assert_eq!(font.lookup_glyph_index('H'), 0);
-        assert_eq!(crate::render::ttf_metrics::cap_ratio(&font), 0.7);
+        assert!((crate::render::ttf_metrics::cap_ratio(&font) - 0.7).abs() < 1e-6);
         let mut centred = run("AB", 10.0, 0.0);
         let built = atlas(std::slice::from_ref(&centred), 10.0, ROOMY);
         let extent = |quad: &AtlasQuad, axis: fn(&Vector3) -> f64| {
