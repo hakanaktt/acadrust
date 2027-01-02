@@ -181,6 +181,9 @@ enum Source {
     Memory {
         name: String,
         bytes: Arc<[u8]>,
+        /// Reached only as the compile's fallback font
+        /// ([`FontLibrary::add_fallback_file`]).
+        fallback_only: bool,
     },
     Dir {
         path: PathBuf,
@@ -286,6 +289,44 @@ impl FontLibrary {
         self.push(Source::Memory {
             name: file_name_of(&name.into()),
             bytes: bytes.into(),
+            fallback_only: false,
+        });
+        self
+    }
+
+    /// Adds a font held in memory that is reached only as the fallback font
+    /// ([`CompileOptions::fallback_font`](super::CompileOptions::fallback_font)
+    /// names it by `name`). As any fallback font, it draws a text whose font
+    /// is not found, whole, and a character the SHX fonts of a text style
+    /// lack (as strokes when it is an SHX font, as a glyph run when it is a
+    /// TrueType face); when it is a TrueType face it also draws a character
+    /// no TrueType face of the library has. An SHX font draws nothing under
+    /// a TrueType style. It never stands in as a family: a style that names
+    /// it, asks for its family, or wants a face with the same advances or of
+    /// the same generic kind does not find it, so the fonts added with
+    /// [`Self::add_file`] and [`Self::add_dir`] are taken first wherever
+    /// they fit.
+    ///
+    /// A style that names the file itself does not find it either: the name
+    /// is listed in [`Scene::missing_fonts`](super::Scene::missing_fonts),
+    /// and when this font is the fallback font it draws that text as the
+    /// fallback of a missing font, without an entry in
+    /// [`Scene::font_substitutions`](super::Scene::font_substitutions),
+    /// which lists no font as replaced by itself.
+    ///
+    /// Give it a name no user font has. It hides no other font: where the
+    /// library (or the
+    /// [`CompileOptions::font_files`](super::CompileOptions::font_files) and
+    /// [`font_dirs`](super::CompileOptions::font_dirs) of a compile) holds a
+    /// font like any other under the same file name, whichever was added
+    /// first, and even when it is added after this one was used, that font
+    /// is the one the name means, for a style and as the fallback font, and
+    /// this one is not used.
+    pub fn add_fallback_file(self, name: impl Into<String>, bytes: impl Into<Arc<[u8]>>) -> Self {
+        self.push(Source::Memory {
+            name: file_name_of(&name.into()),
+            bytes: bytes.into(),
+            fallback_only: true,
         });
         self
     }
@@ -314,6 +355,32 @@ impl FontLibrary {
 
     fn push(&self, source: Source) {
         let mut state = self.state();
+        // What a name means may change with the new source: a font like
+        // any other takes the place of a fallback-only file of its name
+        // ([`State::place`]). What was read and parsed under such a name
+        // is the other file's, so it is dropped: under the name of a file
+        // in memory, and for a folder, whose names are not listed yet,
+        // under that of every fallback-only file.
+        match &source {
+            Source::Memory { name, .. } => {
+                state.loaded.remove(name);
+            }
+            Source::Dir { .. } => {
+                let State {
+                    sources, loaded, ..
+                } = &mut *state;
+                for held in sources.iter() {
+                    if let Source::Memory {
+                        name,
+                        fallback_only: true,
+                        ..
+                    } = held
+                    {
+                        loaded.remove(name);
+                    }
+                }
+            }
+        }
         state.sources.push(source);
         state.faces = None;
         state.stand_ins.clear();
@@ -338,6 +405,7 @@ impl FontLibrary {
             .map(|(name, bytes)| Source::Memory {
                 name: file_name_of(name),
                 bytes: Arc::clone(bytes),
+                fallback_only: false,
             })
             .collect();
         sources.extend(dirs.iter().map(|path| Source::Dir {
@@ -364,16 +432,34 @@ impl FontLibrary {
 
     /// The layer that holds the file called `name` and where it is there.
     fn owner(&self, name: &str) -> Option<(FontLibrary, Place)> {
+        self.owner_with(name)
+            .map(|(layer, place, _fallback_only)| (layer, place))
+    }
+
+    /// [`owner`](Self::owner), and whether the file is a fallback-only one
+    /// ([`add_fallback_file`](Self::add_fallback_file)). A fallback-only
+    /// file hides no other: the first layer that holds the name as a font
+    /// like any other owns it, and a fallback-only file of that name is
+    /// the answer only when no layer does.
+    fn owner_with(&self, name: &str) -> Option<(FontLibrary, Place, bool)> {
         let mut layer = self.clone();
+        let mut fallback = None;
         loop {
             let (place, parent) = {
                 let mut state = layer.state();
                 (state.place(name), state.parent.clone())
             };
-            if let Some(place) = place {
-                return Some((layer, place));
+            match place {
+                Some((place, false)) => return Some((layer, place, false)),
+                Some((place, true)) if fallback.is_none() => {
+                    fallback = Some((layer, place, true));
+                }
+                _ => {}
             }
-            layer = parent?;
+            match parent {
+                Some(parent) => layer = parent,
+                None => return fallback,
+            }
         }
     }
 
@@ -390,9 +476,19 @@ impl FontLibrary {
     /// nothing, and only by a library made to follow saved paths
     /// ([`layered`](Self::layered)): the path is text of the drawing.
     pub(crate) fn locate(&self, requested: &str) -> Option<FontFile> {
+        self.locate_with(requested, false)
+    }
+
+    /// [`locate`](Self::locate), finding the files added with
+    /// [`add_fallback_file`](Self::add_fallback_file) too when
+    /// `fallback_only` is set: the lookup of the fallback font itself.
+    pub(crate) fn locate_with(&self, requested: &str, fallback_only: bool) -> Option<FontFile> {
         let requested = requested.trim();
         for name in candidates(requested) {
-            if let Some((_, place)) = self.owner(&name) {
+            if let Some((_, place, only)) = self.owner_with(&name) {
+                if only && !fallback_only {
+                    continue;
+                }
                 let path = match place {
                     Place::Disk(path) => path,
                     Place::Memory(_) => PathBuf::new(),
@@ -496,7 +592,7 @@ impl FontLibrary {
             Some(inherited) => {
                 // A file of this layer hides the parent's file of that name.
                 for face in inherited.iter() {
-                    if state.place(&face.file).is_none() {
+                    if !matches!(state.place(&face.file), Some((_, false))) {
                         all.push(face.clone());
                     }
                 }
@@ -629,25 +725,41 @@ impl FontLibrary {
 
 impl State {
     /// Where the file called `name` is in this layer's own bytes and
-    /// folders.
-    fn place(&mut self, name: &str) -> Option<Place> {
+    /// folders, and whether it is a fallback-only file
+    /// ([`FontLibrary::add_fallback_file`]): the flag of the very source
+    /// that is returned. The first source that holds the name as a font
+    /// like any other is taken, in memory or in a folder; a fallback-only
+    /// file of that name only when there is none, so it hides no other.
+    fn place(&mut self, name: &str) -> Option<(Place, bool)> {
+        let mut fallback = None;
         for source in &mut self.sources {
             match source {
-                Source::Memory { name: held, bytes } => {
-                    if held == name {
-                        return Some(Place::Memory(Arc::clone(bytes)));
+                Source::Memory {
+                    name: held,
+                    bytes,
+                    fallback_only,
+                } => {
+                    if held != name {
+                        continue;
+                    }
+                    if !*fallback_only {
+                        return Some((Place::Memory(Arc::clone(bytes)), false));
+                    }
+                    if fallback.is_none() {
+                        fallback = Some((Place::Memory(Arc::clone(bytes)), true));
                     }
                 }
                 Source::Dir { path, listing } => {
                     let listing = listing.get_or_insert_with(|| list(path));
                     let at = listing.binary_search_by(|(lower, _)| lower.as_str().cmp(name));
                     if let Some((_, actual)) = at.ok().and_then(|at| listing.get(at)) {
-                        return Some(Place::Disk(path.join(actual)));
+                        return Some((Place::Disk(path.join(actual)), false));
                     }
                 }
             }
         }
-        self.strays.get(name).cloned().map(Place::Disk)
+        let stray = self.strays.get(name).cloned();
+        stray.map(|path| (Place::Disk(path), false)).or(fallback)
     }
 
     fn bytes(&mut self, name: &str, place: &Place) -> Option<Arc<[u8]>> {
@@ -715,6 +827,11 @@ impl State {
         let mut names: Vec<String> = Vec::new();
         for source in &mut self.sources {
             match source {
+                // A fallback-only face is in no family.
+                Source::Memory {
+                    fallback_only: true,
+                    ..
+                } => {}
                 Source::Memory { name, .. } => names.push(name.clone()),
                 Source::Dir { path, listing } => {
                     let listing = listing.get_or_insert_with(|| list(path));
@@ -733,7 +850,7 @@ impl State {
             if !seen.insert(name.clone()) {
                 continue;
             }
-            if let Some(place) = self.place(&name) {
+            if let Some((place, _)) = self.place(&name) {
                 faces.extend(self.faces_of(&name, &place).iter().cloned());
             }
         }
