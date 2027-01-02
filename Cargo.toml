@@ -28,14 +28,16 @@ export = ["render-compile", "dep:serde_json"]
 # Vertical toolset classes. Off by default: without a toolset's feature its
 # records stay unknown entities and objects and are saved back unchanged.
 # `aec` carries the AEC platform classes Arch, MEP, and Civil build on.
-aec = []
+aec = ["_records"]
 arch = ["aec"]
 mep = ["aec"]
 civil = ["aec"]
-mechanical = []
+mechanical = ["_records"]
 plant = []
 map = []
 raster = []
+# The reader and writer of whole toolset records; the features above turn it on.
+_records = []
 toolsets = ["aec", "arch", "mep", "civil", "mechanical", "plant", "map", "raster"]
 
 [dependencies]

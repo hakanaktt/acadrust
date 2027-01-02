@@ -41,7 +41,7 @@ struct AecObjectBody {
 /// A class body to write in place of a stored one: its data bits, its text
 /// stream (empty before AC1021, where texts are among the data) and its
 /// references.
-#[cfg(feature = "aec")]
+#[cfg(feature = "_records")]
 pub(crate) struct NewClassBody {
     pub(crate) payload: ProxyPayload,
     pub(crate) text: ProxyPayload,
@@ -88,7 +88,7 @@ pub(crate) fn record_final_pad(
 /// References always are in a stream of their own. Since AC1021 texts are
 /// too, and what is left is stored alike in all versions, but for colours,
 /// which AC1018 changed.
-#[cfg(feature = "aec")]
+#[cfg(feature = "_records")]
 fn carried(
     from: DxfVersion,
     to: DxfVersion,
@@ -206,7 +206,7 @@ impl DwgObjectWriter<'_> {
     /// An Arch entity record with its class body replaced; the header, the
     /// extension data and the cached graphics stay as the record stores them.
     /// The record may be stored in another version than the one written.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     pub(crate) fn replace_entity_body(
         &mut self,
         common: &EntityCommon,
@@ -230,7 +230,7 @@ impl DwgObjectWriter<'_> {
 
     /// An Arch object record with its class body replaced. The record may be
     /// stored in another version than the one written.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     pub(crate) fn replace_object_body(
         &mut self,
         object: &ToolsetObject,
@@ -268,7 +268,7 @@ impl DwgObjectWriter<'_> {
 
     /// The class body of an entity record stored in another version, as this
     /// version holds it. See [`carried`].
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     pub(crate) fn carried_entity_body(&self, data: &crate::classes::ToolsetEntity) -> Option<NewClassBody> {
         let stored = data.dwg_source_version?;
         let body = Self::aec_record_body(data, stored).ok()?;
@@ -276,7 +276,7 @@ impl DwgObjectWriter<'_> {
     }
 
     /// As [`Self::carried_entity_body`], of an object record.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     pub(crate) fn carried_object_body(&self, object: &ToolsetObject) -> Option<NewClassBody> {
         let stored = object.raw_dwg_version?;
         let body = Self::aec_object_body(object, stored).ok()?;
@@ -285,7 +285,7 @@ impl DwgObjectWriter<'_> {
 
     /// An extended data block of the application `app`, `wide` when its texts
     /// are UTF-16, as this version stores it.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     fn recoded_xdata(&self, app: u64, bytes: &[u8], wide: bool) -> Option<(u64, Vec<u8>)> {
         let layer = |handle: u64| {
             self.document.layers.iter().find(|layer| layer.handle.value() == handle).map(|layer| layer.name.clone())
@@ -297,7 +297,7 @@ impl DwgObjectWriter<'_> {
     }
 
     /// The record of a new Arch object that `owner` lists.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     pub(crate) fn new_aec_object(
         &mut self,
         type_code: i16,
@@ -312,7 +312,7 @@ impl DwgObjectWriter<'_> {
     }
 
     /// An entity record that has not been stored before, with its class body.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     pub(crate) fn new_aec_entity(&mut self, type_code: i16, common: &EntityCommon, body: NewClassBody) -> (Vec<u8>, i64) {
         self.entity_preamble(type_code, common);
         self.write_new_class_body(body, Vec::new(), common.handle, None);
@@ -321,7 +321,7 @@ impl DwgObjectWriter<'_> {
 
     /// The class body in the open record. The references keep the forms the
     /// stored record used as long as their number is the same.
-    #[cfg(feature = "aec")]
+    #[cfg(feature = "_records")]
     fn write_new_class_body(
         &mut self,
         new: NewClassBody,

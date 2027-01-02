@@ -16,7 +16,7 @@ same-version saves. The `toolsets` umbrella feature enables all of them.
 | `arch` | `aec` | `classes::aec::arch` | `Arch` | `Toolset::Arch` | Architecture & Structure (`AecArchBase*`, `AecStructureBase*`, `AecDACHDb*`, `AecsDb*`): walls, doors, windows, stairs, roofs, slabs, structural members |
 | `civil` | `aec` | `classes::aec::civil` | `Civil` | `Toolset::Civil` | Civil 3D (`AECC_*`, `Aecc*`, `AecCv*`): surfaces, alignments, profiles, corridors, networks, parcels, points, grading, stormwater, labels, styles, `.pkt`, part catalogs |
 | `mep` | `aec` | `classes::aec` | `Mep` | `Toolset::Mep` | Building systems / MEP (`AECB_*`, `ABST_*`, `AecbDb*`, `AbsToolsDb*`): ducts, pipes, cable trays, conduits, devices, panels, display props/reps |
-| `mechanical` | — | — | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`) — preserved as stored |
+| `mechanical` | — | `classes::mechanical` | `Mechanical` | `Toolset::Mechanical` | Mechanical (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`): field-level records, read views, moves |
 | `plant` | — | — | `Plant` | `Toolset::Plant` | Plant / piping (`ACPP*`, `AcPp*`) — preserved as stored |
 | `map` | — | `classes::map3d` | `Map` | `Toolset::Map` | Map 3D (`AcMap*`, `CIrd*`): display-management & feature-source class catalog |
 | `raster` | — | `classes::raster` | `Raster` | `Toolset::Raster` | Raster (`AECIDB*`, `AeciDb*`): embedded raster image entities, definitions, and pixel objects |
@@ -90,7 +90,10 @@ let _schema = decoded.schema;
 let _labels = decoded.strings;
 ```
 
-### Reading and writing every field (`classes::aec::record`)
+### Reading and writing every field (`classes::record`)
+
+The same functions serve every toolset family; `classes::aec::record` names
+them too.
 
 `ToolsetEntity::native_record` and `ToolsetObject::native_record` read a whole
 class body into an [`AecRecord`](crate::classes::aec::AecRecord): the values
@@ -121,10 +124,14 @@ set_native_record(&mut document, handle, &record)?;
   `document.version`, convert, write. It returns how many it had to leave.
   (Civil records are left as stored because their layouts depend on the drawing
   version.)
+- The layouts of some Mechanical records depend on a number of the drawing.
+  `CadDocument::native_record(handle)` reads it for one record; for many, keep
+  `SchemaNumbers::of(&document)` and call `native_record_with`. Plain
+  `native_record` takes the usual value.
 - `add_native_objects` adds objects of AEC classes from `NewObject` entries
   (AC1024+) and wraps each into the matching `ObjectType` variant.
-- The layouts of the AEC Base, Arch, and MEP classes are in `records.txt`,
-  described in the [`record`](crate::classes::aec::record) module.
+- The layouts are in the `records.txt` of each family, described in the
+  [`record`](crate::classes::record) module.
 
 ### Property sets (`classes::aec::property_set`)
 
@@ -366,8 +373,9 @@ These features do not depend on `aec`, but share the same `Toolset` /
 `ToolsetEntity` / `ToolsetObject` container model and DWG/DXF round-trip path:
 
 - **`mechanical`** (`Toolset::Mechanical`): Mechanical Desktop / AutoCAD
-  Mechanical records (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`), preserved as
-  stored.
+  Mechanical records (`Acm*`, `AcAm*`, `Amdt*`, `Amg*`, `AcDm*`), read and
+  written by field through `classes::record`. `classes::mechanical` has read
+  views, made from a record with `of`, and `transform_record`.
 - **`plant`** (`Toolset::Plant`): Plant 3D / piping records (`ACPP*`, `AcPp*`),
   preserved as stored.
 - **`map`** (`Toolset::Map`, `classes::map3d`): Map 3D display-management and

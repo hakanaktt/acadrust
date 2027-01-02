@@ -54,7 +54,7 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `arch` | No | Architecture records, constructors, and edits (`classes::aec::arch`); enables `aec` |
 | `mep` | No | MEP (building systems) records; enables `aec` |
 | `civil` | No | Civil records, their readers and writers (`classes::aec::civil`); enables `aec` |
-| `mechanical` | No | Mechanical records |
+| `mechanical` | No | Mechanical records, every field readable and writable, with views and moves (`classes::mechanical`) |
 | `plant` | No | Plant (piping) records |
 | `map` | No | Map records (`classes::map3d`) |
 | `raster` | No | Raster image records (`classes::raster`) |

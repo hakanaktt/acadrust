@@ -4,7 +4,9 @@
 //! Civil (`aec::arch` holds Architecture entities and editors; `aec::civil`
 //! holds the Civil 3D catalog, decoders, and constructors).
 //! `map3d` names the map toolset display-management objects.
+//! `mechanical` reads and moves the objects of that toolset.
 //! `raster` reads and writes embedded raster images.
+//! `record` reads and writes every field of a toolset record.
 //! [`toolset`] names the toolset of a registered class; each toolset module
 //! sits behind a cargo feature of the same name.
 
@@ -18,6 +20,12 @@
 pub mod aec;
 #[cfg(feature = "map")]
 pub mod map3d;
+#[cfg(feature = "mechanical")]
+pub mod mechanical;
+#[cfg(feature = "mechanical")]
+mod motion;
+#[cfg(feature = "_records")]
+pub mod record;
 pub mod toolset;
 #[cfg(feature = "raster")]
 pub mod raster;

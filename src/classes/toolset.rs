@@ -501,7 +501,7 @@ pub(crate) fn open_entity(
 }
 
 /// [`open_entity`] with the encoding that texts before AC1021 are in.
-#[cfg(any(feature = "aec", feature = "raster"))]
+#[cfg(any(feature = "_records", feature = "raster"))]
 pub(crate) fn open_entity_encoded(
     data: &ToolsetEntity,
     encoding: crate::io::dxf::code_page::LegacyEncoding,
@@ -533,7 +533,7 @@ pub(crate) fn open_object(
 }
 
 /// [`open_object`] with the encoding that texts before AC1021 are in.
-#[cfg(any(feature = "aec", feature = "raster"))]
+#[cfg(any(feature = "_records", feature = "raster"))]
 pub(crate) fn open_object_encoded(
     object: &ToolsetObject,
     encoding: crate::io::dxf::code_page::LegacyEncoding,
