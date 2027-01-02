@@ -4512,7 +4512,7 @@ impl DwgDocumentBuilder {
     /// AcDbVariableDictionary — the DWG header stream omits it. Sets the scale
     /// name and, from the referenced AcDbScale, the numeric value
     /// (paper units / drawing units, e.g. "1:70" → 1/70).
-    fn reflect_annotation_scale(document: &mut CadDocument) {
+    pub(crate) fn reflect_annotation_scale(document: &mut CadDocument) {
         let var_handle = document.objects.values().find_map(|o| match o {
             crate::objects::ObjectType::Dictionary(d) => d
                 .entries
