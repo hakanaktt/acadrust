@@ -7,7 +7,7 @@
 //! body's references. Callers do not need a per-class layout to read those.
 
 use super::{ToolsetEntity, ToolsetObject};
-pub(crate) use crate::classes::toolset::{open_entity, open_entity_encoded, open_object, open_object_encoded};
+pub(crate) use crate::classes::toolset::{open_entity, open_object};
 #[cfg(feature = "civil")]
 use crate::io::dwg::dwg_stream_readers::bit_reader::TextList;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;

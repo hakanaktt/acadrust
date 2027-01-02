@@ -386,7 +386,7 @@ AecDbStdSizeOpeningList < AecDbDictRecord = v
 AecDbTextNote < AecDbObject = v T
 AecDbVars < AecDbDictRecord = v
 AecDbVarsArchBase < AecDbVars = v S B B B B B B B B D D D D D D D D D D D D D D B S S S D S D S D D D D D B D B B B ?v>=40{ S S D B ?v>40{ C ?v>=50{ B B D T T ?v>=60{ D } } } }
-AecDbVarsDwgSetup < AecDbVars = v B S ?v<40{ S S S S S }{ S } S S P P D D D D S S T S S T L L L S T T T D D D T T H D T ?v>=30{ B B B B S } ?v>=40{ B B S B L L } ?v>40{ ?v<70{ C }{ L } } ?v>=60{ a:S S S S ?a>=7{ T } } ?v>=70{ B }
+AecDbVarsDwgSetup < AecDbVars = v B S ?v<40{ S S S S S }{ S } S S P P D drawing_scale:D D annotation_height:D S S T S S T L L L S T T T D D D T T H D T ?v>=30{ B B B B S } ?v>=40{ B B S B L L } ?v>40{ ?v<70{ C }{ L } } ?v>=60{ a:S S S S ?a>=7{ T } } ?v>=70{ B }
 AecDbVarsMunich < AecDbVars = v B T T T T T T T T T T T T T T T T T B a:L [a b:H ] ?v>=40{ S S S S S } ?V>=70{ B }
 AecDbWall < AecDbGeo = v
 AecDbWallModStyle < AecDbDictRecord = v

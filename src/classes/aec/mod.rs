@@ -8,7 +8,8 @@
 //! lookup ([`entities_anchored_to`]).
 //!
 //! Vertical toolset extensions live in submodules behind their own features:
-//! `arch` (`feature = "arch"`) and `civil` (`feature = "civil"`).
+//! `arch` (`feature = "arch"`), `civil` (`feature = "civil"`) and `mep`
+//! (`feature = "mep"`).
 //!
 //! The calling guide is
 //! [src/classes/aec/API.md](https://github.com/hakanaktt/acadrust/blob/main/src/classes/aec/API.md).
@@ -19,6 +20,8 @@ pub mod arch;
 pub mod civil;
 pub(crate) mod decode;
 mod host;
+#[cfg(feature = "mep")]
+pub mod mep;
 pub mod mvblock;
 pub mod property_set;
 pub mod property_tag;

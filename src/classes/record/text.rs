@@ -9,15 +9,16 @@
 //! | `1`, `0.05`, `0.05m` | a number; `m` says it is in metres |
 //! | `1,2` `1,2,3` | a pair, a point |
 //! | `"text"` | a text |
+//! | `#C3000002` | a colour by its stored number; left out, it is by layer |
 //! | `@31`, `@31/4` | a reference to handle 31 (decimal), of kind 4 rather than 5 |
 //! | `-` | an optional object that is not there |
 //! | `(Class ...)` | an optional object |
 //! | `(...)` | an object whose layout names its class |
-//! | `[(Class ...) ...]` | an array of objects |
+//! | `[(Class ...) ...]` | an array of objects, or of more such arrays |
 //!
 //! Values left out at the end of an object are zero, empty or absent.
 
-use super::{invalid, AecClassTag, AecField, AecRecord, AecValue, Kind, Scope, Step, LAYOUTS};
+use super::{invalid, AecClassTag, AecField, AecRecord, AecValue, Kind, Layouts, Scope, Walk, Whole};
 use crate::error::DxfError;
 use crate::types::{Handle, Vector2, Vector3};
 use std::collections::HashMap;
@@ -28,8 +29,26 @@ const ARRAY: &str = "AecImpArray";
 
 /// The record of `class_name` that `text` describes, with `metre` drawing
 /// units to the metre.
-pub(in crate::classes::aec) fn from_text(class_name: &str, text: &str, metre: f64) -> Result<AecRecord, DxfError> {
-    let mut writing = Writing { rest: text, metre, blank: false };
+pub(in crate::classes) fn from_text(class_name: &str, text: &str, metre: f64) -> Result<AecRecord, DxfError> {
+    from_text_with(class_name, text, metre, HashMap::new())
+}
+
+/// `text` as [`from_text`] takes it.
+pub(in crate::classes) fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// [`from_text`] for a layout that depends on numbers of the drawing, given
+/// by their names with `$`.
+pub(in crate::classes) fn from_text_with(
+    class_name: &str,
+    text: &str,
+    metre: f64,
+    values: HashMap<&'static str, i32>,
+) -> Result<AecRecord, DxfError> {
+    let whole = Whole { class_name: class_name.to_string(), last_version: VERSION, values };
+    let layouts = Layouts::of(class_name)?;
+    let mut writing = Writing { rest: text, metre, blank: false, layouts, whole };
     let record = writing.object(class_name, AecClassTag::Implied)?;
     match writing.peek() {
         None => Ok(record),
@@ -42,6 +61,8 @@ struct Writing<'a> {
     metre: f64,
     /// Nothing more is taken from the text.
     blank: bool,
+    layouts: &'static Layouts,
+    whole: Whole,
 }
 
 impl<'a> Writing<'a> {
@@ -106,14 +127,82 @@ impl<'a> Writing<'a> {
 
     fn object(&mut self, class: &str, class_tag: AecClassTag) -> Result<AecRecord, DxfError> {
         let number = if let AecClassTag::Number(number) = class_tag { number } else { 0 };
-        let mut scope = Scope { number, values: HashMap::new() };
+        let mut scope = Scope::new(number);
         let mut fields = Vec::new();
         self.level(class, &mut scope, &mut fields)?;
         Ok(AecRecord { class_name: class.to_string(), class_tag, fields })
     }
 
-    fn level(&mut self, class: &str, scope: &mut Scope<'static>, fields: &mut Vec<AecField>) -> Result<(), DxfError> {
-        let level = LAYOUTS.levels.get(class).ok_or_else(|| invalid(format!("no layout for class {class}")))?;
+    /// An object whose class the layout gives.
+    fn named(&mut self, class: &str) -> Result<AecRecord, DxfError> {
+        if self.peek().is_none() {
+            let blank = std::mem::replace(&mut self.blank, true);
+            let object = self.object(class, AecClassTag::Implied);
+            self.blank = blank;
+            return object;
+        }
+        if class == ARRAY {
+            return self.array();
+        }
+        self.close('(')?;
+        let object = self.object(class, AecClassTag::Implied)?;
+        self.close(')')?;
+        Ok(object)
+    }
+
+    /// An object that says its class.
+    fn any(&mut self) -> Result<AecRecord, DxfError> {
+        self.close('(')?;
+        let class = self.word();
+        let object = self.object(class, self.numbered(class))?;
+        self.close(')')?;
+        Ok(object)
+    }
+
+    /// How a record names `class` for an object of any class.
+    fn numbered(&self, class: &str) -> AecClassTag {
+        let number = self.layouts.numbers.iter().find(|(_, known)| **known == class).map(|(number, _)| *number);
+        number.map_or(AecClassTag::Name, AecClassTag::Number)
+    }
+
+    fn array(&mut self) -> Result<AecRecord, DxfError> {
+        self.close('[')?;
+        let mut items = Vec::new();
+        while self.peek().is_some() {
+            items.push(if self.peek() == Some('[') {
+                let class_tag = self.numbered(ARRAY);
+                AecRecord { class_tag, ..self.array()? }
+            } else {
+                self.any()?
+            });
+        }
+        self.close(']')?;
+        let field = |value| AecField { name: String::new(), value };
+        let mut fields = vec![
+            field(AecValue::Version(VERSION)),
+            AecField { name: "name".into(), value: AecValue::Text(String::new()) },
+            field(AecValue::Version(VERSION)),
+            field(AecValue::Long(items.len() as i32)),
+        ];
+        fields.extend(items.into_iter().map(|item| AecField {
+            name: "item".into(),
+            value: AecValue::Optional(Some(Box::new(item))),
+        }));
+        Ok(AecRecord { class_name: ARRAY.into(), class_tag: AecClassTag::Implied, fields })
+    }
+}
+
+impl Walk for Writing<'_> {
+    fn layouts(&self) -> &'static Layouts {
+        self.layouts
+    }
+
+    fn whole(&mut self) -> &mut Whole {
+        &mut self.whole
+    }
+
+    fn level(&mut self, class: &str, scope: &mut Scope, fields: &mut Vec<AecField>) -> Result<(), DxfError> {
+        let level = self.layouts.levels.get(class).ok_or_else(|| invalid(format!("no layout for class {class}")))?;
         match level.base {
             Some(base) => self.level(base, scope, fields)?,
             None if class == "AecImpObj" => {
@@ -123,41 +212,13 @@ impl<'a> Writing<'a> {
             }
             None => {}
         }
-        self.steps(&level.steps, scope, fields).map_err(|error| match error {
+        self.steps(&level.steps, scope, fields).map(|_| ()).map_err(|error| match error {
             DxfError::Parse(message) if !message.contains(" in Aec") => invalid(format!("{message} in {class}")),
             other => other,
         })
     }
 
-    fn steps(
-        &mut self,
-        steps: &'static [Step],
-        scope: &mut Scope<'static>,
-        fields: &mut Vec<AecField>,
-    ) -> Result<(), DxfError> {
-        for step in steps {
-            match step {
-                Step::Field(name, kind) => {
-                    let value = self.value(name, *kind)?;
-                    scope.note(name, &value);
-                    fields.push(AecField::stored(name, value));
-                }
-                Step::Repeat(count, steps) => {
-                    for _ in 0..scope.value(count) {
-                        self.steps(steps, scope, fields)?;
-                    }
-                }
-                Step::When(test, met, other) => {
-                    let steps = if test.met(scope, VERSION) { met } else { other };
-                    self.steps(steps, scope, fields)?;
-                }
-                Step::Uncovered => return Err(invalid("the layouts do not cover this form")),
-            }
-        }
-        Ok(())
-    }
-
-    fn value(&mut self, name: &str, kind: Kind) -> Result<AecValue, DxfError> {
+    fn value(&mut self, name: &'static str, kind: Kind) -> Result<AecValue, DxfError> {
         Ok(match kind {
             Kind::Version => AecValue::Version(VERSION),
             Kind::Bit => AecValue::Bit(self.numbers::<1>()?[0] != 0.0),
@@ -189,7 +250,18 @@ impl<'a> Writing<'a> {
                 };
                 AecValue::Reference(Handle::new(handle), kind)
             }
+            Kind::Color if self.peek() == Some('#') => {
+                let word = self.word();
+                let number = word.get(1..).and_then(|number| u32::from_str_radix(number, 16).ok());
+                let number = number.ok_or_else(|| invalid(format!("{word} is not a colour")))?;
+                AecValue::Color(0, number as i32, 0, Vec::new())
+            }
             Kind::Color => AecValue::Color(256, 0, 0, Vec::new()),
+            Kind::Named => {
+                let mut object = self.any()?;
+                object.class_tag = AecClassTag::Name;
+                AecValue::Object(Box::new(object))
+            }
             Kind::Any => match self.peek() {
                 None => AecValue::Optional(None),
                 Some('-') => {
@@ -198,7 +270,7 @@ impl<'a> Writing<'a> {
                 }
                 Some('[') => {
                     let mut array = self.array()?;
-                    array.class_tag = numbered(ARRAY);
+                    array.class_tag = self.numbered(ARRAY);
                     AecValue::Optional(Some(Box::new(array)))
                 }
                 Some(_) => AecValue::Optional(Some(Box::new(self.any()?))),
@@ -214,57 +286,4 @@ impl<'a> Writing<'a> {
             Kind::Object(class) => AecValue::Object(Box::new(self.named(class)?)),
         })
     }
-
-    /// An object whose class the layout gives.
-    fn named(&mut self, class: &str) -> Result<AecRecord, DxfError> {
-        if self.peek().is_none() {
-            let blank = std::mem::replace(&mut self.blank, true);
-            let object = self.object(class, AecClassTag::Implied);
-            self.blank = blank;
-            return object;
-        }
-        if class == ARRAY {
-            return self.array();
-        }
-        self.close('(')?;
-        let object = self.object(class, AecClassTag::Implied)?;
-        self.close(')')?;
-        Ok(object)
-    }
-
-    /// An object that says its class.
-    fn any(&mut self) -> Result<AecRecord, DxfError> {
-        self.close('(')?;
-        let class = self.word();
-        let object = self.object(class, numbered(class))?;
-        self.close(')')?;
-        Ok(object)
-    }
-
-    fn array(&mut self) -> Result<AecRecord, DxfError> {
-        self.close('[')?;
-        let mut items = Vec::new();
-        while self.peek().is_some() {
-            items.push(self.any()?);
-        }
-        self.close(']')?;
-        let field = |value| AecField { name: String::new(), value };
-        let mut fields = vec![
-            field(AecValue::Version(VERSION)),
-            AecField { name: "name".into(), value: AecValue::Text(String::new()) },
-            field(AecValue::Version(VERSION)),
-            field(AecValue::Long(items.len() as i32)),
-        ];
-        fields.extend(items.into_iter().map(|item| AecField {
-            name: "item".into(),
-            value: AecValue::Optional(Some(Box::new(item))),
-        }));
-        Ok(AecRecord { class_name: ARRAY.into(), class_tag: AecClassTag::Implied, fields })
-    }
-}
-
-/// How a record names `class` for an object of any class.
-fn numbered(class: &str) -> AecClassTag {
-    let number = LAYOUTS.numbers.iter().find(|(_, known)| **known == class).map(|(number, _)| *number);
-    number.map_or(AecClassTag::Name, AecClassTag::Number)
 }

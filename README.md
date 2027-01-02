@@ -52,11 +52,11 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render-compile` |
 | `aec` | No | Shared AEC platform records, property sets, and multi-view blocks (`classes::aec`) |
 | `arch` | No | Architecture records, constructors, and edits (`classes::aec::arch`); enables `aec` |
-| `mep` | No | MEP (building systems) records; enables `aec` |
+| `mep` | No | MEP (building systems) records, every field readable and writable, with views and moves (`classes::aec::mep`); enables `aec` |
 | `civil` | No | Civil records, their readers and writers (`classes::aec::civil`); enables `aec` |
-| `mechanical` | No | Mechanical records |
-| `plant` | No | Plant (piping) records |
-| `map` | No | Map records (`classes::map3d`) |
+| `mechanical` | No | Mechanical records, every field readable and writable, with views and moves (`classes::mechanical`) |
+| `plant` | No | Plant (piping) records, every field readable and writable, with views and moves (`classes::plant`) |
+| `map` | No | Map records, every field readable and writable, with views (`classes::map3d`) |
 | `raster` | No | Raster image records (`classes::raster`) |
 | `toolsets` | No | Every toolset feature above, from `aec` to `raster` |
 

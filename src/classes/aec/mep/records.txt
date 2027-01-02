@@ -1,0 +1,237 @@
+AbsToolsDbHangerStyle < AecDbDictRecord = v D D H H
+AecDACHDbRefurbishLayerStyle < AecDbDictRecord = v S a:C b:C [a [b prefix:T suffix:T name:T C ] ]
+AecDACHDbRefurbishStyle < AecDbDictRecord = v
+AecDACHDbVars < AecDbDictRecord = v
+AecDACHDbVarsRenovation < AecDbDictRecord = v
+AecbAnchorToCurvePosition < AecImpObj = v distance:D S D S x_rotation:D y_rotation:D z_rotation:D
+AecbConnector 10001 < AecImpObj = v v a:L [a linked_id:L ] direction:P id:L index:L domain:S X:S Y:S Z:S B B d:B ?d=1{ C } name:T style:H system:H b:L [b connected:H ] c:L [c connected_id:L ]
+AecbConnectorRule < AecImpObj = v S
+AecbContextData < AecImpObj = v
+AecbContextDataField < AecImpObj = v parameter:T caption:T unit:T id:S S n:L [n source:L ?id=681|id=950|id=956|id=957|id=1301|id=1303|id=1304|id=1305|id=1306|id=1307|id=1318|id=1319|id=1320|id=1321|id=1341|id=1342|id=1343|id=1345|id=1346|id=1354{ value:D } ?id=680|id=951|id=952|id=1302|id=1317|id=1324|id=1338|id=1339|id=1340|id=1348|id=1362{ value:L } ?id=953|id=954|id=1300|id=1337|id=1344|id=1347|id=1350|id=1352|id=1363{ value:T } ?id=1353{ value:B } ?id=683|id=1316|id=1327{ value:H } ?id!=681,id!=950,id!=956,id!=957,id!=1301,id!=1303,id!=1304,id!=1305,id!=1306,id!=1307,id!=1318,id!=1319,id!=1320,id!=1321,id!=1341,id!=1342,id!=1343,id!=1345,id!=1346,id!=1354,id!=680,id!=951,id!=952,id!=1302,id!=1317,id!=1324,id!=1338,id!=1339,id!=1340,id!=1348,id!=1362,id!=953,id!=954,id!=1300,id!=1337,id!=1344,id!=1347,id!=1350,id!=1352,id!=1363,id!=1353,id!=683,id!=1316,id!=1327{ ! } ]
+AecbDbAnchorEntToBSMember < AecbDbAnchorEntToCurve = v
+AecbDbAnchorEntToCurve < AecDbAnchorToRef = v
+AecbDbCableTray < AecDbGeo = v v v v
+AecbDbCableTrayFitting < AecDbGeo = v v v v
+AecbDbCableTrayFittingStyle < AecbDbSegmentStyle = v
+AecbDbCableTrayPartCatPrefStyle < AecbDbSegmentStyle = v
+AecbDbCableTrayRiseDropStyle < AecbDbPartStyle = v
+AecbDbCableTrayStyle < AecbDbSegmentStyle = v
+AecbDbCircuit < AecbDbDefinition = v
+AecbDbColCircArc2d < AecDbGeo = v v v
+AecbDbColConCoincident < AecDbGeo = v v v v
+AecbDbColConEqualDistance < AecDbGeo = v v v v
+AecbDbColConParallel < AecDbGeo = v v v v
+AecbDbColConPerpendicular < AecDbGeo = v v v v
+AecbDbColConTangent < AecDbGeo = v v v v
+AecbDbColConnector < AecDbGeo = v v
+AecbDbColDimAngle < AecDbGeo = v v v v
+AecbDbColDimDiameter < AecDbGeo = v v v v v
+AecbDbColDimDistance < AecDbGeo = v v v v
+AecbDbColLayoutData < AecDbGeo = v v
+AecbDbColLine2d < AecDbGeo = v v v
+AecbDbColModExtrusion < AecDbGeo = v v v
+AecbDbColModPath < AecDbGeo = v v v
+AecbDbColParameter < AecDbDictRecord = v
+AecbDbColPoint2d < AecDbGeo = v v v
+AecbDbColProfile < AecDbGeo = v v
+AecbDbColWorkPlane < AecDbGeo = v v
+AecbDbColWorkPlaneRef < AecDbGeo = v v v
+AecbDbConduit < AecDbGeo = v v v v
+AecbDbConduitFitting < AecDbGeo = v v v v
+AecbDbConduitFittingStyle < AecbDbSegmentStyle = v
+AecbDbConduitPartCatPrefStyle < AecbDbSegmentStyle = v
+AecbDbConduitRiseDropStyle < AecbDbPartStyle = v
+AecbDbConduitStyle < AecbDbSegmentStyle = v
+AecbDbConnectorStyle < AecDbDictRecord = v
+AecbDbDefinition < AecbDbDictRecord = v
+AecbDbDemandFactorStyle < AecbDbDictRecord = v
+AecbDbDevice < AecDbGeo = v v v v
+AecbDbDeviceCategoryDef < AecbDbDefinition = v
+AecbDbDeviceStyle < AecbDbPartStyle = v
+AecbDbDictRecord < AecDbDictRecord = v
+AecbDbDuct < AecDbGeo = v v v v
+AecbDbDuctFitting < AecDbGeo = v v v v
+AecbDbDuctFittingStyle < AecbDbSegmentStyle = v
+AecbDbDuctFlex < AecDbGeo = v v v v
+AecbDbDuctFlexStyle < AecbDbSegmentStyle = v
+AecbDbDuctPartCatPrefStyle < AecbDbSegmentStyle = v
+AecbDbDuctRiseDropStyle < AecbDbPartStyle = v
+AecbDbDuctStyle < AecbDbSegmentStyle = v
+AecbDbDuctSystemDef < AecbDbSystemDef = v
+AecbDbElecSystemDef < AecbDbSystemDef = v
+AecbDbFittingDef < AecbDbDictRecord = v
+AecbDbFixtureUnitTableDef < AecbDbDictRecord = v
+AecbDbLabelCurve < AecDbGeo = v v
+AecbDbLabelCurveAnnoScaleContextData = S B scale:H v
+AecbDbLabelCurveStyle < AecbDbDictRecord = v
+AecbDbMvPart < AecDbGeo = v v v v
+AecbDbMvPartStyle < AecbDbPartStyle = v
+AecbDbPanel < AecDbGeo = v v v v
+AecbDbPanelStyle < AecbDbPartStyle = v
+AecbDbPartStyle < AecbDbDictRecord = v
+AecbDbPipe < AecDbGeo = v v v v
+AecbDbPipeFitting < AecDbGeo = v v v v
+AecbDbPipeFittingStyle < AecbDbSegmentStyle = v
+AecbDbPipeFlex < AecDbGeo = v v v v
+AecbDbPipeFlexStyle < AecbDbSegmentStyle = v
+AecbDbPipePartCatPrefStyle < AecbDbSegmentStyle = v
+AecbDbPipePartRoutingPreferencesStyle < AecbDbSegmentStyle = v
+AecbDbPipeRiseDropStyle < AecbDbPartStyle = v
+AecbDbPipeSingleLineGraphicsStyle < AecbDbSegmentStyle = v
+AecbDbPipeStyle < AecbDbSegmentStyle = v
+AecbDbPipeSystemDef < AecbDbSystemDef = v
+AecbDbPlumbingRiseDropStyle < AecbDbPartStyle = v
+AecbDbPlumbingSystemDef < AecbDbSystemDef = v
+AecbDbProfileDef < AecDbProfileDef = v
+AecbDbSanitaryPipeTableDef < AecbDbDictRecord = v
+AecbDbSchematicPipe < AecDbGeo = v v v
+AecbDbSchematicPipeFitting < AecDbGeo = v v v v
+AecbDbSchematicPipeFittingStyle < AecbDbPartStyle = v
+AecbDbSchematicPipeStyle < AecbDbDictRecord = v
+AecbDbSchematicStyle < AecbDbDictRecord = v
+AecbDbSchematicSymbolStyle < AecbDbPartStyle = v
+AecbDbSchematicSystemDef < AecbDbSystemDef = v
+AecbDbSegmentStyle < AecbDbDictRecord = v
+AecbDbSupplyPipeTableDef < AecbDbDictRecord = v
+AecbDbSystemDef < AecbDbDefinition = v
+AecbDbTagsDef < AecDbDictRecord = v
+AecbDbVarsAecbBldSrv < AecDbVars = v !
+AecbDbVarsAecbCol < AecDbVars = v n:S [n H k:S [k H ] ]
+AecbDbVarsAecbElecBase < AecDbVars = v S L D S S S S S S S S S S D D D D flags:L flags_2:L D S T T connector_style:H H cable_tray_part_preference:H conduit_part_preference:H label_style:H H H H
+AecbDbVarsAecbHvacBase < AecbDbVarsFlowBase = v flags:S C D D S D S D S D S S D D S S
+AecbDbVarsAecbPipeBase < AecbDbVarsFlowBase = v flags:S D S D S D S D a:L [a connection_type:S symbol_id:S ] label:&AecbVarsPipeLabel
+AecbDbVarsAecbPlumbingBase < AecDbVars = v S S S S S D D label_style:H flow_arrow_style:H
+AecbDbVarsFlowBase < AecDbVars = v S S S S S S D D connector_style:H part_preference:H label_style:H flow_arrow_style:H
+AecbDbVoltageDefinition < AecbDbDefinition = v
+AecbDbWire < AecDbGeo = v v v v
+AecbDbWireStyle < AecbDbSegmentStyle = v
+AecbDeviceTag 10023 < AecImpObj = v style:H position:P D D D D S D height:D
+AecbFixtureUnitEntry 15011 < AecImpObj = v fixture:T occupancy:S cold_water:D hot_water:D total:D
+AecbGeGuideCircleArc3d < AecImpObj = v center:P start_direction:P normal:P radius:D sweep:D
+AecbGeGuideLineSeg3d < AecImpObj = v start:P direction:P normal:P length:D
+AecbGraphics 10087 < AecImpObj = v S K lineweight:S H H H H S S &AecbGraphicsData
+AecbGraphicsData = v polylines:L [polylines a:L [a point:P ] [a height:D ] flags:L start_direction:P end_direction:P center:P end_kind:S ] loops:L [loops b:L [b point:P ] [b height:D ] flags:L P P P end_kind:S ] points:L [points P ] view_direction:P view_flags:L
+AecbImpAnchorEntToBSMember 10040 < AecbImpAnchorEntToCurve = v
+AecbImpAnchorEntToCurve 10039 < AecImpAnchorToRef = v position:&AecbAnchorToCurvePosition
+AecbImpCableTray 10041 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segment:* has_ends:B start:H end:H start_id:L end_id:L insulation_thickness:D lining_thickness:D C C D D H H H H v D D
+AecbImpCableTrayFitting 10043 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D fitting_definition:H v D D
+AecbImpCableTrayFittingStyle 10044 < AecbImpFittingStyle = v
+AecbImpCableTrayPartCatPrefStyle 10045 < AecbImpDictRecord = v parts:&AecImpArray v
+AecbImpCableTrayRiseDropStyle 10046 < AecbImpPartStyle = v
+AecbImpCableTrayStyle 10042 < AecbImpStraightStyle = v
+AecbImpCircuit 10086 < AecbImpDefinition = v circuit_type:S S number:S S panel:H H next:H load_name:T T T T fields:&AecImpArray
+AecbImpColCircArc2d < AecbImpColGeometry = v full_circle:B ?full_circle=1{ center:Q radius:D }{ Q Q Q } B start:H end:H
+AecbImpColConCoincident < AecbImpColConstraint = v v first:H second:H
+AecbImpColConEqualDistance < AecbImpColConstraint = v v H H H H
+AecbImpColConParallel < AecbImpColConstraint = v v first:H second:H
+AecbImpColConPerpendicular < AecbImpColConstraint = v v first:H second:H
+AecbImpColConTangent < AecbImpColConstraint = v v first:H second:H B Q Q
+AecbImpColConnector < AecbImpColEntity = v S connection:S P P S path:H
+AecbImpColConstraint < AecbImpColMember = v type:S
+AecbImpColDimAngle < AecbImpColDimension = v value:D position:Q v S S first:H second:H
+AecbImpColDimDiameter < AecbImpColDimension = v value:D position:Q v v geometry:H
+AecbImpColDimDistance < AecbImpColDimension = v value:D position:Q v orientation:S Q Q Q B first:H second:H H
+AecbImpColDimension < AecbImpColMember = v type:S parameter:H
+AecbImpColEntity < AecImpGeo = v name:T kind:S index:S
+AecbImpColGeometry < AecbImpColMember = v type:S flags:S B B H
+AecbImpColLayoutData < AecbImpColEntity = v S S S S S S S S S S S S H H H H H H H H H
+AecbImpColLine2d < AecbImpColGeometry = v start_point:Q end_point:Q start:H end:H B
+AecbImpColMember < AecbImpColEntity = workplane:H
+AecbImpColModExtrusion < AecbImpColModifier = v distance:D direction:S B B S H
+AecbImpColModPath < AecbImpColModifier = v a:L [a path:H ]
+AecbImpColModifier < AecbImpColEntity = v profile:H H
+AecbImpColParameter < AecImpDictRecord = v name:T expression:T label:T value:D B kind:S index:S H
+AecbImpColPoint2d < AecbImpColGeometry = v point:Q
+AecbImpColProfile < AecbImpColMember = v a:L [a geometry:H ]
+AecbImpColWorkPlane < AecbImpColEntity = v a:L [a corner:P ] b:L [b member:H ] origin:P x_axis:P y_axis:P B
+AecbImpColWorkPlaneRef < AecbImpColWorkPlane = v offset:D B base_plane:H parameter:H H
+AecbImpConduit 10050 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segment:* has_ends:B start:H end:H start_id:L end_id:L insulation_thickness:D lining_thickness:D C C D D H H H H v
+AecbImpConduitFitting 10052 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D fitting_definition:H v
+AecbImpConduitFittingStyle 10053 < AecbImpFittingStyle = v
+AecbImpConduitPartCatPrefStyle 10054 < AecbImpDictRecord = v parts:&AecImpArray v
+AecbImpConduitRiseDropStyle 10055 < AecbImpPartStyle = v
+AecbImpConduitStyle 10051 < AecbImpStraightStyle = v
+AecbImpConnectorStyle 10014 < AecImpDictRecord = v rules:&AecImpArray a:S [a cleanup:T ]
+AecbImpDefinition < AecbImpDictRecord = v a:L [a style:H ]
+AecbImpDemandFactorStyle 10090 < AecbImpDictRecord = v method:S factors:*
+AecbImpDevice 10036 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D D D B B B B B D D D D D D D D D D D D D D v elevation:D system:H label:T
+AecbImpDeviceCategoryDef 10038 < AecbImpDefinition = v
+AecbImpDeviceStyle 10037 < AecbImpPartStyle = v parameters:* part_type:S
+AecbImpDictRecord < AecImpDictRecord = v S
+AecbImpDuct 10056 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segment:* has_ends:B start:H end:H start_id:L end_id:L insulation_thickness:D lining_thickness:D C C D D H H H H v
+AecbImpDuctFitting 10058 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D fitting_definition:H v B
+AecbImpDuctFittingStyle 10059 < AecbImpFittingStyle = v
+AecbImpDuctFlex 10062 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L insulation_thickness:D lining_thickness:D B B L v D D D D
+AecbImpDuctFlexStyle 10063 < AecbImpFlexStyle = v
+AecbImpDuctPartCatPrefStyle 10011 < AecbImpDictRecord = v parts:&AecImpArray v
+AecbImpDuctRiseDropStyle 10064 < AecbImpPartStyle = v
+AecbImpDuctStyle 10057 < AecbImpStraightStyle = v
+AecbImpDuctSystemDef 10065 < AecbImpSystemDef = v D D D
+AecbImpElecSystemDef 10067 < AecbImpSystemDef = v system_type:S
+AecbImpFittingDef 10019 < AecbImpDictRecord = v segments:&AecImpArray center_point:P P x_axis:P y_axis:P z_axis:P B box_minimum:P box_x:P box_y:P box_z:P flags:C H H style:H
+AecbImpFittingStyle < AecbImpDictRecord = v parameters:* segments:&AecImpArray end_distance_1:D end_distance_2:D end_distance_3:D end_distance_4:D S S
+AecbImpFixtureUnitTableDef 15006 < AecbImpDictRecord = v entries:&AecImpArray
+AecbImpFlexStyle < AecbImpDictRecord = v segments:&AecImpArray parameters:*
+AecbImpLabelCurve 10028 < AecImpGeo = v v S S S anchors:&AecImpArray curve:H style:H D D D D D D D D D D D D D D D D D D D D D D D D D D D D
+AecbImpLabelCurveStyle 10029 < AecbImpDictRecord = v flags:L block:H text:T prefix:T separator:T suffix:T diameter:T scale:P text_height:D text_style:H offset:D
+AecbImpMvPart 10026 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D D D B B B B B D D D D D D D D D D D D D D v
+AecbImpMvPartStyle 10027 < AecbImpPartStyle = v parameters:* part_type:S
+AecbImpPanel 10033 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D D D B B B B B D D D D D D D D D D D D D D v elevation:D rating:D pole_count:L L D D D D D panel_name:T voltage:T system:H
+AecbImpPanelStyle 10034 < AecbImpPartStyle = v parameters:* part_type:S
+AecbImpPartStyle < AecbImpDictRecord = v views:&AecImpArray connectors:&AecImpArray S
+AecbImpPipe 10068 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segment:* has_ends:B start:H end:H start_id:L end_id:L insulation_thickness:D lining_thickness:D C C D D H H H H v
+AecbImpPipeFitting 10070 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D fitting_definition:H v
+AecbImpPipeFittingStyle 10071 < AecbImpFittingStyle = v
+AecbImpPipeFlex 10074 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L insulation_thickness:D lining_thickness:D B B L v D D D D
+AecbImpPipeFlexStyle 10075 < AecbImpFlexStyle = v
+AecbImpPipePartCatPrefStyle 10012 < AecbImpDictRecord = v parts:&AecImpArray v
+AecbImpPipePartRoutingPreferencesStyle < AecbImpDictRecord = v items:&AecImpArray S v
+AecbImpPipeRiseDropStyle 10076 < AecbImpPartStyle = v
+AecbImpPipeSingleLineGraphicsStyle 10102 < AecbImpDictRecord = v a:L [a connection_type:L graphic:* ] v
+AecbImpPipeStyle 10069 < AecbImpStraightStyle = v
+AecbImpPipeSystemDef 10077 < AecbImpSystemDef = v D
+AecbImpPlumbingRiseDropStyle 15007 < AecbImpPartStyle = v
+AecbImpPlumbingSystemDef 15005 < AecbImpSystemDef = v system_type:S H H
+AecbImpProfileDef 10013 < AecImpProfileDef = v nominal_width:D nominal_height:D shape:S
+AecbImpSanitaryPipeTableDef 15008 < AecbImpDictRecord = v stack_rows:&AecImpArray branch_rows:&AecImpArray drain_rows:&AecImpArray
+AecbImpSchematicPipe 15001 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B diameter:D D elevation:D slope:D S D D D start_elevation:D end_elevation:D
+AecbImpSchematicPipeFitting 15004 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L B insulation_thickness:D lining_thickness:D D D B B B B B D D D D D D D D D D D D D D v elevation:D T system:H
+AecbImpSchematicPipeFittingStyle 15003 < AecbImpPartStyle = v parameters:* part_type:S subtype:T S
+AecbImpSchematicPipeStyle 15000 < AecbImpDictRecord = v domain:S symbol_size:D S a:L [a nominal_size:D ] S
+AecbImpSchematicSegment 10002 < AecImpGeo = v v S start:P direction:P end:P P end_direction:P S
+AecbImpSchematicStyle 10078 < AecbImpDictRecord = v start_scale:P start_block:H end_scale:P end_block:H crossing_type:S crossing_width:D crossing_scale:P crossing_block:H designation_scale:D flags:S ?flags&4!=0{ designation:T }
+AecbImpSchematicSymbolStyle 10080 < AecbImpPartStyle = v parameters:* part_type:S
+AecbImpSchematicSystemDef 10085 < AecbImpSystemDef = v
+AecbImpSegment 10003 < AecImpMassElem = v start_profile:* end_profile:* S D D D sh:S Q Q S S guides:&AecImpArray start_cut:P end_cut:P D D segment_flags:L P P
+AecbImpStraightStyle < AecbImpDictRecord = v parameters:* profile:H S S
+AecbImpSupplyPipeTableDef 15009 < AecbImpDictRecord = v entries:&AecImpArray
+AecbImpSystemDef < AecbImpDefinition = v tags:&AecImpArray layer_key:T system_group:T abbreviation:T &AecImpArray function:S parameters:* C D D D ?v>=70{ H }
+AecbImpTagsDef 10092 < AecImpDictRecord = v &AecImpArray
+AecbImpVoltageDefinition 10088 < AecbImpDefinition = v phases:S nominal:D minimum:D maximum:D
+AecbImpWire 10047 < AecImpGeo = v v connectors:&AecImpArray style:H properties:* B B B cached:B ?cached=1{ e:L [e C C graphics:* ] f:L [f crossing:H ] g:L [g crossing:H ] } * L v segments:&AecImpArray has_ends:B start:H end:H start_id:L end_id:L D D L L v marks:&AecImpArray T T T T
+AecbImpWireStyle 10048 < AecbImpDictRecord = v &AecImpArray parameters:* v hot_count:S neutral_count:S ground_count:S S tick_spacing:D S home_run_arrow:H H home_run_size:D D hot_tick:H hot_tick_scale:D hot_tick_angle:D neutral_tick:H neutral_tick_scale:D neutral_tick_angle:D ground_tick:H ground_tick_scale:D ground_tick_angle:D flags:S hot_tick_offset:D neutral_tick_offset:D ground_tick_offset:D hot_material:T hot_insulation:T hot_size:T neutral_material:T neutral_insulation:T neutral_size:T ground_material:T ground_insulation:T ground_size:T T T temperature_rating:D D D D isolated_ground_tick:H isolated_ground_tick_scale:D isolated_ground_tick_angle:D D
+AecbLabelCurveAnchor 10030 < AecImpObj = v S v distance:D v
+AecbPartPreference 10009 < AecImpObj = v catalog_part_id:T T shape_1:L shape_2:L shape_3:L shape_4:L connection_type_1:L connection_type_2:L connection_type_3:L connection_type_4:L part_type:L B B
+AecbPartRoutingPreferenceItem < AecbImpDictRecord = v parts:&AecImpArray v size_limit:D L standard:T
+AecbPipeSingleLineGraphic 10100 < AecImpObj = v S scale:P block:H
+AecbProperty 10098 < AecImpObj = v parameter:T caption:T unit:T B B row:L property_id:S S kind:S type:S S ?type=1{ value:D } ?type=2{ value:L } ?type=3{ value:B } ?type=4{ value:T } ?type=5{ value:H } ?type<1|type>5{ ! } B
+AecbPropertyList 10007 < AecImpObj = v properties:&AecImpArray
+AecbRlConnectionType < AecbConnectorRule = v
+AecbRlDirection < AecbConnectorRule = v
+AecbRlDomain < AecbConnectorRule = v
+AecbRlExtendedGeometry < AecbConnectorRule = v
+AecbRlIntersectGeometry < AecbConnectorRule = v
+AecbRlProfile < AecbConnectorRule = v
+AecbRlStandardGeometry < AecbConnectorRule = v
+AecbRlSystem < AecbConnectorRule = v
+AecbRlSystemType < AecbConnectorRule = v
+AecbSanitaryBranchRow 15013 < AecImpObj = v size:D units:D
+AecbSanitaryDrainRow 15010 < AecImpObj = v size:D units_slope_1:D units_slope_2:D units_slope_3:D
+AecbSanitaryStackRow 15014 < AecImpObj = v size:D stack_units:D total_units:D
+AecbStyleConnector 10024 < AecImpObj = v id:L position:P direction:P domain:S S S S system_function:S connection:T H H
+AecbStyleView 10025 < AecImpObj = v view_name:T block:H display_rep:H mask:H block_name:T directions:S D flags:L scale:P unit_scale:D
+AecbSupplyPipeRow 15012 < AecImpObj = v subtype:T part_type:S a:L [a equivalent_length:D ]
+AecbSweepSegment 10008 < AecImpObj = v S S length:D S B B S start_profile:H end_profile:H
+AecbTag 10099 < AecImpObj = v tag_name:T tag_value:T
+AecbVarsPipeLabel < AecImpObj = v S S S separator:T D D
+AecbWireMark 10049 < AecImpObj = v position:D D D S P P P P
