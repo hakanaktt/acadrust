@@ -11,7 +11,7 @@ use crate::types::{BoundingBox3D, Color, Handle, Vector3};
 // Wire Type
 // ============================================================================
 
-/// Wire type for wireframe display.
+/// What curve the points of a cached wire stand for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
@@ -19,22 +19,22 @@ pub enum WireType {
     /// Unknown wire type.
     #[default]
     Unknown = 0,
-    /// Silhouette edge.
-    Silhouette = 1,
-    /// Visible edge.
-    VisibleEdge = 2,
-    /// Hidden edge.
-    HiddenEdge = 3,
-    /// Isoparametric curve.
+    /// The points joined by straight segments.
+    Polyline = 1,
+    /// A circle through the three points.
+    Circle = 2,
+    /// An arc from the first point through the second to the third.
+    Arc = 3,
+    /// Not seen in a drawing yet; the name is not confirmed.
     Isoline = 4,
 }
 
 impl From<u8> for WireType {
     fn from(value: u8) -> Self {
         match value {
-            1 => Self::Silhouette,
-            2 => Self::VisibleEdge,
-            3 => Self::HiddenEdge,
+            1 => Self::Polyline,
+            2 => Self::Circle,
+            3 => Self::Arc,
             4 => Self::Isoline,
             _ => Self::Unknown,
         }
@@ -89,7 +89,7 @@ impl Wire {
     pub fn new() -> Self {
         Self {
             acis_index: -1,
-            wire_type: WireType::VisibleEdge,
+            wire_type: WireType::Polyline,
             selection_marker: -1,
             color: Color::ByBlock,
             points: Vec::new(),
@@ -1271,7 +1271,7 @@ mod tests {
     #[test]
     fn test_wire_creation() {
         let wire = Wire::new();
-        assert_eq!(wire.wire_type, WireType::VisibleEdge);
+        assert_eq!(wire.wire_type, WireType::Polyline);
         assert!(wire.points.is_empty());
         assert!(!wire.has_transform);
     }
@@ -1363,9 +1363,9 @@ mod tests {
 
     #[test]
     fn test_wire_type() {
-        assert_eq!(WireType::from(1), WireType::Silhouette);
-        assert_eq!(WireType::from(2), WireType::VisibleEdge);
-        assert_eq!(WireType::from(3), WireType::HiddenEdge);
+        assert_eq!(WireType::from(1), WireType::Polyline);
+        assert_eq!(WireType::from(2), WireType::Circle);
+        assert_eq!(WireType::from(3), WireType::Arc);
         assert_eq!(WireType::from(4), WireType::Isoline);
         assert_eq!(WireType::from(99), WireType::Unknown);
     }
