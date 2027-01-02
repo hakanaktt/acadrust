@@ -1556,9 +1556,14 @@ fn dwg_roundtrip_deep_r2000() {
     let rt = dwg_roundtrip(&doc);
     let report = compare_documents(&doc, &rt);
     assert_eq!(rt.classes.len(), 38);
-    assert_eq!(rt.objects.len(), 14); // includes AcDbVariableDictionary (#408)
+    assert_eq!(rt.objects.len(), 18); // includes AcDbVariableDictionary (#408) and the styles of tables and multileaders
 
-    let expected_profile_changes = ["Object count mismatch:", "Class count mismatch:"];
+    // the multileader style of an older version registers its own application
+    let expected_profile_changes = [
+        "AppId table count mismatch: 4 vs 5",
+        "Object count mismatch:",
+        "Class count mismatch:",
+    ];
     let unexpected = DiffReport {
         differences: report
             .differences

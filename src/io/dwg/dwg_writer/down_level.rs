@@ -1,12 +1,10 @@
 //! Records an older DWG version cannot hold, left out together with
 //! everything they own.
 //!
-//! An R2000 write drops `ACAD_TABLESTYLE` (and, without the class,
-//! `ACAD_MLEADERSTYLE`) with the styles in them, and a write before R2007
-//! drops the `SUN` of a viewport, since only R2007 and later name a
-//! viewport's sun. The records these own (a table style's extension
-//! dictionary and the records in it, say) must go too: written, they would
-//! name an owner the file does not hold.
+//! A write before R2007 drops the `SUN` of a viewport, since only R2007 and
+//! later name a viewport's sun. The records it owns (its extension dictionary
+//! and the records in it, say) must go too: written, they would name an owner
+//! the file does not hold.
 
 use std::collections::HashSet;
 
