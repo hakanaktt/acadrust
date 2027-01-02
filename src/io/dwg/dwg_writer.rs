@@ -342,23 +342,33 @@ pub(crate) fn prepare_active_viewport_elevation(document: &mut std::borrow::Cow<
 /// holds the authored viewports would hand that role to the first of them,
 /// and its view would be lost. AutoCAD adds the overall viewport when it
 /// loads such a DXF; this does the same before the DWG is written (#1644).
+///
+/// A layout that has its overall viewport (ID 1) may not name it: a DXF
+/// without an OBJECTS section gives the layout no list, and another may list
+/// an authored viewport first. Its overall viewport is put at the head of the
+/// list, or it would read back as an authored one.
 fn prepare_overall_viewports(document: &mut std::borrow::Cow<'_, CadDocument>) {
     use crate::entities::{EntityType, Viewport, ViewportStatusFlags};
     use crate::objects::ObjectType;
     use crate::types::Vector3;
+    let has_viewport_lists = document.version >= DxfVersion::AC1018;
     let mut missing = Vec::new();
+    let mut unlisted = Vec::new();
     for block in document.block_records.iter().filter(|block| block.is_paper_space()) {
-        let ids: Vec<i16> = block
+        let viewports: Vec<(Handle, i16)> = block
             .entity_handles
             .iter()
             .filter_map(|handle| match document.get_entity(*handle) {
-                Some(EntityType::Viewport(viewport)) => Some(viewport.id),
+                Some(EntityType::Viewport(viewport)) => Some((*handle, viewport.id)),
                 _ => None,
             })
             .collect();
+        let overall = viewports.iter().find(|(_, id)| *id == 1).map(|(handle, _)| *handle);
         // Only explicit IDs tell: an ID of 0 is unnumbered and may well be
         // the overall viewport.
-        if ids.is_empty() || ids.iter().any(|id| *id <= 1) {
+        if overall.is_none()
+            && (viewports.is_empty() || viewports.iter().any(|(_, id)| *id <= 1))
+        {
             continue;
         }
         let layout = document.objects.iter().find_map(|(handle, object)| match object {
@@ -370,12 +380,43 @@ fn prepare_overall_viewports(document: &mut std::borrow::Cow<'_, CadDocument>) {
         let Some((layout_handle, layout)) = layout else {
             continue;
         };
-        missing.push((block.handle, layout_handle, paper_area(layout)));
+        let Some(overall) = overall else {
+            missing.push((block.handle, layout_handle, paper_area(layout)));
+            continue;
+        };
+        // Before R2004 a layout has no list, only its active viewport.
+        let named = if has_viewport_lists {
+            layout
+                .viewports
+                .first()
+                .is_some_and(|first| viewports.contains(&(*first, 1)))
+        } else {
+            !layout.viewport.is_null()
+        };
+        if !named {
+            let listed = if layout.viewports.is_empty() {
+                viewports.iter().map(|(handle, _)| *handle).collect()
+            } else {
+                layout.viewports.clone()
+            };
+            let list: Vec<Handle> = std::iter::once(overall)
+                .chain(listed.into_iter().filter(|handle| *handle != overall))
+                .collect();
+            unlisted.push((layout_handle, overall, list));
+        }
     }
-    if missing.is_empty() {
+    if missing.is_empty() && unlisted.is_empty() {
         return;
     }
     let document = document.to_mut();
+    for (layout_handle, overall, list) in unlisted {
+        if let Some(ObjectType::Layout(layout)) = document.objects.get_mut(&layout_handle) {
+            layout.viewports = list;
+            if layout.viewport.is_null() {
+                layout.viewport = overall;
+            }
+        }
+    }
     for (block_handle, layout_handle, (min, max)) in missing {
         let mut viewport = Viewport::new();
         viewport.common.owner_handle = block_handle;

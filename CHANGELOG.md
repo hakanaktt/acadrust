@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG: a layout that does not name its overall viewport first** - a DWG keeps no viewport IDs, so a reader takes the first viewport of the layout's list for the overall one. The viewport with ID 1 is now put at the head of that list when the layout lists none (a DXF without an OBJECTS section) or lists another first; the sheet was read back as one more authored viewport (#2103).
 - **Region explode: circle and arc wires** - the type of a cached wire says what its points stand for, and `WireType` is named after that: `Polyline` (1, was `Silhouette`), `Circle` (2, was `VisibleEdge`) and `Arc` (3, was `HiddenEdge`). Exploding a region with its wires gives a circle and an arc for the last two instead of lines through their three points, and a new `Wire` is a `Polyline`: one made from three points was written as a circle. The renamed variants break callers that name them.
 - **DWG, DXF: a constraint on an ellipse's axis in an older version** - the class version in the id of the axis (`AcDbAssocSimplePersSubentId`) is written as 0 before R2013 and as 1 from then on. It was written as read, and ACAD did not open a drawing of R2013 or later saved as R2010 or older.
 - **DWG R2000, R14: the styles of multileaders and tables are kept** - `ACAD_MLEADERSTYLE` and `ACAD_TABLESTYLE` were removed from these versions with their styles, so a MULTILEADER named a style the file did not hold and ACAD's AUDIT reported it. ACAD keeps both when it saves these versions.
