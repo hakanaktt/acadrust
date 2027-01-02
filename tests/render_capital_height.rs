@@ -20,7 +20,7 @@ fn start(file: &str, font: Vec<u8>, value: &str) -> f64 {
     scene.glyphs[0].anchor.x
 }
 
-/// Widths of right-justified TEXT 10 high, measured in BricsCAD V27. In Times New Roman the `A` stands
+/// How wide a text 10 high is, measured in BricsCAD V27 (Windows alone has the fonts). In Times New Roman the `A` stands
 /// higher than the `H`: TrueView prints ten `H` there as wide as BricsCAD does, each 9.78 high.
 #[test]
 fn words_are_as_wide_as_they_are_drawn() {
@@ -43,4 +43,29 @@ fn a_font_without_an_h_is_sized_by_its_a() {
     font[head + 18..head + 20].copy_from_slice(&800u16.to_be_bytes());
     let ours = -start("acadrust-test.ttf", font, "A");
     assert!((ours - 10.0 * 600.0 / 700.0).abs() < 0.01, "{ours}");
+}
+
+/// The test font again, now with an `A` 800 high beside an `H` 700 high, both 600 wide.
+#[test]
+fn a_font_whose_a_is_higher_than_its_h_is_sized_by_its_a() {
+    let mut font = include_bytes!("data/acadrust-test.ttf").to_vec();
+    let table = |font: &[u8], tag: &[u8]| {
+        let record = font[12..].chunks(16).find(|record| &record[..4] == tag).unwrap();
+        u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize
+    };
+    let (cmap, glyf) = (table(&font, b"cmap"), table(&font, b"glyf"));
+    let mut put = |at: usize, value: u16| font[at..at + 2].copy_from_slice(&value.to_be_bytes());
+    // The letter table's two runs: where each ends and starts, and its shift to the glyphs.
+    for (run, first, last, glyph) in [(0, b'A', b'A', 3u16), (1, b'H', b'I', 2)] {
+        put(cmap + 2 * (17 + run), u16::from(last));
+        put(cmap + 2 * (21 + run), u16::from(first));
+        put(cmap + 2 * (24 + run), glyph.wrapping_sub(u16::from(first)));
+    }
+    // Glyph 3 is a box: its top, and the steps up and down its sides.
+    let outline = glyf + 52;
+    put(outline + 8, 800);
+    put(outline + 21, 800);
+    put(outline + 23, 800u16.wrapping_neg());
+    let ours = -start("letters.ttf", font, "H");
+    assert!((ours - 10.0 * 600.0 / 800.0).abs() < 0.01, "{ours}");
 }
