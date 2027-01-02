@@ -24,8 +24,8 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The all-features build compiles wgpu; on Windows the job runs past 30 minutes.
-    timeout-minutes: 60
+    # The all-features build compiles wgpu; on macOS the job takes about an hour.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
