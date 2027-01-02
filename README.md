@@ -393,7 +393,8 @@ scale under `MSLTSCALE` and a layout's viewports under its own `PSLTSCALE`;
 the lineweight Default is `CompileOptions::default_lineweight_mm`
 (`LWDEFAULT`); a layout that was never opened gets AutoCAD's default sheet
 and viewport (`unopened_layout_sheet`, `unopened_layout_viewport`); a layout
-that displays plot styles is drawn through its `.ctb` table
+that displays plot styles is drawn through its `.ctb` table, or, in a
+drawing with named plot styles, through its `.stb` table
 (`plot_style_tables`, `render::parse_plot_style_table`; `plot_preview` shows
 a layout as it plots); and a drawing with a geographic location shows its
 marker (`geo_marker`).

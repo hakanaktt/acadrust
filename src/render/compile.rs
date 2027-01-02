@@ -60,7 +60,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         super::DisplaySpace::Layout(name) if sheet => super::paper::find_layout(doc, name),
         _ => None,
     };
-    let (rules, missing_table) = display_rules(options, sheet_layout);
+    let (rules, missing_table) = display_rules(doc, options, sheet_layout);
     let paper = sheet_layout
         .and_then(|layout| super::paper::sheet_of(doc, layout, options.unopened_layout_sheet));
     let default_viewport = options.unopened_layout_viewport
@@ -199,6 +199,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
 /// and lineweights. The second value names a plot style table that was asked
 /// for and could not be used.
 fn display_rules(
+    doc: &CadDocument,
     options: &CompileOptions,
     layout: Option<&crate::objects::Layout>,
 ) -> (super::style::DisplayRules, Option<String>) {
@@ -231,12 +232,17 @@ fn display_rules(
     );
     match super::plot_style::load(name, &options.plot_style_tables, &resources) {
         Ok(table) => {
-            // The styles of a named table are not found by colour.
-            let unused = (!table.color_dependent).then(|| {
-                format!("plot style table {name} is a named table, which is not applied")
-            });
-            rules.plot_styles = table.color_dependent.then_some(table);
-            (rules, unused)
+            // The styles of a named table are found by the names the
+            // entities and layers of a drawing with named plot styles
+            // (`PSTYLEMODE` 0) carry; a colour-dependent drawing names none.
+            if !table.color_dependent && doc.header.plotstyle_mode {
+                let unused = format!(
+                    "plot style table {name} is a named table, and the drawing uses colour-dependent plot styles"
+                );
+                return (rules, Some(unused));
+            }
+            rules.plot_styles = Some(table);
+            (rules, None)
         }
         Err(reason) => (rules, Some(format!("plot style table {name} {reason}"))),
     }

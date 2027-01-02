@@ -43,9 +43,12 @@
 //! A string starts with a quotation mark and runs to the end of its line.
 //! In a colour-dependent table style `n` is that of colour `n + 1` of the
 //! index (the `aci_table` group says so again); in a named table the styles
-//! are found by their names. `color` is -1 for the colour of the object,
-//! else an `AcCmEntityColor` word (method byte `0xC2` with red, green and
-//! blue, or `0xC3` with a colour of the index). `lineweight` is 0 for the
+//! are found by their names, which the objects and layers of a drawing with
+//! named plot styles carry (see
+//! [`CompileOptions::plot_style_tables`](super::CompileOptions::plot_style_tables)).
+//! `color` is -1 for the colour of the object, else an `AcCmEntityColor`
+//! word (method byte `0xC2` with red, green and blue, or `0xC3` with a
+//! colour of the index). `lineweight` is 0 for the
 //! lineweight of the object, else one more than an index into
 //! `custom_lineweight_table`, which lists millimetres. `screen` is the ink
 //! in percent. Bit 2 of `color_policy` converts the colour to grey.
@@ -467,6 +470,32 @@ pub(crate) mod tests {
             .unwrap();
         }
         text.push_str("}\ncustom_lineweight_table{\n 0=0\n 1=0.05\n 2=0.09\n 3=0.7\n}\n");
+        text
+    }
+
+    /// The text of a named table with a `Normal` style that changes
+    /// nothing and the styles given as name, `color`, `color_policy`,
+    /// `screen` and `lineweight` lines. Lineweight 1 is 0.05 mm, 2 is 0.09
+    /// and 3 is 0.7.
+    pub(crate) fn stb_text(styles: &[(&str, i64, u8, u8, usize)]) -> String {
+        use std::fmt::Write;
+        let mut text = String::from(
+            "description=\"test\naci_table_available=FALSE\nscale_factor=1.0\napply_factor=FALSE\n\
+             custom_lineweight_display_units=0\nplot_style{\n 0{\n  name=\"Normal\n  \
+             localized_name=\"Normal\n  description=\"\n  color=-1\n  mode_color=-1\n  \
+             color_policy=13\n  screen=100\n  lineweight=0\n }\n",
+        );
+        for (at, (name, color, policy, screen, lineweight)) in styles.iter().enumerate() {
+            writeln!(
+                text,
+                " {}{{\n  name=\"{name}\n  localized_name=\"{name}\n  description=\"\n  \
+                 color={color}\n  mode_color=-1\n  color_policy={policy}\n  screen={screen}\n  \
+                 lineweight={lineweight}\n }}",
+                at + 1,
+            )
+            .unwrap();
+        }
+        text.push_str("}\ncustom_lineweight_table{\n 0=0.05\n 1=0.09\n 2=0.7\n}\n");
         text
     }
 

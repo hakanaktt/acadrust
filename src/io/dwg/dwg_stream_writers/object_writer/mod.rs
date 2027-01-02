@@ -1827,12 +1827,11 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_variable_text(&ds.dimpost);
             // DIMAPOST T 4
             self.writer.write_variable_text(&ds.dimapost);
-            // DIMBLK T 5
-            self.writer.write_variable_text(&ds.dimblk_name);
-            // DIMBLK1 T 6
-            self.writer.write_variable_text(&ds.dimblk1_name);
-            // DIMBLK2 T 7
-            self.writer.write_variable_text(&ds.dimblk2_name);
+            // DIMBLK T 5, DIMBLK1 T 6, DIMBLK2 T 7
+            for slot in 0..3 {
+                let name = self.document.dimension_style_arrow(ds, slot);
+                self.writer.write_variable_text(name);
+            }
             // DIMCLRD BS 176
             self.writer.write_cm_color(&dimclrd_color);
             // DIMCLRE BS 177
