@@ -633,18 +633,8 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                 .to_string();
             // DIMBLK, DIMBLK1, DIMBLK2: R12 names the arrowhead blocks, the standard ones
             // without their `_`, and ACAD refuses a record that lacks any of the three
-            let arrows = [
-                (ds.dimblk, &ds.dimblk_name),
-                (ds.dimblk1, &ds.dimblk1_name),
-                (ds.dimblk2, &ds.dimblk2_name),
-            ]
-            .map(|(handle, stored)| {
-                let name = self
-                    .doc
-                    .block_records
-                    .iter()
-                    .find(|b| !handle.is_null() && b.handle == handle)
-                    .map_or(stored.as_str(), |b| b.name.as_str());
+            let arrows = [0, 1, 2].map(|slot| {
+                let name = self.doc.dimension_style_arrow(ds, slot);
                 let name = self.blocks.get(name).unwrap_or(name);
                 match name.strip_prefix('_') {
                     Some(bare) if STANDARD_ARROWS.iter().any(|a| a.eq_ignore_ascii_case(bare)) => bare,

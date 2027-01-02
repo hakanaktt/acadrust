@@ -110,6 +110,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         source_hatch_links: _,
         unresolved_dictionary_slots: _,
         source_orphan_xrecords: _,
+        read_arrow_blocks: _,
         folded_records: _,
         preview: _,
         raw_acds_data: _,
