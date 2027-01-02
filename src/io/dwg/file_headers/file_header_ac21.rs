@@ -1285,8 +1285,8 @@ impl DwgFileHeaderWriterAC21 {
             let preview_addr = self.find_section_page_offset(names::PREVIEW);
             cursor.write_u32::<LittleEndian>(preview_addr)?;
 
-            // 0x11: DWG version byte (writer application version)
-            cursor.write_all(&[0x1Bu8])?;
+            // 0x11: release of the writer, as in the other versions
+            cursor.write_all(&[0x21u8])?;
 
             // 0x12: Maintenance release version (app)
             cursor.write_all(&[self.maintenance_version])?;
