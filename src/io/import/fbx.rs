@@ -400,9 +400,14 @@ fn read_fbx_node(
 
     // Read properties
     let mut properties = Vec::new();
-    let prop_start = cursor.position();
+    let prop_end = cursor
+        .position()
+        .checked_add(property_list_len)
+        .ok_or_else(|| {
+            DxfError::ImportError("FBX node property list out of bounds".to_string())
+        })?;
     for _ in 0..num_properties {
-        if cursor.position() >= prop_start + property_list_len {
+        if cursor.position() >= prop_end {
             break;
         }
         match read_fbx_property(data, cursor) {
@@ -412,7 +417,7 @@ fn read_fbx_node(
     }
 
     // Skip to after properties
-    cursor.set_position(prop_start + property_list_len);
+    cursor.set_position(prop_end);
 
     // Read children
     let mut children = Vec::new();
@@ -1102,6 +1107,18 @@ mod tests {
         ];
         let mesh = build_fbx_mesh(&verts, &indices, 1.0, false, 1e-9);
         assert_eq!(mesh.faces.len(), 2);
+    }
+
+    #[test]
+    fn test_property_list_length_overflow() {
+        // 64-bit node header: end offset, property count, property list length, name length.
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u64.to_le_bytes());
+        data.extend_from_slice(&1u64.to_le_bytes());
+        data.extend_from_slice(&u64::MAX.to_le_bytes());
+        data.push(0);
+        let mut cursor = Cursor::new(data.as_slice());
+        read_fbx_node(&data, &mut cursor, true).unwrap_err();
     }
 
     #[test]
