@@ -3,6 +3,7 @@
 ### Unreleased
 
 - **Hatch area with many loops** - `Hatch::area()` tested every boundary loop against every larger one, so its time grew with the square of their number: 18 s for 40,000 separate loops. It now tests only the loops that reach a loop's place; the nesting of the loops of an exploded pattern hatch is found the same way (#2080).
+- **Fields: a MULTILEADER with text takes a field** - `set_text_field`, `remove_text_field` and `update_fields` work on its text as on an MTEXT, and the field stays on the leader, as in AutoCAD.
 - **RTEXT: the class is declared as `RText`** - the class table the crate makes named the C++ class of `RTEXT` `AcDbRText`, which ACAD does not know, so it opened the text as an unknown object. A class table read from a file keeps its own name.
 - **DXF: the block that shows a table cell of several contents is kept** - the content record names it (`330` between `TABLECELL_BEGIN` and `TABLECELL_END`), ACAD_TABLE writes the cell as a block cell of it, and the reader puts it on `TableCell::geometry_handle`, as in AutoCAD's own DXF. Before, it was lost, and AutoCAD showed only the first content of the cell.
 - **DWG read: a `REF|name` style keeps its xref mark** - a text style named `REF|name` whose record names no block record, as a shape-file style of a reference that is gone, was read as a style of the drawing's own and saved that way. A name with a bar is valid on no other style.
