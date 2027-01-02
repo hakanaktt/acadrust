@@ -442,7 +442,11 @@ fn parse_primitives<R: BufRead>(
     let input_count = if inputs.is_empty() {
         1
     } else {
-        inputs.iter().map(|(_, o)| o + 1).max().unwrap_or(1)
+        inputs
+            .iter()
+            .map(|(_, o)| o.saturating_add(1))
+            .max()
+            .unwrap_or(1)
     };
 
     let vertex_offset = inputs
@@ -506,10 +510,19 @@ fn polylist_to_triangles(
     vertex_offset: usize,
 ) -> Vec<usize> {
     let mut result = Vec::new();
-    let mut pos = 0;
+    let mut pos = 0usize;
 
     for &vc in vcounts {
         let face_start = pos;
+        // A face that runs past the index list is corrupt, and so is the start
+        // of every face after it.
+        let Some(face_end) = vc
+            .checked_mul(input_count)
+            .and_then(|n| pos.checked_add(n))
+            .filter(|&end| end <= all_indices.len())
+        else {
+            break;
+        };
         let face_verts: Vec<usize> = (0..vc)
             .map(|i| {
                 let idx = face_start + i * input_count + vertex_offset;
@@ -530,7 +543,7 @@ fn polylist_to_triangles(
             }
         }
 
-        pos += vc * input_count;
+        pos = face_end;
     }
 
     result
