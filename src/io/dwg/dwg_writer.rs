@@ -56,6 +56,7 @@ impl DwgWriter {
     /// - The document contains invalid data
     pub fn write_to_file<P: AsRef<Path>>(path: P, document: &CadDocument) -> Result<()> {
         validate_unknown_records(document)?;
+        crate::objects::validate_dwg_mixed_cells(document)?;
         let file = File::create(path)?;
         let writer = BufWriter::new(file);
         Self::write_to_writer(writer, document)
@@ -64,6 +65,7 @@ impl DwgWriter {
     /// Write a DWG file to any `Write + Seek` output.
     pub fn write_to_writer<W: Write + Seek>(mut output: W, document: &CadDocument) -> Result<()> {
         validate_unknown_records(document)?;
+        crate::objects::validate_dwg_mixed_cells(document)?;
         if document.version == DxfVersion::AC1009 {
             let bytes = crate::io::dwg::r12::write_document(document)?;
             output.write_all(&bytes)?;
@@ -83,6 +85,7 @@ impl DwgWriter {
         prepare_active_viewport_elevation(&mut prepared);
         prepare_overall_viewports(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
+        crate::objects::prepare_dwg_mixed_cells(&mut prepared);
         solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
         // R2010+ style records own their starting table; older ones keep it
@@ -173,6 +176,7 @@ impl DwgWriter {
     /// or by the object data itself.
     pub fn write_to_file_no_lz77<P: AsRef<Path>>(path: P, document: &CadDocument) -> Result<()> {
         validate_unknown_records(document)?;
+        crate::objects::validate_dwg_mixed_cells(document)?;
         let file = File::create(path)?;
         let writer = BufWriter::new(file);
         Self::write_to_writer_no_lz77(writer, document)
@@ -184,6 +188,7 @@ impl DwgWriter {
         document: &CadDocument,
     ) -> Result<()> {
         validate_unknown_records(document)?;
+        crate::objects::validate_dwg_mixed_cells(document)?;
         validate_version(document.version)?;
         let mut prepared = crate::io::loft_parameters::prepared(document);
         prepare_multiline_attributes(&mut prepared);
@@ -199,6 +204,7 @@ impl DwgWriter {
         prepare_active_viewport_elevation(&mut prepared);
         prepare_overall_viewports(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
+        crate::objects::prepare_dwg_mixed_cells(&mut prepared);
         solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
         // R2010+ style records own their starting table; older ones keep it
