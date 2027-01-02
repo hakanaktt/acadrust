@@ -969,7 +969,7 @@ impl CellStyle {
 
     /// The border this style overrides on `edge`: an outer edge set in
     /// `applied_border_edges`, or an inside edge it holds.
-    fn applied_border(&self, edge: CellEdgeFlags) -> Option<&CellBorder> {
+    pub(crate) fn applied_border(&self, edge: CellEdgeFlags) -> Option<&CellBorder> {
         let border = match edge {
             CellEdgeFlags::TOP => &self.top_border,
             CellEdgeFlags::RIGHT => &self.right_border,
@@ -1842,10 +1842,13 @@ impl LegacyTableStyleOverride {
     pub const FLOW_DIRECTION: i32 = 0x0004;
     const TITLE_SUPPRESSED: i32 = 0x0001;
     const HEADER_SUPPRESSED: i32 = 0x0002;
-    const HORIZONTAL_MARGIN: i32 = 0x0008;
-    const VERTICAL_MARGIN: i32 = 0x0010;
-    /// Of the title, header and data rows.
-    const TEXT_HEIGHTS: [i32; 3] = [0x10_0000, 0x20_0000, 0x40_0000];
+    pub(crate) const HORIZONTAL_MARGIN: i32 = 0x0008;
+    pub(crate) const VERTICAL_MARGIN: i32 = 0x0010;
+    /// The bits of one property for the title, header and data rows.
+    pub(crate) const TEXT_COLORS: [i32; 3] = [0x0020, 0x0040, 0x0080];
+    pub(crate) const FILL_NONE: [i32; 3] = [0x0100, 0x0200, 0x0400];
+    pub(crate) const FILL_COLORS: [i32; 3] = [0x0800, 0x1000, 0x2000];
+    pub(crate) const TEXT_HEIGHTS: [i32; 3] = [0x10_0000, 0x20_0000, 0x40_0000];
 }
 
 /// Pre-R2010 border overrides. Values follow set-bit order from bit 0 through 17.
@@ -1854,6 +1857,15 @@ impl LegacyTableStyleOverride {
 pub struct LegacyBorderOverrides<T> {
     pub flags: i32,
     pub values: Vec<T>,
+}
+
+impl<T: Copy> LegacyBorderOverrides<T> {
+    /// The value of `bit`, where the flags have it.
+    pub(crate) fn of(&self, bit: usize) -> Option<T> {
+        let stated = |bit: usize| self.flags & 1i32.checked_shl(bit as u32).unwrap_or(0) != 0;
+        let place = (0..bit).filter(|b| stated(*b)).count();
+        stated(bit).then(|| self.values.get(place).copied()).flatten()
+    }
 }
 
 impl<T> Default for LegacyBorderOverrides<T> {
