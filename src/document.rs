@@ -1643,6 +1643,11 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) source_orphan_xrecords: SeededMap<Handle, crate::objects::XRecord>,
 
+    /// The blocks the arrowhead names of the dimension styles stood for when
+    /// read, by style and slot (DIMBLK, DIMBLK1, DIMBLK2).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) read_arrow_blocks: SeededMap<(Handle, usize), Handle>,
+
     /// Independent DWG display and stroke overrides of folded child records,
     /// keyed by the original child handle.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -1914,6 +1919,7 @@ impl CadDocument {
             source_hatch_links: SeededMap::default(),
             unresolved_dictionary_slots: SeededMap::default(),
             source_orphan_xrecords: SeededMap::default(),
+            read_arrow_blocks: SeededMap::default(),
             folded_records: SeededMap::default(),
             preview: None,
             raw_acds_data: None,
@@ -4188,10 +4194,17 @@ impl CadDocument {
                 Some(Ok(parts)) => parts,
                 _ => {
                     let base = dimension.base();
-                    let style = self
+                    let mut style = self
                         .dim_styles
                         .get(&base.style_name)
                         .map(|style| self.dim_style_in_effect(style, &base.common.extended_data));
+                    if let Some(style) = &mut style {
+                        let [both, first, second] = [0, 1, 2]
+                            .map(|slot| self.dimension_style_arrow(style, slot).to_owned());
+                        style.dimblk_name = both;
+                        style.dimblk1_name = first;
+                        style.dimblk2_name = second;
+                    }
                     let mut parts =
                         crate::entities::modification::explode::explode_dimension_with_style(
                             dimension,

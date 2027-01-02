@@ -497,9 +497,26 @@ pub struct CompileOptions {
     /// A colour-dependent table gives each of the 255 colours of the index a
     /// plot colour, a lineweight and a screening; an object with a true
     /// colour is not mapped, as in AutoCAD. Screening blends the colour
-    /// toward white. Styles of a named table (`.stb`) are read but not
-    /// applied: the compiler does not resolve the plot style names of
-    /// entities and layers.
+    /// toward white.
+    ///
+    /// A named table (`.stb`) is applied in a drawing with named plot
+    /// styles (`PSTYLEMODE` 0,
+    /// [`HeaderVariables::plotstyle_mode`](crate::document::HeaderVariables::plotstyle_mode)
+    /// `false`): each object takes the style it names, whatever its colour,
+    /// a true colour included. The name is the key the object's plot style
+    /// placeholder has in the drawing's `ACAD_PLOTSTYLENAME` dictionary;
+    /// ByLayer takes the style of the layer (the insert's layer for layer-0
+    /// content of a block), ByBlock the style its insert resolves to, and
+    /// what names no style has the dictionary's default, `Normal`, which
+    /// changes nothing. A name the table does not hold changes nothing
+    /// either. Inside an external reference the names come from the
+    /// referenced drawing's own dictionary, and the layers the host gives
+    /// it (the insert's layer, and the host's rows of xref layers under
+    /// `VISRETAIN`) keep the styles the host names. A viewport's plot style
+    /// override of a layer is not applied, and a style name outside ASCII
+    /// is not matched when the table was written in a local code page.
+    /// A named table on a layout of a drawing with colour-dependent plot
+    /// styles is not applied and is reported in [`Scene::skipped`].
     pub plot_style_tables: Vec<(String, std::sync::Arc<[u8]>)>,
     /// Compile a layout as it plots rather than as it is shown: the plot
     /// style table is applied when the page setup plots with plot styles
