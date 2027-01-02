@@ -180,6 +180,26 @@ const ARCH_LAYERS: &[ArchLayer] = &[
         color: 52,
         line_weight: 35,
     },
+    ArchLayer {
+        name: "A-Sect",
+        color: 2,
+        line_weight: 25,
+    },
+    ArchLayer {
+        name: "A-Elev",
+        color: 2,
+        line_weight: 25,
+    },
+    ArchLayer {
+        name: "A-Sect-Iden",
+        color: 1,
+        line_weight: 25,
+    },
+    ArchLayer {
+        name: "A-Elev-Iden",
+        color: 1,
+        line_weight: 25,
+    },
 ];
 
 /// The layer `name`, added with its standard colour and weight when the
