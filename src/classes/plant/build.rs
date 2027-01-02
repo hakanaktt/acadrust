@@ -136,6 +136,7 @@ fn steel(material: &str) -> String {
 }
 
 /// A section in the frame `frame`. `kind` is the form, `sizes` what it takes.
+#[expect(clippy::too_many_arguments, reason = "each is one value of the stored section")]
 fn shape(kind: i32, frame: &str, sizes: &[f64], catalog: i32, rule: i32, name: &str, material: &str, family: &str) -> String {
     let numbers: String = sizes.iter().map(|size| format!("{size} ")).collect();
     format!(
@@ -247,7 +248,7 @@ fn text(document: &mut CadDocument, metre: f64, new: &NewPlantObject) -> Result<
             }
             let style = style(document, metre, "ACPPLINESTYLE", "AcPpLineStyle", "Primary Style", Handle::NULL, "")?;
             let pieces = path.len() - 1;
-            let points: String = path.iter().map(|p| at(*p) + " ").collect();
+            let points: String = path.iter().map(|p| format!("{} ", at(*p))).collect();
             let none = |count: usize| "0 ".repeat(count);
             format!(
                 "9 {0} {points}{0} {1}{pieces} {2}{2}0 0 0 0 @0 0 0 0 @0/4 @0/4 -1 0 0 1 \"Primary\" {3} {4} @0",

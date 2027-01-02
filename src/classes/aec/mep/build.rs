@@ -211,7 +211,8 @@ fn entity_text(
                 let before = k.checked_sub(1).and_then(|k| ways.get(k));
                 list += &segment(&profile, &guide, mitre(before, -1.0), mitre(ways.get(k + 1), 1.0), 384, 1);
             }
-            shared(&(list + "]"), "0 0 1 1 4 0 6 0 6")
+            list.push(']');
+            shared(&list, "0 0 1 1 4 0 6 0 6")
         }
         MepObject::PlumbingLine { length } => {
             let piece = format!("(AecbImpSchematicSegment {ORIGIN} 1 0,0,0 1,0,0 {length},0,0 0,0,0 1,0,0 3)");
@@ -256,7 +257,7 @@ fn profile(section: RunSection) -> String {
     let (count, sides, corners) = match section {
         RunSection::Round { diameter } => {
             let radius = diameter / 2.0;
-            (1, format!("{SIDE}"), format!("0 {radius} {radius} {radius}"))
+            (1, SIDE.to_string(), format!("0 {radius} {radius} {radius}"))
         }
         RunSection::Rectangular { width, height } => {
             (4, [SIDE; 4].join(" "), format!("1 0 0 1 {width} 0 1 {width} {height} 1 0 {height}"))
@@ -371,7 +372,8 @@ fn part(domain: &str, kind: &str, name: &str, section: RunSection) -> String {
     list += &property("Domain", "Part Domain", 0, 800, &format!("4 1 \"{domain}\""));
     list += &property("Type", "Part Type", 0, 801, &format!("4 1 \"{kind}\""));
     list += &property("PartName", "Part Name", 0, 803, &format!("4 1 {}", quoted(name)));
-    list + "])"
+    list.push_str("])");
+    list
 }
 
 /// The style `object` takes, added when the drawing has none like it.
